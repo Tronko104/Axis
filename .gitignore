@@ -1,0 +1,13 @@
+build/
+cmake-build-*/
+.vscode/
+.idea/
+.cache/
+*.geode
+*.pdb
+*.lib
+*.exp
+*.dll
+*.so
+*.dylib
+.DS_Store

@@ -1,0 +1,39 @@
+{
+	"geode": "5.11.2",
+	"gd": {
+		"win": "2.2081",
+		"android": "2.2081",
+		"mac": "2.2081",
+		"ios": "2.2081"
+	},
+	"early-load": true,
+	"id": "tronko104.axis",
+	"name": "Axis",
+	"version": "v1.0.0",
+	"developer": "Tronko104",
+	"description": "A comprehensive Mega Hack style mod menu for Geometry Dash.",
+	"links": {
+		"source": "https://github.com/Tronko104/Axis"
+	},
+	"resources": {
+		"files": [
+			"resources/fonts/*.ttf",
+			"resources/langs/*.json"
+		]
+	},
+	"settings": {
+		"open-menu-keybind": {
+			"type": "keybind",
+			"name": "Open Axis Menu",
+			"description": "Keybind used to open and close the Axis mod menu.",
+			"default": "Tab"
+		}
+	},
+	"tags": [
+		"cheat",
+		"gameplay",
+		"utility",
+		"customization",
+		"interface"
+	]
+}
