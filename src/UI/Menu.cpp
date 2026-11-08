@@ -978,7 +978,7 @@ void Menu::drawStatusWindow() {
             int& pos = Config::get().refInt(key + ".pos", 0);
             if (pos < 0 || pos > 5) pos = 0;
             std::string posLabel = fmt::format("Set Position: {}", positions[pos]);
-            Theme::submenuPopup(posLabel.c_str(), fmt::format("pos_{}", key).c_str(), [&pos, positions] {
+            Theme::submenuPopup(posLabel.c_str(), fmt::format("pos_{}", key).c_str(), [&pos] {
                 for (int i = 0; i < 6; ++i) {
                     if (ImGui::Selectable(positions[i], pos == i)) {
                         pos = i;
