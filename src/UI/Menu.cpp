@@ -37,7 +37,11 @@ void Menu::init() {
                 fontPath = Mod::get()->getResourcesDir() / "fonts" / "Poppins.ttf";
             }
             if (std::filesystem::exists(fontPath)) {
-                m_font = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 15.0f);
+                ImFontConfig fontCfg;
+                fontCfg.OversampleH = 2;
+                fontCfg.OversampleV = 2;
+                fontCfg.PixelSnapH = true;
+                m_font = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 16.5f, &fontCfg);
                 if (m_font) {
                     io.FontDefault = m_font;
                 }
@@ -52,6 +56,7 @@ void Menu::init() {
 
 void Menu::toggle() {
     m_isOpen = !m_isOpen;
+    m_justToggled = true;
     if (!m_isOpen) {
         Config::get().save();
     }
@@ -59,15 +64,21 @@ void Menu::toggle() {
     if (auto* glv = cocos2d::CCEGLView::sharedOpenGLView()) {
         if (m_isOpen) {
             glv->showCursor(true);
-        } else if (PlayLayer::get() && !PlayLayer::get()->m_isPaused && !GameManager::sharedState()->getGameVariable("0024")) {
-            glv->showCursor(false);
+        } else {
+            bool canShowInLevel = true;
+            if (auto* pl = PlayLayer::get()) {
+                canShowInLevel = pl->m_hasCompletedLevel ||
+                                 pl->m_isPaused ||
+                                 GameManager::sharedState()->getGameVariable("0024");
+            }
+            glv->showCursor(canShowInLevel);
         }
     }
 #endif
 }
 
 void Menu::sortInterface() {
-    m_needsSort = true;
+    m_sortFrames = 3;
 }
 
 void Menu::setupWindows() {
@@ -108,54 +119,97 @@ void Menu::draw() {
         return;
     }
 
-    ImGuiCocos::get().setInputMode(ImGuiCocos::InputMode::Blocking);
+    if (m_isOpen) {
+        ImGuiCocos::get().setInputMode(ImGuiCocos::InputMode::Blocking);
+    } else {
+        ImGuiCocos::get().setInputMode(ImGuiCocos::InputMode::Default);
+    }
+
+    // Handle Tab, Escape, and custom Alt shortcut key while ImGui has input focus
+    if (m_justToggled) {
+        m_justToggled = false;
+    } else if (m_isOpen) {
+        int altKey = Config::get().getInt("home.shortcut.alt", 0);
+        bool altPressed = false;
+        if (altKey != 0) {
+            for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
+                if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false)) {
+                    if (k == altKey) { altPressed = true; break; }
+                }
+            }
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) || altPressed ||
+            (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))) {
+            toggle();
+        }
+    }
 
     float userScale = Config::get().getFloat("home.scale", 1.2f);
-    float resScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
+    float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
+    float resScale = std::clamp(rawResScale, 0.75f, 1.8f);
     float effectiveScale = resScale * (userScale / 1.2f);
     Theme::applyStyle(effectiveScale);
-    ImGui::GetStyle().Alpha = m_animProgress;
-    io.FontGlobalScale = effectiveScale;
+    io.FontGlobalScale = std::clamp(effectiveScale, 0.85f, 1.6f);
 
     constexpr int NUM_COLS = 10;
     float margin = 2.0f * effectiveScale;
     float colWidth = (io.DisplaySize.x - margin * (NUM_COLS + 1)) / static_cast<float>(NUM_COLS);
-    colWidth = std::max(120.0f * effectiveScale, colWidth);
+    colWidth = std::max(95.0f * effectiveScale, colWidth);
 
-    if (m_needsSort) {
+    // Eclipse-inspired easing and staggered cascade across the 10 columns
+    auto getColProgress = [](int col, float masterProgress, bool opening) -> float {
+        if (opening) {
+            float delay = static_cast<float>(col) * 0.016f;
+            float t = std::clamp((masterProgress - delay) / std::max(0.001f, 1.0f - delay), 0.0f, 1.0f);
+            // easeOutCubic
+            float inv = 1.0f - t;
+            return 1.0f - inv * inv * inv;
+        } else {
+            // Staggered reverse easeInCubic on close
+            float delay = static_cast<float>(9 - col) * 0.016f;
+            float invMaster = 1.0f - masterProgress;
+            float t = std::clamp((invMaster - delay) / std::max(0.001f, 1.0f - delay), 0.0f, 1.0f);
+            float closeT = t * t * t;
+            return 1.0f - closeT;
+        }
+    };
+
+    // Calculate layout positions without overlapping
+    if (m_sortFrames > 0) {
         std::array<float, NUM_COLS> colY{};
         colY.fill(margin);
         for (auto& win : m_windows) {
             int c = std::clamp(win.column, 0, NUM_COLS - 1);
             win.pos = ImVec2(margin + c * (colWidth + margin), colY[c]);
-            colY[c] += (win.size.y > 20.0f ? win.size.y : 200.0f * effectiveScale) + margin * 2.0f;
+            float estimatedH = win.collapsed ? ImGui::GetFrameHeight() : (win.size.y > 30.0f ? win.size.y : 220.0f * effectiveScale);
+            colY[c] += estimatedH + margin * 2.0f;
         }
     }
 
-    std::array<float, NUM_COLS> liveColY{};
-    liveColY.fill(margin);
-
     for (auto& win : m_windows) {
-        if (m_needsSort) {
-            int c = std::clamp(win.column, 0, NUM_COLS - 1);
-            win.pos = ImVec2(margin + c * (colWidth + margin), liveColY[c]);
-            ImGui::SetNextWindowPos(win.pos, ImGuiCond_Always);
+        float colAnim = getColProgress(win.column, m_animProgress, m_isOpen);
+        float ySlide = -(1.0f - colAnim) * (38.0f * effectiveScale);
+        float colAlpha = std::clamp(colAnim, 0.0f, 1.0f);
+
+        if (m_sortFrames > 0) {
+            ImGui::SetNextWindowPos(ImVec2(win.pos.x, win.pos.y + ySlide), ImGuiCond_Always);
         } else {
-            ImGui::SetNextWindowPos(win.pos, ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowPos(ImVec2(win.pos.x, win.pos.y + ySlide), ImGuiCond_FirstUseEver);
         }
 
+        float maxWinH = std::min(io.DisplaySize.y - margin * 3.0f, 620.0f * effectiveScale);
         ImGui::SetNextWindowSizeConstraints(
-            ImVec2(colWidth, 18.0f * effectiveScale),
-            ImVec2(colWidth, io.DisplaySize.y - margin * 2.0f)
+            ImVec2(colWidth, ImGui::GetFrameHeight()),
+            ImVec2(colWidth, maxWinH)
         );
 
         ImGuiWindowFlags flags =
             ImGuiWindowFlags_AlwaysAutoResize |
             ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoSavedSettings |
-            ImGuiWindowFlags_NoScrollbar |
             ImGuiWindowFlags_NoTitleBar;
 
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, colAlpha);
         ImGui::PushID(win.title.c_str());
         if (ImGui::Begin(win.title.c_str(), nullptr, flags)) {
             // Draw Mega Hack v9 custom pink header bar (#e83866) with '-' collapse icon on left
@@ -163,8 +217,8 @@ void Menu::draw() {
             float winW = ImGui::GetWindowWidth();
             float headerH = ImGui::GetFrameHeight();
             auto cTitle = Config::get().getColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
-            ImU32 headerCol = ImGui::ColorConvertFloat4ToU32(ImVec4(cTitle[0], cTitle[1], cTitle[2], m_animProgress));
-            ImU32 whiteCol = ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, m_animProgress));
+            ImU32 headerCol = ImGui::ColorConvertFloat4ToU32(ImVec4(cTitle[0], cTitle[1], cTitle[2], colAlpha));
+            ImU32 whiteCol = ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, colAlpha));
 
             auto* dl = ImGui::GetWindowDrawList();
             dl->AddRectFilled(winPos, ImVec2(winPos.x + winW, winPos.y + headerH), headerCol);
@@ -203,16 +257,18 @@ void Menu::draw() {
                 win.drawContent();
             }
 
-            win.pos = ImGui::GetWindowPos();
+            // Save actual rendered base position (without ySlide offset) and measured window size
+            win.pos = ImVec2(ImGui::GetWindowPos().x, ImGui::GetWindowPos().y - ySlide);
             win.size = ImGui::GetWindowSize();
-            int c = std::clamp(win.column, 0, NUM_COLS - 1);
-            liveColY[c] = win.pos.y + win.size.y + margin * 2.0f;
         }
         ImGui::End();
         ImGui::PopID();
+        ImGui::PopStyleVar();
     }
 
-    m_needsSort = false;
+    if (m_sortFrames > 0) {
+        m_sortFrames--;
+    }
 }
 
 // ============================================================================

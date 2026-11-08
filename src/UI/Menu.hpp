@@ -50,7 +50,8 @@ private:
 
     bool m_initialized = false;
     bool m_isOpen = false;
-    bool m_needsSort = true;
+    bool m_justToggled = false;
+    int m_sortFrames = 3;
     float m_animProgress = 0.0f;
     ImFont* m_font = nullptr;
     std::vector<AxisWindow> m_windows;

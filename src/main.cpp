@@ -7,6 +7,9 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
 #include <Geode/modify/MenuLayer.hpp>
+#ifdef GEODE_IS_WINDOWS
+#include <Geode/modify/CCEGLView.hpp>
+#endif
 
 using namespace geode::prelude;
 using axis::core::Config;
@@ -19,6 +22,28 @@ $on_mod(Loaded) {
     Localisation::get().init();
     KeybindManager::get().init();
 }
+
+#ifdef GEODE_IS_WINDOWS
+class $modify(AxisCCEGLVHook, cocos2d::CCEGLView) {
+    void onGLFWKeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
+        if (action == 1 /* GLFW_PRESS */) {
+            auto& cfg = Config::get();
+            int altKey = cfg.getInt("home.shortcut.alt", 0);
+            if (key == 258 /* GLFW_KEY_TAB */ || (altKey != 0 && key == altKey)) {
+                Menu::get().toggle();
+                return;
+            }
+            if (key == 256 /* GLFW_KEY_ESCAPE */ && Menu::get().isOpen()) {
+                if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+                    Menu::get().toggle();
+                    return;
+                }
+            }
+        }
+        CCEGLView::onGLFWKeyCallback(window, key, scancode, action, mods);
+    }
+};
+#endif
 
 class $modify(AxisMenuLayerInit, MenuLayer) {
     bool init() {

@@ -80,9 +80,9 @@ void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float sca
 }
 
 void drawCornerTriangle(ImVec2 minPt, ImVec2 maxPt, ImVec4 col, float scale) {
-    float pad = 4.0f * scale;
+    float pad = 3.0f * scale;
     float bottom = maxPt.y - pad;
-    float top = minPt.y + pad + 2.0f * scale;
+    float top = minPt.y + pad + 1.5f * scale;
     float right = maxPt.x - pad;
     float side = std::max(4.0f * scale, bottom - top);
     float left = right - side;
@@ -100,25 +100,25 @@ void Theme::applyStyle(float scale) {
     auto& style = ImGui::GetStyle();
     style = ImGuiStyle();
 
-    style.WindowPadding = ImVec2(2.0f, 2.0f);
+    style.WindowPadding = ImVec2(2.5f, 2.5f);
     style.WindowRounding = 0.0f;
     style.WindowBorderSize = 1.0f;
     style.WindowMinSize = ImVec2(32.0f, 20.0f);
     style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
     style.WindowMenuButtonPosition = ImGuiDir_Left;
 
-    style.FramePadding = ImVec2(4.0f, 2.0f);
+    style.FramePadding = ImVec2(5.0f, 3.5f);
     style.FrameRounding = 0.0f;
     style.FrameBorderSize = 0.0f;
 
     style.PopupRounding = 0.0f;
     style.PopupBorderSize = 1.0f;
 
-    style.ItemSpacing = ImVec2(2.0f, 1.0f);
+    style.ItemSpacing = ImVec2(2.0f, 1.5f);
     style.ItemInnerSpacing = ImVec2(4.0f, 2.0f);
     style.IndentSpacing = 14.0f;
-    style.ScrollbarSize = 8.0f;
-    style.ScrollbarRounding = 0.0f;
+    style.ScrollbarSize = 5.0f;
+    style.ScrollbarRounding = 2.0f;
     style.GrabMinSize = 6.0f;
     style.GrabRounding = 0.0f;
 
@@ -155,6 +155,11 @@ void Theme::applyStyle(float scale) {
     colors[ImGuiCol_CheckMark] = accent;
     colors[ImGuiCol_SliderGrab] = accent;
     colors[ImGuiCol_SliderGrabActive] = accent;
+
+    colors[ImGuiCol_ScrollbarBg] = ImVec4(0.10f, 0.10f, 0.10f, 0.45f);
+    colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.35f, 0.35f, 0.35f, 0.75f);
+    colors[ImGuiCol_ScrollbarGrabHovered] = accent;
+    colors[ImGuiCol_ScrollbarGrabActive] = accent;
 }
 
 bool Theme::isSearchMatch(const std::string& label, std::string& outQuery) {
