@@ -152,6 +152,7 @@ void Menu::draw() {
     io.FontGlobalScale = std::clamp(effectiveScale, 0.85f, 1.6f);
 
     constexpr int NUM_COLS = 10;
+    float topMargin = 5.0f * effectiveScale;
     float margin = 2.0f * effectiveScale;
     float colWidth = (io.DisplaySize.x - margin * (NUM_COLS + 1)) / static_cast<float>(NUM_COLS);
     colWidth = std::max(95.0f * effectiveScale, colWidth);
@@ -177,27 +178,28 @@ void Menu::draw() {
     // Calculate layout positions without overlapping
     if (m_sortFrames > 0) {
         std::array<float, NUM_COLS> colY{};
-        colY.fill(margin);
+        colY.fill(topMargin);
         for (auto& win : m_windows) {
             int c = std::clamp(win.column, 0, NUM_COLS - 1);
             win.pos = ImVec2(margin + c * (colWidth + margin), colY[c]);
-            float estimatedH = win.collapsed ? ImGui::GetFrameHeight() : (win.size.y > 30.0f ? win.size.y : 220.0f * effectiveScale);
+            float estimatedH = win.collapsed ? ImGui::GetFrameHeight() : (win.size.y > 20.0f ? win.size.y : 180.0f * effectiveScale);
             colY[c] += estimatedH + margin * 2.0f;
         }
     }
 
+    bool isAnimating = (m_animProgress < 0.999f) || (!m_isOpen);
+
     for (auto& win : m_windows) {
         float colAnim = getColProgress(win.column, m_animProgress, m_isOpen);
-        float ySlide = -(1.0f - colAnim) * (38.0f * effectiveScale);
+        float ySlide = -(1.0f - colAnim) * (24.0f * effectiveScale);
         float colAlpha = std::clamp(colAnim, 0.0f, 1.0f);
 
-        if (m_sortFrames > 0) {
+        if (isAnimating || m_sortFrames > 0) {
             ImGui::SetNextWindowPos(ImVec2(win.pos.x, win.pos.y + ySlide), ImGuiCond_Always);
-        } else {
-            ImGui::SetNextWindowPos(ImVec2(win.pos.x, win.pos.y + ySlide), ImGuiCond_FirstUseEver);
         }
 
-        float maxWinH = std::min(io.DisplaySize.y - margin * 3.0f, 620.0f * effectiveScale);
+        float availH = io.DisplaySize.y - win.pos.y - 10.0f * effectiveScale;
+        float maxWinH = std::clamp(availH, 100.0f * effectiveScale, std::min(io.DisplaySize.y * 0.70f, 750.0f * effectiveScale));
         ImGui::SetNextWindowSizeConstraints(
             ImVec2(colWidth, ImGui::GetFrameHeight()),
             ImVec2(colWidth, maxWinH)
@@ -257,8 +259,7 @@ void Menu::draw() {
                 win.drawContent();
             }
 
-            // Save actual rendered base position (without ySlide offset) and measured window size
-            win.pos = ImVec2(ImGui::GetWindowPos().x, ImGui::GetWindowPos().y - ySlide);
+            // Save measured window size for clean layout stacking
             win.size = ImGui::GetWindowSize();
         }
         ImGui::End();
@@ -266,7 +267,7 @@ void Menu::draw() {
         ImGui::PopStyleVar();
     }
 
-    if (m_sortFrames > 0) {
+    if (m_sortFrames > 0 && m_isOpen && m_animProgress >= 0.999f) {
         m_sortFrames--;
     }
 }
