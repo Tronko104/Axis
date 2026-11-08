@@ -117,11 +117,11 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         // 1. Cheat Indicator
         if (cfg.getBool("status.cheat_indicator", false)) {
             int pos = cfg.getInt("status.cheat_indicator.pos", 0);
-            appendLine(pos, cfg.isCheating() ? "Cheating" : (rt.trippedSafeMode ? "Safe Mode" : "Legit"));
+            appendLine(pos, cfg.isFlaggedCheatActive() ? "Cheating" : (rt.trippedSafeMode ? "Safe Mode" : "Legit"));
         }
 
         // 2. Testmode
-        if (cfg.getBool("status.testmode", false) && (m_isTestMode || !m_startPosObjects.empty())) {
+        if (cfg.getBool("status.testmode", false) && (m_isTestMode || m_startPos != nullptr)) {
             appendLine(cfg.getInt("status.testmode.pos", 0), "Testmode");
         }
 

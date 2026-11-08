@@ -47,6 +47,7 @@ public:
     // Cheat Safety & Rulesets
     void registerCheatKey(const std::string& key, const std::string& displayName);
     bool isFlaggedCheatActive() const;
+    bool isCheating() const { return isFlaggedCheatActive(); }
     bool isSafeModeActive() const;
     void markAttemptCheated();
     void resetAttemptCheated();
