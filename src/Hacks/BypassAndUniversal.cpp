@@ -12,6 +12,7 @@
 #include <Geode/modify/GameLevelManager.hpp>
 #include <Geode/modify/GameManager.hpp>
 #include <Geode/modify/GameStatsManager.hpp>
+#include <Geode/modify/GameToolbox.hpp>
 #include <Geode/modify/LevelPage.hpp>
 #include <Geode/modify/MenuGameLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
@@ -47,11 +48,9 @@ void updateDisplayAndSpeedhack(float /*dt*/) {
             double interval = unlockFps ? (1.0 / static_cast<double>(targetFps)) : (1.0 / 60.0);
             dir->setAnimationInterval(interval);
         }
-#ifdef GEODE_IS_DESKTOP
-        if (auto* app = CCApplication::sharedApplication()) {
-            app->toggleVerticalSync(vsync);
+        if (auto* gm = GameManager::sharedState()) {
+            gm->setGameVariable("0030", vsync);
         }
-#endif
     }
 
     // 2. Speedhack Audio & Pitch Shifter sync

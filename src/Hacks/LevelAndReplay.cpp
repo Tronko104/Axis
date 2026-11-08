@@ -4,6 +4,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EndLevelLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/OptionsLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
@@ -117,8 +118,6 @@ void uncompleteCurrentLevel() {
     lvl->m_practicePercent = 0;
     lvl->m_newNormalPercent2 = 0;
     lvl->m_orbCompletion = 0;
-    lvl->m_54 = 0;
-    lvl->m_k111 = 0;
     lvl->m_bestTime = 0;
     lvl->m_bestPoints = 0;
     Notification::create("Level progress reset to 0%", NotificationIcon::Success, 1.5f)->show();
@@ -716,7 +715,8 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
         if (Config::get().getBool("level.hitbox_multiplier.enabled", false)) {
             float mult = 1.0f;
             if (auto* bgl = GJBaseGameLayer::get()) {
-                if (this == bgl->m_player1 || this == bgl->m_player2) {
+                auto* thisObj = static_cast<GameObject*>(this);
+                if (thisObj == static_cast<GameObject*>(bgl->m_player1) || thisObj == static_cast<GameObject*>(bgl->m_player2)) {
                     mult = Config::get().getFloat("level.hitbox_multiplier.player", 1.0f);
                 } else if (this->m_objectType == GameObjectType::Hazard || this->m_objectType == GameObjectType::AnimatedHazard) {
                     mult = Config::get().getFloat("level.hitbox_multiplier.hazard", 1.0f);
