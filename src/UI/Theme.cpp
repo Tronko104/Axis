@@ -219,7 +219,7 @@ bool Theme::toggle(const char* label, const std::string& configKey, const std::s
 
     ImVec4 textCol;
     if (searching) {
-        textCol = matched ? ImVec4(1.0f, 0.95f, 0.35f, 1.0f) : ImVec4(0.45f, 0.45f, 0.50f, 0.55f);
+        textCol = matched ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f) : ImVec4(0.38f, 0.38f, 0.44f, 0.50f);
     } else {
         textCol = value ? getAccentColor() : ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
     }
@@ -268,7 +268,7 @@ bool Theme::toggleWithPopup(
 
     ImVec4 textCol;
     if (searching) {
-        textCol = matched ? ImVec4(1.0f, 0.95f, 0.35f, 1.0f) : ImVec4(0.45f, 0.45f, 0.50f, 0.55f);
+        textCol = matched ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f) : ImVec4(0.38f, 0.38f, 0.44f, 0.50f);
     } else {
         textCol = value ? getAccentColor() : ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
     }
@@ -295,7 +295,7 @@ bool Theme::toggleWithPopup(
 
     ImVec2 arrowMin = ImGui::GetItemRectMin();
     ImVec2 arrowMax = ImGui::GetItemRectMax();
-    ImVec4 triCol(0.459f, 0.447f, 0.506f, 1.0f); // #757281 in Mega Hack v9.1.3
+    ImVec4 triCol = value ? ImVec4(0.88f, 0.88f, 0.92f, 1.0f) : ImVec4(0.459f, 0.447f, 0.506f, 1.0f); // #757281 in Mega Hack v9.1.3
     drawCornerTriangle(arrowMin, arrowMax, triCol, scale);
 
     ImGui::PopStyleVar(2);

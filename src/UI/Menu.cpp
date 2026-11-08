@@ -18,6 +18,45 @@ using axis::core::Localisation;
 
 namespace axis::ui {
 
+inline double easeInOutQuad(double t) {
+    return t < 0.5 ? (2.0 * t * t) : (1.0 - std::pow(-2.0 * t + 2.0, 2.0) / 2.0);
+}
+
+void MoveAction::update(double dt) {
+    if (duration <= 0.0) {
+        if (targetVec) {
+            targetVec->x = end.x;
+            targetVec->y = end.y;
+        }
+        totalTime = duration;
+        return;
+    }
+    if (isFinished()) return;
+    totalTime += dt;
+    if (totalTime >= duration) {
+        if (targetVec) {
+            targetVec->x = end.x;
+            targetVec->y = end.y;
+        }
+        return;
+    }
+    double t = std::clamp(totalTime / duration, 0.0, 1.0);
+    float eased = static_cast<float>(easeInOutQuad(t));
+    if (targetVec) {
+        targetVec->x = start.x + delta.x * eased;
+        targetVec->y = start.y + delta.y * eased;
+    }
+}
+
+bool MoveAction::isFinished() const {
+    return totalTime >= duration;
+}
+
+double MoveAction::getProgress() const {
+    if (duration <= 0.0) return 1.0;
+    return std::clamp(totalTime / duration, 0.0, 1.0);
+}
+
 Menu& Menu::get() {
     static Menu instance;
     return instance;
@@ -72,12 +111,101 @@ void Menu::init() {
     m_initialized = true;
 }
 
+ImVec2 Menu::randomWindowPosition(const ImVec2& screenSize, const ImVec2& windowSize) {
+    ImVec2 target;
+    float w = windowSize.x > 10.0f ? windowSize.x : 200.0f;
+    float h = windowSize.y > 10.0f ? windowSize.y : 200.0f;
+
+    // Pick a random side of the screen (0: top, 1: bottom, 2: left, 3: right) matching Eclipse mod menu
+    int side = rand() % 4;
+    switch (side) {
+        case 0: { // Top
+            int maxRange = std::max(1, static_cast<int>(screenSize.x - w));
+            float rx = static_cast<float>(rand() % maxRange);
+            target = ImVec2(rx, -h - 40.0f);
+            break;
+        }
+        case 1: { // Bottom
+            int maxRange = std::max(1, static_cast<int>(screenSize.x - w));
+            float rx = static_cast<float>(rand() % maxRange);
+            target = ImVec2(rx, screenSize.y + 40.0f);
+            break;
+        }
+        case 2: { // Left
+            int maxRange = std::max(1, static_cast<int>(screenSize.y - h));
+            float ry = static_cast<float>(rand() % maxRange);
+            target = ImVec2(-w - 40.0f, ry);
+            break;
+        }
+        default: { // Right
+            int maxRange = std::max(1, static_cast<int>(screenSize.y - h));
+            float ry = static_cast<float>(rand() % maxRange);
+            target = ImVec2(screenSize.x + 40.0f, ry);
+            break;
+        }
+    }
+    return target;
+}
+
+void Menu::updateWindowLayout(ImVec2 displaySize, float effectiveScale) {
+    constexpr int NUM_COLS = 9;
+    float margin = std::max(2.0f, std::round(3.75f * effectiveScale));
+    float topMargin = margin;
+    float maxFitColWidth = (displaySize.x - margin * (NUM_COLS + 1)) / static_cast<float>(NUM_COLS);
+    float colWidth = std::min(std::round(202.5f * effectiveScale), maxFitColWidth);
+    colWidth = std::max(85.0f * effectiveScale, colWidth);
+
+    std::array<float, NUM_COLS> colY{};
+    colY.fill(topMargin);
+    for (auto& win : m_windows) {
+        int c = std::clamp(win.column, 0, NUM_COLS - 1);
+        win.pos = ImVec2(margin + c * (colWidth + margin), colY[c]);
+        float estimatedH = win.collapsed ? ImGui::GetFrameHeight() : (win.size.y > 14.0f ? win.size.y : 160.0f * effectiveScale);
+        colY[c] += estimatedH + margin;
+    }
+}
+
+void Menu::triggerWindowAnimations(bool state) {
+    m_actions.clear();
+    double duration = static_cast<double>(Config::get().getInt("home.anim_speed", 250)) / 1000.0;
+    auto screenSize = ImGui::GetIO().DisplaySize;
+    if (screenSize.x <= 0.0f || screenSize.y <= 0.0f) {
+        screenSize = ImVec2(1920.0f, 1080.0f);
+    }
+
+    float userScale = Config::get().getFloat("home.scale", 1.0f);
+    float rawResScale = (screenSize.x > 0.0f) ? (screenSize.x / 1920.0f) : 1.0f;
+    float effectiveScale = std::clamp(rawResScale * userScale, 0.45f, 2.5f);
+    updateWindowLayout(screenSize, effectiveScale);
+
+    for (auto& win : m_windows) {
+        ImVec2 offscreen = randomWindowPosition(screenSize, win.size);
+        ImVec2 target = state ? win.pos : offscreen;
+
+        if (state) {
+            // Opening: Start from offscreen scatter position
+            win.drawPos = offscreen;
+        }
+
+        MoveAction action;
+        action.targetVec = &win.drawPos;
+        action.start = win.drawPos;
+        action.end = target;
+        action.delta = ImVec2(target.x - win.drawPos.x, target.y - win.drawPos.y);
+        action.duration = duration;
+        action.totalTime = 0.0;
+        m_actions.push_back(action);
+    }
+}
+
 void Menu::toggle() {
     m_isOpen = !m_isOpen;
     m_justToggled = true;
     if (!m_isOpen) {
         Config::get().save();
     }
+    triggerWindowAnimations(m_isOpen);
+
 #ifdef GEODE_IS_DESKTOP
     if (auto* glv = cocos2d::CCEGLView::sharedOpenGLView()) {
         if (m_isOpen) {
@@ -103,37 +231,39 @@ void Menu::setupWindows() {
     m_windows.clear();
     // Exact 9-column Mega Hack v9.1.3 layout matching screenshot
     m_windows = {
-        {"Axis",         0, 0, {0, 0}, {0, 0}, false, false, [this] { drawAxisWindow(); }},
-        {"Keybinds",     0, 1, {0, 0}, {0, 0}, false, false, [this] { drawKeybindsWindow(); }},
-        {"Bypass",       1, 0, {0, 0}, {0, 0}, false, false, [this] { drawBypassWindow(); }},
-        {"Replay",       1, 1, {0, 0}, {0, 0}, false, false, [this] { drawReplayWindow(); }},
-        {"Creator",      2, 0, {0, 0}, {0, 0}, false, false, [this] { drawCreatorWindow(); }},
-        {"Cosmetic",     3, 0, {0, 0}, {0, 0}, false, true,  [this] { drawCosmeticWindow(); }},
-        {"Level",        4, 0, {0, 0}, {0, 0}, false, true,  [this] { drawLevelWindow(); }},
-        {"Status",       5, 0, {0, 0}, {0, 0}, false, false, [this] { drawStatusWindow(); }},
-        {"Universal",    6, 0, {0, 0}, {0, 0}, false, false, [this] { drawUniversalWindow(); }},
-        {"Screenshot",   6, 1, {0, 0}, {0, 0}, false, false, [this] { drawScreenshotWindow(); }},
-        {"Cheat Safety", 7, 0, {0, 0}, {0, 0}, false, false, [this] { drawCheatSafetyWindow(); }},
-        {"Utility",      7, 1, {0, 0}, {0, 0}, false, false, [this] { drawUtilityWindow(); }},
-        {"Display",      8, 0, {0, 0}, {0, 0}, false, false, [this] { drawDisplayWindow(); }},
-        {"Interface",    8, 1, {0, 0}, {0, 0}, false, false, [this] { drawInterfaceWindow(); }},
-        {"Speedhack",    8, 2, {0, 0}, {0, 0}, false, false, [this] { drawSpeedhackWindow(); }}
+        {"Mega Hack",    0, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawAxisWindow(); }},
+        {"Keybinds",     0, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawKeybindsWindow(); }},
+        {"Bypass",       1, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawBypassWindow(); }},
+        {"Replay",       1, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawReplayWindow(); }},
+        {"Creator",      2, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawCreatorWindow(); }},
+        {"Cosmetic",     3, 0, {0, 0}, {0, 0}, {0, 0}, false, true,  [this] { drawCosmeticWindow(); }},
+        {"Level",        4, 0, {0, 0}, {0, 0}, {0, 0}, false, true,  [this] { drawLevelWindow(); }},
+        {"Status",       5, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawStatusWindow(); }},
+        {"Universal",    6, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawUniversalWindow(); }},
+        {"Screenshot",   6, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawScreenshotWindow(); }},
+        {"Cheat Safety", 7, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawCheatSafetyWindow(); }},
+        {"Utility",      7, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawUtilityWindow(); }},
+        {"Display",      8, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawDisplayWindow(); }},
+        {"Interface",    8, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawInterfaceWindow(); }},
+        {"Speedhack",    8, 2, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawSpeedhackWindow(); }}
     };
 }
 
 void Menu::draw() {
     auto& io = ImGui::GetIO();
     float dt = io.DeltaTime;
-    int animMs = Config::get().getInt("home.anim_speed", 250);
-    float animDur = std::max(0.001f, static_cast<float>(animMs) / 1000.0f);
 
-    if (m_isOpen) {
-        m_animProgress = animMs <= 0 ? 1.0f : std::min(1.0f, m_animProgress + dt / animDur);
-    } else {
-        m_animProgress = animMs <= 0 ? 0.0f : std::max(0.0f, m_animProgress - dt / animDur);
+    // Update Eclipse-style MoveActions
+    for (auto& action : m_actions) {
+        action.update(dt);
     }
+    std::erase_if(m_actions, [](const MoveAction& a) {
+        return a.isFinished();
+    });
 
-    if (m_animProgress <= 0.001f && !m_isOpen) {
+    bool isAnimating = !m_actions.empty();
+    if (!m_isOpen && !isAnimating) {
+        m_animProgress = 0.0f;
         ImGuiCocos::get().setInputMode(ImGuiCocos::InputMode::Default);
         return;
     }
@@ -142,6 +272,18 @@ void Menu::draw() {
         ImGuiCocos::get().setInputMode(ImGuiCocos::InputMode::Blocking);
     } else {
         ImGuiCocos::get().setInputMode(ImGuiCocos::InputMode::Default);
+    }
+
+    // Animation progress for watermark / opacity
+    if (isAnimating) {
+        double avgProg = 0.0;
+        for (const auto& a : m_actions) {
+            avgProg += a.getProgress();
+        }
+        avgProg /= static_cast<double>(m_actions.size());
+        m_animProgress = m_isOpen ? static_cast<float>(avgProg) : (1.0f - static_cast<float>(avgProg));
+    } else {
+        m_animProgress = m_isOpen ? 1.0f : 0.0f;
     }
 
     // Handle Tab, Escape, and custom Alt shortcut key while ImGui has input focus
@@ -207,59 +349,30 @@ void Menu::draw() {
         bgDl->AddText(m_watermarkFont, wmFontSize, wmPos, wmCol, wmText);
     }
 
+    if (io.DisplaySize.x != m_lastDisplaySize.x || io.DisplaySize.y != m_lastDisplaySize.y) {
+        m_lastDisplaySize = io.DisplaySize;
+        m_sortFrames = 3;
+    }
+
+    if (m_sortFrames > 0) {
+        updateWindowLayout(io.DisplaySize, effectiveScale);
+        if (!isAnimating) {
+            for (auto& win : m_windows) {
+                win.drawPos = win.pos;
+            }
+        }
+    }
+
     constexpr int NUM_COLS = 9;
     float margin = std::max(2.0f, std::round(3.75f * effectiveScale));
-    float topMargin = margin;
     float maxFitColWidth = (io.DisplaySize.x - margin * (NUM_COLS + 1)) / static_cast<float>(NUM_COLS);
     float colWidth = std::min(std::round(202.5f * effectiveScale), maxFitColWidth);
     colWidth = std::max(85.0f * effectiveScale, colWidth);
 
-    // Mega Hack v9.1.3 simultaneous vertical bidirectional slide:
-    // Ease-out cubic deceleration: rapid initial slide (~100ms) smoothly settling into target position.
-    // Even columns (0, 2, 4, 6, 8) slide down from above the screen.
-    // Odd columns (1, 3, 5, 7) slide up from below the screen.
-    // Symmetrical snappy exit on close (~200ms).
-    float animT;
-    if (m_isOpen) {
-        float t = m_animProgress;
-        animT = 1.0f - std::pow(1.0f - t, 3.0f); // easeOutCubic
-    } else {
-        animT = std::pow(m_animProgress, 2.5f);
-    }
-
-    float colAlpha = std::clamp(animT * 1.5f, 0.0f, 1.0f);
-
-    // Calculate layout positions without overlapping
-    if (m_sortFrames > 0) {
-        std::array<float, NUM_COLS> colY{};
-        colY.fill(topMargin);
-        for (auto& win : m_windows) {
-            int c = std::clamp(win.column, 0, NUM_COLS - 1);
-            win.pos = ImVec2(margin + c * (colWidth + margin), colY[c]);
-            float estimatedH = win.collapsed ? ImGui::GetFrameHeight() : (win.size.y > 14.0f ? win.size.y : 160.0f * effectiveScale);
-            colY[c] += estimatedH + margin;
-        }
-    }
-
-    bool isAnimating = (m_animProgress < 0.999f) || (!m_isOpen);
+    float colAlpha = std::clamp(m_animProgress * 1.5f, 0.0f, 1.0f);
 
     for (auto& win : m_windows) {
-        int c = std::clamp(win.column, 0, NUM_COLS - 1);
-        float currentY = win.pos.y;
-
-        if (isAnimating || m_sortFrames > 0) {
-            float startOff;
-            if (c % 2 == 0) {
-                // Even columns slide down from offscreen top
-                float winH = (win.size.y > 10.0f) ? win.size.y : 220.0f * effectiveScale;
-                startOff = -(win.pos.y + winH + 40.0f * effectiveScale);
-            } else {
-                // Odd columns slide up from offscreen bottom
-                startOff = (io.DisplaySize.y - win.pos.y + 40.0f * effectiveScale);
-            }
-            currentY = win.pos.y + (1.0f - animT) * startOff;
-            ImGui::SetNextWindowPos(ImVec2(win.pos.x, currentY), ImGuiCond_Always);
-        }
+        ImGui::SetNextWindowPos(win.drawPos, ImGuiCond_Always);
 
         float headerH = ImGui::GetFrameHeight();
         if (win.collapsed) {
@@ -859,23 +972,25 @@ void Menu::drawStatusWindow() {
 
     Theme::toggle("Hide Status", "status.hide");
 
-    auto statusItem = [](const char* label, const std::string& key, std::function<void()> extra = nullptr) {
-        Theme::toggleWithPopup(label, key, "", [key, extra] {
+    auto statusItem = [](const char* label, const std::string& key, std::function<void()> extra = nullptr, bool showPrefix = false) {
+        Theme::toggleWithPopup(label, key, "", [key, extra, showPrefix] {
             static const char* positions[] = {"Top-left", "Top-right", "Bottom-left", "Bottom-right", "Top-centre", "Bottom-centre"};
             int& pos = Config::get().refInt(key + ".pos", 0);
-            ImGui::Text("Set Position");
-            for (int i = 0; i < 6; ++i) {
-                if (ImGui::RadioButton(positions[i], pos == i)) { pos = i; Config::get().save(); }
+            if (pos < 0 || pos > 5) pos = 0;
+            std::string posLabel = fmt::format("Set Position: {}", positions[pos]);
+            Theme::submenuPopup(posLabel.c_str(), fmt::format("pos_{}", key).c_str(), [&pos, positions] {
+                for (int i = 0; i < 6; ++i) {
+                    if (ImGui::Selectable(positions[i], pos == i)) {
+                        pos = i;
+                        Config::get().save();
+                    }
+                }
+            });
+            if (showPrefix) {
+                Theme::toggle("Show Prefix", key + ".prefix");
             }
-            Theme::splitButtons(
-                "Up",   [key] { Config::get().refInt(key + ".order", 0)--; Config::get().save(); }, "",
-                "Down", [key] { Config::get().refInt(key + ".order", 0)++; Config::get().save(); }, ""
-            );
-            ImGui::Separator();
-            Theme::toggle("Show Prefix", key + ".prefix");
             Theme::toggle("Show Units", key + ".units");
             if (extra) {
-                ImGui::Separator();
                 extra();
             }
         });
@@ -893,7 +1008,7 @@ void Menu::drawStatusWindow() {
     statusItem("CPS Counter", "status.cps", [] {
         Theme::toggle("Show max", "status.cps.max");
         Theme::toggle("Show total", "status.cps.total");
-    });
+    }, false);
     statusItem("Best Run", "status.best_run", [] {
         Theme::toggle("Accurate Percentage", "status.best_run.accurate");
         Theme::toggle("Only from Current %", "status.best_run.only_current");

@@ -7,11 +7,25 @@
 
 namespace axis::ui {
 
+struct MoveAction {
+    ImVec2* targetVec = nullptr;
+    ImVec2 start{0.0f, 0.0f};
+    ImVec2 end{0.0f, 0.0f};
+    ImVec2 delta{0.0f, 0.0f};
+    double duration = 0.25;
+    double totalTime = 0.0;
+
+    void update(double dt);
+    bool isFinished() const;
+    double getProgress() const;
+};
+
 struct AxisWindow {
     std::string title;
     int column = 0;
     int orderInColumn = 0;
     ImVec2 pos{0.0f, 0.0f};
+    ImVec2 drawPos{0.0f, 0.0f};
     ImVec2 size{180.0f, 100.0f};
     bool collapsed = false;
     bool scrollable = false;
@@ -31,6 +45,9 @@ public:
 private:
     Menu() = default;
     void setupWindows();
+    void updateWindowLayout(ImVec2 displaySize, float effectiveScale);
+    void triggerWindowAnimations(bool state);
+    static ImVec2 randomWindowPosition(const ImVec2& screenSize, const ImVec2& windowSize);
 
     // Window drawers matching the 15 windows in the screenshot
     void drawAxisWindow();
@@ -54,10 +71,12 @@ private:
     bool m_justToggled = false;
     int m_sortFrames = 3;
     float m_animProgress = 0.0f;
+    ImVec2 m_lastDisplaySize{0.0f, 0.0f};
     ImFont* m_font = nullptr;
     ImFont* m_watermarkFont = nullptr;
     std::vector<std::pair<float, ImFont*>> m_sizedFonts;
     std::vector<AxisWindow> m_windows;
+    std::vector<MoveAction> m_actions;
     int m_crashConfirmStep = 0;
 };
 
