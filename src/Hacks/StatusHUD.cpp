@@ -19,8 +19,8 @@ namespace axis::hacks {
 static const char* getFontFile(int fontIdx) {
     switch (fontIdx) {
         case 1: return "goldFont.fnt";
-        case 2: return "chatFont.fnt";
-        default: return "bigFont.fnt";
+        case 2: return "bigFont.fnt";
+        default: return "chatFont.fnt"; // Clean sans-serif font matching Mega Hack v9.1.3
     }
 }
 
@@ -142,17 +142,29 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             appendLine(cfg.getInt("status.fps.pos", 0), fmt::format("{:.0f} FPS", fps));
         }
 
-        // 5. CPS Counter
+        // 5. CPS Counter (Mega Hack v9.1.3 style: 0/0/0 CPS)
         if (cfg.getBool("status.cps", false)) {
             int cps = getCurrentCPS();
-            if (cfg.getBool("status.cps.total", true)) {
+            if (cfg.getBool("status.cps.triple", true)) {
+                appendLine(cfg.getInt("status.cps.pos", 0), fmt::format("{}/0/{} CPS", cps, rt.totalClicks));
+            } else if (cfg.getBool("status.cps.total", true)) {
                 appendLine(cfg.getInt("status.cps.pos", 0), fmt::format("{}/{} CPS", cps, rt.totalClicks));
             } else {
                 appendLine(cfg.getInt("status.cps.pos", 0), fmt::format("{} CPS", cps));
             }
         }
 
-        // 6. Best Run
+        // 6. Percentage (Mega Hack v9.1.3 overlay order: 100.00%)
+        if (cfg.getBool("status.percentage", false)) {
+            appendLine(cfg.getInt("status.percentage.pos", 0), fmt::format("{:.2f}%", this->getCurrentPercent()));
+        }
+
+        // 7. Noclip Deaths (Mega Hack v9.1.3 uppercase: 0 DEATHS)
+        if (cfg.getBool("status.noclip_deaths", false)) {
+            appendLine(cfg.getInt("status.noclip_deaths.pos", 0), fmt::format("{} DEATHS", rt.noclipDeaths));
+        }
+
+        // 8. Best Run
         if (cfg.getBool("status.best_run", false)) {
             if (rt.bestRunStart == 0) {
                 appendLine(cfg.getInt("status.best_run.pos", 0), fmt::format("Best Run: {}%", rt.bestRunEnd));
@@ -161,29 +173,19 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             }
         }
 
-        // 7. Noclip Accuracy
+        // 9. Noclip Accuracy
         if (cfg.getBool("status.noclip_accuracy", false)) {
             appendLine(cfg.getInt("status.noclip_accuracy.pos", 0), fmt::format("Accuracy: {:.2f}%", rt.noclipAccuracy));
         }
 
-        // 8. Noclip Deaths
-        if (cfg.getBool("status.noclip_deaths", false)) {
-            appendLine(cfg.getInt("status.noclip_deaths.pos", 0), fmt::format("Deaths: {}", rt.noclipDeaths));
-        }
-
-        // 9. Attempts
+        // 10. Attempts
         if (cfg.getBool("status.attempts", false)) {
             appendLine(cfg.getInt("status.attempts.pos", 0), fmt::format("Attempt {}", m_attempts));
         }
 
-        // 10. Jumps
+        // 11. Jumps
         if (cfg.getBool("status.jumps", false)) {
             appendLine(cfg.getInt("status.jumps.pos", 0), fmt::format("Jumps: {}", m_jumps));
-        }
-
-        // 11. Percentage
-        if (cfg.getBool("status.percentage", false)) {
-            appendLine(cfg.getInt("status.percentage.pos", 2), fmt::format("{:.2f}%", this->getCurrentPercent()));
         }
 
         // 12. Level Time

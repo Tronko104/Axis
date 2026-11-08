@@ -191,7 +191,7 @@ void Menu::draw() {
     }
 
     // Draw Mega Hack v9.1.3 watermark at bottom-right of screen
-    if (m_watermarkFont) {
+    if (m_watermarkFont && m_animProgress > 0.001f) {
         auto* bgDl = ImGui::GetBackgroundDrawList();
         float wmFontSize = 54.0f * effectiveScale;
         const char* wmText = "v9.1.3";
@@ -200,7 +200,10 @@ void Menu::draw() {
             io.DisplaySize.x - wmSz.x - 12.0f * effectiveScale,
             io.DisplaySize.y - wmSz.y - 14.0f * effectiveScale
         );
-        ImU32 wmCol = ImGui::ColorConvertFloat4ToU32(ImVec4(0.88f, 0.88f, 0.94f, 0.30f * m_animProgress));
+        float wmAlpha = std::clamp(m_animProgress * 0.40f, 0.0f, 1.0f);
+        ImU32 shadowCol = ImGui::ColorConvertFloat4ToU32(ImVec4(0.0f, 0.0f, 0.0f, wmAlpha * 0.9f));
+        ImU32 wmCol = ImGui::ColorConvertFloat4ToU32(ImVec4(0.96f, 0.96f, 0.98f, wmAlpha));
+        bgDl->AddText(m_watermarkFont, wmFontSize, ImVec2(wmPos.x + 1.5f * effectiveScale, wmPos.y + 1.5f * effectiveScale), shadowCol, wmText);
         bgDl->AddText(m_watermarkFont, wmFontSize, wmPos, wmCol, wmText);
     }
 
@@ -211,21 +214,20 @@ void Menu::draw() {
     float colWidth = std::min(std::round(202.5f * effectiveScale), maxFitColWidth);
     colWidth = std::max(85.0f * effectiveScale, colWidth);
 
-    // Eclipse-inspired easing and staggered cascade across the 9 columns
-    auto getColProgress = [](int col, float masterProgress, bool opening) -> float {
-        if (opening) {
-            float delay = static_cast<float>(col) * 0.016f;
-            float t = std::clamp((masterProgress - delay) / std::max(0.001f, 1.0f - delay), 0.0f, 1.0f);
-            float inv = 1.0f - t;
-            return 1.0f - inv * inv * inv;
-        } else {
-            float delay = static_cast<float>(8 - col) * 0.016f;
-            float invMaster = 1.0f - masterProgress;
-            float t = std::clamp((invMaster - delay) / std::max(0.001f, 1.0f - delay), 0.0f, 1.0f);
-            float closeT = t * t * t;
-            return 1.0f - closeT;
-        }
-    };
+    // Mega Hack v9.1.3 simultaneous vertical bidirectional slide:
+    // Ease-out cubic deceleration: rapid initial slide (~100ms) smoothly settling into target position.
+    // Even columns (0, 2, 4, 6, 8) slide down from above the screen.
+    // Odd columns (1, 3, 5, 7) slide up from below the screen.
+    // Symmetrical snappy exit on close (~200ms).
+    float animT;
+    if (m_isOpen) {
+        float t = m_animProgress;
+        animT = 1.0f - std::pow(1.0f - t, 3.0f); // easeOutCubic
+    } else {
+        animT = std::pow(m_animProgress, 2.5f);
+    }
+
+    float colAlpha = std::clamp(animT * 1.5f, 0.0f, 1.0f);
 
     // Calculate layout positions without overlapping
     if (m_sortFrames > 0) {
@@ -242,12 +244,21 @@ void Menu::draw() {
     bool isAnimating = (m_animProgress < 0.999f) || (!m_isOpen);
 
     for (auto& win : m_windows) {
-        float colAnim = getColProgress(win.column, m_animProgress, m_isOpen);
-        float ySlide = -(1.0f - colAnim) * (20.0f * effectiveScale);
-        float colAlpha = std::clamp(colAnim, 0.0f, 1.0f);
+        int c = std::clamp(win.column, 0, NUM_COLS - 1);
+        float currentY = win.pos.y;
 
         if (isAnimating || m_sortFrames > 0) {
-            ImGui::SetNextWindowPos(ImVec2(win.pos.x, win.pos.y + ySlide), ImGuiCond_Always);
+            float startOff;
+            if (c % 2 == 0) {
+                // Even columns slide down from offscreen top
+                float winH = (win.size.y > 10.0f) ? win.size.y : 220.0f * effectiveScale;
+                startOff = -(win.pos.y + winH + 40.0f * effectiveScale);
+            } else {
+                // Odd columns slide up from offscreen bottom
+                startOff = (io.DisplaySize.y - win.pos.y + 40.0f * effectiveScale);
+            }
+            currentY = win.pos.y + (1.0f - animT) * startOff;
+            ImGui::SetNextWindowPos(ImVec2(win.pos.x, currentY), ImGuiCond_Always);
         }
 
         float headerH = ImGui::GetFrameHeight();

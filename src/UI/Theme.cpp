@@ -48,16 +48,17 @@ void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float sca
     ImVec4 bg = getWindowBgColor();
 
     if (active) {
+        // Active row gradient: Mauve on right fading smoothly to background on left
         ImVec4 leftTint(
-            bg.x * 0.88f + accent.x * 0.12f,
-            bg.y * 0.88f + accent.y * 0.12f,
-            bg.z * 0.88f + accent.z * 0.12f,
+            bg.x * 0.95f + accent.x * 0.05f,
+            bg.y * 0.95f + accent.y * 0.05f,
+            bg.z * 0.95f + accent.z * 0.05f,
             1.0f
         );
         ImVec4 rightTint(
-            bg.x * 0.78f + accent.x * 0.22f,
-            bg.y * 0.78f + accent.y * 0.22f,
-            bg.z * 0.78f + accent.z * 0.22f,
+            bg.x * 0.68f + accent.x * 0.32f,
+            bg.y * 0.68f + accent.y * 0.32f,
+            bg.z * 0.68f + accent.z * 0.32f,
             1.0f
         );
         dl->AddRectFilledMultiColor(
@@ -68,7 +69,9 @@ void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float sca
     }
 
     if (drawRightBar) {
-        ImVec4 barCol = active ? accent : ImVec4(0.400f, 0.400f, 0.443f, 1.0f); // #666671
+        // State OFF: dark/dim bar (#1e1e28 / 0.18f, 0.18f, 0.24f)
+        // State ON: bright accent Mauve (#cba6f7)
+        ImVec4 barCol = active ? accent : ImVec4(0.18f, 0.18f, 0.24f, 1.0f);
         float barW = std::max(1.5f, 2.6f * scale);
         dl->AddRectFilled(
             ImVec2(maxPt.x - barW - 1.0f, minPt.y + 1.0f),
@@ -261,7 +264,7 @@ bool Theme::toggleWithPopup(
     float h = ImGui::GetFrameHeight();
 
     ImVec2 curScreen = ImGui::GetCursorScreenPos();
-    drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + totalW, curScreen.y + h), value, scale, false);
+    drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + totalW, curScreen.y + h), value, scale, true);
 
     ImVec4 textCol;
     if (searching) {
@@ -301,6 +304,7 @@ bool Theme::toggleWithPopup(
     std::string popupName = fmt::format("##popup_{}", configKey);
     if (openPopup) {
         ImGui::OpenPopup(popupName.c_str());
+        ImGui::SetNextWindowPos(ImVec2(arrowMax.x - 2.0f * scale, arrowMin.y), ImGuiCond_Appearing);
     }
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(175.0f * scale, 0.0f), ImVec2(330.0f * scale, 430.0f * scale));
@@ -342,6 +346,7 @@ void Theme::submenuPopup(
     std::string pName = fmt::format("##popup_sub_{}", popupId);
     if (clicked) {
         ImGui::OpenPopup(pName.c_str());
+        ImGui::SetNextWindowPos(ImVec2(itemMax.x - 2.0f * scale, itemMin.y), ImGuiCond_Appearing);
     }
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(175.0f * scale, 0.0f), ImVec2(330.0f * scale, 430.0f * scale));
@@ -367,7 +372,13 @@ bool Theme::toggleWithColor(
 
     auto& col = Config::get().refColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
     std::string pickerId = fmt::format("##col_{}", colorKey);
-    if (ImGui::ColorEdit4(pickerId.c_str(), col.data(), ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+    if (ImGui::ColorEdit4(
+        pickerId.c_str(),
+        col.data(),
+        ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
+        ImGuiColorEditFlags_PickerHueBar | ImGuiColorEditFlags_AlphaBar |
+        ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_DisplayHSV
+    )) {
         Config::get().save();
     }
     return clicked;

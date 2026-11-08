@@ -33,7 +33,7 @@ void Config::applyDefaults() {
     m_bools["home.theme.dark_text"] = false;
     m_floats["home.scale"] = 1.0f;       // Interface Scale 1x
     m_bools["home.auto_scale"] = false;
-    m_ints["home.anim_speed"] = 250;     // Animations 250ms
+    m_ints["home.anim_speed"] = 200;     // Animations 200ms (Mega Hack v9.1.3)
     m_bools["home.indicator_dot"] = false;
 
     // Screenshot defaults
@@ -173,11 +173,18 @@ void Config::applyDefaults() {
     m_bools["level.startpos_switcher.switch_after_death"] = false;
     m_bools["level.startpos_switcher.quick_switch"] = false;
 
-    // Status defaults matching screenshot
-    m_ints["status.font"] = 0;           // Big Font
+    // Status defaults matching Mega Hack v9.1.3 showcase overlay
+    m_ints["status.font"] = 0;           // Clean sans-serif font
     m_floats["status.scale"] = 1.0f;     // Scale 1x
     m_floats["status.opacity"] = 1.0f;   // Opacity 1x
     m_bools["status.hide"] = false;
+    m_bools["status.fps"] = true;        // 120 FPS
+    m_bools["status.cps"] = true;        // 0/0/0 CPS
+    m_bools["status.cps.triple"] = true;
+    m_bools["status.percentage"] = true; // 100.00%
+    m_ints["status.percentage.pos"] = 0; // Top-left
+    m_bools["status.noclip_deaths"] = true; // 0 DEATHS
+    m_ints["status.noclip_deaths.pos"] = 0; // Top-left
     m_strings["status.message.text"] = "Axis";
     m_bools["status.cheat_indicator.hide_legit"] = false;
     m_bools["status.cps.max"] = true;
