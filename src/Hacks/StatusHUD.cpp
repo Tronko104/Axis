@@ -121,7 +121,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         }
 
         // 2. Testmode
-        if (cfg.getBool("status.testmode", false) && (m_isTestMode || m_startPos != nullptr)) {
+        if (cfg.getBool("status.testmode", false) && m_isTestMode) {
             appendLine(cfg.getInt("status.testmode.pos", 0), "Testmode");
         }
 
