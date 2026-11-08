@@ -302,7 +302,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
             this->m_isOnGround = true;
         }
         if (cfg.getBool("level.force_ice", false)) {
-            this->m_isOnIce = true;
+            this->m_isOnIce = !cfg.getBool("level.force_ice.disable", false);
         }
         if (cfg.getBool("level.force_platformer", false) || cfg.getBool("level.all_modes_platformer", false)) {
             this->togglePlatformerMode(true);
@@ -310,17 +310,20 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
 
         PlayerObject::update(dt);
 
-        if (cfg.getBool("cosmetic.no_player_rotation", false)) {
-            this->setRotation(0.0f);
+        if (cfg.getBool("cosmetic.hide_player", false)) {
+            this->setVisible(false);
         }
         if (cfg.getBool("cosmetic.no_trail", false) && m_regularTrail) {
             m_regularTrail->setVisible(false);
-        } else if (cfg.getBool("cosmetic.solid_trail", false) && m_regularTrail) {
+        } else if (cfg.getBool("cosmetic.trail_always_on", false) && m_regularTrail) {
             m_regularTrail->setVisible(true);
             m_regularTrail->setOpacity(255);
         }
         if (cfg.getBool("cosmetic.no_dash_fire", false) && m_dashFireSprite) {
             m_dashFireSprite->setVisible(false);
+        }
+        if (cfg.getBool("cosmetic.no_robot_fire", false) && m_robotBurstParticles) {
+            m_robotBurstParticles->setVisible(false);
         }
     }
 
@@ -375,18 +378,21 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
         s_runtime.totalFrames++;
 
-        // Auto Clicker
+        // Auto Clicker (Hold / Release / Offset / Mode)
         if (cfg.getBool("level.auto_clicker", false) && PlayLayer::get() && !PlayLayer::get()->m_isPaused && !s_runtime.isDead) {
-            int interval = std::max(1, cfg.getInt("level.auto_clicker.interval", 10));
-            s_autoClickFrameCounter++;
-            if (s_autoClickFrameCounter >= interval) {
-                s_autoClickFrameCounter = 0;
-                bool down = (s_runtime.totalFrames % 2 == 0);
-                if (cfg.getBool("level.auto_clicker.p1", true)) {
-                    this->handleButton(down, 1, true);
-                }
-                if (cfg.getBool("level.auto_clicker.p2", false)) {
-                    this->handleButton(down, 1, false);
+            int holdFrames = std::max(1, cfg.getInt("level.auto_clicker.hold", 1));
+            int relFrames = std::max(1, cfg.getInt("level.auto_clicker.release", 5));
+            int offsetFrames = std::max(0, cfg.getInt("level.auto_clicker.offset", 0));
+            int cycle = holdFrames + relFrames;
+            if (s_runtime.totalFrames >= offsetFrames) {
+                int posInCycle = (s_runtime.totalFrames - offsetFrames) % cycle;
+                int mode = cfg.getInt("level.auto_clicker.mode", 0); // 0=Both, 1=P1, 2=P2
+                if (posInCycle == 0) {
+                    if (mode == 0 || mode == 1) this->handleButton(true, 1, true);
+                    if (mode == 0 || mode == 2) this->handleButton(true, 1, false);
+                } else if (posInCycle == holdFrames) {
+                    if (mode == 0 || mode == 1) this->handleButton(false, 1, true);
+                    if (mode == 0 || mode == 2) this->handleButton(false, 1, false);
                 }
             }
         }
@@ -438,7 +444,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             }
         }
 
-        // Show Layout: strip decorative objects & darken BG
+        // Show Layout: strip decorative objects & apply custom layout colors
         if (Config::get().getBool("level.show_layout", false) && m_objects) {
             for (int i = 0; i < m_objects->count(); ++i) {
                 if (auto* obj = typeinfo_cast<GameObject*>(m_objects->objectAtIndex(i))) {
@@ -466,7 +472,13 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
         // No Collision
         if (cfg.getBool("level.no_collision", false)) {
-            return;
+            if (!object) return;
+            auto t = object->m_objectType;
+            if ((t == GameObjectType::Hazard || t == GameObjectType::AnimatedHazard) && cfg.getBool("level.no_collision.hazards", true)) return;
+            if (t == GameObjectType::Slope && cfg.getBool("level.no_collision.slopes", false)) return;
+            if (t == GameObjectType::Solid && cfg.getBool("level.no_collision.solids", false)) return;
+            if (cfg.getBool("level.no_collision.specials", false)) return;
+            if (cfg.getBool("level.no_collision.hazards", true)) return;
         }
 
         // Noclip
@@ -490,13 +502,15 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
                 // Noclip Limits check
                 bool killFromLimit = false;
-                if (cfg.getBool("level.noclip.death_limit.enabled", false) &&
-                    s_runtime.noclipDeaths > cfg.getInt("level.noclip.death_limit", 1)) {
-                    killFromLimit = true;
-                }
-                if (cfg.getBool("level.noclip.acc_limit.enabled", false) &&
-                    s_runtime.noclipAccuracy < cfg.getFloat("level.noclip.acc_limit", 95.0f)) {
-                    killFromLimit = true;
+                if (cfg.getBool("level.noclip_limits", false)) {
+                    if (cfg.getBool("level.noclip_limits.deaths_on", false) &&
+                        s_runtime.noclipDeaths > cfg.getInt("level.noclip_limits.deaths_limit", 3)) {
+                        killFromLimit = true;
+                    }
+                    if (cfg.getBool("level.noclip_limits.acc_on", true) &&
+                        s_runtime.noclipAccuracy < cfg.getFloat("level.noclip_limits.acc_limit", 99.0f)) {
+                        killFromLimit = true;
+                    }
                 }
 
                 if (!killFromLimit) {
@@ -514,9 +528,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
         PlayLayer::destroyPlayer(player, object);
 
-        // Respawn Delay / Respawn Time
-        if (Config::get().getBool("level.respawn_time.enabled", false)) {
-            float delay = std::clamp(Config::get().getFloat("level.respawn_time", 1.0f), 0.0f, 10.0f);
+        // Respawn Delay / Respawn Time (ms)
+        if (Config::get().getBool("level.respawn_time", false)) {
+            int ms = std::clamp(Config::get().getInt("level.respawn_time.ms", 500), 0, 10000);
+            float delay = static_cast<float>(ms) / 1000.0f;
             if (auto* respawnSeq = this->getActionByTag(0x10)) {
                 this->stopAction(respawnSeq);
                 auto* newSeq = cocos2d::CCSequence::create(
@@ -570,12 +585,12 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         // Auto Kill
         if (cfg.getBool("level.auto_kill", false) && !s_runtime.isDead && m_player1) {
             bool shouldKill = false;
-            if (cfg.getBool("level.auto_kill.percent.enabled", true) &&
-                this->getCurrentPercent() >= cfg.getFloat("level.auto_kill.percent", 50.0f)) {
+            if (!m_level->isPlatformer() &&
+                this->getCurrentPercent() >= cfg.getFloat("level.auto_kill.classic_pct", 99.0f)) {
                 shouldKill = true;
             }
-            if (cfg.getBool("level.auto_kill.time.enabled", false) &&
-                m_attemptTime >= static_cast<double>(cfg.getFloat("level.auto_kill.time", 60.0f))) {
+            if (m_level->isPlatformer() &&
+                m_attemptTime >= static_cast<double>(cfg.getFloat("level.auto_kill.plat_time", 60.0f))) {
                 shouldKill = true;
             }
             if (shouldKill) {
@@ -625,10 +640,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
         // Auto Pickup Coins
         if (cfg.getBool("level.auto_pickup_coins", false) && m_objects) {
+            int coinIdx = 0;
             for (int i = 0; i < m_objects->count(); ++i) {
                 if (auto* coin = typeinfo_cast<EffectGameObject*>(m_objects->objectAtIndex(i))) {
                     if (coin->m_objectType == GameObjectType::SecretCoin || coin->m_objectType == GameObjectType::UserCoin) {
-                        this->pickupItem(coin);
+                        if (cfg.getBool(fmt::format("level.auto_pickup_coins.coin_{}", std::min(2, coinIdx)), true)) {
+                            this->pickupItem(coin);
+                        }
+                        coinIdx++;
                     }
                 }
             }
@@ -642,7 +661,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         auto& cfg = Config::get();
 
         // 0% Practice Complete
-        if (cfg.getBool("level.zero_practice_complete", false) && m_isPracticeMode && s_runtime.currentRunStart == 0) {
+        if ((cfg.getBool("level.0_practice_complete", false) || cfg.getBool("level.zero_practice_complete", false)) &&
+            m_isPracticeMode && s_runtime.currentRunStart == 0) {
             m_isPracticeMode = false;
         }
 
@@ -663,7 +683,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void showNewBest(bool newReward, int orbs, int stars, bool demonKey, bool noRetry, bool noTitle) {
-        if (Config::get().getBool("cosmetic.no_new_best", false) ||
+        if (Config::get().getBool("cosmetic.no_new_best_popup", false) ||
+            Config::get().getBool("cosmetic.no_new_best", false) ||
             Config::get().isSafeModeActive() || s_runtime.trippedSafeMode) {
             return;
         }
@@ -671,7 +692,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void shakeCamera(float duration, float strength, float interval) {
-        if (Config::get().getBool("cosmetic.no_camera_shake", false)) {
+        if (Config::get().getBool("cosmetic.no_shake", false) ||
+            Config::get().getBool("cosmetic.no_end_shake", false) ||
+            Config::get().getBool("cosmetic.no_camera_shake", false)) {
             return;
         }
         PlayLayer::shakeCamera(duration, strength, interval);
@@ -679,16 +702,17 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
     void lightningFlash(CCPoint from, CCPoint to, ccColor3B color, float lineWidth, float duration, int displacement, bool flash, float opacity) {
         auto& cfg = Config::get();
-        if (cfg.getBool("cosmetic.no_bg_flash", false) ||
-            cfg.getBool("cosmetic.no_lightning", false) ||
-            cfg.getBool("cosmetic.no_portal_lightning", false)) {
+        if (cfg.getBool("cosmetic.no_respawn_flash", false) ||
+            cfg.getBool("cosmetic.no_portal_lightning", false) ||
+            cfg.getBool("cosmetic.no_bg_flash", false) ||
+            cfg.getBool("cosmetic.no_lightning", false)) {
             return;
         }
         PlayLayer::lightningFlash(from, to, color, lineWidth, duration, displacement, flash, opacity);
     }
 
     void toggleFlipped(bool flip, bool instant) {
-        if (Config::get().getBool("cosmetic.no_mirror_portal", false)) {
+        if (Config::get().getBool("cosmetic.no_mirror", false) || Config::get().getBool("cosmetic.no_mirror_portal", false)) {
             return;
         }
         PlayLayer::toggleFlipped(flip, instant);
@@ -696,7 +720,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 };
 
 // ============================================================================
-// EndLevelLayer: Hide Endscreen
+// EndLevelLayer: Hide Endscreen Extras / Cheats
 // ============================================================================
 class $modify(AxisEndLevelLayerHook, EndLevelLayer) {
     void customSetup() {
@@ -712,16 +736,20 @@ class $modify(AxisEndLevelLayerHook, EndLevelLayer) {
 // ============================================================================
 class $modify(AxisHitboxGameObjectHook, GameObject) {
     cocos2d::CCRect getObjectRect(float x, float y) {
-        if (Config::get().getBool("level.hitbox_multiplier.enabled", false)) {
+        auto& cfg = Config::get();
+        if (cfg.getBool("level.hitbox_multiplier", false) || cfg.getBool("level.hitbox_multiplier.enabled", false)) {
             float mult = 1.0f;
-            if (auto* bgl = GJBaseGameLayer::get()) {
-                auto* thisObj = static_cast<GameObject*>(this);
-                if (thisObj == static_cast<GameObject*>(bgl->m_player1) || thisObj == static_cast<GameObject*>(bgl->m_player2)) {
-                    mult = Config::get().getFloat("level.hitbox_multiplier.player", 1.0f);
-                } else if (this->m_objectType == GameObjectType::Hazard || this->m_objectType == GameObjectType::AnimatedHazard) {
-                    mult = Config::get().getFloat("level.hitbox_multiplier.hazard", 1.0f);
-                } else if (this->m_objectType == GameObjectType::Solid || this->m_objectType == GameObjectType::Slope) {
-                    mult = Config::get().getFloat("level.hitbox_multiplier.solid", 1.0f);
+            if (this->m_objectType == GameObjectType::Hazard) {
+                if (cfg.getBool("level.hitbox_mult.hazards", true)) {
+                    mult = cfg.getFloat("level.hitbox_mult.hazards_val", 0.5f);
+                }
+            } else if (this->m_objectType == GameObjectType::AnimatedHazard) {
+                if (cfg.getBool("level.hitbox_mult.saws", true)) {
+                    mult = cfg.getFloat("level.hitbox_mult.saws_val", 0.5f);
+                }
+            } else if (this->m_objectType == GameObjectType::Solid || this->m_objectType == GameObjectType::Slope) {
+                if (cfg.getBool("level.hitbox_mult.solids", false)) {
+                    mult = cfg.getFloat("level.hitbox_mult.solids_val", 1.0f);
                 }
             }
             return GameObject::getObjectRect(x * mult, y * mult);

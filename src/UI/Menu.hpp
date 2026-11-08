@@ -14,6 +14,7 @@ struct AxisWindow {
     ImVec2 pos{0.0f, 0.0f};
     ImVec2 size{180.0f, 100.0f};
     bool collapsed = false;
+    bool scrollable = false;
     std::function<void()> drawContent;
 };
 
@@ -54,6 +55,8 @@ private:
     int m_sortFrames = 3;
     float m_animProgress = 0.0f;
     ImFont* m_font = nullptr;
+    ImFont* m_watermarkFont = nullptr;
+    std::vector<std::pair<float, ImFont*>> m_sizedFonts;
     std::vector<AxisWindow> m_windows;
     int m_crashConfirmStep = 0;
 };

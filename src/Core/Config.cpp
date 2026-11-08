@@ -19,17 +19,19 @@ void Config::init() {
 }
 
 void Config::applyDefaults() {
-    // Axis (Home) defaults matching screenshot
+    m_ints["config.version"] = 2;
+
+    // Axis (Home) defaults matching Mega Hack v9.1.3 screenshot
     m_strings["home.search"] = "";
     m_bools["home.auto_select"] = false;
     m_bools["home.auto_update"] = false;
     m_strings["home.language"] = "en-GB";
-    m_ints["home.theme"] = 0; // 0 = Axis Pink (#e83866)
-    m_colors["home.theme.accent"] = {0.910f, 0.220f, 0.400f, 1.0f};       // #e83866
-    m_colors["home.theme.title_accent"] = {0.910f, 0.220f, 0.400f, 1.0f}; // #e83866
-    m_colors["home.theme.background"] = {0.165f, 0.165f, 0.165f, 1.0f};   // #2a2a2a
+    m_ints["home.theme"] = 0; // 0 = Mega Hack v9.1.3 Mauve (#cba6f7 / #1e1e2e)
+    m_colors["home.theme.accent"] = {0.796f, 0.651f, 0.969f, 1.0f};       // #cba6f7
+    m_colors["home.theme.title_accent"] = {0.796f, 0.651f, 0.969f, 1.0f}; // #cba6f7
+    m_colors["home.theme.background"] = {0.118f, 0.118f, 0.180f, 1.0f};   // #1e1e2e
     m_bools["home.theme.dark_text"] = false;
-    m_floats["home.scale"] = 1.2f;       // Interface Scale 1.2x
+    m_floats["home.scale"] = 1.0f;       // Interface Scale 1x
     m_bools["home.auto_scale"] = false;
     m_ints["home.anim_speed"] = 250;     // Animations 250ms
     m_bools["home.indicator_dot"] = false;
@@ -37,8 +39,8 @@ void Config::applyDefaults() {
     // Screenshot defaults
     m_ints["screenshot.mode"] = 0;       // Mode: Save & copy
 
-    // Speedhack defaults matching screenshot
-    m_floats["speedhack.speed"] = 0.5f;  // Speed 0.5x
+    // Speedhack defaults matching Mega Hack v9.1.3 screenshot
+    m_floats["speedhack.speed"] = 0.4f;  // Speed 0.4x
     m_bools["speedhack.enabled"] = false;
     m_bools["speedhack.audio"] = true;   // Speedhack Audio ON in screenshot
     m_bools["speedhack.classic"] = false;
@@ -98,6 +100,7 @@ void Config::applyDefaults() {
     m_bools["level.noclip.p2"] = true;
     m_bools["level.noclip.safe_mode"] = true;
     m_bools["level.noclip.tint"] = true;
+    m_colors["level.noclip.tint_color"] = {1.0f, 0.0f, 0.0f, 1.0f};
     m_bools["level.noclip.passable_plat"] = false;
 
     m_bools["level.noclip_limits.acc_on"] = true;
@@ -120,9 +123,13 @@ void Config::applyDefaults() {
     m_bools["level.show_hitboxes.player_rot"] = true;
     m_bools["level.show_hitboxes.player_col"] = true;
     m_bools["level.show_hitboxes.solids"] = true;
+    m_colors["level.show_hitboxes.solids_color"] = {0.0f, 0.25f, 1.0f, 1.0f};
     m_bools["level.show_hitboxes.hazards"] = true;
+    m_colors["level.show_hitboxes.hazards_color"] = {1.0f, 0.0f, 0.0f, 1.0f};
     m_bools["level.show_hitboxes.passable"] = true;
+    m_colors["level.show_hitboxes.passable_color"] = {0.0f, 1.0f, 1.0f, 1.0f};
     m_bools["level.show_hitboxes.specials"] = true;
+    m_colors["level.show_hitboxes.specials_color"] = {0.0f, 1.0f, 0.0f, 1.0f};
     m_bools["level.show_hitboxes.axis_aligned"] = false;
     m_bools["level.show_hitboxes.fill"] = false;
     m_floats["level.show_hitboxes.opacity"] = 100.0f;
@@ -141,9 +148,13 @@ void Config::applyDefaults() {
     m_bools["level.show_hitboxes_trail.highlight_halfticks"] = false;
 
     m_bools["level.show_layout.bg"] = true;
+    m_colors["level.show_layout.bg_color"] = {0.16f, 0.16f, 0.24f, 1.0f};
     m_bools["level.show_layout.ground"] = true;
+    m_colors["level.show_layout.ground_color"] = {0.10f, 0.10f, 0.16f, 1.0f};
     m_bools["level.show_layout.mg"] = true;
+    m_colors["level.show_layout.mg_color"] = {0.13f, 0.13f, 0.20f, 1.0f};
     m_bools["level.show_layout.obj"] = true;
+    m_colors["level.show_layout.obj_color"] = {1.0f, 1.0f, 1.0f, 1.0f};
 
     m_ints["level.show_trajectory.iterations"] = 240;
     m_floats["level.show_trajectory.thickness"] = 1.5f;
@@ -189,10 +200,10 @@ void Config::applyDefaults() {
     m_bools["cheat_safety.safe_mode"] = false;
     m_bools["cheat_safety.safe_mode_popup"] = false;
 
-    // Display defaults matching screenshot
-    m_ints["display.fps"] = 240;         // 240 FPS
+    // Display defaults matching Mega Hack v9.1.3 screenshot
+    m_ints["display.fps"] = 120;         // 120 FPS
     m_bools["display.unlock_fps"] = true; // Unlock FPS ON in screenshot
-    m_ints["display.tps"] = 360;         // 360 Hz
+    m_ints["display.tps"] = 240;         // 240 Hz
     m_bools["display.physics_tps"] = false;
     m_bools["display.frame_extrapolation"] = false;
     m_bools["display.vsync"] = false;
@@ -291,6 +302,20 @@ void Config::load() {
                 }
             }
         }
+    }
+
+    // Migrate old v1 config to Mega Hack v9.1.3 Mauve theme & 1x scale
+    if (getInt("config.version", 1) < 2) {
+        m_ints["config.version"] = 2;
+        m_ints["home.theme"] = 0;
+        m_colors["home.theme.accent"] = {0.796f, 0.651f, 0.969f, 1.0f};       // #cba6f7
+        m_colors["home.theme.title_accent"] = {0.796f, 0.651f, 0.969f, 1.0f}; // #cba6f7
+        m_colors["home.theme.background"] = {0.118f, 0.118f, 0.180f, 1.0f};   // #1e1e2e
+        m_floats["home.scale"] = 1.0f;
+        m_floats["speedhack.speed"] = 0.4f;
+        m_ints["display.fps"] = 120;
+        m_ints["display.tps"] = 240;
+        save();
     }
 }
 

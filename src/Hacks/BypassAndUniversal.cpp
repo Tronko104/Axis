@@ -36,7 +36,7 @@ void updateDisplayAndSpeedhack(float /*dt*/) {
 
     // 1. FPS Unlock & VSync sync
     bool unlockFps = cfg.getBool("display.unlock_fps", true);
-    float targetFps = std::clamp(cfg.getFloat("display.fps", 240.0f), 10.0f, 3600.0f);
+    float targetFps = std::clamp(static_cast<float>(cfg.getInt("display.fps", 120)), 10.0f, 3600.0f);
     bool vsync = cfg.getBool("display.vsync", false);
 
     if (unlockFps != s_lastAppliedUnlockFps || std::abs(targetFps - s_lastAppliedFps) > 0.01f || vsync != s_lastAppliedVsync) {
@@ -57,10 +57,11 @@ void updateDisplayAndSpeedhack(float /*dt*/) {
     if (auto* fmod = FMODAudioEngine::sharedEngine()) {
         float pitch = 1.0f;
         if (cfg.getBool("speedhack.enabled", false) && cfg.getBool("speedhack.audio", true)) {
-            pitch *= std::clamp(cfg.getFloat("speedhack.speed", 0.5f), 0.01f, 100.0f);
+            pitch *= std::clamp(cfg.getFloat("speedhack.speed", 0.4f), 0.01f, 100.0f);
         }
-        if (cfg.getBool("universal.pitch_shifter.enabled", false)) {
-            pitch *= std::clamp(cfg.getFloat("universal.pitch_shifter", 1.0f), 0.1f, 5.0f);
+        if (cfg.getBool("universal.pitch_shifter", false)) {
+            float semitones = std::clamp(cfg.getFloat("universal.pitch_shifter.semitones", 0.0f), -24.0f, 24.0f);
+            pitch *= std::pow(2.0f, semitones / 12.0f);
         }
 
         if (fmod->m_globalChannel) {
@@ -73,7 +74,7 @@ void updateDisplayAndSpeedhack(float /*dt*/) {
 }
 
 // ============================================================================
-// CCScheduler: Speedhack + No Lag Spike + Display/Audio sync
+// CCScheduler: Speedhack + Lock Delta + Display/Audio sync
 // ============================================================================
 class $modify(AxisSchedulerHook, CCScheduler) {
     void update(float dt) {
@@ -89,14 +90,15 @@ class $modify(AxisSchedulerHook, CCScheduler) {
 
         updateDisplayAndSpeedhack(dt);
 
-        // Display: No Lag Spike
-        if (cfg.getBool("display.no_lag_spike", false) && dt > (1.0f / 30.0f)) {
-            dt = 1.0f / 60.0f;
+        // Display: Lock Delta
+        if (cfg.getBool("display.lock_delta", false)) {
+            float fps = std::clamp(static_cast<float>(cfg.getInt("display.fps", 120)), 30.0f, 3600.0f);
+            dt = 1.0f / fps;
         }
 
         // Speedhack
         if (cfg.getBool("speedhack.enabled", false)) {
-            float speed = std::clamp(cfg.getFloat("speedhack.speed", 0.5f), 0.01f, 100.0f);
+            float speed = std::clamp(cfg.getFloat("speedhack.speed", 0.4f), 0.01f, 100.0f);
             dt *= speed;
         }
 
@@ -166,7 +168,8 @@ class $modify(AxisGameStatsManagerHook, GameStatsManager) {
         if (type == UnlockType::GJItem && id == 16 && Config::get().getBool("bypass.music_unlocker", false)) {
             return true;
         }
-        if (type == UnlockType::GJItem && id == 17 && Config::get().getBool("cosmetic.practice_music", false)) {
+        if (type == UnlockType::GJItem && id == 17 &&
+            (Config::get().getBool("level.practice_music", false) || Config::get().getBool("cosmetic.practice_music", false))) {
             return true;
         }
         if (Config::get().getBool("bypass.unlock_shops", false)) {

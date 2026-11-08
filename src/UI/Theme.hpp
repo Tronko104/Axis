@@ -27,8 +27,11 @@ public:
         const char* label,
         const char* popupId,
         const std::function<void()>& popupContent,
-        const std::string& tipKey = ""
+        const std::string& tipKey = "",
+        float width = 0.0f
     );
+
+    static void drawCornerArrow(ImVec2 minPt, ImVec2 maxPt, float scale);
 
     static bool toggleWithColor(
         const char* label,

@@ -99,8 +99,8 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
             }
         }
 
-        // Interface: Hide Pause Menu
-        if (Config::get().getBool("interface.hide_pause_menu", false)) {
+        // Cosmetic: Hide Pause Menu
+        if (Config::get().getBool("cosmetic.hide_pause_menu", false) || Config::get().getBool("interface.hide_pause_menu", false)) {
             this->setVisible(false);
         }
     }
@@ -138,7 +138,7 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
     }
 
     void onRestart(CCObject* sender) {
-        if (Config::get().getBool("level.confirm_restart", false)) {
+        if (Config::get().getBool("level.confirm_reset", false) || Config::get().getBool("level.confirm_restart", false)) {
             geode::createQuickPopup(
                 "Confirm Restart",
                 "Are you sure you want to restart the level?",
@@ -224,34 +224,40 @@ class $modify(AxisGameObjectHook, GameObject) {
 };
 
 // ============================================================================
-// HardStreak: Wave Trail Size, Solid Wave Trail, Inversed Trail
+// HardStreak: Wave Pulse Size, No Wave Pulse, No Wave Trail, Solid Wave Trail
 // ============================================================================
 class $modify(AxisHardStreakHook, HardStreak) {
     void updateStroke(float dt) {
         auto& cfg = Config::get();
-        if (cfg.getBool("cosmetic.wave_trail_size.enabled", false)) {
-            this->m_pulseSize = std::clamp(cfg.getFloat("cosmetic.wave_trail_size", 1.0f), 0.1f, 10.0f);
+        if (cfg.getBool("cosmetic.no_wave_trail", false)) {
+            this->setVisible(false);
+            return;
+        }
+        if (cfg.getBool("cosmetic.no_wave_pulse", false)) {
+            this->m_pulseSize = 1.0f;
+        } else if (cfg.getBool("cosmetic.wave_pulse_size", false)) {
+            this->m_pulseSize = std::clamp(cfg.getFloat("cosmetic.wave_pulse_size.mult", 2.1f), 0.0f, 10.0f);
         }
         if (cfg.getBool("cosmetic.solid_wave_trail", false)) {
             this->m_isSolid = true;
             this->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
-        }
-        if (cfg.getBool("cosmetic.inversed_trail", false)) {
-            this->m_pulseSize = - std::abs(this->m_pulseSize);
         }
         HardStreak::updateStroke(dt);
     }
 };
 
 // ============================================================================
-// CCCircleWave: No Orb Ring
+// CCCircleWave: No Orb Ring / No Circle Effect / No Portal Circle
 // ============================================================================
 class $modify(AxisCircleWaveHook, CCCircleWave) {
     bool init(float startRadius, float endRadius, float duration, bool fadeIn, bool easeOut) {
         if (!CCCircleWave::init(startRadius, endRadius, duration, fadeIn, easeOut)) {
             return false;
         }
-        if (Config::get().getBool("cosmetic.no_orb_ring", false) && PlayLayer::get()) {
+        auto& cfg = Config::get();
+        if ((cfg.getBool("cosmetic.no_orb_ring", false) ||
+             cfg.getBool("cosmetic.no_circle_effect", false) ||
+             cfg.getBool("cosmetic.no_portal_circle", false)) && PlayLayer::get()) {
             this->setVisible(false);
         }
         return true;
@@ -263,7 +269,8 @@ class $modify(AxisCircleWaveHook, CCCircleWave) {
 // ============================================================================
 class $modify(AxisParticlesHook, CCParticleSystemQuad) {
     void draw() {
-        if (Config::get().getBool("cosmetic.no_particles", false) && PlayLayer::get()) {
+        auto& cfg = Config::get();
+        if ((cfg.getBool("cosmetic.no_particles", false) || cfg.getBool("cosmetic.no_particles_classic", false)) && PlayLayer::get()) {
             return;
         }
         CCParticleSystemQuad::draw();
@@ -278,7 +285,7 @@ class $modify(AxisUILayerHook, UILayer) {
         if (!UILayer::init(gameLayer)) return false;
 
         auto& cfg = Config::get();
-        if (cfg.getBool("interface.hide_pause_button", false)) {
+        if (cfg.getBool("cosmetic.hide_pause_button", false) || cfg.getBool("interface.hide_pause_button", false)) {
             if (auto* pauseMenu = this->getChildByID("pause-button-menu")) {
                 pauseMenu->setVisible(false);
             }
@@ -314,11 +321,13 @@ class $modify(AxisCustomObjectBypassHook, EditorUI) {
 };
 
 // ============================================================================
-// GJBaseGameLayer: Coins Practice (collect coins in practice mode)
+// GJBaseGameLayer: Collect Coins In Practice
 // ============================================================================
 class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
     void collisionCheckObjects(PlayerObject* player, gd::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
-        if (m_isPracticeMode && Config::get().getBool("cosmetic.coins_practice", false) && sectionObjects && player) {
+        if (m_isPracticeMode &&
+            (Config::get().getBool("level.collect_coins_practice", false) || Config::get().getBool("cosmetic.coins_practice", false)) &&
+            sectionObjects && player) {
             for (int i = 0; i < objectCount; ++i) {
                 if (i < static_cast<int>(sectionObjects->size())) {
                     auto* obj = sectionObjects->at(i);

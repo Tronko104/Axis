@@ -16,23 +16,30 @@ using axis::core::Localisation;
 namespace {
 
 ImVec4 getAccentColor() {
-    auto c = Config::get().getColor("home.theme.accent", {0.910f, 0.220f, 0.400f, 1.0f});
+    auto c = Config::get().getColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
     return ImVec4(c[0], c[1], c[2], c[3]);
 }
 
 ImVec4 getTitleAccentColor() {
-    auto c = Config::get().getColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
+    auto c = Config::get().getColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
     return ImVec4(c[0], c[1], c[2], c[3]);
 }
 
 ImVec4 getWindowBgColor() {
-    auto c = Config::get().getColor("home.theme.background", {0.165f, 0.165f, 0.165f, 1.0f});
+    auto c = Config::get().getColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
     return ImVec4(c[0], c[1], c[2], c[3]);
 }
 
 ImU32 toU32(ImVec4 c, float alphaMult = 1.0f) {
     c.w *= ImGui::GetStyle().Alpha * alphaMult;
     return ImGui::ColorConvertFloat4ToU32(c);
+}
+
+float getEffectiveScale() {
+    auto& io = ImGui::GetIO();
+    float userScale = Config::get().getFloat("home.scale", 1.0f);
+    float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
+    return std::clamp(rawResScale * userScale, 0.45f, 2.5f);
 }
 
 void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float scale, bool drawRightBar = true) {
@@ -61,8 +68,8 @@ void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float sca
     }
 
     if (drawRightBar) {
-        ImVec4 barCol = active ? accent : ImVec4(0.36f, 0.36f, 0.36f, 1.0f);
-        float barW = std::max(2.0f, 2.5f * scale);
+        ImVec4 barCol = active ? accent : ImVec4(0.400f, 0.400f, 0.443f, 1.0f); // #666671
+        float barW = std::max(1.5f, 2.6f * scale);
         dl->AddRectFilled(
             ImVec2(maxPt.x - barW - 1.0f, minPt.y + 1.0f),
             ImVec2(maxPt.x - 1.0f, maxPt.y - 1.0f),
@@ -80,11 +87,11 @@ void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float sca
 }
 
 void drawCornerTriangle(ImVec2 minPt, ImVec2 maxPt, ImVec4 col, float scale) {
-    float pad = 3.0f * scale;
+    float pad = std::max(1.5f, 2.8f * scale);
     float bottom = maxPt.y - pad;
     float top = minPt.y + pad + 1.5f * scale;
     float right = maxPt.x - pad;
-    float side = std::max(4.0f * scale, bottom - top);
+    float side = std::max(3.5f * scale, bottom - top);
     float left = right - side;
     ImGui::GetWindowDrawList()->AddTriangleFilled(
         ImVec2(right, top),
@@ -96,18 +103,22 @@ void drawCornerTriangle(ImVec2 minPt, ImVec2 maxPt, ImVec4 col, float scale) {
 
 } // namespace
 
+void Theme::drawCornerArrow(ImVec2 minPt, ImVec2 maxPt, float scale) {
+    drawCornerTriangle(minPt, maxPt, ImVec4(0.459f, 0.447f, 0.506f, 1.0f), scale);
+}
+
 void Theme::applyStyle(float scale) {
     auto& style = ImGui::GetStyle();
     style = ImGuiStyle();
 
-    style.WindowPadding = ImVec2(2.5f, 2.5f);
+    style.WindowPadding = ImVec2(2.0f, 2.0f);
     style.WindowRounding = 0.0f;
     style.WindowBorderSize = 1.0f;
-    style.WindowMinSize = ImVec2(32.0f, 20.0f);
+    style.WindowMinSize = ImVec2(24.0f, 14.0f);
     style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
     style.WindowMenuButtonPosition = ImGuiDir_Left;
 
-    style.FramePadding = ImVec2(5.0f, 3.5f);
+    style.FramePadding = ImVec2(4.0f, 2.5f);
     style.FrameRounding = 0.0f;
     style.FrameBorderSize = 0.0f;
 
@@ -115,9 +126,9 @@ void Theme::applyStyle(float scale) {
     style.PopupBorderSize = 1.0f;
 
     style.ItemSpacing = ImVec2(2.0f, 1.5f);
-    style.ItemInnerSpacing = ImVec2(4.0f, 2.0f);
-    style.IndentSpacing = 14.0f;
-    style.ScrollbarSize = 5.0f;
+    style.ItemInnerSpacing = ImVec2(3.0f, 2.0f);
+    style.IndentSpacing = 12.0f;
+    style.ScrollbarSize = 5.5f;
     style.ScrollbarRounding = 2.0f;
     style.GrabMinSize = 6.0f;
     style.GrabRounding = 0.0f;
@@ -130,20 +141,21 @@ void Theme::applyStyle(float scale) {
 
     auto& colors = style.Colors;
     colors[ImGuiCol_WindowBg] = winBg;
+    colors[ImGuiCol_ChildBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     colors[ImGuiCol_PopupBg] = winBg;
-    colors[ImGuiCol_Border] = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
+    colors[ImGuiCol_Border] = ImVec4(0.05f, 0.05f, 0.08f, 1.0f);
     colors[ImGuiCol_BorderShadow] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
 
     colors[ImGuiCol_TitleBg] = titleAccent;
     colors[ImGuiCol_TitleBgActive] = titleAccent;
     colors[ImGuiCol_TitleBgCollapsed] = titleAccent;
 
-    colors[ImGuiCol_Text] = ImVec4(0.92f, 0.92f, 0.90f, 1.0f);
-    colors[ImGuiCol_TextDisabled] = ImVec4(0.55f, 0.55f, 0.53f, 1.0f);
+    colors[ImGuiCol_Text] = ImVec4(0.92f, 0.92f, 0.95f, 1.0f);
+    colors[ImGuiCol_TextDisabled] = ImVec4(0.52f, 0.51f, 0.58f, 1.0f);
 
-    colors[ImGuiCol_FrameBg] = ImVec4(0.102f, 0.102f, 0.102f, 1.0f); // #1a1a1a
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.14f, 0.14f, 0.14f, 1.0f);
-    colors[ImGuiCol_FrameBgActive] = ImVec4(0.18f, 0.18f, 0.18f, 1.0f);
+    colors[ImGuiCol_FrameBg] = ImVec4(0.075f, 0.075f, 0.114f, 1.0f); // #13131d
+    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.105f, 0.105f, 0.155f, 1.0f);
+    colors[ImGuiCol_FrameBgActive] = ImVec4(0.135f, 0.135f, 0.195f, 1.0f);
 
     colors[ImGuiCol_Button] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     colors[ImGuiCol_ButtonHovered] = ImVec4(1.0f, 1.0f, 1.0f, 0.06f);
@@ -156,8 +168,8 @@ void Theme::applyStyle(float scale) {
     colors[ImGuiCol_SliderGrab] = accent;
     colors[ImGuiCol_SliderGrabActive] = accent;
 
-    colors[ImGuiCol_ScrollbarBg] = ImVec4(0.10f, 0.10f, 0.10f, 0.45f);
-    colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.35f, 0.35f, 0.35f, 0.75f);
+    colors[ImGuiCol_ScrollbarBg] = ImVec4(0.071f, 0.071f, 0.106f, 1.0f); // #12121b
+    colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.431f, 0.361f, 0.537f, 1.0f); // #6e5c89
     colors[ImGuiCol_ScrollbarGrabHovered] = accent;
     colors[ImGuiCol_ScrollbarGrabActive] = accent;
 }
@@ -188,7 +200,7 @@ void Theme::drawTooltip(const std::string& tipKey) {
 }
 
 bool Theme::toggle(const char* label, const std::string& configKey, const std::string& tipKey, float width) {
-    float scale = Config::get().getFloat("home.scale", 1.2f);
+    float scale = getEffectiveScale();
     bool& value = Config::get().refBool(configKey, false);
 
     std::string query;
@@ -204,9 +216,9 @@ bool Theme::toggle(const char* label, const std::string& configKey, const std::s
 
     ImVec4 textCol;
     if (searching) {
-        textCol = matched ? ImVec4(1.0f, 0.95f, 0.35f, 1.0f) : ImVec4(0.45f, 0.45f, 0.45f, 0.55f);
+        textCol = matched ? ImVec4(1.0f, 0.95f, 0.35f, 1.0f) : ImVec4(0.45f, 0.45f, 0.50f, 0.55f);
     } else {
-        textCol = value ? getAccentColor() : ImVec4(0.78f, 0.78f, 0.76f, 1.0f);
+        textCol = value ? getAccentColor() : ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
     }
 
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
@@ -236,7 +248,7 @@ bool Theme::toggleWithPopup(
     const std::string& tipKey,
     const std::function<void()>& popupContent
 ) {
-    float scale = Config::get().getFloat("home.scale", 1.2f);
+    float scale = getEffectiveScale();
     bool& value = Config::get().refBool(configKey, false);
 
     std::string query;
@@ -253,9 +265,9 @@ bool Theme::toggleWithPopup(
 
     ImVec4 textCol;
     if (searching) {
-        textCol = matched ? ImVec4(1.0f, 0.95f, 0.35f, 1.0f) : ImVec4(0.45f, 0.45f, 0.45f, 0.55f);
+        textCol = matched ? ImVec4(1.0f, 0.95f, 0.35f, 1.0f) : ImVec4(0.45f, 0.45f, 0.50f, 0.55f);
     } else {
-        textCol = value ? getAccentColor() : ImVec4(0.78f, 0.78f, 0.76f, 1.0f);
+        textCol = value ? getAccentColor() : ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
     }
 
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
@@ -280,7 +292,7 @@ bool Theme::toggleWithPopup(
 
     ImVec2 arrowMin = ImGui::GetItemRectMin();
     ImVec2 arrowMax = ImGui::GetItemRectMax();
-    ImVec4 triCol = value ? getAccentColor() : ImVec4(0.46f, 0.46f, 0.45f, 1.0f);
+    ImVec4 triCol(0.459f, 0.447f, 0.506f, 1.0f); // #757281 in Mega Hack v9.1.3
     drawCornerTriangle(arrowMin, arrowMax, triCol, scale);
 
     ImGui::PopStyleVar(2);
@@ -291,7 +303,7 @@ bool Theme::toggleWithPopup(
         ImGui::OpenPopup(popupName.c_str());
     }
 
-    ImGui::SetNextWindowSizeConstraints(ImVec2(170.0f * scale, 0.0f), ImVec2(320.0f * scale, 420.0f * scale));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(175.0f * scale, 0.0f), ImVec2(330.0f * scale, 430.0f * scale));
     if (ImGui::BeginPopup(popupName.c_str())) {
         if (popupContent) popupContent();
         ImGui::EndPopup();
@@ -304,13 +316,14 @@ void Theme::submenuPopup(
     const char* label,
     const char* popupId,
     const std::function<void()>& popupContent,
-    const std::string& tipKey
+    const std::string& tipKey,
+    float width
 ) {
-    float scale = Config::get().getFloat("home.scale", 1.2f);
-    float totalW = ImGui::GetContentRegionAvail().x;
+    float scale = getEffectiveScale();
+    float totalW = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     float h = ImGui::GetFrameHeight();
 
-    ImVec4 textCol(0.78f, 0.78f, 0.76f, 1.0f);
+    ImVec4 textCol(0.84f, 0.84f, 0.88f, 1.0f);
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
 
@@ -319,7 +332,7 @@ void Theme::submenuPopup(
 
     ImVec2 itemMin = ImGui::GetItemRectMin();
     ImVec2 itemMax = ImGui::GetItemRectMax();
-    drawCornerTriangle(ImVec2(itemMax.x - 14.0f * scale, itemMin.y), itemMax, ImVec4(0.46f, 0.46f, 0.45f, 1.0f), scale);
+    drawCornerTriangle(ImVec2(itemMax.x - 14.0f * scale, itemMin.y), itemMax, ImVec4(0.459f, 0.447f, 0.506f, 1.0f), scale);
 
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
@@ -331,7 +344,7 @@ void Theme::submenuPopup(
         ImGui::OpenPopup(pName.c_str());
     }
 
-    ImGui::SetNextWindowSizeConstraints(ImVec2(170.0f * scale, 0.0f), ImVec2(320.0f * scale, 420.0f * scale));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(175.0f * scale, 0.0f), ImVec2(330.0f * scale, 430.0f * scale));
     if (ImGui::BeginPopup(pName.c_str())) {
         if (popupContent) popupContent();
         ImGui::EndPopup();
@@ -344,7 +357,6 @@ bool Theme::toggleWithColor(
     const std::string& colorKey,
     const std::string& tipKey
 ) {
-    float scale = Config::get().getFloat("home.scale", 1.2f);
     float totalW = ImGui::GetContentRegionAvail().x;
     float h = ImGui::GetFrameHeight();
     float swatchW = h;
@@ -362,11 +374,11 @@ bool Theme::toggleWithColor(
 }
 
 bool Theme::actionButton(const char* label, const std::string& tipKey, float width) {
-    float scale = Config::get().getFloat("home.scale", 1.2f);
+    float scale = getEffectiveScale();
     float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     float h = ImGui::GetFrameHeight();
 
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.84f, 0.84f, 0.82f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.86f, 0.86f, 0.90f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
 
     bool clicked = ImGui::Button(label, ImVec2(w, h));
@@ -374,9 +386,9 @@ bool Theme::actionButton(const char* label, const std::string& tipKey, float wid
     ImVec2 minPt = ImGui::GetItemRectMin();
     ImVec2 maxPt = ImGui::GetItemRectMax();
     auto* dl = ImGui::GetWindowDrawList();
-    ImU32 lineCol = toU32(ImVec4(0.24f, 0.24f, 0.24f, 1.0f));
-    dl->AddLine(ImVec2(minPt.x + 1.0f, minPt.y + 1.0f), ImVec2(minPt.x + 1.0f, maxPt.y - 1.0f), lineCol, 1.5f * scale);
-    dl->AddLine(ImVec2(maxPt.x - 1.5f, minPt.y + 1.0f), ImVec2(maxPt.x - 1.5f, maxPt.y - 1.0f), lineCol, 1.5f * scale);
+    ImU32 lineCol = toU32(ImVec4(0.22f, 0.21f, 0.29f, 1.0f));
+    dl->AddLine(ImVec2(minPt.x + 1.0f, minPt.y + 1.0f), ImVec2(minPt.x + 1.0f, maxPt.y - 1.0f), lineCol, std::max(1.0f, 1.5f * scale));
+    dl->AddLine(ImVec2(maxPt.x - 1.5f, minPt.y + 1.0f), ImVec2(maxPt.x - 1.5f, maxPt.y - 1.0f), lineCol, std::max(1.0f, 1.5f * scale));
 
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
@@ -393,22 +405,29 @@ bool Theme::spinnerFloat(
     float step,
     float minVal,
     float maxVal,
-    const char* numberFmt,
+    const char* /*numberFmt*/,
     float width
 ) {
     float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     float& val = Config::get().refFloat(floatKey, 1.0f);
 
-    std::string numStr = fmt::format(fmt::runtime(numberFmt), val);
+    // Clean Mega Hack v9 float formatting: 1.0 -> %.0f ("1"), 0.4 -> %.1f ("0.4"), 0.45 -> %.2f ("0.45")
+    const char* cleanFmt = "%.2f";
+    if (std::abs(val - std::round(val)) < 0.001f) {
+        cleanFmt = "%.0f";
+    } else if (std::abs(val * 10.0f - std::round(val * 10.0f)) < 0.01f) {
+        cleanFmt = "%.1f";
+    }
+
     std::string fmtStr;
     if (prefix && prefix[0] != '\0') {
-        fmtStr = fmt::format("{} {}{}", prefix, numberFmt, suffix ? suffix : "");
+        fmtStr = fmt::format("{} {}{}", prefix, cleanFmt, suffix ? suffix : "");
     } else {
-        fmtStr = fmt::format("{}{}", numberFmt, suffix ? suffix : "");
+        fmtStr = fmt::format("{}{}", cleanFmt, suffix ? suffix : "");
     }
 
     ImGui::PushItemWidth(w);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.78f, 0.78f, 0.76f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.84f, 0.84f, 0.88f, 1.0f));
     bool changed = ImGui::DragFloat(id, &val, step, minVal, maxVal, fmtStr.c_str());
     if (changed) {
         val = std::clamp(val, minVal, maxVal);
@@ -440,7 +459,7 @@ bool Theme::spinnerInt(
     }
 
     ImGui::PushItemWidth(w);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.78f, 0.78f, 0.76f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.84f, 0.84f, 0.88f, 1.0f));
     bool changed = ImGui::DragInt(id, &val, static_cast<float>(step), minVal, maxVal, fmtStr.c_str());
     if (changed) {
         val = std::clamp(val, minVal, maxVal);
@@ -533,7 +552,7 @@ void Theme::splitButtons(
 }
 
 bool Theme::radioDotRow(const char* label, bool active, float width) {
-    float scale = Config::get().getFloat("home.scale", 1.2f);
+    float scale = getEffectiveScale();
     float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     float h = ImGui::GetFrameHeight();
 
@@ -542,7 +561,7 @@ bool Theme::radioDotRow(const char* label, bool active, float width) {
         drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + w, curScreen.y + h), true, scale, false);
     }
 
-    ImVec4 textCol = active ? getAccentColor() : ImVec4(0.78f, 0.78f, 0.76f, 1.0f);
+    ImVec4 textCol = active ? getAccentColor() : ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
 
@@ -550,7 +569,7 @@ bool Theme::radioDotRow(const char* label, bool active, float width) {
 
     ImVec2 minPt = ImGui::GetItemRectMin();
     ImVec2 maxPt = ImGui::GetItemRectMax();
-    ImVec4 dotCol = active ? getAccentColor() : ImVec4(0.46f, 0.46f, 0.45f, 1.0f);
+    ImVec4 dotCol = active ? getAccentColor() : ImVec4(0.459f, 0.447f, 0.506f, 1.0f);
     ImGui::GetWindowDrawList()->AddCircleFilled(
         ImVec2(maxPt.x - 6.0f * scale, (minPt.y + maxPt.y) * 0.5f),
         2.3f * scale,
@@ -584,10 +603,10 @@ bool Theme::keybindBox(const char* label, const std::string& keyConfigId, float 
         disp = fmt::format("{}: {}", label, KeybindManager::keyToString(static_cast<cocos2d::enumKeyCodes>(keyVal)));
     }
 
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.102f, 0.102f, 0.102f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.15f, 0.15f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.20f, 0.20f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.62f, 0.62f, 0.60f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.075f, 0.075f, 0.114f, 1.0f)); // #13131d
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.11f, 0.11f, 0.16f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.15f, 0.15f, 0.21f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.66f, 0.65f, 0.72f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
 
     std::string btnId = fmt::format("{}##kb_{}", disp, keyConfigId);

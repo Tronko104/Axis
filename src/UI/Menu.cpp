@@ -37,14 +37,32 @@ void Menu::init() {
                 fontPath = Mod::get()->getResourcesDir() / "fonts" / "Poppins.ttf";
             }
             if (std::filesystem::exists(fontPath)) {
-                ImFontConfig fontCfg;
-                fontCfg.OversampleH = 2;
-                fontCfg.OversampleV = 2;
-                fontCfg.PixelSnapH = true;
-                m_font = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 16.5f, &fontCfg);
+                m_sizedFonts.clear();
+                static const float kSizes[] = {8.5f, 9.0f, 9.5f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f, 20.0f, 22.0f, 24.0f};
+                for (float sz : kSizes) {
+                    ImFontConfig fontCfg;
+                    fontCfg.OversampleH = 2;
+                    fontCfg.OversampleV = 2;
+                    fontCfg.PixelSnapH = true;
+                    if (ImFont* f = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), sz, &fontCfg)) {
+                        m_sizedFonts.emplace_back(sz, f);
+                        if (std::abs(sz - 17.0f) < 0.1f) {
+                            m_font = f;
+                        }
+                    }
+                }
+                if (!m_font && !m_sizedFonts.empty()) {
+                    m_font = m_sizedFonts.back().second;
+                }
                 if (m_font) {
                     io.FontDefault = m_font;
                 }
+
+                ImFontConfig wmCfg;
+                wmCfg.OversampleH = 2;
+                wmCfg.OversampleV = 2;
+                wmCfg.PixelSnapH = true;
+                m_watermarkFont = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 48.0f, &wmCfg);
             }
         })
         .draw([this] {
@@ -83,22 +101,23 @@ void Menu::sortInterface() {
 
 void Menu::setupWindows() {
     m_windows.clear();
+    // Exact 9-column Mega Hack v9.1.3 layout matching screenshot
     m_windows = {
-        {"Axis",         0, 0, {0, 0}, {0, 0}, false, [this] { drawAxisWindow(); }},
-        {"Screenshot",   0, 1, {0, 0}, {0, 0}, false, [this] { drawScreenshotWindow(); }},
-        {"Bypass",       1, 0, {0, 0}, {0, 0}, false, [this] { drawBypassWindow(); }},
-        {"Speedhack",    1, 1, {0, 0}, {0, 0}, false, [this] { drawSpeedhackWindow(); }},
-        {"Creator",      2, 0, {0, 0}, {0, 0}, false, [this] { drawCreatorWindow(); }},
-        {"Cosmetic",     3, 0, {0, 0}, {0, 0}, false, [this] { drawCosmeticWindow(); }},
-        {"Level",        4, 0, {0, 0}, {0, 0}, false, [this] { drawLevelWindow(); }},
-        {"Status",       5, 0, {0, 0}, {0, 0}, false, [this] { drawStatusWindow(); }},
-        {"Universal",    6, 0, {0, 0}, {0, 0}, false, [this] { drawUniversalWindow(); }},
-        {"Cheat Safety", 7, 0, {0, 0}, {0, 0}, false, [this] { drawCheatSafetyWindow(); }},
-        {"Interface",    7, 1, {0, 0}, {0, 0}, false, [this] { drawInterfaceWindow(); }},
-        {"Display",      8, 0, {0, 0}, {0, 0}, false, [this] { drawDisplayWindow(); }},
-        {"Keybinds",     8, 1, {0, 0}, {0, 0}, false, [this] { drawKeybindsWindow(); }},
-        {"Utility",      9, 0, {0, 0}, {0, 0}, false, [this] { drawUtilityWindow(); }},
-        {"Replay",       9, 1, {0, 0}, {0, 0}, false, [this] { drawReplayWindow(); }}
+        {"Axis",         0, 0, {0, 0}, {0, 0}, false, false, [this] { drawAxisWindow(); }},
+        {"Keybinds",     0, 1, {0, 0}, {0, 0}, false, false, [this] { drawKeybindsWindow(); }},
+        {"Bypass",       1, 0, {0, 0}, {0, 0}, false, false, [this] { drawBypassWindow(); }},
+        {"Replay",       1, 1, {0, 0}, {0, 0}, false, false, [this] { drawReplayWindow(); }},
+        {"Creator",      2, 0, {0, 0}, {0, 0}, false, false, [this] { drawCreatorWindow(); }},
+        {"Cosmetic",     3, 0, {0, 0}, {0, 0}, false, true,  [this] { drawCosmeticWindow(); }},
+        {"Level",        4, 0, {0, 0}, {0, 0}, false, true,  [this] { drawLevelWindow(); }},
+        {"Status",       5, 0, {0, 0}, {0, 0}, false, false, [this] { drawStatusWindow(); }},
+        {"Universal",    6, 0, {0, 0}, {0, 0}, false, false, [this] { drawUniversalWindow(); }},
+        {"Screenshot",   6, 1, {0, 0}, {0, 0}, false, false, [this] { drawScreenshotWindow(); }},
+        {"Cheat Safety", 7, 0, {0, 0}, {0, 0}, false, false, [this] { drawCheatSafetyWindow(); }},
+        {"Utility",      7, 1, {0, 0}, {0, 0}, false, false, [this] { drawUtilityWindow(); }},
+        {"Display",      8, 0, {0, 0}, {0, 0}, false, false, [this] { drawDisplayWindow(); }},
+        {"Interface",    8, 1, {0, 0}, {0, 0}, false, false, [this] { drawInterfaceWindow(); }},
+        {"Speedhack",    8, 2, {0, 0}, {0, 0}, false, false, [this] { drawSpeedhackWindow(); }}
     };
 }
 
@@ -144,30 +163,63 @@ void Menu::draw() {
         }
     }
 
-    float userScale = Config::get().getFloat("home.scale", 1.2f);
+    float userScale = Config::get().getFloat("home.scale", 1.0f);
     float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
-    float resScale = std::clamp(rawResScale, 0.75f, 1.8f);
-    float effectiveScale = resScale * (userScale / 1.2f);
+    float effectiveScale = std::clamp(rawResScale * userScale, 0.45f, 2.5f);
     Theme::applyStyle(effectiveScale);
-    io.FontGlobalScale = std::clamp(effectiveScale, 0.85f, 1.6f);
 
-    constexpr int NUM_COLS = 10;
-    float topMargin = 5.0f * effectiveScale;
-    float margin = 2.0f * effectiveScale;
-    float colWidth = (io.DisplaySize.x - margin * (NUM_COLS + 1)) / static_cast<float>(NUM_COLS);
-    colWidth = std::max(95.0f * effectiveScale, colWidth);
+    // Select crisp native font closest to target pixel height (16.8px at 1080p = 9.0px at 576p)
+    float targetFontPx = 16.8f * effectiveScale;
+    ImFont* activeFont = m_font;
+    float activeFontBaseSz = 17.0f;
+    if (!m_sizedFonts.empty()) {
+        float bestDiff = 1e9f;
+        for (auto const& [sz, f] : m_sizedFonts) {
+            float diff = std::abs(sz - targetFontPx);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                activeFont = f;
+                activeFontBaseSz = sz;
+            }
+        }
+    }
+    if (activeFont) {
+        io.FontGlobalScale = std::clamp(targetFontPx / activeFontBaseSz, 0.85f, 1.25f);
+        ImGui::PushFont(activeFont);
+    } else {
+        io.FontGlobalScale = std::clamp(effectiveScale, 0.6f, 1.6f);
+    }
 
-    // Eclipse-inspired easing and staggered cascade across the 10 columns
+    // Draw Mega Hack v9.1.3 watermark at bottom-right of screen
+    if (m_watermarkFont) {
+        auto* bgDl = ImGui::GetBackgroundDrawList();
+        float wmFontSize = 54.0f * effectiveScale;
+        const char* wmText = "v9.1.3";
+        ImVec2 wmSz = m_watermarkFont->CalcTextSizeA(wmFontSize, FLT_MAX, 0.0f, wmText);
+        ImVec2 wmPos(
+            io.DisplaySize.x - wmSz.x - 12.0f * effectiveScale,
+            io.DisplaySize.y - wmSz.y - 14.0f * effectiveScale
+        );
+        ImU32 wmCol = ImGui::ColorConvertFloat4ToU32(ImVec4(0.88f, 0.88f, 0.94f, 0.30f * m_animProgress));
+        bgDl->AddText(m_watermarkFont, wmFontSize, wmPos, wmCol, wmText);
+    }
+
+    constexpr int NUM_COLS = 9;
+    float margin = std::max(2.0f, std::round(3.75f * effectiveScale));
+    float topMargin = margin;
+    float maxFitColWidth = (io.DisplaySize.x - margin * (NUM_COLS + 1)) / static_cast<float>(NUM_COLS);
+    float colWidth = std::min(std::round(202.5f * effectiveScale), maxFitColWidth);
+    colWidth = std::max(85.0f * effectiveScale, colWidth);
+
+    // Eclipse-inspired easing and staggered cascade across the 9 columns
     auto getColProgress = [](int col, float masterProgress, bool opening) -> float {
         if (opening) {
             float delay = static_cast<float>(col) * 0.016f;
             float t = std::clamp((masterProgress - delay) / std::max(0.001f, 1.0f - delay), 0.0f, 1.0f);
-            // easeOutCubic
             float inv = 1.0f - t;
             return 1.0f - inv * inv * inv;
         } else {
-            // Staggered reverse easeInCubic on close
-            float delay = static_cast<float>(9 - col) * 0.016f;
+            float delay = static_cast<float>(8 - col) * 0.016f;
             float invMaster = 1.0f - masterProgress;
             float t = std::clamp((invMaster - delay) / std::max(0.001f, 1.0f - delay), 0.0f, 1.0f);
             float closeT = t * t * t;
@@ -182,8 +234,8 @@ void Menu::draw() {
         for (auto& win : m_windows) {
             int c = std::clamp(win.column, 0, NUM_COLS - 1);
             win.pos = ImVec2(margin + c * (colWidth + margin), colY[c]);
-            float estimatedH = win.collapsed ? ImGui::GetFrameHeight() : (win.size.y > 20.0f ? win.size.y : 180.0f * effectiveScale);
-            colY[c] += estimatedH + margin * 2.0f;
+            float estimatedH = win.collapsed ? ImGui::GetFrameHeight() : (win.size.y > 14.0f ? win.size.y : 160.0f * effectiveScale);
+            colY[c] += estimatedH + margin;
         }
     }
 
@@ -191,34 +243,39 @@ void Menu::draw() {
 
     for (auto& win : m_windows) {
         float colAnim = getColProgress(win.column, m_animProgress, m_isOpen);
-        float ySlide = -(1.0f - colAnim) * (24.0f * effectiveScale);
+        float ySlide = -(1.0f - colAnim) * (20.0f * effectiveScale);
         float colAlpha = std::clamp(colAnim, 0.0f, 1.0f);
 
         if (isAnimating || m_sortFrames > 0) {
             ImGui::SetNextWindowPos(ImVec2(win.pos.x, win.pos.y + ySlide), ImGuiCond_Always);
         }
 
-        float availH = io.DisplaySize.y - win.pos.y - 10.0f * effectiveScale;
-        float maxWinH = std::clamp(availH, 100.0f * effectiveScale, std::min(io.DisplaySize.y * 0.70f, 750.0f * effectiveScale));
-        ImGui::SetNextWindowSizeConstraints(
-            ImVec2(colWidth, ImGui::GetFrameHeight()),
-            ImVec2(colWidth, maxWinH)
-        );
+        float headerH = ImGui::GetFrameHeight();
+        if (win.collapsed) {
+            ImGui::SetNextWindowSizeConstraints(ImVec2(colWidth, headerH), ImVec2(colWidth, headerH));
+        } else {
+            float maxWinH = std::max(headerH, io.DisplaySize.y - win.pos.y - 10.0f * effectiveScale);
+            ImGui::SetNextWindowSizeConstraints(
+                ImVec2(colWidth, headerH),
+                ImVec2(colWidth, maxWinH)
+            );
+        }
 
         ImGuiWindowFlags flags =
             ImGuiWindowFlags_AlwaysAutoResize |
             ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoSavedSettings |
-            ImGuiWindowFlags_NoTitleBar;
+            ImGuiWindowFlags_NoTitleBar |
+            ImGuiWindowFlags_NoScrollbar |
+            ImGuiWindowFlags_NoScrollWithMouse;
 
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, colAlpha);
         ImGui::PushID(win.title.c_str());
         if (ImGui::Begin(win.title.c_str(), nullptr, flags)) {
-            // Draw Mega Hack v9 custom pink header bar (#e83866) with '-' collapse icon on left
+            // Draw Mega Hack v9.1.3 custom header bar (#cba6f7) with '-' collapse icon on left
             ImVec2 winPos = ImGui::GetWindowPos();
             float winW = ImGui::GetWindowWidth();
-            float headerH = ImGui::GetFrameHeight();
-            auto cTitle = Config::get().getColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
+            auto cTitle = Config::get().getColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
             ImU32 headerCol = ImGui::ColorConvertFloat4ToU32(ImVec4(cTitle[0], cTitle[1], cTitle[2], colAlpha));
             ImU32 whiteCol = ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, colAlpha));
 
@@ -226,18 +283,18 @@ void Menu::draw() {
             dl->AddRectFilled(winPos, ImVec2(winPos.x + winW, winPos.y + headerH), headerCol);
 
             // Minus '-' icon on the left side of the header bar
-            float minusY = winPos.y + headerH * 0.5f;
+            float minusY = std::round(winPos.y + headerH * 0.5f);
             dl->AddLine(
                 ImVec2(winPos.x + 5.0f * effectiveScale, minusY),
                 ImVec2(winPos.x + 11.0f * effectiveScale, minusY),
                 whiteCol,
-                std::max(1.5f, 1.8f * effectiveScale)
+                std::max(1.2f, 1.8f * effectiveScale)
             );
 
             // Centered window title
             ImVec2 textSz = ImGui::CalcTextSize(win.title.c_str());
             dl->AddText(
-                ImVec2(winPos.x + (winW - textSz.x) * 0.5f, winPos.y + (headerH - textSz.y) * 0.5f),
+                ImVec2(std::round(winPos.x + (winW - textSz.x) * 0.5f), std::round(winPos.y + (headerH - textSz.y) * 0.5f)),
                 whiteCol,
                 win.title.c_str()
             );
@@ -256,7 +313,22 @@ void Menu::draw() {
             }
 
             if (!win.collapsed && win.drawContent) {
-                win.drawContent();
+                ImGui::SetCursorScreenPos(ImVec2(
+                    winPos.x + ImGui::GetStyle().WindowPadding.x,
+                    winPos.y + headerH + ImGui::GetStyle().WindowPadding.y
+                ));
+                if (win.scrollable) {
+                    float maxBodyH = std::max(
+                        80.0f * effectiveScale,
+                        io.DisplaySize.y - win.pos.y - headerH - 14.0f * effectiveScale
+                    );
+                    if (ImGui::BeginChild("##scroll_body", ImVec2(0.0f, maxBodyH), false, ImGuiWindowFlags_None)) {
+                        win.drawContent();
+                    }
+                    ImGui::EndChild();
+                } else {
+                    win.drawContent();
+                }
             }
 
             // Save measured window size for clean layout stacking
@@ -265,6 +337,10 @@ void Menu::draw() {
         ImGui::End();
         ImGui::PopID();
         ImGui::PopStyleVar();
+    }
+
+    if (activeFont) {
+        ImGui::PopFont();
     }
 
     if (m_sortFrames > 0 && m_isOpen && m_animProgress >= 0.999f) {
@@ -312,36 +388,43 @@ void Menu::drawAxisWindow() {
 
     // Row 5: Theme
     Theme::submenuPopup("Theme", "home_theme", [] {
-        static const char* presets[] = {"Axis Pink (Default)", "Mega Hack v8 Teal", "Classic Dark", "Crimson", "Amethyst", "Royal Blue"};
+        static const char* presets[] = {
+            "Mega Hack v9 Mauve (Default)",
+            "Mega Hack Pink",
+            "Mega Hack v8 Teal",
+            "Classic Dark",
+            "Crimson",
+            "Royal Blue"
+        };
         int curPreset = Config::get().getInt("home.theme", 0);
         for (int i = 0; i < 6; ++i) {
             if (ImGui::RadioButton(presets[i], curPreset == i)) {
                 Config::get().setInt("home.theme", i);
                 switch (i) {
-                    case 0: // Axis Pink (#e83866)
+                    case 0: // Mega Hack v9.1.3 Mauve (#cba6f7 / #1e1e2e)
+                        Config::get().setColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
+                        Config::get().setColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
+                        Config::get().setColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
+                        break;
+                    case 1: // Mega Hack Pink (#e83866 / #2a2a2a)
                         Config::get().setColor("home.theme.accent", {0.910f, 0.220f, 0.400f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.165f, 0.165f, 0.165f, 1.0f});
                         break;
-                    case 1: // Mega Hack v8 Teal (#4dbf9c)
+                    case 2: // Mega Hack v8 Teal (#4dbf9c)
                         Config::get().setColor("home.theme.accent", {0.302f, 0.749f, 0.612f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.302f, 0.749f, 0.612f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.161f, 0.161f, 0.161f, 1.0f});
                         break;
-                    case 2: // Classic Dark
+                    case 3: // Classic Dark
                         Config::get().setColor("home.theme.accent", {0.85f, 0.85f, 0.85f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.22f, 0.22f, 0.22f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.12f, 0.12f, 0.12f, 1.0f});
                         break;
-                    case 3: // Crimson
+                    case 4: // Crimson
                         Config::get().setColor("home.theme.accent", {0.92f, 0.18f, 0.22f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.92f, 0.18f, 0.22f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.15f, 0.14f, 0.14f, 1.0f});
-                        break;
-                    case 4: // Amethyst
-                        Config::get().setColor("home.theme.accent", {0.68f, 0.35f, 0.92f, 1.0f});
-                        Config::get().setColor("home.theme.title_accent", {0.68f, 0.35f, 0.92f, 1.0f});
-                        Config::get().setColor("home.theme.background", {0.15f, 0.14f, 0.17f, 1.0f});
                         break;
                     case 5: // Royal Blue
                         Config::get().setColor("home.theme.accent", {0.25f, 0.56f, 0.96f, 1.0f});
@@ -354,11 +437,11 @@ void Menu::drawAxisWindow() {
         }
         ImGui::Separator();
         ImGui::Text("Advanced");
-        auto& acc = Config::get().refColor("home.theme.accent", {0.910f, 0.220f, 0.400f, 1.0f});
+        auto& acc = Config::get().refColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
         if (ImGui::ColorEdit3("Accent", acc.data())) Config::get().save();
-        auto& tAcc = Config::get().refColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
+        auto& tAcc = Config::get().refColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
         if (ImGui::ColorEdit3("Title Accent", tAcc.data())) Config::get().save();
-        auto& bg = Config::get().refColor("home.theme.background", {0.165f, 0.165f, 0.165f, 1.0f});
+        auto& bg = Config::get().refColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
         if (ImGui::ColorEdit3("Background", bg.data())) Config::get().save();
         Theme::toggle("Dark Text", "home.theme.dark_text");
     });
@@ -383,7 +466,7 @@ void Menu::drawAxisWindow() {
     ImGui::SameLine(0.0f, 2.0f);
     Theme::keybindBox("Icon Hotkey", "home.shortcut.iconic", halfW);
 
-    // Row 8: Interface Scale 1.2x
+    // Row 8: Interface Scale 1x
     Theme::spinnerFloat("##home_scale", "Interface Scale", "x", "home.scale", 0.05f, 0.5f, 2.5f, "%.1f");
 
     // Row 9: Animations 250ms
@@ -672,10 +755,10 @@ void Menu::drawLevelWindow() {
         Theme::toggle("Player", "level.show_hitboxes.player");
         Theme::toggle("Player Rotation", "level.show_hitboxes.player_rot");
         Theme::toggle("Player Collision Block", "level.show_hitboxes.player_col");
-        Theme::toggle("Solids", "level.show_hitboxes.solids");
-        Theme::toggle("Hazards", "level.show_hitboxes.hazards");
-        Theme::toggle("Passable", "level.show_hitboxes.passable");
-        Theme::toggle("Specials", "level.show_hitboxes.specials");
+        Theme::toggleWithColor("Solids", "level.show_hitboxes.solids", "level.show_hitboxes.solids_color");
+        Theme::toggleWithColor("Hazards", "level.show_hitboxes.hazards", "level.show_hitboxes.hazards_color");
+        Theme::toggleWithColor("Passable", "level.show_hitboxes.passable", "level.show_hitboxes.passable_color");
+        Theme::toggleWithColor("Specials", "level.show_hitboxes.specials", "level.show_hitboxes.specials_color");
         Theme::toggle("Show Axis-Aligned", "level.show_hitboxes.axis_aligned", "LEVEL/SHOW_HITBOXES/DROPDOWN/AXIS_ALIGNED_BOX");
         Theme::toggle("Fill Hitboxes", "level.show_hitboxes.fill");
         Theme::spinnerFloat("##sh_op", "Opacity", "%", "level.show_hitboxes.opacity", 1.0f, 0.0f, 100.0f, "%.0f");
@@ -696,10 +779,10 @@ void Menu::drawLevelWindow() {
         Theme::toggle("Highlight Half-ticks", "level.show_hitboxes_trail.highlight_halfticks");
     });
     Theme::toggleWithPopup("Show Layout", "level.show_layout", "LEVEL/SHOW_LAYOUT/HACK_SHOW_LAYOUT", [] {
-        Theme::toggle("Background", "level.show_layout.bg");
-        Theme::toggle("Ground", "level.show_layout.ground");
-        Theme::toggle("Middle Ground", "level.show_layout.mg");
-        Theme::toggle("Objects", "level.show_layout.obj");
+        Theme::toggleWithColor("Background", "level.show_layout.bg", "level.show_layout.bg_color");
+        Theme::toggleWithColor("Ground", "level.show_layout.ground", "level.show_layout.ground_color");
+        Theme::toggleWithColor("Middle Ground", "level.show_layout.mg", "level.show_layout.mg_color");
+        Theme::toggleWithColor("Objects", "level.show_layout.obj", "level.show_layout.obj_color");
     });
     Theme::toggleWithPopup("Show Trajectory", "level.show_trajectory", "LEVEL/SHOW_TRAJECTORY/HACK_SHOW_TRAJECTORY", [] {
         Theme::spinnerInt("##st_iter", "Iterations", "", "level.show_trajectory.iterations", 10, 10, 1200);
@@ -722,7 +805,17 @@ void Menu::drawLevelWindow() {
         Theme::toggle("Disable in Practice", "level.startpos_switcher.disable_practice");
         Theme::spinnerFloat("##sps_sc", "Interface Scale", "x", "level.startpos_switcher.ui_scale", 0.05f, 0.25f, 3.0f, "%.2f");
         Theme::toggle("Switch After Death", "level.startpos_switcher.switch_after_death");
-        Theme::toggle("Quick Switch", "level.startpos_switcher.quick_switch");
+        Theme::toggleWithPopup("Quick Switch", "level.startpos_switcher.quick_switch", "", [] {
+            Theme::keybindBox("Level Start", "level.startpos_switcher.qs_0");
+            static const char* qsLabels[] = {
+                "1st StartPos", "2nd StartPos", "3rd StartPos", "4th StartPos", "5th StartPos",
+                "6th StartPos", "7th StartPos", "8th StartPos", "9th StartPos", "10th StartPos",
+                "11th StartPos", "12th StartPos", "13th StartPos", "14th StartPos", "15th StartPos"
+            };
+            for (int i = 0; i < 15; ++i) {
+                Theme::keybindBox(qsLabels[i], fmt::format("level.startpos_switcher.qs_{}", i + 1));
+            }
+        });
     });
 }
 
@@ -731,7 +824,7 @@ void Menu::drawLevelWindow() {
 // ============================================================================
 void Menu::drawStatusWindow() {
     Theme::submenuPopup("Field Formatting", "status_fields", [] {
-        for (int i = 1; i <= 6; ++i) {
+        for (int i = 1; i <= 24; ++i) {
             auto& lineStr = Config::get().refString(fmt::format("status.field.{}", i), "");
             ImGui::InputText(fmt::format("Status Line {}", i).c_str(), &lineStr);
         }
@@ -763,6 +856,10 @@ void Menu::drawStatusWindow() {
             for (int i = 0; i < 6; ++i) {
                 if (ImGui::RadioButton(positions[i], pos == i)) { pos = i; Config::get().save(); }
             }
+            Theme::splitButtons(
+                "Up",   [key] { Config::get().refInt(key + ".order", 0)--; Config::get().save(); }, "",
+                "Down", [key] { Config::get().refInt(key + ".order", 0)++; Config::get().save(); }, ""
+            );
             ImGui::Separator();
             Theme::toggle("Show Prefix", key + ".prefix");
             Theme::toggle("Show Units", key + ".units");
@@ -903,13 +1000,20 @@ void Menu::drawDisplayWindow() {
         "Real Time", "display.real_time", "DISPLAY/DELTA/HACK_REAL_TIME"
     );
     Theme::toggle("Borderless Classic", "display.borderless_classic", "DISPLAY/HACK_BORDERLESS_CLASSIC");
-    Theme::toggleWithPopup("Fullscreen", "display.fullscreen", "DISPLAY/FULLSCREEN/HACK_FULLSCREEN", [] {
-        static const char* fsModes[] = {"Exclusive", "Borderless"};
+
+    // Row 7 in Mega Hack v9.1.3: 50/50 split between Fullscreen toggle and Borderless/Exclusive mode selector
+    float totalW = ImGui::GetContentRegionAvail().x;
+    float halfW = (totalW - 2.0f) * 0.5f;
+    Theme::toggle("Fullscreen", "display.fullscreen", "DISPLAY/FULLSCREEN/HACK_FULLSCREEN", halfW);
+    ImGui::SameLine(0.0f, 2.0f);
+    static const char* fsModes[] = {"Exclusive", "Borderless"};
+    int fsIdx = std::clamp(Config::get().getInt("display.fullscreen_mode", 1), 0, 1);
+    Theme::submenuPopup(fsModes[fsIdx], "display_fs_mode", [] {
         int& m = Config::get().refInt("display.fullscreen_mode", 1);
         for (int i = 0; i < 2; ++i) {
             if (ImGui::RadioButton(fsModes[i], m == i)) { m = i; Config::get().save(); }
         }
-    });
+    }, "", halfW);
 }
 
 // ============================================================================
@@ -1043,9 +1147,11 @@ void Menu::drawReplayWindow() {
         "Play",   state == 2, [&state] { state = (state == 2 ? 0 : 2); Config::get().save(); }
     );
 
-    // Row 2: Filename input + dropdown arrow
+    // Row 2: Filename input + dropdown arrow with corner triangle
     float totalW = ImGui::GetContentRegionAvail().x;
-    float scale = Config::get().getFloat("home.scale", 1.2f);
+    auto& io = ImGui::GetIO();
+    float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
+    float scale = std::clamp(rawResScale * Config::get().getFloat("home.scale", 1.0f), 0.45f, 2.5f);
     float arrowW = std::max(14.0f * scale, totalW * 0.11f);
     float inputW = totalW - arrowW;
     ImGui::PushItemWidth(inputW);
@@ -1056,6 +1162,8 @@ void Menu::drawReplayWindow() {
     if (ImGui::Button("##replay_files_btn", ImVec2(arrowW, ImGui::GetFrameHeight()))) {
         ImGui::OpenPopup("##replay_files_popup");
     }
+    Theme::drawCornerArrow(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), scale);
+
     if (ImGui::BeginPopup("##replay_files_popup")) {
         auto files = hacks::listReplays();
         if (files.empty()) {
