@@ -29,7 +29,7 @@ class $modify(AxisMenuLayerInit, MenuLayer) {
 };
 
 class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
-    bool dispatchKeyboardMSG(enumKeyCodes key, bool isKeyDown, bool isKeyRepeat) {
+    bool dispatchKeyboardMSG(enumKeyCodes key, bool isKeyDown, bool isKeyRepeat, double timestamp) {
         auto& cfg = Config::get();
 
         if (isKeyDown && !isKeyRepeat) {
@@ -75,8 +75,10 @@ class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
         }
 
         // Dispatch hack keybinds
-        KeybindManager::get().onKeyEvent(key, isKeyDown, isKeyRepeat);
+        if (isKeyDown && !isKeyRepeat) {
+            KeybindManager::get().onKeyDown(key);
+        }
 
-        return CCKeyboardDispatcher::dispatchKeyboardMSG(key, isKeyDown, isKeyRepeat);
+        return CCKeyboardDispatcher::dispatchKeyboardMSG(key, isKeyDown, isKeyRepeat, timestamp);
     }
 };
