@@ -1,7 +1,6 @@
 #include "MobileUI.hpp"
 #include "Menu.hpp"
 #include "../Core/Config.hpp"
-#include "../Core/Localisation.hpp"
 #include "../Hacks/Hacks.hpp"
 
 #include <Geode/Geode.hpp>
@@ -28,14 +27,13 @@
 
 using namespace geode::prelude;
 using axis::core::Config;
-using axis::core::Localisation;
 
 namespace axis::ui {
 
 namespace {
 
 // ============================================================================
-// Theme Helpers (synchronized live with Config theme colors)
+// Theme Helpers (synchronized with Config theme colors)
 // ============================================================================
 static cocos2d::ccColor3B to3B(std::array<float, 4> const& c) {
     return {
@@ -71,12 +69,21 @@ static cocos2d::ccColor3B getSubPanelBgColor() {
     };
 }
 
-static cocos2d::ccColor3B getRowBgColor() {
+static cocos2d::ccColor3B getCardBgColor(bool active) {
+    if (active) {
+        auto acc = Config::get().getColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
+        auto bg = Config::get().getColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
+        return {
+            static_cast<GLubyte>(std::clamp(bg[0] * 0.72f + acc[0] * 0.28f, 0.0f, 1.0f) * 255.0f),
+            static_cast<GLubyte>(std::clamp(bg[1] * 0.72f + acc[1] * 0.28f, 0.0f, 1.0f) * 255.0f),
+            static_cast<GLubyte>(std::clamp(bg[2] * 0.72f + acc[2] * 0.28f, 0.0f, 1.0f) * 255.0f)
+        };
+    }
     auto bg = Config::get().getColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
     return {
-        static_cast<GLubyte>(std::clamp(bg[0] + 0.055f, 0.0f, 1.0f) * 255.0f),
-        static_cast<GLubyte>(std::clamp(bg[1] + 0.055f, 0.0f, 1.0f) * 255.0f),
-        static_cast<GLubyte>(std::clamp(bg[2] + 0.065f, 0.0f, 1.0f) * 255.0f)
+        static_cast<GLubyte>(std::clamp(bg[0] + 0.045f, 0.0f, 1.0f) * 255.0f),
+        static_cast<GLubyte>(std::clamp(bg[1] + 0.045f, 0.0f, 1.0f) * 255.0f),
+        static_cast<GLubyte>(std::clamp(bg[2] + 0.060f, 0.0f, 1.0f) * 255.0f)
     };
 }
 
@@ -91,11 +98,264 @@ static std::string toLowerAscii(std::string_view sv) {
 
 class AxisMobileMenu;
 static AxisMobileMenu* s_activeMenu = nullptr;
-static int s_selectedTabIndex = 1; // Default to "Level" (0 is "Search")
+static int s_selectedTabIndex = 0; // 0 = Level (most used on Android)
 
 // ============================================================================
-// MobileContentBuilder: Touch-friendly native Cocos2d component builder
-// (Combines QOLMod AndroidUI + Eclipse Cocos UI ergonomics)
+// AxisValueEditPopup: Tap any slider's numeric badge to type an exact value
+// (Avoids accidental keyboard popups while scrolling the menu!)
+// ============================================================================
+class AxisValueEditPopup : public geode::Popup {
+public:
+    static AxisValueEditPopup* create(
+        std::string const& title,
+        float currentVal,
+        float minVal,
+        float maxVal,
+        bool isInt,
+        int decimals,
+        std::function<void(float)> onApply
+    ) {
+        auto* ret = new AxisValueEditPopup();
+        if (ret && ret->initValue(title, currentVal, minVal, maxVal, isInt, decimals, std::move(onApply))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    TextInput* m_input = nullptr;
+    float m_min = 0.0f;
+    float m_max = 1.0f;
+    bool m_isInt = false;
+    std::function<void(float)> m_onApply;
+
+    bool initValue(
+        std::string const& title,
+        float currentVal,
+        float minVal,
+        float maxVal,
+        bool isInt,
+        int decimals,
+        std::function<void(float)> onApply
+    ) {
+        if (!Popup::init(240.0f, 130.0f)) return false;
+        m_min = minVal;
+        m_max = maxVal;
+        m_isInt = isInt;
+        m_onApply = std::move(onApply);
+
+        m_bgSprite->setVisible(false);
+
+        auto* border = NineSlice::create("square02b_001.png");
+        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
+        border->setColor(getAccentColor());
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+
+        auto* bg = NineSlice::create("square02b_001.png");
+        bg->setContentSize(m_size);
+        bg->setColor(getPanelBgColor());
+        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
+
+        auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
+        titleLbl->limitLabelWidth(180.0f, 0.45f, 0.2f);
+        titleLbl->setColor(getAccentColor());
+        m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -18.0f});
+
+        m_input = TextInput::create(160.0f, "Value");
+        m_input->setCommonFilter(isInt ? CommonFilter::Int : CommonFilter::Float);
+        m_input->setString(isInt
+            ? fmt::format("{}", static_cast<int>(std::lround(currentVal)))
+            : fmt::format("{:.{}f}", currentVal, decimals));
+        m_mainLayer->addChildAtPosition(m_input, Anchor::Center, {0.0f, 4.0f});
+
+        auto* okMenu = CCMenu::create();
+        okMenu->setContentSize({180.0f, 30.0f});
+        auto* okSpr = NineSlice::create("square02b_001.png");
+        okSpr->setContentSize({96.0f, 26.0f});
+        okSpr->setColor(getAccentColor());
+        auto* okLbl = CCLabelBMFont::create("Apply", "bigFont.fnt");
+        okLbl->setScale(0.45f);
+        okLbl->setColor({20, 20, 34});
+        okSpr->addChildAtPosition(okLbl, Anchor::Center);
+
+        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this](auto) {
+            applyAndClose();
+        });
+        okMenu->addChildAtPosition(okBtn, Anchor::Center);
+        m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 20.0f});
+
+        if (m_closeBtn) {
+            m_closeBtn->setPosition({m_size.width - 16.0f, m_size.height - 16.0f});
+            m_closeBtn->setScale(0.65f);
+        }
+        return true;
+    }
+
+    void applyAndClose() {
+        if (m_input) {
+            std::string s = m_input->getString();
+            if (!s.empty() && s != "-" && s != ".") {
+                try {
+                    float val = std::clamp(std::stof(s), m_min, m_max);
+                    if (m_isInt) val = std::round(val);
+                    if (m_onApply) m_onApply(val);
+                } catch (...) {}
+            }
+        }
+        this->onClose(nullptr);
+    }
+};
+
+// ============================================================================
+// AxisTouchSlider: Smooth, thumb-friendly Mauve slider (never steals scroll!)
+// ============================================================================
+class AxisTouchSlider : public cocos2d::CCLayer {
+public:
+    static AxisTouchSlider* create(
+        float width,
+        float minVal,
+        float maxVal,
+        float initialVal,
+        std::function<void(float)> onSlide,
+        std::function<void(float)> onEnd = nullptr
+    ) {
+        auto* ret = new AxisTouchSlider();
+        if (ret && ret->initSlider(width, minVal, maxVal, initialVal, std::move(onSlide), std::move(onEnd))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    void setRangedValue(float val) {
+        float span = std::max(0.0001f, m_max - m_min);
+        m_t = std::clamp((val - m_min) / span, 0.0f, 1.0f);
+        updateVisuals();
+    }
+
+    float getRangedValue() const {
+        return m_min + (m_max - m_min) * m_t;
+    }
+
+protected:
+    float m_width = 160.0f;
+    float m_min = 0.0f;
+    float m_max = 1.0f;
+    float m_t = 0.0f;
+    NineSlice* m_track = nullptr;
+    NineSlice* m_fill = nullptr;
+    CCSprite* m_thumb = nullptr;
+    bool m_dragging = false;
+    std::function<void(float)> m_onSlide;
+    std::function<void(float)> m_onEnd;
+
+    bool initSlider(
+        float width,
+        float minVal,
+        float maxVal,
+        float initialVal,
+        std::function<void(float)> onSlide,
+        std::function<void(float)> onEnd
+    ) {
+        if (!CCLayer::init()) return false;
+        m_width = std::max(60.0f, width);
+        m_min = minVal;
+        m_max = maxVal;
+        m_onSlide = std::move(onSlide);
+        m_onEnd = std::move(onEnd);
+
+        this->ignoreAnchorPointForPosition(false);
+        this->setContentSize({m_width, 22.0f});
+        this->setTouchMode(kCCTouchesOneByOne);
+        this->setTouchEnabled(true);
+        this->setTouchPriority(-129);
+
+        m_track = NineSlice::create("square02b_001.png");
+        m_track->setContentSize({m_width - 12.0f, 5.0f});
+        m_track->setColor({28, 28, 42});
+        m_track->setPosition({m_width * 0.5f, 11.0f});
+        this->addChild(m_track, 1);
+
+        m_fill = NineSlice::create("square02b_001.png");
+        m_fill->setAnchorPoint({0.0f, 0.5f});
+        m_fill->setPosition({6.0f, 11.0f});
+        m_fill->setColor(getAccentColor());
+        this->addChild(m_fill, 2);
+
+        m_thumb = CCSprite::create("sliderthumb.png");
+        if (!m_thumb) {
+            m_thumb = CCSprite::createWithSpriteFrameName("GJ_button_01.png");
+        }
+        if (m_thumb) {
+            m_thumb->setScale(0.62f);
+            m_thumb->setColor({245, 240, 255});
+            this->addChild(m_thumb, 3);
+        }
+
+        setRangedValue(initialVal);
+        return true;
+    }
+
+    void updateVisuals() {
+        float usable = std::max(1.0f, m_width - 12.0f);
+        float x = 6.0f + usable * m_t;
+        if (m_fill) {
+            m_fill->setContentSize({std::max(3.0f, usable * m_t), 5.0f});
+            m_fill->setColor(getAccentColor());
+        }
+        if (m_thumb) {
+            m_thumb->setPosition({x, 11.0f});
+        }
+    }
+
+    void updateFromTouch(CCTouch* touch) {
+        if (!touch) return;
+        CCPoint local = this->convertToNodeSpace(touch->getLocation());
+        float usable = std::max(1.0f, m_width - 12.0f);
+        m_t = std::clamp((local.x - 6.0f) / usable, 0.0f, 1.0f);
+        updateVisuals();
+        if (m_onSlide) m_onSlide(getRangedValue());
+    }
+
+    bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
+        if (!touch || !this->isVisible()) return false;
+        // Walk ancestors to make sure parent scroll/popup is visible
+        for (CCNode* p = this->getParent(); p; p = p->getParent()) {
+            if (!p->isVisible()) return false;
+        }
+        CCPoint local = this->convertToNodeSpace(touch->getLocation());
+        if (local.x < -8.0f || local.x > m_width + 8.0f || local.y < -6.0f || local.y > 28.0f) {
+            return false;
+        }
+        m_dragging = true;
+        if (m_thumb) m_thumb->setScale(0.74f);
+        updateFromTouch(touch);
+        return true;
+    }
+
+    void ccTouchMoved(CCTouch* touch, CCEvent*) override {
+        if (!m_dragging) return;
+        updateFromTouch(touch);
+    }
+
+    void ccTouchEnded(CCTouch* touch, CCEvent*) override {
+        if (!m_dragging) return;
+        m_dragging = false;
+        if (m_thumb) m_thumb->setScale(0.62f);
+        updateFromTouch(touch);
+        if (m_onEnd) m_onEnd(getRangedValue());
+    }
+
+    void ccTouchCancelled(CCTouch* touch, CCEvent* ev) override {
+        ccTouchEnded(touch, ev);
+    }
+};
+
+// ============================================================================
+// MobileContentBuilder: QOLMod 2-Column Grid + Full-Row Tap + Touch Sliders
 // ============================================================================
 class AxisMobileOptionsPopup;
 using OptionsBuilderFn = std::function<void(class MobileContentBuilder&)>;
@@ -105,84 +365,110 @@ public:
     MobileContentBuilder(CCNode* contentLayer, float width)
         : m_parent(contentLayer), m_width(width) {}
 
+    ~MobileContentBuilder() {
+        flushPendingGrid();
+    }
+
+    void finalize() {
+        flushPendingGrid();
+    }
+
     void addHeader(std::string const& title) {
+        flushPendingGrid();
         auto* row = CCNode::create();
-        row->setContentSize({m_width, 20.0f});
+        row->setContentSize({m_width, 19.0f});
 
         auto* lbl = CCLabelBMFont::create(title.c_str(), "goldFont.fnt");
         lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 14.0f, 0.48f, 0.2f);
+        lbl->limitLabelWidth(m_width - 12.0f, 0.44f, 0.2f);
         lbl->setColor(getAccentColor());
-        row->addChildAtPosition(lbl, Anchor::Left, {6.0f, 0.0f});
+        row->addChildAtPosition(lbl, Anchor::Left, {4.0f, 0.0f});
 
-        auto* line = CCLayerColor::create({203, 166, 247, 70}, m_width - 12.0f, 1.0f);
-        line->setPosition({6.0f, 1.0f});
+        auto* line = CCLayerColor::create({203, 166, 247, 70}, m_width - 8.0f, 1.0f);
+        line->setPosition({4.0f, 1.0f});
         row->addChild(line);
 
         m_parent->addChild(row);
     }
 
     void addNote(std::string const& text) {
+        flushPendingGrid();
         auto* row = CCNode::create();
         row->setContentSize({m_width, 18.0f});
         auto* lbl = CCLabelBMFont::create(text.c_str(), "chatFont.fnt");
         lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 16.0f, 0.65f, 0.3f);
+        lbl->limitLabelWidth(m_width - 14.0f, 0.62f, 0.3f);
         lbl->setColor({185, 190, 210});
-        row->addChildAtPosition(lbl, Anchor::Left, {8.0f, 0.0f});
+        row->addChildAtPosition(lbl, Anchor::Left, {6.0f, 0.0f});
         m_parent->addChild(row);
     }
 
+    // 2-column grid item (QOLMod-style): whole row card + checkbox are tappable!
     void addToggle(
         std::string const& label,
         std::string const& key,
         OptionsBuilderFn optionsFn = nullptr,
         std::function<void(bool)> onChanged = nullptr
-    );
+    ) {
+        float colW = (m_width - 4.0f) * 0.5f;
+        auto* card = makeToggleCard(colW, label, key, std::move(optionsFn), std::move(onChanged));
+        pushGridItem(card);
+    }
 
+    // Full-width row toggle + color swatch (cleanly spaced in popups / Universal)
     void addToggleWithColor(
         std::string const& label,
         std::string const& toggleKey,
         std::string const& colorKey,
         std::function<void()> onChanged = nullptr
     ) {
+        flushPendingGrid();
         auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 32.0f});
-
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 4.0f, 29.0f});
-        bg->setColor(getRowBgColor());
-        bg->setOpacity(175);
-        menu->addChildAtPosition(bg, Anchor::Center);
+        menu->setContentSize({m_width, 30.0f});
 
         bool curVal = Config::get().getBool(toggleKey, false);
-        auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.72f, [toggleKey, onChanged](CCMenuItemToggler* sender) {
+        auto* bg = NineSlice::create("square02b_001.png");
+        bg->setContentSize({m_width - 2.0f, 28.0f});
+        bg->setColor(getCardBgColor(curVal));
+        bg->setOpacity(curVal ? 215 : 170);
+        menu->addChildAtPosition(bg, Anchor::Center);
+
+        auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.70f, [toggleKey, bg, onChanged](CCMenuItemToggler* sender) {
             bool newVal = !sender->isToggled();
             Config::get().setBool(toggleKey, newVal);
             Config::get().markDirty();
+            if (bg) {
+                bg->setColor(getCardBgColor(newVal));
+                bg->setOpacity(newVal ? 215 : 170);
+            }
             if (onChanged) onChanged();
         });
         toggler->toggle(curVal);
-        menu->addChildAtPosition(toggler, Anchor::Left, {18.0f, 0.0f});
+        menu->addChildAtPosition(toggler, Anchor::Left, {16.0f, 0.0f});
 
         auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
         lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 78.0f, 0.44f, 0.2f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {36.0f, 0.0f});
+        lbl->limitLabelWidth(m_width - 78.0f, 0.42f, 0.2f);
+        menu->addChildAtPosition(lbl, Anchor::Left, {33.0f, 0.0f});
+
+        // Wide invisible hit area over label so tapping the text also toggles!
+        auto* tapHit = CCNode::create();
+        tapHit->setContentSize({m_width - 70.0f, 28.0f});
+        auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapHit, [toggler](auto) {
+            if (toggler) toggler->activate();
+        });
+        tapBtn->m_scaleMultiplier = 1.0f;
+        menu->addChildAtPosition(tapBtn, Anchor::Left, {(m_width - 70.0f) * 0.5f + 26.0f, 0.0f});
 
         auto* swatch = ColorChannelSprite::create();
-        swatch->setScale(0.62f);
-        auto curCol = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
-        swatch->setColor(to3B(curCol));
+        swatch->setScale(0.60f);
+        swatch->setColor(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
         auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, swatch, onChanged](auto) {
             auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
             auto* picker = ColorPickPopup::create(to4B(c));
             picker->setCallback([colorKey, swatch, onChanged](cocos2d::ccColor4B const& chosen) {
                 Config::get().setColor(colorKey, {
-                    chosen.r / 255.0f,
-                    chosen.g / 255.0f,
-                    chosen.b / 255.0f,
-                    chosen.a / 255.0f
+                    chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
                 });
                 Config::get().markDirty();
                 if (swatch) swatch->setColor({chosen.r, chosen.g, chosen.b});
@@ -190,7 +476,7 @@ public:
             });
             picker->show();
         });
-        menu->addChildAtPosition(colBtn, Anchor::Right, {-19.0f, 0.0f});
+        menu->addChildAtPosition(colBtn, Anchor::Right, {-18.0f, 0.0f});
 
         m_parent->addChild(menu);
     }
@@ -200,32 +486,30 @@ public:
         std::string const& colorKey,
         std::function<void()> onChanged = nullptr
     ) {
+        flushPendingGrid();
         auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 32.0f});
+        menu->setContentSize({m_width, 30.0f});
 
         auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 4.0f, 29.0f});
-        bg->setColor(getRowBgColor());
+        bg->setContentSize({m_width - 2.0f, 28.0f});
+        bg->setColor(getCardBgColor(false));
         bg->setOpacity(175);
         menu->addChildAtPosition(bg, Anchor::Center);
 
         auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
         lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 60.0f, 0.44f, 0.2f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {12.0f, 0.0f});
+        lbl->limitLabelWidth(m_width - 60.0f, 0.42f, 0.2f);
+        menu->addChildAtPosition(lbl, Anchor::Left, {10.0f, 0.0f});
 
         auto* swatch = ColorChannelSprite::create();
-        swatch->setScale(0.62f);
+        swatch->setScale(0.60f);
         swatch->setColor(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
         auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, swatch, onChanged](auto) {
             auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
             auto* picker = ColorPickPopup::create(to4B(c));
             picker->setCallback([colorKey, swatch, onChanged](cocos2d::ccColor4B const& chosen) {
                 Config::get().setColor(colorKey, {
-                    chosen.r / 255.0f,
-                    chosen.g / 255.0f,
-                    chosen.b / 255.0f,
-                    chosen.a / 255.0f
+                    chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
                 });
                 Config::get().markDirty();
                 if (swatch) swatch->setColor({chosen.r, chosen.g, chosen.b});
@@ -233,158 +517,173 @@ public:
             });
             picker->show();
         });
-        menu->addChildAtPosition(colBtn, Anchor::Right, {-19.0f, 0.0f});
+        menu->addChildAtPosition(colBtn, Anchor::Right, {-18.0f, 0.0f});
 
         m_parent->addChild(menu);
     }
 
-    void addFloatControl(
+    // Smooth draggable touch slider + clickable value badge to enter exact values
+    void addFloatSlider(
         std::string const& label,
         std::string const& key,
-        float step,
         float minVal,
         float maxVal,
         int decimals = 2,
         std::string const& suffix = "",
         std::function<void(float)> onChanged = nullptr
     ) {
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 34.0f});
+        flushPendingGrid();
+        auto* container = CCNode::create();
+        container->setContentSize({m_width, 40.0f});
 
         auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 4.0f, 31.0f});
-        bg->setColor(getRowBgColor());
+        bg->setContentSize({m_width - 2.0f, 38.0f});
+        bg->setColor(getCardBgColor(false));
         bg->setOpacity(175);
-        menu->addChildAtPosition(bg, Anchor::Center);
+        container->addChildAtPosition(bg, Anchor::Center);
 
         auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
         lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 146.0f, 0.42f, 0.2f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {10.0f, 0.0f});
+        lbl->limitLabelWidth(m_width - 84.0f, 0.38f, 0.18f);
+        container->addChildAtPosition(lbl, Anchor::TopLeft, {8.0f, -10.0f});
 
-        auto* input = TextInput::create(68.0f, "0");
-        input->setScale(0.72f);
-        input->setCommonFilter(CommonFilter::Float);
         float initVal = std::clamp(Config::get().getFloat(key, minVal), minVal, maxVal);
-        input->setString(fmt::format("{:.{}f}", initVal, decimals));
-        menu->addChildAtPosition(input, Anchor::Right, {-62.0f, 0.0f});
-
-        if (!suffix.empty()) {
-            auto* sufLbl = CCLabelBMFont::create(suffix.c_str(), "bigFont.fnt");
-            sufLbl->setScale(0.32f);
-            sufLbl->setColor({180, 184, 205});
-            menu->addChildAtPosition(sufLbl, Anchor::Right, {-98.0f, 0.0f});
-        }
-
-        input->setCallback([key, minVal, maxVal, onChanged](std::string const& str) {
-            if (str.empty() || str == "-" || str == ".") return;
-            try {
-                float parsed = std::clamp(std::stof(str), minVal, maxVal);
-                Config::get().setFloat(key, parsed);
-                Config::get().markDirty();
-                if (onChanged) onChanged(parsed);
-            } catch (...) {}
-        });
-
-        auto makeStepBtn = [&](const char* txt, float delta, float rightOffset) {
-            auto* spr = NineSlice::create("square02b_001.png");
-            spr->setContentSize({22.0f, 22.0f});
-            spr->setColor(getAccentColor());
-            spr->setOpacity(200);
-            auto* t = CCLabelBMFont::create(txt, "bigFont.fnt");
-            t->setScale(0.5f);
-            t->setColor({20, 20, 32});
-            spr->addChildAtPosition(t, Anchor::Center, {0.0f, 1.0f});
-
-            auto* btn = CCMenuItemExt::createSpriteExtra(spr, [key, delta, minVal, maxVal, decimals, input, onChanged](auto) {
-                float cur = Config::get().getFloat(key, minVal);
-                float next = std::clamp(cur + delta, minVal, maxVal);
-                Config::get().setFloat(key, next);
-                Config::get().markDirty();
-                if (input) input->setString(fmt::format("{:.{}f}", next, decimals));
-                if (onChanged) onChanged(next);
-            });
-            menu->addChildAtPosition(btn, Anchor::Right, {rightOffset, 0.0f});
+        auto fmtVal = [decimals, suffix](float v) {
+            return fmt::format("{:.{}f}{}", v, decimals, suffix);
         };
 
-        makeStepBtn("-", -step, -114.0f);
-        makeStepBtn("+", step, -18.0f);
+        auto* valBadgeBg = NineSlice::create("square02b_001.png");
+        valBadgeBg->setContentSize({64.0f, 15.0f});
+        valBadgeBg->setColor(getAccentColor());
+        valBadgeBg->setOpacity(225);
+        auto* valLbl = CCLabelBMFont::create(fmtVal(initVal).c_str(), "bigFont.fnt");
+        valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+        valLbl->setColor({20, 20, 34});
+        valBadgeBg->addChildAtPosition(valLbl, Anchor::Center);
 
-        m_parent->addChild(menu);
+        AxisTouchSlider* slider = nullptr;
+        slider = AxisTouchSlider::create(
+            m_width - 14.0f, minVal, maxVal, initVal,
+            [key, decimals, suffix, valLbl, onChanged, fmtVal](float val) {
+                Config::get().setFloat(key, val);
+                Config::get().syncFastCache();
+                if (valLbl) {
+                    valLbl->setString(fmtVal(val).c_str());
+                    valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+                }
+                if (onChanged) onChanged(val);
+            },
+            [key](float val) {
+                Config::get().setFloat(key, val);
+                Config::get().markDirty();
+            }
+        );
+        container->addChildAtPosition(slider, Anchor::Bottom, {0.0f, 12.0f});
+
+        auto* badgeMenu = CCMenu::create();
+        badgeMenu->setContentSize({68.0f, 17.0f});
+        auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, decimals, fmtVal, valLbl, slider, onChanged](auto) {
+            float cur = Config::get().getFloat(key, minVal);
+            auto* pop = AxisValueEditPopup::create(label, cur, minVal, maxVal, false, decimals,
+                [key, fmtVal, valLbl, slider, onChanged](float v) {
+                    Config::get().setFloat(key, v);
+                    Config::get().markDirty();
+                    if (valLbl) {
+                        valLbl->setString(fmtVal(v).c_str());
+                        valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+                    }
+                    if (slider) slider->setRangedValue(v);
+                    if (onChanged) onChanged(v);
+                });
+            if (pop) pop->show();
+        });
+        badgeMenu->addChildAtPosition(valBtn, Anchor::Center);
+        container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-38.0f, -10.0f});
+
+        m_parent->addChild(container);
     }
 
-    void addIntControl(
+    void addIntSlider(
         std::string const& label,
         std::string const& key,
-        int step,
         int minVal,
         int maxVal,
         std::string const& suffix = "",
         std::function<void(int)> onChanged = nullptr
     ) {
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 34.0f});
+        flushPendingGrid();
+        auto* container = CCNode::create();
+        container->setContentSize({m_width, 40.0f});
 
         auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 4.0f, 31.0f});
-        bg->setColor(getRowBgColor());
+        bg->setContentSize({m_width - 2.0f, 38.0f});
+        bg->setColor(getCardBgColor(false));
         bg->setOpacity(175);
-        menu->addChildAtPosition(bg, Anchor::Center);
+        container->addChildAtPosition(bg, Anchor::Center);
 
         auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
         lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 146.0f, 0.42f, 0.2f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {10.0f, 0.0f});
+        lbl->limitLabelWidth(m_width - 84.0f, 0.38f, 0.18f);
+        container->addChildAtPosition(lbl, Anchor::TopLeft, {8.0f, -10.0f});
 
-        auto* input = TextInput::create(68.0f, "0");
-        input->setScale(0.72f);
-        input->setCommonFilter(CommonFilter::Int);
         int initVal = std::clamp(Config::get().getInt(key, minVal), minVal, maxVal);
-        input->setString(fmt::format("{}", initVal));
-        menu->addChildAtPosition(input, Anchor::Right, {-62.0f, 0.0f});
-
-        if (!suffix.empty()) {
-            auto* sufLbl = CCLabelBMFont::create(suffix.c_str(), "bigFont.fnt");
-            sufLbl->setScale(0.3f);
-            sufLbl->setColor({180, 184, 205});
-            menu->addChildAtPosition(sufLbl, Anchor::Right, {-98.0f, 0.0f});
-        }
-
-        input->setCallback([key, minVal, maxVal, onChanged](std::string const& str) {
-            if (str.empty() || str == "-") return;
-            try {
-                int parsed = std::clamp(std::stoi(str), minVal, maxVal);
-                Config::get().setInt(key, parsed);
-                Config::get().markDirty();
-                if (onChanged) onChanged(parsed);
-            } catch (...) {}
-        });
-
-        auto makeStepBtn = [&](const char* txt, int delta, float rightOffset) {
-            auto* spr = NineSlice::create("square02b_001.png");
-            spr->setContentSize({22.0f, 22.0f});
-            spr->setColor(getAccentColor());
-            spr->setOpacity(200);
-            auto* t = CCLabelBMFont::create(txt, "bigFont.fnt");
-            t->setScale(0.5f);
-            t->setColor({20, 20, 32});
-            spr->addChildAtPosition(t, Anchor::Center, {0.0f, 1.0f});
-
-            auto* btn = CCMenuItemExt::createSpriteExtra(spr, [key, delta, minVal, maxVal, input, onChanged](auto) {
-                int cur = Config::get().getInt(key, minVal);
-                int next = std::clamp(cur + delta, minVal, maxVal);
-                Config::get().setInt(key, next);
-                Config::get().markDirty();
-                if (input) input->setString(fmt::format("{}", next));
-                if (onChanged) onChanged(next);
-            });
-            menu->addChildAtPosition(btn, Anchor::Right, {rightOffset, 0.0f});
+        auto fmtVal = [suffix](int v) {
+            return fmt::format("{}{}", v, suffix);
         };
 
-        makeStepBtn("-", -step, -114.0f);
-        makeStepBtn("+", step, -18.0f);
+        auto* valBadgeBg = NineSlice::create("square02b_001.png");
+        valBadgeBg->setContentSize({64.0f, 15.0f});
+        valBadgeBg->setColor(getAccentColor());
+        valBadgeBg->setOpacity(225);
+        auto* valLbl = CCLabelBMFont::create(fmtVal(initVal).c_str(), "bigFont.fnt");
+        valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+        valLbl->setColor({20, 20, 34});
+        valBadgeBg->addChildAtPosition(valLbl, Anchor::Center);
 
-        m_parent->addChild(menu);
+        AxisTouchSlider* slider = nullptr;
+        slider = AxisTouchSlider::create(
+            m_width - 14.0f, static_cast<float>(minVal), static_cast<float>(maxVal), static_cast<float>(initVal),
+            [key, minVal, maxVal, valLbl, onChanged, fmtVal](float val) {
+                int iv = std::clamp(static_cast<int>(std::lround(val)), minVal, maxVal);
+                Config::get().setInt(key, iv);
+                Config::get().syncFastCache();
+                if (valLbl) {
+                    valLbl->setString(fmtVal(iv).c_str());
+                    valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+                }
+                if (onChanged) onChanged(iv);
+            },
+            [key, minVal, maxVal](float val) {
+                int iv = std::clamp(static_cast<int>(std::lround(val)), minVal, maxVal);
+                Config::get().setInt(key, iv);
+                Config::get().markDirty();
+            }
+        );
+        container->addChildAtPosition(slider, Anchor::Bottom, {0.0f, 12.0f});
+
+        auto* badgeMenu = CCMenu::create();
+        badgeMenu->setContentSize({68.0f, 17.0f});
+        auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, fmtVal, valLbl, slider, onChanged](auto) {
+            int cur = Config::get().getInt(key, minVal);
+            auto* pop = AxisValueEditPopup::create(label, static_cast<float>(cur),
+                static_cast<float>(minVal), static_cast<float>(maxVal), true, 0,
+                [key, minVal, maxVal, fmtVal, valLbl, slider, onChanged](float v) {
+                    int iv = std::clamp(static_cast<int>(std::lround(v)), minVal, maxVal);
+                    Config::get().setInt(key, iv);
+                    Config::get().markDirty();
+                    if (valLbl) {
+                        valLbl->setString(fmtVal(iv).c_str());
+                        valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+                    }
+                    if (slider) slider->setRangedValue(static_cast<float>(iv));
+                    if (onChanged) onChanged(iv);
+                });
+            if (pop) pop->show();
+        });
+        badgeMenu->addChildAtPosition(valBtn, Anchor::Center);
+        container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-38.0f, -10.0f});
+
+        m_parent->addChild(container);
     }
 
     void addCycle(
@@ -394,28 +693,29 @@ public:
         std::function<void(int)> onChanged = nullptr
     ) {
         if (options.empty()) return;
+        flushPendingGrid();
         auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 34.0f});
+        menu->setContentSize({m_width, 30.0f});
 
         auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 4.0f, 31.0f});
-        bg->setColor(getRowBgColor());
+        bg->setContentSize({m_width - 2.0f, 28.0f});
+        bg->setColor(getCardBgColor(false));
         bg->setOpacity(175);
         menu->addChildAtPosition(bg, Anchor::Center);
 
         auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
         lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 154.0f, 0.42f, 0.2f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {10.0f, 0.0f});
+        lbl->limitLabelWidth(m_width - 154.0f, 0.40f, 0.18f);
+        menu->addChildAtPosition(lbl, Anchor::Left, {8.0f, 0.0f});
 
         int cur = std::clamp(Config::get().getInt(key, 0), 0, static_cast<int>(options.size()) - 1);
         auto* valLbl = CCLabelBMFont::create(options[cur].c_str(), "bigFont.fnt");
-        valLbl->limitLabelWidth(88.0f, 0.38f, 0.18f);
+        valLbl->limitLabelWidth(90.0f, 0.37f, 0.18f);
         valLbl->setColor(getAccentColor());
-        menu->addChildAtPosition(valLbl, Anchor::Right, {-70.0f, 0.0f});
+        menu->addChildAtPosition(valLbl, Anchor::Right, {-68.0f, 0.0f});
 
         auto* leftSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
-        leftSpr->setScale(0.48f);
+        leftSpr->setScale(0.46f);
         auto* leftBtn = CCMenuItemExt::createSpriteExtra(leftSpr, [key, options, valLbl, onChanged](auto) {
             int count = static_cast<int>(options.size());
             int idx = (Config::get().getInt(key, 0) - 1 + count) % count;
@@ -423,14 +723,14 @@ public:
             Config::get().markDirty();
             if (valLbl) {
                 valLbl->setString(options[idx].c_str());
-                valLbl->limitLabelWidth(88.0f, 0.38f, 0.18f);
+                valLbl->limitLabelWidth(90.0f, 0.37f, 0.18f);
             }
             if (onChanged) onChanged(idx);
         });
         menu->addChildAtPosition(leftBtn, Anchor::Right, {-124.0f, 0.0f});
 
         auto* rightSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
-        rightSpr->setScale(0.48f);
+        rightSpr->setScale(0.46f);
         rightSpr->setFlipX(true);
         auto* rightBtn = CCMenuItemExt::createSpriteExtra(rightSpr, [key, options, valLbl, onChanged](auto) {
             int count = static_cast<int>(options.size());
@@ -439,11 +739,11 @@ public:
             Config::get().markDirty();
             if (valLbl) {
                 valLbl->setString(options[idx].c_str());
-                valLbl->limitLabelWidth(88.0f, 0.38f, 0.18f);
+                valLbl->limitLabelWidth(90.0f, 0.37f, 0.18f);
             }
             if (onChanged) onChanged(idx);
         });
-        menu->addChildAtPosition(rightBtn, Anchor::Right, {-16.0f, 0.0f});
+        menu->addChildAtPosition(rightBtn, Anchor::Right, {-14.0f, 0.0f});
 
         m_parent->addChild(menu);
     }
@@ -454,22 +754,23 @@ public:
         std::string const& placeholder,
         std::function<void(std::string const&)> onChanged = nullptr
     ) {
+        flushPendingGrid();
         auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 34.0f});
+        menu->setContentSize({m_width, 32.0f});
 
         auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 4.0f, 31.0f});
-        bg->setColor(getRowBgColor());
+        bg->setContentSize({m_width - 2.0f, 30.0f});
+        bg->setColor(getCardBgColor(false));
         bg->setOpacity(175);
         menu->addChildAtPosition(bg, Anchor::Center);
 
         auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
         lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width * 0.38f, 0.4f, 0.2f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {10.0f, 0.0f});
+        lbl->limitLabelWidth(m_width * 0.36f, 0.38f, 0.18f);
+        menu->addChildAtPosition(lbl, Anchor::Left, {8.0f, 0.0f});
 
-        auto* input = TextInput::create(m_width * 0.55f, placeholder);
-        input->setScale(0.8f);
+        auto* input = TextInput::create(m_width * 0.54f, placeholder);
+        input->setScale(0.76f);
         input->setString(Config::get().getString(key, ""));
         input->setCallback([key, onChanged](std::string const& s) {
             Config::get().setString(key, s);
@@ -482,16 +783,17 @@ public:
     }
 
     void addButton(std::string const& label, std::function<void()> onClick, bool accent = false) {
+        flushPendingGrid();
         auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 32.0f});
+        menu->setContentSize({m_width, 30.0f});
 
         auto* spr = NineSlice::create("square02b_001.png");
-        spr->setContentSize({m_width - 8.0f, 27.0f});
-        spr->setColor(accent ? getAccentColor() : getRowBgColor());
-        spr->setOpacity(accent ? 235 : 220);
+        spr->setContentSize({m_width - 4.0f, 26.0f});
+        spr->setColor(accent ? getAccentColor() : getCardBgColor(false));
+        spr->setOpacity(accent ? 235 : 210);
 
         auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->limitLabelWidth(m_width - 28.0f, 0.44f, 0.2f);
+        lbl->limitLabelWidth(m_width - 22.0f, 0.41f, 0.18f);
         if (accent) lbl->setColor({20, 20, 34});
         spr->addChildAtPosition(lbl, Anchor::Center);
 
@@ -510,17 +812,18 @@ public:
         bool accent1 = false,
         bool accent2 = false
     ) {
+        flushPendingGrid();
         auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 32.0f});
-        float btnW = (m_width - 14.0f) * 0.5f;
+        menu->setContentSize({m_width, 29.0f});
+        float btnW = (m_width - 8.0f) * 0.5f;
 
         auto makeBtn = [&](std::string const& label, std::function<void()> cb, bool accent, Anchor anchor, float xOff) {
             auto* spr = NineSlice::create("square02b_001.png");
-            spr->setContentSize({btnW, 27.0f});
-            spr->setColor(accent ? getAccentColor() : getRowBgColor());
-            spr->setOpacity(accent ? 235 : 220);
+            spr->setContentSize({btnW, 25.0f});
+            spr->setColor(accent ? getAccentColor() : getCardBgColor(false));
+            spr->setOpacity(accent ? 235 : 210);
             auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-            lbl->limitLabelWidth(btnW - 14.0f, 0.42f, 0.18f);
+            lbl->limitLabelWidth(btnW - 12.0f, 0.39f, 0.18f);
             if (accent) lbl->setColor({20, 20, 34});
             spr->addChildAtPosition(lbl, Anchor::Center);
 
@@ -530,18 +833,82 @@ public:
             menu->addChildAtPosition(btn, anchor, {xOff, 0.0f});
         };
 
-        makeBtn(label1, std::move(cb1), accent1, Anchor::Left, btnW * 0.5f + 4.0f);
-        makeBtn(label2, std::move(cb2), accent2, Anchor::Right, -(btnW * 0.5f + 4.0f));
+        makeBtn(label1, std::move(cb1), accent1, Anchor::Left, btnW * 0.5f + 2.0f);
+        makeBtn(label2, std::move(cb2), accent2, Anchor::Right, -(btnW * 0.5f + 2.0f));
+        m_parent->addChild(menu);
+    }
+
+    void addButtonRow(std::vector<std::pair<std::string, std::function<void()>>> items) {
+        if (items.empty()) return;
+        flushPendingGrid();
+        auto* menu = CCMenu::create();
+        menu->setContentSize({m_width, 28.0f});
+        int n = static_cast<int>(items.size());
+        float gap = 4.0f;
+        float btnW = (m_width - gap * static_cast<float>(n - 1) - 2.0f) / static_cast<float>(n);
+        for (int i = 0; i < n; ++i) {
+            auto* spr = NineSlice::create("square02b_001.png");
+            spr->setContentSize({btnW, 24.0f});
+            spr->setColor(getCardBgColor(false));
+            spr->setOpacity(210);
+            auto* lbl = CCLabelBMFont::create(items[i].first.c_str(), "bigFont.fnt");
+            lbl->limitLabelWidth(btnW - 8.0f, 0.36f, 0.16f);
+            lbl->setColor(getAccentColor());
+            spr->addChildAtPosition(lbl, Anchor::Center);
+
+            auto cb = items[i].second;
+            auto* btn = CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
+                if (cb) cb();
+            });
+            float cx = 1.0f + btnW * 0.5f + static_cast<float>(i) * (btnW + gap);
+            btn->setPosition({cx, 14.0f});
+            menu->addChild(btn);
+        }
         m_parent->addChild(menu);
     }
 
 private:
     CCNode* m_parent = nullptr;
     float m_width = 320.0f;
+    CCNode* m_pendingLeftCard = nullptr;
+
+    CCNode* makeToggleCard(
+        float colW,
+        std::string const& label,
+        std::string const& key,
+        OptionsBuilderFn optionsFn,
+        std::function<void(bool)> onChanged
+    );
+
+    void pushGridItem(CCNode* card) {
+        if (!m_pendingLeftCard) {
+            m_pendingLeftCard = card;
+        } else {
+            auto* row = CCNode::create();
+            row->setContentSize({m_width, 29.0f});
+            m_pendingLeftCard->setPosition({0.0f, 0.0f});
+            card->setPosition({m_width - card->getContentWidth(), 0.0f});
+            row->addChild(m_pendingLeftCard);
+            row->addChild(card);
+            m_parent->addChild(row);
+            m_pendingLeftCard = nullptr;
+        }
+    }
+
+    void flushPendingGrid() {
+        if (m_pendingLeftCard) {
+            auto* row = CCNode::create();
+            row->setContentSize({m_width, 29.0f});
+            m_pendingLeftCard->setPosition({0.0f, 0.0f});
+            row->addChild(m_pendingLeftCard);
+            m_parent->addChild(row);
+            m_pendingLeftCard = nullptr;
+        }
+    }
 };
 
 // ============================================================================
-// AxisMobileOptionsPopup: Sub-options modal popup (Eclipse OptionsPopup + QOLMod OptionsUI)
+// AxisMobileOptionsPopup: Modal Options Popup (with 2-column grid + Sliders)
 // ============================================================================
 class AxisMobileOptionsPopup : public geode::Popup {
 public:
@@ -564,20 +931,20 @@ protected:
         auto* border = NineSlice::create("square02b_001.png");
         border->setContentSize(m_size + CCSize{3.0f, 3.0f});
         border->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(border, Anchor::Center, {0.0f, 0.0f});
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
 
         auto* panel = NineSlice::create("square02b_001.png");
         panel->setContentSize(m_size);
         panel->setColor(getPanelBgColor());
-        m_mainLayer->addChildAtPosition(panel, Anchor::Center, {0.0f, 0.0f});
+        m_mainLayer->addChildAtPosition(panel, Anchor::Center);
 
         auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
-        titleLbl->limitLabelWidth(300.0f, 0.55f, 0.25f);
+        titleLbl->limitLabelWidth(290.0f, 0.52f, 0.25f);
         titleLbl->setColor(getAccentColor());
         m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -18.0f});
 
         if (m_closeBtn) {
-            m_closeBtn->setPosition({18.0f, m_size.height - 18.0f});
+            m_closeBtn->setPosition({m_size.width - 18.0f, m_size.height - 18.0f});
             m_closeBtn->setScale(0.75f);
         }
 
@@ -592,8 +959,11 @@ protected:
         scroll->setCancelTouchLimit(8.0f);
         scroll->setPosition({(m_size.width - listSize.width) * 0.5f - 4.0f, 10.0f});
 
-        MobileContentBuilder contentBuilder(scroll->m_contentLayer, listSize.width - 8.0f);
-        if (builder) builder(contentBuilder);
+        {
+            MobileContentBuilder contentBuilder(scroll->m_contentLayer, listSize.width - 8.0f);
+            if (builder) builder(contentBuilder);
+            contentBuilder.finalize();
+        }
 
         scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
         scroll->scrollToTop();
@@ -612,59 +982,69 @@ protected:
     }
 };
 
-void MobileContentBuilder::addToggle(
+CCNode* MobileContentBuilder::makeToggleCard(
+    float colW,
     std::string const& label,
     std::string const& key,
     OptionsBuilderFn optionsFn,
     std::function<void(bool)> onChanged
 ) {
     auto* menu = CCMenu::create();
-    menu->setContentSize({m_width, 32.0f});
-
-    auto* bg = NineSlice::create("square02b_001.png");
-    bg->setContentSize({m_width - 4.0f, 29.0f});
-    bg->setColor(getRowBgColor());
-    bg->setOpacity(175);
-    menu->addChildAtPosition(bg, Anchor::Center);
+    menu->setContentSize({colW, 28.0f});
+    menu->setAnchorPoint({0.0f, 0.0f});
 
     bool curVal = Config::get().getBool(key, false);
-    auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.72f, [key, onChanged](CCMenuItemToggler* sender) {
+    auto* bg = NineSlice::create("square02b_001.png");
+    bg->setContentSize({colW, 27.0f});
+    bg->setColor(getCardBgColor(curVal));
+    bg->setOpacity(curVal ? 225 : 170);
+    menu->addChildAtPosition(bg, Anchor::Center);
+
+    bool isCheating = Config::get().isKeyFlaggedByRuleset(key);
+    auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
+    lbl->setAnchorPoint({0.0f, 0.5f});
+    float textMaxW = colW - (optionsFn ? 54.0f : 32.0f);
+    lbl->limitLabelWidth(textMaxW, 0.36f, 0.16f);
+    lbl->setColor(isCheating ? ccColor3B{243, 165, 188} : ccColor3B{245, 246, 252});
+    menu->addChildAtPosition(lbl, Anchor::Left, {27.0f, 0.0f});
+
+    auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.64f, [key, bg, onChanged](CCMenuItemToggler* sender) {
         bool newVal = !sender->isToggled();
         Config::get().setBool(key, newVal);
         Config::get().markDirty();
+        if (bg) {
+            bg->setColor(getCardBgColor(newVal));
+            bg->setOpacity(newVal ? 225 : 170);
+        }
         if (onChanged) onChanged(newVal);
     });
     toggler->toggle(curVal);
-    menu->addChildAtPosition(toggler, Anchor::Left, {18.0f, 0.0f});
+    menu->addChildAtPosition(toggler, Anchor::Left, {14.0f, 0.0f});
 
-    float labelWidth = m_width - (optionsFn ? 78.0f : 48.0f);
-    auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-    lbl->setAnchorPoint({0.0f, 0.5f});
-    lbl->limitLabelWidth(labelWidth, 0.44f, 0.2f);
-    menu->addChildAtPosition(lbl, Anchor::Left, {36.0f, 0.0f});
-
-    // Flagged cheat indicator dot on toggle row
-    if (Config::get().isKeyFlaggedByRuleset(key)) {
-        auto* dot = CCLabelBMFont::create(".", "bigFont.fnt");
-        dot->setScale(0.8f);
-        dot->setColor({243, 139, 168});
-        menu->addChildAtPosition(dot, Anchor::Right, {optionsFn ? -38.0f : -12.0f, 4.0f});
-    }
+    // Make the entire label/card area toggle the hack on tap (way more comfortable on phone!)
+    float tapW = colW - (optionsFn ? 24.0f : 2.0f);
+    auto* tapZone = CCNode::create();
+    tapZone->setContentSize({tapW, 27.0f});
+    auto* rowTapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [toggler](auto) {
+        if (toggler) toggler->activate();
+    });
+    rowTapBtn->m_scaleMultiplier = 1.0f;
+    menu->addChildAtPosition(rowTapBtn, Anchor::Left, {tapW * 0.5f + 1.0f, 0.0f});
 
     if (optionsFn) {
-        auto* gearBtn = CCMenuItemExt::createSpriteExtraWithFrameName("GJ_optionsBtn02_001.png", 0.58f, [label, optionsFn](auto) {
+        auto* gearBtn = CCMenuItemExt::createSpriteExtraWithFrameName("GJ_optionsBtn02_001.png", 0.52f, [label, optionsFn](auto) {
             if (auto* pop = AxisMobileOptionsPopup::create(label, optionsFn)) {
                 pop->show();
             }
         });
-        menu->addChildAtPosition(gearBtn, Anchor::Right, {-19.0f, 0.0f});
+        menu->addChildAtPosition(gearBtn, Anchor::Right, {-13.0f, 0.0f});
     }
 
-    m_parent->addChild(menu);
+    return menu;
 }
 
 // ============================================================================
-// Search Registry (mirrors all toggles + options for instant Android Search)
+// Options Builders & Search Registry (Android-Relevant Working Hacks Only!)
 // ============================================================================
 struct SearchableHack {
     std::string category;
@@ -676,7 +1056,8 @@ struct SearchableHack {
 
 static void addStatusItemOptions(MobileContentBuilder& b, std::string const& key, std::function<void(MobileContentBuilder&)> extra = nullptr) {
     static std::vector<std::string> const kPositions = {
-        "Top-left", "Top-right", "Bottom-left", "Bottom-right", "Top-centre", "Bottom-centre"
+        "Top-left", "Top-right", "Bottom-left", "Bottom-right",
+        "Top-centre", "Bottom-centre", "Center-left", "Center-right", "Centre"
     };
     b.addCycle("Position", key + ".pos", kPositions);
     b.addToggle("Show Units", key + ".units");
@@ -687,18 +1068,17 @@ static OptionsBuilderFn makeNoclipOptions() {
     return [](MobileContentBuilder& b) {
         b.addToggle("Player 1", "level.noclip.p1");
         b.addToggle("Player 2", "level.noclip.p2");
-        b.addToggle("Safe Mode", "level.noclip.safe_mode");
+        b.addToggle("Passable Plat", "level.noclip.passable_plat");
         b.addToggleWithColor("Noclip Tint", "level.noclip.tint", "level.noclip.tint_color");
-        b.addToggle("Passable Platformer", "level.noclip.passable_plat");
     };
 }
 
 static OptionsBuilderFn makeNoclipLimitsOptions() {
     return [](MobileContentBuilder& b) {
-        b.addToggle("Enable Accuracy Limit", "level.noclip_limits.acc_on");
-        b.addFloatControl("Accuracy Limit", "level.noclip_limits.acc_limit", 0.5f, 1.0f, 100.0f, 2, "%");
-        b.addToggle("Enable Death Limit", "level.noclip_limits.deaths_on");
-        b.addIntControl("Death Limit", "level.noclip_limits.deaths_limit", 1, 1, 1000, "");
+        b.addToggle("Accuracy Limit", "level.noclip_limits.acc_on");
+        b.addFloatSlider("Min Accuracy", "level.noclip_limits.acc_limit", 50.0f, 100.0f, 1, "%");
+        b.addToggle("Death Limit", "level.noclip_limits.deaths_on");
+        b.addIntSlider("Max Deaths", "level.noclip_limits.deaths_limit", 1, 100, "");
     };
 }
 
@@ -713,15 +1093,15 @@ static OptionsBuilderFn makeNoCollisionOptions() {
 
 static OptionsBuilderFn makeShowHitboxesOptions() {
     return [](MobileContentBuilder& b) {
-        b.addToggle("Player", "level.show_hitboxes.player");
-        b.addToggle("Player Collision Block", "level.show_hitboxes.player_col");
+        b.addToggle("Player Box", "level.show_hitboxes.player");
+        b.addToggle("Inner Box", "level.show_hitboxes.player_col");
+        b.addToggle("Fill Hitboxes", "level.show_hitboxes.fill");
         b.addToggleWithColor("Solids", "level.show_hitboxes.solids", "level.show_hitboxes.solids_color");
         b.addToggleWithColor("Hazards", "level.show_hitboxes.hazards", "level.show_hitboxes.hazards_color");
         b.addToggleWithColor("Passable", "level.show_hitboxes.passable", "level.show_hitboxes.passable_color");
         b.addToggleWithColor("Specials", "level.show_hitboxes.specials", "level.show_hitboxes.specials_color");
-        b.addToggle("Fill Hitboxes", "level.show_hitboxes.fill");
-        b.addFloatControl("Opacity", "level.show_hitboxes.opacity", 5.0f, 0.0f, 100.0f, 0, "%");
-        b.addFloatControl("Stroke Size", "level.show_hitboxes.stroke", 0.25f, 0.25f, 10.0f, 2, "");
+        b.addFloatSlider("Opacity", "level.show_hitboxes.opacity", 5.0f, 100.0f, 0, "%");
+        b.addFloatSlider("Stroke Size", "level.show_hitboxes.stroke", 0.25f, 5.0f, 2, "");
     };
 }
 
@@ -734,10 +1114,10 @@ static OptionsBuilderFn makeShowHitboxesOnDeathOptions() {
 
 static OptionsBuilderFn makeShowHitboxesTrailOptions() {
     return [](MobileContentBuilder& b) {
-        b.addIntControl("Draw Length", "level.show_hitboxes_trail.max_draw", 20, 10, 2400, "");
-        b.addFloatControl("Trail Opacity", "level.show_hitboxes_trail.opacity", 5.0f, 0.0f, 100.0f, 0, "%");
-        b.addToggle("Require Show Hitboxes", "level.show_hitboxes_trail.require_hitboxes");
-        b.addToggle("Highlight Half-ticks", "level.show_hitboxes_trail.highlight_halfticks");
+        b.addToggle("Require Hitboxes", "level.show_hitboxes_trail.require_hitboxes");
+        b.addToggle("Highlight Half-Ticks", "level.show_hitboxes_trail.highlight_halfticks");
+        b.addIntSlider("Trail Length", "level.show_hitboxes_trail.max_draw", 10, 1200, "");
+        b.addFloatSlider("Trail Opacity", "level.show_hitboxes_trail.opacity", 5.0f, 100.0f, 0, "%");
     };
 }
 
@@ -752,12 +1132,12 @@ static OptionsBuilderFn makeShowLayoutOptions() {
 
 static OptionsBuilderFn makeStartPosOptions() {
     return [](MobileContentBuilder& b) {
-        b.addToggle("Classic Arrows UI", "level.startpos_switcher.classic_ui");
-        b.addToggle("Hide On-Screen UI", "level.startpos_switcher.hide_ui");
-        b.addToggle("Allow in Rated Levels", "level.startpos_switcher.allow_rated");
-        b.addToggle("Disable in Practice", "level.startpos_switcher.disable_practice");
-        b.addFloatControl("UI Scale", "level.startpos_switcher.ui_scale", 0.1f, 0.25f, 3.0f, 2, "x");
-        b.addToggle("Switch After Death", "level.startpos_switcher.switch_after_death");
+        b.addToggle("On-Screen Arrows", "level.startpos_switcher.classic_ui");
+        b.addToggle("Hide HUD", "level.startpos_switcher.hide_ui");
+        b.addToggle("Allow in Rated", "level.startpos_switcher.allow_rated");
+        b.addToggle("Disable Practice", "level.startpos_switcher.disable_practice");
+        b.addToggle("Switch on Death", "level.startpos_switcher.switch_after_death");
+        b.addFloatSlider("Switcher Scale", "level.startpos_switcher.ui_scale", 0.4f, 2.5f, 2, "x");
         b.addSplitButtons(
             "Prev StartPos", [] { hacks::switchStartPosDelta(-1); },
             "Next StartPos", [] { hacks::switchStartPosDelta(1); }
@@ -767,26 +1147,26 @@ static OptionsBuilderFn makeStartPosOptions() {
 
 static OptionsBuilderFn makeSmartStartPosOptions() {
     return [](MobileContentBuilder& b) {
-        b.addToggle("Gamemode Portals", "level.smart_startpos.gamemode");
-        b.addToggle("Speed Portals", "level.smart_startpos.speed");
-        b.addToggle("Size Portals", "level.smart_startpos.size");
-        b.addToggle("Mirror Portals", "level.smart_startpos.mirror");
+        b.addToggle("Gamemode", "level.smart_startpos.gamemode");
+        b.addToggle("Speed", "level.smart_startpos.speed");
+        b.addToggle("Size", "level.smart_startpos.size");
+        b.addToggle("Mirror", "level.smart_startpos.mirror");
     };
 }
 
 static OptionsBuilderFn makeAutoClickerOptions() {
     return [](MobileContentBuilder& b) {
-        b.addIntControl("Hold Frames", "level.auto_clicker.hold", 1, 1, 1000);
-        b.addIntControl("Release Frames", "level.auto_clicker.release", 1, 1, 1000);
-        b.addIntControl("Offset Frames", "level.auto_clicker.offset", 1, 0, 1000);
+        b.addIntSlider("Hold Frames", "level.auto_clicker.hold", 1, 60);
+        b.addIntSlider("Release Frames", "level.auto_clicker.release", 1, 60);
+        b.addIntSlider("Offset Frames", "level.auto_clicker.offset", 0, 120);
         b.addCycle("Target", "level.auto_clicker.mode", {"Both", "Player 1", "Player 2"});
     };
 }
 
 static OptionsBuilderFn makeAutoKillOptions() {
     return [](MobileContentBuilder& b) {
-        b.addFloatControl("Classic %", "level.auto_kill.classic_pct", 1.0f, 0.0f, 100.0f, 1, "%");
-        b.addFloatControl("Platformer Time", "level.auto_kill.plat_time", 1.0f, 0.1f, 3600.0f, 1, "s");
+        b.addFloatSlider("Classic %", "level.auto_kill.classic_pct", 1.0f, 100.0f, 1, "%");
+        b.addFloatSlider("Platformer (s)", "level.auto_kill.plat_time", 1.0f, 300.0f, 1, "s");
     };
 }
 
@@ -801,97 +1181,90 @@ static OptionsBuilderFn makeAutoCoinsOptions() {
 static OptionsBuilderFn makeHitboxMultOptions() {
     return [](MobileContentBuilder& b) {
         b.addToggle("Scale Hazards", "level.hitbox_mult.hazards");
-        b.addFloatControl("Hazards Mult", "level.hitbox_mult.hazards_val", 0.05f, 0.01f, 10.0f, 2, "x");
+        b.addFloatSlider("Hazards Mult", "level.hitbox_mult.hazards_val", 0.1f, 3.0f, 2, "x");
         b.addToggle("Scale Saws", "level.hitbox_mult.saws");
-        b.addFloatControl("Saws Mult", "level.hitbox_mult.saws_val", 0.05f, 0.01f, 10.0f, 2, "x");
+        b.addFloatSlider("Saws Mult", "level.hitbox_mult.saws_val", 0.1f, 3.0f, 2, "x");
         b.addToggle("Scale Solids", "level.hitbox_mult.solids");
-        b.addFloatControl("Solids Mult", "level.hitbox_mult.solids_val", 0.05f, 0.01f, 10.0f, 2, "x");
+        b.addFloatSlider("Solids Mult", "level.hitbox_mult.solids_val", 0.1f, 3.0f, 2, "x");
     };
 }
 
 static OptionsBuilderFn makeRespawnTimeOptions() {
     return [](MobileContentBuilder& b) {
-        b.addIntControl("Delay (ms)", "level.respawn_time.ms", 50, 0, 5000);
+        b.addIntSlider("Delay (ms)", "level.respawn_time.ms", 0, 3000, "ms");
         b.addToggle("Ignore Speedhack", "level.respawn_time.ignore_speedhack");
     };
 }
 
 static OptionsBuilderFn makeRandomSeedOptions() {
     return [](MobileContentBuilder& b) {
-        b.addIntControl("Seed", "level.random_seed.seed", 1, 0, 9999999);
         b.addToggle("Lock Variance", "level.random_seed.lock_variance");
+        b.addIntSlider("Seed", "level.random_seed.seed", 1, 99999);
     };
 }
 
 static OptionsBuilderFn makeAccuratePctOptions() {
     return [](MobileContentBuilder& b) {
-        b.addToggle("Better Calculation", "cosmetic.accurate_percentage.better_calc");
-        b.addIntControl("Decimals", "cosmetic.accurate_percentage.decimals", 1, 0, 8);
+        b.addToggle("Fix 0% / Precision", "cosmetic.accurate_percentage.better_calc");
+        b.addIntSlider("Decimals", "cosmetic.accurate_percentage.decimals", 0, 6);
     };
 }
 
 static OptionsBuilderFn makeWavePulseOptions() {
     return [](MobileContentBuilder& b) {
-        b.addFloatControl("Multiplier", "cosmetic.wave_pulse_size.mult", 0.1f, 0.0f, 10.0f, 1, "x");
+        b.addFloatSlider("Pulse Size", "cosmetic.wave_pulse_size.mult", 0.0f, 5.0f, 2, "x");
     };
 }
 
 static OptionsBuilderFn makeTrailCuttingOptions() {
     return [](MobileContentBuilder& b) {
-        b.addFloatControl("Cut Rate", "cosmetic.trail_cutting.rate", 0.1f, 0.1f, 10.0f, 1, "x");
-    };
-}
-
-static OptionsBuilderFn makeCBFOptions() {
-    return [](MobileContentBuilder& b) {
-        b.addToggle("Click on Steps", "level.cbf.click_on_steps", nullptr, [](bool) {
-            hacks::syncCBFSettings();
-        });
+        b.addFloatSlider("Cut Rate", "cosmetic.trail_cutting.rate", 0.1f, 5.0f, 2, "x");
     };
 }
 
 static std::vector<SearchableHack> getAllSearchableHacks() {
     return {
-        // Level
+        // Level (working Android gameplay features only)
         {"Level", "Noclip", "level.noclip", makeNoclipOptions()},
-        {"Level", "Noclip Limits", "level.noclip_limits", makeNoclipLimitsOptions()},
-        {"Level", "No Collision", "level.no_collision", makeNoCollisionOptions()},
         {"Level", "Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions()},
-        {"Level", "Show Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions()},
-        {"Level", "Show Hitboxes Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions()},
-        {"Level", "Show Layout", "level.show_layout", makeShowLayoutOptions()},
-        {"Level", "Show Triggers", "level.show_triggers", nullptr},
+        {"Level", "Noclip Limits", "level.noclip_limits", makeNoclipLimitsOptions()},
+        {"Level", "Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions()},
+        {"Level", "Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions()},
+        {"Level", "No Collision", "level.no_collision", makeNoCollisionOptions()},
         {"Level", "StartPos Switcher", "level.startpos_switcher", makeStartPosOptions()},
         {"Level", "Smart StartPos", "level.smart_startpos", makeSmartStartPosOptions()},
-        {"Level", "Hitbox Multiplier", "level.hitbox_multiplier", makeHitboxMultOptions()},
-        {"Level", "Instant Complete", "level.instant_complete", nullptr},
         {"Level", "Jump Hack", "level.jump_hack", nullptr},
+        {"Level", "Instant Complete", "level.instant_complete", nullptr},
+        {"Level", "Practice Music", "level.practice_music", nullptr},
+        {"Level", "0% Practice Win", "level.0_practice_complete", nullptr},
+        {"Level", "Practice Coins", "level.collect_coins_practice", nullptr},
+        {"Level", "No Chk Limit", "level.checkpoint_limit_bypass", nullptr},
+        {"Level", "All Modes Plat", "level.all_modes_platformer", nullptr},
+        {"Level", "Force Platformer", "level.force_platformer", nullptr},
+        {"Level", "Auto Song DL", "level.auto_song_download", nullptr},
+        {"Level", "Auto Pickup Coins", "level.auto_pickup_coins", makeAutoCoinsOptions()},
+        {"Level", "Show Layout", "level.show_layout", makeShowLayoutOptions()},
+        {"Level", "Show Triggers", "level.show_triggers", nullptr},
+        {"Level", "Hitbox Mult", "level.hitbox_multiplier", makeHitboxMultOptions()},
         {"Level", "Frame Stepper", "level.frame_stepper", nullptr},
         {"Level", "Auto Clicker", "level.auto_clicker", makeAutoClickerOptions()},
         {"Level", "Auto Kill", "level.auto_kill", makeAutoKillOptions()},
-        {"Level", "Auto Pickup Coins", "level.auto_pickup_coins", makeAutoCoinsOptions()},
-        {"Level", "Auto Song Download", "level.auto_song_download", nullptr},
-        {"Level", "0% Practice Complete", "level.0_practice_complete", nullptr},
-        {"Level", "Practice Music", "level.practice_music", nullptr},
-        {"Level", "Collect Coins In Practice", "level.collect_coins_practice", nullptr},
-        {"Level", "Checkpoint Limit Bypass", "level.checkpoint_limit_bypass", nullptr},
-        {"Level", "All Modes Platformer", "level.all_modes_platformer", nullptr},
-        {"Level", "Force Platformer", "level.force_platformer", nullptr},
+        {"Level", "Respawn Delay", "level.respawn_time", makeRespawnTimeOptions()},
+        {"Level", "Random Seed", "level.random_seed", makeRandomSeedOptions()},
         {"Level", "Force Ice", "level.force_ice", [](MobileContentBuilder& b) { b.addToggle("Disable Ice", "level.force_ice.disable"); }},
         {"Level", "Shipcopter", "level.shipcopter", nullptr},
-        {"Level", "Respawn Time", "level.respawn_time", makeRespawnTimeOptions()},
-        {"Level", "Random Seed", "level.random_seed", makeRandomSeedOptions()},
-        {"Level", "Pause During Complete", "level.pause_during_complete", nullptr},
-        {"Level", "Allow Pause Buffering", "level.allow_pause_buffering", nullptr},
-        {"Level", "Replay Last Checkpoint", "level.replay_last_checkpoint", nullptr},
-        {"Level", "Click Between Frames", "level.cbf", makeCBFOptions(), [](bool) { hacks::syncCBFSettings(); }},
+        {"Level", "Pause Complete", "level.pause_during_complete", nullptr},
+        {"Level", "Pause Buffering", "level.allow_pause_buffering", nullptr},
+        {"Level", "Replay Checkpoint", "level.replay_last_checkpoint", nullptr},
         {"Level", "Confirm Exit", "level.confirm_exit", nullptr},
         {"Level", "Confirm Reset", "level.confirm_reset", nullptr},
         {"Level", "Confirm Full Reset", "level.confirm_full_reset", nullptr},
         {"Level", "Confirm Practice", "level.confirm_practice", nullptr},
         {"Level", "Confirm Normal", "level.confirm_normal", nullptr},
-        // Cosmetic
-        {"Cosmetic", "Accurate Percentage", "cosmetic.accurate_percentage", makeAccuratePctOptions()},
+
+        // Cosmetic (working Android visual tweaks only; no Pause Menu softlock)
+        {"Cosmetic", "Accurate %", "cosmetic.accurate_percentage", makeAccuratePctOptions()},
+        {"Cosmetic", "Total Attempts", "cosmetic.show_total_attempts", nullptr},
         {"Cosmetic", "Solid Wave Trail", "cosmetic.solid_wave_trail", nullptr},
         {"Cosmetic", "Wave Pulse Size", "cosmetic.wave_pulse_size", makeWavePulseOptions()},
         {"Cosmetic", "No Wave Pulse", "cosmetic.no_wave_pulse", nullptr},
@@ -907,34 +1280,31 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Cosmetic", "No Shake", "cosmetic.no_shake", nullptr},
         {"Cosmetic", "No Mirror", "cosmetic.no_mirror", nullptr},
         {"Cosmetic", "No Camera Zoom", "cosmetic.no_camera_zoom", nullptr},
-        {"Cosmetic", "No Death Effect", "cosmetic.no_death_effect", nullptr},
+        {"Cosmetic", "No Death VFX", "cosmetic.no_death_effect", nullptr},
         {"Cosmetic", "No Respawn Flash", "cosmetic.no_respawn_flash", nullptr},
         {"Cosmetic", "No Spider Dash", "cosmetic.no_spider_dash", nullptr},
         {"Cosmetic", "No Ghost Trail", "cosmetic.no_ghost_trail", nullptr},
         {"Cosmetic", "No Orb Ring", "cosmetic.no_orb_ring", nullptr},
         {"Cosmetic", "No Portal Circle", "cosmetic.no_portal_circle", nullptr},
-        {"Cosmetic", "No Portal Lightning", "cosmetic.no_portal_lightning", nullptr},
+        {"Cosmetic", "No Lightning", "cosmetic.no_portal_lightning", nullptr},
         {"Cosmetic", "No Dash Fire", "cosmetic.no_dash_fire", nullptr},
         {"Cosmetic", "No Robot Fire", "cosmetic.no_robot_fire", nullptr},
         {"Cosmetic", "No Swing Fire", "cosmetic.no_swing_fire", nullptr},
-        {"Cosmetic", "No New Best Popup", "cosmetic.no_new_best_popup", nullptr},
+        {"Cosmetic", "No New Best", "cosmetic.no_new_best_popup", nullptr},
         {"Cosmetic", "Hide Player", "cosmetic.hide_player", nullptr},
         {"Cosmetic", "Player on Top", "cosmetic.player_on_top", nullptr},
-        {"Cosmetic", "Player 1 on Top", "cosmetic.player_1_on_top", nullptr},
-        {"Cosmetic", "Show Total Attempts", "cosmetic.show_total_attempts", nullptr},
-        {"Cosmetic", "Stop Triggers on Death", "cosmetic.stop_triggers_on_death", nullptr},
-        {"Cosmetic", "StartPos Reset Camera", "cosmetic.startpos_reset_camera", nullptr},
-        {"Cosmetic", "Hide Pause Button", "cosmetic.hide_pause_button", nullptr},
-        {"Cosmetic", "Hide Pause Menu", "cosmetic.hide_pause_menu", nullptr},
-        // Speedhack & Display
-        {"Speedhack", "Speedhack Enabled", "speedhack.enabled", nullptr},
-        {"Speedhack", "Speedhack Audio", "speedhack.audio", nullptr},
-        {"Speedhack", "Speedhack Classic Mode", "speedhack.classic", nullptr},
-        {"Display", "Unlock FPS", "display.unlock_fps", nullptr},
-        {"Display", "Physics TPS Bypass", "display.physics_tps", nullptr},
-        {"Display", "Vertical Sync", "display.vsync", nullptr},
-        {"Display", "Lock Delta", "display.lock_delta", nullptr},
-        {"Display", "Real Time", "display.real_time", nullptr},
+        {"Cosmetic", "P1 on Top", "cosmetic.player_1_on_top", nullptr},
+        {"Cosmetic", "StartPos Camera", "cosmetic.startpos_reset_camera", nullptr},
+        {"Cosmetic", "Stop Triggers", "cosmetic.stop_triggers_on_death", nullptr},
+        {"Cosmetic", "Hide Pause Btn", "cosmetic.hide_pause_button", nullptr},
+
+        // Speed / Display
+        {"Speed/FPS", "Speedhack", "speedhack.enabled", nullptr},
+        {"Speed/FPS", "Speedhack Audio", "speedhack.audio", nullptr},
+        {"Speed/FPS", "Classic Speed", "speedhack.classic", nullptr},
+        {"Speed/FPS", "Unlock FPS", "display.unlock_fps", nullptr},
+        {"Speed/FPS", "Physics TPS", "display.physics_tps", nullptr},
+
         // Bypass
         {"Bypass", "Unlock Icons", "bypass.unlock_icons", nullptr},
         {"Bypass", "Main Levels", "bypass.main_levels", nullptr},
@@ -947,63 +1317,69 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Bypass", "Treasure Room", "bypass.treasure_room", nullptr},
         {"Bypass", "Unlock Shops", "bypass.unlock_shops", nullptr},
         {"Bypass", "Unlock Vaults", "bypass.unlock_vaults", nullptr},
+
         // Creator
         {"Creator", "Copy Hack", "creator.copy_hack", nullptr},
         {"Creator", "Verify Hack", "creator.verify_hack", nullptr},
         {"Creator", "Level Edit", "creator.level_edit", nullptr},
         {"Creator", "No C Mark", "creator.no_c_mark", nullptr},
-        {"Creator", "Custom Object Bypass", "creator.custom_object_bypass", nullptr},
-        {"Creator", "Default Song Bypass", "creator.default_song_bypass", nullptr},
+        {"Creator", "Custom Obj Bypass", "creator.custom_object_bypass", nullptr},
+        {"Creator", "Song Bypass", "creator.default_song_bypass", nullptr},
         {"Creator", "Free Scroll", "creator.free_scroll", nullptr},
-        {"Creator", "Hide UI", "creator.hide_ui", nullptr},
+        {"Creator", "Hide Editor UI", "creator.hide_ui", nullptr},
         {"Creator", "Hide Grid", "creator.hide_grid", nullptr},
-        {"Creator", "Smooth Editor Trail", "creator.smooth_editor_trail", nullptr},
-        {"Creator", "Toolbox Button Bypass", "creator.toolbox_button_bypass", nullptr},
-        // Universal & Safety
-        {"Universal", "Allow Low Volume", "universal.allow_low_volume", nullptr},
-        {"Universal", "Compact Lists", "universal.compact_lists", nullptr},
-        {"Universal", "Custom Background", "universal.custom_bg", nullptr},
-        {"Universal", "Fast Chests", "universal.fast_chests", nullptr},
-        {"Universal", "Main Menu Play", "universal.main_menu_play", nullptr},
-        {"Universal", "No Music Fade Out", "universal.no_music_fade_out", nullptr},
-        {"Universal", "No Transition", "universal.no_transition", nullptr},
-        {"Universal", "Pitch Shifter", "universal.pitch_shifter", nullptr},
-        {"Universal", "Transparent Lists", "universal.transparent_lists", nullptr},
-        {"Safety", "Auto Safe Mode", "cheat_safety.auto_safe_mode", nullptr},
-        {"Safety", "Safe Mode", "cheat_safety.safe_mode", nullptr},
-        {"Safety", "Safe Mode Popup", "cheat_safety.safe_mode_popup", nullptr},
-        // Status
-        {"Status", "Hide Status", "status.hide", nullptr},
-        {"Status", "FPS Counter", "status.fps", [](MobileContentBuilder& b) { addStatusItemOptions(b, "status.fps"); }},
-        {"Status", "CPS Counter", "status.cps", [](MobileContentBuilder& b) {
+        {"Creator", "Smooth Trail", "creator.smooth_editor_trail", nullptr},
+        {"Creator", "Toolbox Bypass", "creator.toolbox_button_bypass", nullptr},
+
+        // Labels (QOLMod-style)
+        {"Labels", "Hide Labels", "status.hide", nullptr},
+        {"Labels", "Cheat Indicator", "status.cheat_indicator", [](MobileContentBuilder& b) {
+            addStatusItemOptions(b, "status.cheat_indicator", [](MobileContentBuilder& sb) {
+                sb.addToggle("Hide when Legit", "status.cheat_indicator.hide_legit");
+            });
+        }},
+        {"Labels", "FPS Counter", "status.fps", [](MobileContentBuilder& b) { addStatusItemOptions(b, "status.fps"); }},
+        {"Labels", "CPS Counter", "status.cps", [](MobileContentBuilder& b) {
             addStatusItemOptions(b, "status.cps", [](MobileContentBuilder& sb) {
                 sb.addToggle("Show Max", "status.cps.max");
                 sb.addToggle("Show Total", "status.cps.total");
             });
         }},
-        {"Status", "Percentage", "status.percentage", [](MobileContentBuilder& b) { addStatusItemOptions(b, "status.percentage"); }},
-        {"Status", "Noclip Deaths", "status.noclip_deaths", [](MobileContentBuilder& b) { addStatusItemOptions(b, "status.noclip_deaths"); }},
-        {"Status", "Noclip Accuracy", "status.noclip_accuracy", [](MobileContentBuilder& b) {
+        {"Labels", "Noclip Accuracy", "status.noclip_accuracy", [](MobileContentBuilder& b) {
             addStatusItemOptions(b, "status.noclip_accuracy", [](MobileContentBuilder& sb) {
+                sb.addToggle("Only in Noclip", "status.noclip_accuracy.noclip_only");
                 sb.addToggle("Show Prefix", "status.noclip_accuracy.prefix");
             });
         }},
-        {"Status", "Best Run", "status.best_run", [](MobileContentBuilder& b) {
+        {"Labels", "Noclip Deaths", "status.noclip_deaths", [](MobileContentBuilder& b) {
+            addStatusItemOptions(b, "status.noclip_deaths", [](MobileContentBuilder& sb) {
+                sb.addToggle("Only in Noclip", "status.noclip_deaths.noclip_only");
+            });
+        }},
+        {"Labels", "Percentage", "status.percentage", [](MobileContentBuilder& b) { addStatusItemOptions(b, "status.percentage"); }},
+        {"Labels", "Best Run", "status.best_run", [](MobileContentBuilder& b) {
             addStatusItemOptions(b, "status.best_run", [](MobileContentBuilder& sb) {
                 sb.addToggle("Accurate %", "status.best_run.accurate");
                 sb.addToggle("Only Current %", "status.best_run.only_current");
             });
         }},
-        {"Status", "Cheat Indicator", "status.cheat_indicator", [](MobileContentBuilder& b) {
-            addStatusItemOptions(b, "status.cheat_indicator", [](MobileContentBuilder& sb) {
-                sb.addToggle("Hide when Legit", "status.cheat_indicator.hide_legit");
-            });
-        }},
+
+        // Universal & Settings
+        {"Settings", "Safe Mode", "cheat_safety.safe_mode", nullptr},
+        {"Settings", "Auto Safe Mode", "cheat_safety.auto_safe_mode", nullptr},
+        {"Settings", "Safe Mode Popup", "cheat_safety.safe_mode_popup", nullptr},
+        {"Settings", "Allow Low Volume", "universal.allow_low_volume", nullptr},
+        {"Settings", "Compact Lists", "universal.compact_lists", nullptr},
+        {"Settings", "Fast Chests", "universal.fast_chests", nullptr},
+        {"Settings", "Main Menu Play", "universal.main_menu_play", nullptr},
+        {"Settings", "No Audio Fade", "universal.no_music_fade_out", nullptr},
+        {"Settings", "No Transition", "universal.no_transition", nullptr},
+        {"Settings", "Transparent Lists", "universal.transparent_lists", nullptr},
     };
 }
 
 // ============================================================================
-// AxisMobileMenu: Main Native Cocos2d Android Popup (480x280, QOLMod + Eclipse)
+// AxisMobileMenu: Streamlined QOLMod × Eclipse 480x280 Popup (Zero Sidebar Scroll!)
 // ============================================================================
 class AxisMobileMenu : public geode::Popup {
 public:
@@ -1038,6 +1414,7 @@ protected:
     NineSlice* m_panelBg = nullptr;
     NineSlice* m_sidebarBg = nullptr;
     NineSlice* m_contentBg = nullptr;
+    bool m_searchMode = false;
     std::string m_searchQuery;
 
     ~AxisMobileMenu() override {
@@ -1118,9 +1495,9 @@ protected:
 
     void updateTabHighlights() {
         auto acc = getAccentColor();
-        auto rowBg = getRowBgColor();
+        auto rowBg = getCardBgColor(false);
         for (size_t i = 0; i < m_tabBgs.size(); ++i) {
-            bool active = (static_cast<int>(i) == s_selectedTabIndex);
+            bool active = (!m_searchMode && static_cast<int>(i) == s_selectedTabIndex);
             if (m_tabBgs[i]) {
                 m_tabBgs[i]->setColor(active ? acc : rowBg);
                 m_tabBgs[i]->setOpacity(active ? 245 : 140);
@@ -1134,251 +1511,169 @@ protected:
     void registerTabs() {
         m_tabs.clear();
 
-        // 0. Search
-        m_tabs.push_back({"Search", [this](MobileContentBuilder&) {
-            buildSearchView();
-        }});
-
-        // 1. Level (most used on Android — opened by default!)
-        m_tabs.push_back({"Level", [](MobileContentBuilder& b) {
-            b.addHeader("Gameplay & Physics");
-            b.addToggle("Noclip", "level.noclip", makeNoclipOptions());
+        // 0. Level (most used on Android — opened by default in 2-column QOLMod grid!)
+        m_tabs.push_back({"Level", [this](MobileContentBuilder& b) {
+            b.addHeader("Gameplay");
+            b.addToggle("Noclip", "level.noclip", makeNoclipOptions(), [this](bool) { updateStatusBadge(); });
+            b.addToggle("Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions(), [this](bool) { updateStatusBadge(); });
             b.addToggle("Noclip Limits", "level.noclip_limits", makeNoclipLimitsOptions());
+            b.addToggle("Death Hitboxes", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions());
+            b.addToggle("Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions());
             b.addToggle("No Collision", "level.no_collision", makeNoCollisionOptions());
-            b.addToggle("Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions());
-            b.addToggle("Show Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions());
-            b.addToggle("Show Hitboxes Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions());
+            b.addToggle("StartPos Switch", "level.startpos_switcher", makeStartPosOptions());
+            b.addToggle("Smart StartPos", "level.smart_startpos", makeSmartStartPosOptions());
+            b.addToggle("Jump Hack", "level.jump_hack", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Instant Win", "level.instant_complete", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Hitbox Mult", "level.hitbox_multiplier", makeHitboxMultOptions(), [this](bool) { updateStatusBadge(); });
+            b.addToggle("Frame Stepper", "level.frame_stepper", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Auto Clicker", "level.auto_clicker", makeAutoClickerOptions(), [this](bool) { updateStatusBadge(); });
+            b.addToggle("Auto Kill", "level.auto_kill", makeAutoKillOptions());
+            b.addToggle("Auto Coins", "level.auto_pickup_coins", makeAutoCoinsOptions());
+            b.addToggle("Auto Song DL", "level.auto_song_download");
+
+            b.addHeader("Practice & Utility");
+            b.addToggle("Practice Music", "level.practice_music");
+            b.addToggle("0% Practice Win", "level.0_practice_complete");
+            b.addToggle("Practice Coins", "level.collect_coins_practice");
+            b.addToggle("No Chk Limit", "level.checkpoint_limit_bypass");
+            b.addToggle("All Modes Plat", "level.all_modes_platformer");
+            b.addToggle("Force Plat", "level.force_platformer");
             b.addToggle("Show Layout", "level.show_layout", makeShowLayoutOptions());
             b.addToggle("Show Triggers", "level.show_triggers");
-            b.addToggle("StartPos Switcher", "level.startpos_switcher", makeStartPosOptions());
-            b.addToggle("Smart StartPos", "level.smart_startpos", makeSmartStartPosOptions());
-            b.addToggle("Hitbox Multiplier", "level.hitbox_multiplier", makeHitboxMultOptions());
-            b.addToggle("Instant Complete", "level.instant_complete");
-            b.addToggle("Jump Hack", "level.jump_hack");
-            b.addToggle("Frame Stepper", "level.frame_stepper");
-            b.addToggle("Auto Clicker", "level.auto_clicker", makeAutoClickerOptions());
-            b.addToggle("Auto Kill", "level.auto_kill", makeAutoKillOptions());
-            b.addToggle("Auto Pickup Coins", "level.auto_pickup_coins", makeAutoCoinsOptions());
-            b.addToggle("Auto Song Download", "level.auto_song_download");
-
-            b.addHeader("Practice & Platformer");
-            b.addToggle("0% Practice Complete", "level.0_practice_complete");
-            b.addToggle("Practice Music", "level.practice_music");
-            b.addToggle("Collect Coins In Practice", "level.collect_coins_practice");
-            b.addToggle("Checkpoint Limit Bypass", "level.checkpoint_limit_bypass");
-            b.addToggle("Replay Last Checkpoint", "level.replay_last_checkpoint");
-            b.addToggle("All Modes Platformer", "level.all_modes_platformer");
-            b.addToggle("Force Platformer", "level.force_platformer");
+            b.addToggle("Respawn Delay", "level.respawn_time", makeRespawnTimeOptions());
+            b.addToggle("Random Seed", "level.random_seed", makeRandomSeedOptions());
             b.addToggle("Force Ice", "level.force_ice", [](MobileContentBuilder& sb) {
                 sb.addToggle("Disable Ice", "level.force_ice.disable");
             });
             b.addToggle("Shipcopter", "level.shipcopter");
-            b.addToggle("Respawn Time", "level.respawn_time", makeRespawnTimeOptions());
-            b.addToggle("Random Seed", "level.random_seed", makeRandomSeedOptions());
-            b.addToggle("Pause During Complete", "level.pause_during_complete");
-            b.addToggle("Allow Pause Buffering", "level.allow_pause_buffering");
-            b.addToggle("Click Between Frames", "level.cbf", makeCBFOptions(), [](bool) {
-                hacks::syncCBFSettings();
-            });
+            b.addToggle("Pause Complete", "level.pause_during_complete");
+            b.addToggle("Pause Buffer", "level.allow_pause_buffering");
+            b.addToggle("Replay Chk", "level.replay_last_checkpoint");
 
-            b.addHeader("Confirmation Popups");
+            b.addHeader("Confirm Popups");
             b.addToggle("Confirm Exit", "level.confirm_exit");
             b.addToggle("Confirm Reset", "level.confirm_reset");
-            b.addToggle("Confirm Full Reset", "level.confirm_full_reset");
-            b.addToggle("Confirm Practice", "level.confirm_practice");
+            b.addToggle("Full Reset", "level.confirm_full_reset");
+            b.addToggle("Confirm Prac", "level.confirm_practice");
             b.addToggle("Confirm Normal", "level.confirm_normal");
         }});
 
-        // 2. Cosmetic
+        // 1. Cosmetic (no Hide Pause Menu softlock, no stubs)
         m_tabs.push_back({"Cosmetic", [](MobileContentBuilder& b) {
-            b.addHeader("HUD & Percentage");
-            b.addToggle("Accurate Percentage", "cosmetic.accurate_percentage", makeAccuratePctOptions());
-            b.addToggle("Show Total Attempts", "cosmetic.show_total_attempts");
-            b.addToggle("No New Best Popup", "cosmetic.no_new_best_popup");
-            b.addToggle("Hide Pause Button", "cosmetic.hide_pause_button");
-            b.addToggle("Hide Pause Menu", "cosmetic.hide_pause_menu");
-
             b.addHeader("Wave & Trails");
-            b.addToggle("Solid Wave Trail", "cosmetic.solid_wave_trail");
-            b.addToggle("Wave Pulse Size", "cosmetic.wave_pulse_size", makeWavePulseOptions());
+            b.addToggle("Solid Wave", "cosmetic.solid_wave_trail");
+            b.addToggle("Wave Pulse", "cosmetic.wave_pulse_size", makeWavePulseOptions());
             b.addToggle("No Wave Pulse", "cosmetic.no_wave_pulse");
             b.addToggle("No Wave Trail", "cosmetic.no_wave_trail");
-            b.addToggle("No Trail Behind Wave", "cosmetic.no_trail_behind_wave");
+            b.addToggle("No Wave Behind", "cosmetic.no_trail_behind_wave");
             b.addToggle("No Trail", "cosmetic.no_trail");
-            b.addToggle("Trail Always On", "cosmetic.trail_always_on");
+            b.addToggle("Trail Always", "cosmetic.trail_always_on");
             b.addToggle("Trail Cutting", "cosmetic.trail_cutting", makeTrailCuttingOptions());
 
-            b.addHeader("Effects & Performance");
+            b.addHeader("Effects & HUD");
+            b.addToggle("Accurate %", "cosmetic.accurate_percentage", makeAccuratePctOptions());
+            b.addToggle("Total Attempts", "cosmetic.show_total_attempts");
             b.addToggle("No Particles", "cosmetic.no_particles");
             b.addToggle("No Glow", "cosmetic.no_glow");
             b.addToggle("No Shaders", "cosmetic.no_shaders");
             b.addToggle("No Pulse", "cosmetic.no_pulse");
             b.addToggle("No Shake", "cosmetic.no_shake");
             b.addToggle("No Mirror", "cosmetic.no_mirror");
-            b.addToggle("No Camera Zoom", "cosmetic.no_camera_zoom");
-            b.addToggle("No Death Effect", "cosmetic.no_death_effect");
-            b.addToggle("No Respawn Flash", "cosmetic.no_respawn_flash");
-            b.addToggle("No Spider Dash", "cosmetic.no_spider_dash");
+            b.addToggle("No Cam Zoom", "cosmetic.no_camera_zoom");
+            b.addToggle("No Death VFX", "cosmetic.no_death_effect");
+            b.addToggle("No Respawn", "cosmetic.no_respawn_flash");
+            b.addToggle("No Spider VFX", "cosmetic.no_spider_dash");
             b.addToggle("No Ghost Trail", "cosmetic.no_ghost_trail");
             b.addToggle("No Orb Ring", "cosmetic.no_orb_ring");
-            b.addToggle("No Portal Circle", "cosmetic.no_portal_circle");
-            b.addToggle("No Portal Lightning", "cosmetic.no_portal_lightning");
+            b.addToggle("No Portal Ring", "cosmetic.no_portal_circle");
+            b.addToggle("No Lightning", "cosmetic.no_portal_lightning");
             b.addToggle("No Dash Fire", "cosmetic.no_dash_fire");
             b.addToggle("No Robot Fire", "cosmetic.no_robot_fire");
             b.addToggle("No Swing Fire", "cosmetic.no_swing_fire");
-
-            b.addHeader("Player & Camera");
+            b.addToggle("No New Best", "cosmetic.no_new_best_popup");
             b.addToggle("Hide Player", "cosmetic.hide_player");
             b.addToggle("Player on Top", "cosmetic.player_on_top");
-            b.addToggle("Player 1 on Top", "cosmetic.player_1_on_top");
-            b.addToggle("StartPos Reset Camera", "cosmetic.startpos_reset_camera");
-            b.addToggle("Stop Triggers on Death", "cosmetic.stop_triggers_on_death");
+            b.addToggle("P1 on Top", "cosmetic.player_1_on_top");
+            b.addToggle("StartPos Cam", "cosmetic.startpos_reset_camera");
+            b.addToggle("Stop Triggers", "cosmetic.stop_triggers_on_death");
+            b.addToggle("Hide Pause Btn", "cosmetic.hide_pause_button");
         }});
 
-        // 3. Speedhack
-        m_tabs.push_back({"Speedhack", [this](MobileContentBuilder& b) {
+        // 2. Speed / FPS (merged Speedhack + FPS + Physics TPS with smooth sliders!)
+        m_tabs.push_back({"Speed / FPS", [this](MobileContentBuilder& b) {
             b.addHeader("Speedhack");
-            b.addToggle("Enable Speedhack", "speedhack.enabled", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addFloatControl("Speed", "speedhack.speed", 0.05f, 0.01f, 100.0f, 2, "x");
-            b.addToggle("Speedhack Audio", "speedhack.audio");
+            b.addToggle("Enable Speed", "speedhack.enabled", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Audio Pitch", "speedhack.audio");
             b.addToggle("Classic Mode", "speedhack.classic");
-            b.addHeader("Quick Presets");
-            b.addSplitButtons(
-                "0.5x", [this] { Config::get().setFloat("speedhack.speed", 0.5f); Config::get().markDirty(); selectTab(s_selectedTabIndex); },
-                "0.75x", [this] { Config::get().setFloat("speedhack.speed", 0.75f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }
-            );
-            b.addSplitButtons(
-                "1.0x", [this] { Config::get().setFloat("speedhack.speed", 1.0f); Config::get().markDirty(); selectTab(s_selectedTabIndex); },
-                "1.5x", [this] { Config::get().setFloat("speedhack.speed", 1.5f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }
-            );
+            b.addFloatSlider("Speed Multiplier", "speedhack.speed", 0.05f, 3.0f, 2, "x");
+            b.addButtonRow({
+                {"0.25x", [this] { Config::get().setFloat("speedhack.speed", 0.25f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }},
+                {"0.5x",  [this] { Config::get().setFloat("speedhack.speed", 0.50f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }},
+                {"0.75x", [this] { Config::get().setFloat("speedhack.speed", 0.75f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }},
+                {"1.0x",  [this] { Config::get().setFloat("speedhack.speed", 1.00f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }},
+                {"1.5x",  [this] { Config::get().setFloat("speedhack.speed", 1.50f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }}
+            });
+
+            b.addHeader("FPS & Physics");
+            b.addToggle("Unlock FPS", "display.unlock_fps");
+            b.addToggle("Physics TPS", "display.physics_tps", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addIntSlider("Target FPS", "display.fps", 30, 360, " FPS");
+            b.addIntSlider("Physics TPS", "display.tps", 60, 480, " Hz");
         }});
 
-        // 4. Bypass
+        // 3. Bypass
         m_tabs.push_back({"Bypass", [](MobileContentBuilder& b) {
             b.addHeader("Unlocks & Limits");
             b.addToggle("Unlock Icons", "bypass.unlock_icons");
             b.addToggle("Main Levels", "bypass.main_levels");
-            b.addToggle("Music Customiser", "bypass.music_unlocker");
+            b.addToggle("Music Unlock", "bypass.music_unlocker");
             b.addToggle("Slider Limit", "bypass.slider_limit");
             b.addToggle("Text Length", "bypass.text_length");
             b.addToggle("Anti-Kick", "bypass.anti_kick");
-            b.addToggle("Challenge Level", "bypass.challenge");
+            b.addToggle("Challenge Lvl", "bypass.challenge");
             b.addToggle("Keymaster", "bypass.keymaster");
             b.addToggle("Treasure Room", "bypass.treasure_room");
             b.addToggle("Unlock Shops", "bypass.unlock_shops");
             b.addToggle("Unlock Vaults", "bypass.unlock_vaults");
         }});
 
-        // 5. Display
-        m_tabs.push_back({"Display", [](MobileContentBuilder& b) {
-            b.addHeader("FPS & Physics");
-            b.addToggle("Unlock FPS", "display.unlock_fps");
-            b.addIntControl("Target FPS", "display.fps", 10, 30, 3600);
-            b.addToggle("Physics TPS Bypass", "display.physics_tps");
-            b.addIntControl("Physics TPS", "display.tps", 10, 60, 3600);
-            b.addHeader("Frame Timing");
-            b.addToggle("Vertical Sync", "display.vsync");
-            b.addToggle("Lock Delta", "display.lock_delta");
-            b.addToggle("Real Time", "display.real_time");
-        }});
-
-        // 6. Status HUD
-        m_tabs.push_back({"Status", [](MobileContentBuilder& b) {
-            b.addHeader("Overlay Settings");
-            b.addToggle("Hide Status HUD", "status.hide");
-            b.addCycle("Font", "status.font", {"Big Font", "Chat Font", "Gold Font"});
-            b.addFloatControl("Scale", "status.scale", 0.05f, 0.2f, 3.0f, 2, "x");
-            b.addFloatControl("Opacity", "status.opacity", 0.05f, 0.05f, 1.0f, 2, "x");
-
-            b.addHeader("HUD Counters (Tap gear for pos)");
-            b.addToggle("FPS Counter", "status.fps", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.fps"); });
-            b.addToggle("CPS Counter", "status.cps", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.cps", [](MobileContentBuilder& x) {
-                    x.addToggle("Show Max", "status.cps.max");
-                    x.addToggle("Show Total", "status.cps.total");
-                });
-            });
-            b.addToggle("Percentage", "status.percentage", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.percentage"); });
-            b.addToggle("Noclip Deaths", "status.noclip_deaths", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.noclip_deaths"); });
-            b.addToggle("Noclip Accuracy", "status.noclip_accuracy", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.noclip_accuracy", [](MobileContentBuilder& x) {
-                    x.addToggle("Show Prefix", "status.noclip_accuracy.prefix");
-                });
-            });
-            b.addToggle("Best Run", "status.best_run", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.best_run", [](MobileContentBuilder& x) {
-                    x.addToggle("Accurate %", "status.best_run.accurate");
-                    x.addToggle("Only Current %", "status.best_run.only_current");
-                });
-            });
-            b.addToggle("Cheat Indicator", "status.cheat_indicator", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.cheat_indicator", [](MobileContentBuilder& x) {
-                    x.addToggle("Hide when Legit", "status.cheat_indicator.hide_legit");
-                });
-            });
-            b.addToggle("Testmode", "status.testmode", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.testmode"); });
-            b.addToggle("Message", "status.message", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.message", [](MobileContentBuilder& x) {
-                    x.addTextInput("Text", "status.message.text", "Axis");
-                });
-            });
-            b.addToggle("Attempts", "status.attempts", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.attempts"); });
-            b.addToggle("Jumps", "status.jumps", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.jumps"); });
-            b.addToggle("Level Time", "status.level_time", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.level_time"); });
-            b.addToggle("Session Time", "status.session_time", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.session_time"); });
-            b.addToggle("Clock", "status.clock", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.clock", [](MobileContentBuilder& x) {
-                    x.addToggle("12-hour", "status.clock.twelve_hour");
-                });
-            });
-            b.addToggle("Frame Counter", "status.frame", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.frame"); });
-            b.addToggle("Position", "status.position", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.position"); });
-            b.addToggle("Velocity", "status.velocity", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.velocity"); });
-            b.addToggle("Dead", "status.dead", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.dead"); });
-            b.addToggle("Replay State", "status.replay_state", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.replay_state"); });
-        }});
-
-        // 7. Creator
+        // 4. Creator
         m_tabs.push_back({"Creator", [](MobileContentBuilder& b) {
-            b.addHeader("Level Creation");
+            b.addHeader("Level & Editor");
             b.addToggle("Copy Hack", "creator.copy_hack");
             b.addToggle("Verify Hack", "creator.verify_hack");
             b.addToggle("Level Edit", "creator.level_edit");
             b.addToggle("No C Mark", "creator.no_c_mark");
-            b.addToggle("Custom Object Bypass", "creator.custom_object_bypass");
-            b.addToggle("Default Song Bypass", "creator.default_song_bypass");
-            b.addHeader("Editor Utilities");
+            b.addToggle("Custom Objects", "creator.custom_object_bypass");
+            b.addToggle("Song Bypass", "creator.default_song_bypass");
             b.addToggle("Free Scroll", "creator.free_scroll");
-            b.addToggle("Hide UI", "creator.hide_ui");
+            b.addToggle("Hide Editor UI", "creator.hide_ui");
             b.addToggle("Hide Grid", "creator.hide_grid");
-            b.addToggle("Smooth Editor Trail", "creator.smooth_editor_trail");
-            b.addToggle("Toolbox Button Bypass", "creator.toolbox_button_bypass");
+            b.addToggle("Smooth Trail", "creator.smooth_editor_trail");
+            b.addToggle("Toolbox Bypass", "creator.toolbox_button_bypass");
         }});
 
-        // 8. Replay
+        // 5. Replay
         m_tabs.push_back({"Replay", [this](MobileContentBuilder& b) {
             b.addHeader("Replay Bot");
-            b.addCycle("Mode", "replay.state", {"Off", "Record", "Play"}, [](int st) {
+            b.addCycle("Mode", "replay.state", {"Off", "Record", "Play"}, [this](int st) {
                 if (st == 2 && hacks::getRuntimeState().replayEvents.empty()) {
                     std::string fn = Config::get().getString("replay.filename", "");
                     if (!fn.empty()) hacks::loadReplay(fn);
                 }
+                updateStatusBadge();
             });
-            b.addTextInput("Filename", "replay.filename", "axis_replay");
             b.addToggle("Auto-Save", "replay.auto_save");
-            b.addToggle("Block Inputs on Play", "replay.block_inputs");
+            b.addToggle("Block Inputs", "replay.block_inputs");
+            b.addTextInput("Filename", "replay.filename", "axis_replay");
             b.addSplitButtons(
-                "Save", [this] { hacks::saveCurrentReplay(); selectTab(s_selectedTabIndex); },
+                "Save Replay", [this] { hacks::saveCurrentReplay(); selectTab(s_selectedTabIndex); },
                 "Clear Buffer", [] { hacks::clearCurrentReplay(); }
             );
             b.addSplitButtons(
                 "Export .json", [] { hacks::convertCurrentReplay(true); },
                 "Export .gdr", [] { hacks::convertCurrentReplay(false); }
             );
-            b.addButton("Delete Selected Replay", [this] {
-                hacks::deleteCurrentReplay();
-                selectTab(s_selectedTabIndex);
-            });
 
             auto files = hacks::listReplays();
             b.addHeader(fmt::format("Saved Replays ({})", files.size()));
@@ -1397,106 +1692,122 @@ protected:
             }
         }});
 
-        // 9. Universal
-        m_tabs.push_back({"Universal", [](MobileContentBuilder& b) {
-            b.addHeader("General & Audio");
-            b.addToggle("Allow Low Volume", "universal.allow_low_volume");
-            b.addToggle("Compact Lists", "universal.compact_lists");
-            b.addToggleWithColor("Custom Background", "universal.custom_bg", "universal.custom_bg.color");
-            b.addToggle("Fast Chests", "universal.fast_chests");
-            b.addToggle("Main Menu Play", "universal.main_menu_play");
-            b.addToggle("No Music Fade Out", "universal.no_music_fade_out");
-            b.addToggle("No Transition", "universal.no_transition");
-            b.addToggle("Transition Customiser", "universal.transition_customiser", [](MobileContentBuilder& sb) {
-                sb.addFloatControl("Duration", "universal.transition_customiser.duration", 0.05f, 0.0f, 5.0f, 2, "s");
+        // 6. Labels (QOLMod-style Status HUD!)
+        m_tabs.push_back({"Labels", [](MobileContentBuilder& b) {
+            b.addHeader("QOLMod-Style HUD");
+            b.addToggle("Hide All Labels", "status.hide");
+            b.addToggle("Cheat Indicator", "status.cheat_indicator", [](MobileContentBuilder& sb) {
+                addStatusItemOptions(sb, "status.cheat_indicator", [](MobileContentBuilder& x) {
+                    x.addToggle("Hide when Legit", "status.cheat_indicator.hide_legit");
+                });
             });
-            b.addToggle("Pitch Shifter", "universal.pitch_shifter", [](MobileContentBuilder& sb) {
-                sb.addFloatControl("Semitones", "universal.pitch_shifter.semitones", 0.5f, -12.0f, 12.0f, 1, "");
+            b.addToggle("FPS Counter", "status.fps", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.fps"); });
+            b.addToggle("CPS Counter", "status.cps", [](MobileContentBuilder& sb) {
+                addStatusItemOptions(sb, "status.cps", [](MobileContentBuilder& x) {
+                    x.addToggle("Show Max", "status.cps.max");
+                    x.addToggle("Show Total", "status.cps.total");
+                });
             });
-            b.addToggle("Transparent Lists", "universal.transparent_lists");
+            b.addToggle("Noclip Accuracy", "status.noclip_accuracy", [](MobileContentBuilder& sb) {
+                addStatusItemOptions(sb, "status.noclip_accuracy", [](MobileContentBuilder& x) {
+                    x.addToggle("Only in Noclip", "status.noclip_accuracy.noclip_only");
+                    x.addToggle("Show Prefix", "status.noclip_accuracy.prefix");
+                });
+            });
+            b.addToggle("Noclip Deaths", "status.noclip_deaths", [](MobileContentBuilder& sb) {
+                addStatusItemOptions(sb, "status.noclip_deaths", [](MobileContentBuilder& x) {
+                    x.addToggle("Only in Noclip", "status.noclip_deaths.noclip_only");
+                });
+            });
+            b.addToggle("Percentage", "status.percentage", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.percentage"); });
+            b.addToggle("Best Run", "status.best_run", [](MobileContentBuilder& sb) {
+                addStatusItemOptions(sb, "status.best_run", [](MobileContentBuilder& x) {
+                    x.addToggle("Accurate %", "status.best_run.accurate");
+                    x.addToggle("Only Current %", "status.best_run.only_current");
+                });
+            });
+            b.addToggle("Attempts", "status.attempts", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.attempts"); });
+            b.addToggle("Jumps", "status.jumps", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.jumps"); });
+            b.addToggle("Level Time", "status.level_time", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.level_time"); });
+            b.addToggle("Session Time", "status.session_time", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.session_time"); });
+            b.addToggle("Clock", "status.clock", [](MobileContentBuilder& sb) {
+                addStatusItemOptions(sb, "status.clock", [](MobileContentBuilder& x) {
+                    x.addToggle("12-hour", "status.clock.twelve_hour");
+                });
+            });
+            b.addToggle("Testmode", "status.testmode", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.testmode"); });
+            b.addToggle("Position", "status.position", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.position"); });
+            b.addToggle("Velocity", "status.velocity", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.velocity"); });
+            b.addToggle("Replay State", "status.replay_state", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.replay_state"); });
+            b.addToggle("Custom Message", "status.message", [](MobileContentBuilder& sb) {
+                addStatusItemOptions(sb, "status.message", [](MobileContentBuilder& x) {
+                    x.addTextInput("Text", "status.message.text", "Axis");
+                });
+            });
+
+            b.addHeader("Appearance");
+            b.addCycle("Font", "status.font", {"Big Font", "Chat Font", "Gold Font"});
+            b.addFloatSlider("Label Scale", "status.scale", 0.3f, 2.0f, 2, "x");
+            b.addFloatSlider("Label Opacity", "status.opacity", 0.1f, 1.0f, 2, "");
         }});
 
-        // 10. Cheat Safety
-        m_tabs.push_back({"Cheat Safety", [this](MobileContentBuilder& b) {
-            b.addHeader("Fair Play & Rulesets");
+        // 7. Settings (Cheat Safety + Universal Audio/Visual + Floating Ball + Theme + Quick Actions)
+        m_tabs.push_back({"Settings", [this](MobileContentBuilder& b) {
+            b.addHeader("Cheat Safety");
+            b.addToggle("Safe Mode", "cheat_safety.safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Auto Safe Mode", "cheat_safety.auto_safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Safe Mode Popup", "cheat_safety.safe_mode_popup");
+            b.addToggle("Hide End Dot", "interface.hide_endscreen_cheats");
             b.addCycle("Ruleset", "cheat_safety.ruleset", {"Axis", "Demon List", "Leaderboards", "None"}, [this](int) {
                 updateStatusBadge();
             });
-            b.addToggle("Auto Safe Mode", "cheat_safety.auto_safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addToggle("Safe Mode", "cheat_safety.safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addToggle("Safe Mode Popup", "cheat_safety.safe_mode_popup");
             b.addButton("Disable All Flagged Cheats", [this] {
                 Config::get().disableAllFlaggedCheats();
                 updateStatusBadge();
                 Notification::create("Disabled all flagged cheats", NotificationIcon::Success, 1.3f)->show();
             }, true);
 
-            auto active = Config::get().getActiveCheatNames();
-            b.addHeader(fmt::format("Active Flagged Cheats ({})", active.size()));
-            if (active.empty()) {
-                b.addNote("None - you are currently Legit.");
-            } else {
-                for (auto const& name : active) {
-                    b.addNote(" - " + name);
-                }
-            }
-        }});
-
-        // 11. Interface
-        m_tabs.push_back({"Interface", [](MobileContentBuilder& b) {
-            b.addHeader("GD Interface Tweaks");
-            b.addToggle("Hide Endscreen Cheats", "interface.hide_endscreen_cheats");
-            b.addToggle("Hide Endscreen Extras", "interface.hide_endscreen_extras");
-            b.addToggle("Hide Menu Snow", "interface.hide_menu_snow");
-            b.addToggle("Hide Iconic on Pause", "interface.hide_pause_iconic");
-            b.addToggle("Hide RobsVault Shortcut", "interface.hide_robsvault");
-        }});
-
-        // 12. Utility
-        m_tabs.push_back({"Utility", [this](MobileContentBuilder& b) {
             b.addHeader("Quick Actions");
+            b.addButtonRow({
+                {"Restart", [this] { closeNow(); hacks::restartCurrentLevel(); }},
+                {"Practice", [this] { closeNow(); hacks::togglePracticeMode(); }},
+                {"Screenshot", [this] {
+                    Config::get().setInt("screenshot.mode", 2);
+                    closeNow();
+                    Loader::get()->queueInMainThread([] { hacks::takeScreenshot(); });
+                }}
+            });
             b.addSplitButtons(
-                "Restart Level", [this] { closeNow(); hacks::restartCurrentLevel(); },
-                "Practice Mode", [this] { closeNow(); hacks::togglePracticeMode(); }
+                "Uncomplete Level", [] { hacks::uncompleteCurrentLevel(); },
+                "GD Settings", [this] { closeNow(); hacks::openGameSettings(); }
             );
-            b.addButton("Uncomplete Current Level", [] { hacks::uncompleteCurrentLevel(); });
-            b.addButton("Open Game Settings", [this] { closeNow(); hacks::openGameSettings(); });
-            b.addButton("Toggle DevTools", [] { hacks::toggleDevTools(); });
-        }});
 
-        // 13. Screenshot
-        m_tabs.push_back({"Screenshot", [this](MobileContentBuilder& b) {
-            b.addHeader("Capture");
-            b.addButton("Take Screenshot Now", [this] {
-                closeNow();
-                Loader::get()->queueInMainThread([] {
-                    hacks::takeScreenshot();
-                });
-            }, true);
-            b.addCycle("Save Mode", "screenshot.mode", {"Save & Copy", "Copy Only", "Save Only"});
-        }});
+            b.addHeader("Universal & Audio");
+            b.addToggle("Fast Chests", "universal.fast_chests");
+            b.addToggle("Compact Lists", "universal.compact_lists");
+            b.addToggle("Transp. Lists", "universal.transparent_lists");
+            b.addToggle("Main Menu Play", "universal.main_menu_play");
+            b.addToggle("No Audio Fade", "universal.no_music_fade_out");
+            b.addToggle("No Transition", "universal.no_transition");
+            b.addToggle("Allow Low Vol", "universal.allow_low_volume");
+            b.addToggle("Pitch Shifter", "universal.pitch_shifter", [](MobileContentBuilder& sb) {
+                sb.addFloatSlider("Semitones", "universal.pitch_shifter.semitones", -12.0f, 12.0f, 1, "");
+            });
+            b.addToggleWithColor("Custom Menu BG", "universal.custom_bg", "universal.custom_bg.color");
 
-        // 14. Axis Settings (Floating Button, Theme, Language, Config)
-        m_tabs.push_back({"Axis Menu", [this](MobileContentBuilder& b) {
-            b.addHeader("Floating Button (Android)");
-            b.addToggle("Show Floating Button", "home.floating_button", nullptr, [](bool) {
-                MobileUI::get().refreshFloatingButton();
-            });
-            b.addToggle("Show During Gameplay", "home.floating_button.show_in_level", nullptr, [](bool) {
-                MobileUI::get().refreshFloatingButton();
-            });
-            b.addToggle("Show in Editor", "home.floating_button.show_in_editor", nullptr, [](bool) {
-                MobileUI::get().refreshFloatingButton();
-            });
+            b.addHeader("Floating Button");
+            b.addToggle("Show Button", "home.floating_button", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
+            b.addToggle("In Gameplay", "home.floating_button.show_in_level", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
+            b.addToggle("In Editor", "home.floating_button.show_in_editor", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
             b.addToggle("Allow Dragging", "home.floating_button.allow_drag");
-            b.addToggle("Smooth Movement", "home.floating_button.smooth_move");
-            b.addFloatControl("Button Scale", "home.floating_button.scale", 0.05f, 0.5f, 1.5f, 2, "x", [](float) {
+            b.addToggle("Smooth Move", "home.floating_button.smooth_move");
+            b.addFloatSlider("Button Scale", "home.floating_button.scale", 0.5f, 1.5f, 2, "x", [](float) {
                 MobileUI::get().refreshFloatingButton();
             });
-            b.addFloatControl("Idle Opacity", "home.floating_button.opacity", 0.05f, 0.15f, 1.0f, 2, "", [](float) {
+            b.addFloatSlider("Idle Opacity", "home.floating_button.opacity", 0.15f, 1.0f, 2, "", [](float) {
                 MobileUI::get().refreshFloatingButton();
             });
-            b.addButton("Reset Button Position", [] {
+            b.addButton("Reset Ball Position", [] {
                 auto ws = CCDirector::sharedDirector()->getWinSize();
                 Config::get().setFloat("home.floating_button.x", 32.0f);
                 Config::get().setFloat("home.floating_button.y", ws.height * 0.5f);
@@ -1512,27 +1823,24 @@ protected:
                 refreshChromeColors();
                 MobileUI::get().refreshFloatingButton();
             });
-            b.addColor("Background Color", "home.theme.background", [this] {
+            b.addColor("Background", "home.theme.background", [this] {
                 refreshChromeColors();
             });
-
-            b.addHeader("Config & About");
-            b.addSplitButtons(
-                "Reload Config", [this] { Config::get().load(); refreshChromeColors(); selectTab(s_selectedTabIndex); },
-                "GitHub Repo", [] { geode::utils::web::openLinkInBrowser("https://github.com/Tronko104/Axis"); }
-            );
         }});
     }
 
-    void buildSearchView() {
+    void openSearchView() {
+        m_searchMode = true;
+        updateTabHighlights();
+        if (m_headerSubtitle) m_headerSubtitle->setString("Search");
         if (!m_contentHost) return;
         m_contentHost->removeAllChildren();
 
         CCSize hostSize = m_contentHost->getContentSize();
-        auto* searchInput = TextInput::create(hostSize.width - 14.0f, "Search hacks...");
-        searchInput->setScale(0.88f);
+        auto* searchInput = TextInput::create(hostSize.width - 14.0f, "Type to search hacks...");
+        searchInput->setScale(0.86f);
         searchInput->setString(m_searchQuery);
-        searchInput->setPosition({hostSize.width * 0.5f - 2.0f, hostSize.height - 18.0f});
+        searchInput->setPosition({hostSize.width * 0.5f, hostSize.height - 17.0f});
         m_contentHost->addChild(searchInput, 4);
 
         CCSize listSize{hostSize.width - 10.0f, hostSize.height - 38.0f};
@@ -1546,23 +1854,29 @@ protected:
         scrollbar->setPosition({hostSize.width - 4.0f, 2.0f + listSize.height * 0.5f});
         m_contentHost->addChild(scrollbar, 3);
 
-        auto populateResults = [scroll, listSize](std::string const& query) {
+        auto populateResults = [this, scroll, listSize](std::string const& query) {
             scroll->m_contentLayer->removeAllChildren();
-            MobileContentBuilder builder(scroll->m_contentLayer, listSize.width - 6.0f);
-            std::string needle = toLowerAscii(query);
+            {
+                MobileContentBuilder builder(scroll->m_contentLayer, listSize.width - 6.0f);
+                std::string needle = toLowerAscii(query);
 
-            int shown = 0;
-            for (auto const& h : getAllSearchableHacks()) {
-                if (!needle.empty()) {
-                    std::string hay = toLowerAscii(h.label + " " + h.category);
-                    if (hay.find(needle) == std::string::npos) continue;
+                int shown = 0;
+                for (auto const& h : getAllSearchableHacks()) {
+                    if (!needle.empty()) {
+                        std::string hay = toLowerAscii(h.label + " " + h.category);
+                        if (hay.find(needle) == std::string::npos) continue;
+                    }
+                    builder.addToggle(h.label, h.key, h.optionsFn, [this, h](bool v) {
+                        if (h.onChanged) h.onChanged(v);
+                        updateStatusBadge();
+                    });
+                    shown++;
+                    if (needle.empty() && shown >= 24) break;
                 }
-                builder.addToggle(h.label, h.key, h.optionsFn, h.onChanged);
-                shown++;
-                if (needle.empty() && shown >= 25) break;
-            }
-            if (shown == 0) {
-                builder.addNote("No matching hacks found.");
+                if (shown == 0) {
+                    builder.addNote("No matching hacks found.");
+                }
+                builder.finalize();
             }
             scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
             scroll->scrollToTop();
@@ -1578,6 +1892,7 @@ protected:
 
     void selectTab(int idx) {
         if (m_tabs.empty()) return;
+        m_searchMode = false;
         idx = std::clamp(idx, 0, static_cast<int>(m_tabs.size()) - 1);
         s_selectedTabIndex = idx;
         updateTabHighlights();
@@ -1586,12 +1901,7 @@ protected:
         if (m_headerSubtitle) {
             m_headerSubtitle->setString(m_tabs[idx].name.c_str());
         }
-
         if (!m_contentHost) return;
-        if (idx == 0) {
-            buildSearchView();
-            return;
-        }
 
         m_contentHost->removeAllChildren();
         CCSize hostSize = m_contentHost->getContentSize();
@@ -1602,8 +1912,11 @@ protected:
         scroll->setCancelTouchLimit(8.0f);
         scroll->setPosition({2.0f, 3.0f});
 
-        MobileContentBuilder builder(scroll->m_contentLayer, listSize.width - 6.0f);
-        m_tabs[idx].draw(builder);
+        {
+            MobileContentBuilder builder(scroll->m_contentLayer, listSize.width - 6.0f);
+            m_tabs[idx].draw(builder);
+            builder.finalize();
+        }
 
         scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
         scroll->scrollToTop();
@@ -1634,85 +1947,101 @@ protected:
         m_panelBg->setColor(getPanelBgColor());
         m_mainLayer->addChildAtPosition(m_panelBg, Anchor::Center);
 
-        // Top Header Bar (Close arrow like QOLMod + Title + Live Cheat Badge)
+        // Top Header Bar: Title + Subtitle + 1-Tap Search + Safety Pill + Close Button
         auto* headerMenu = CCMenu::create();
         headerMenu->setContentSize({m_size.width, 30.0f});
         m_mainLayer->addChildAtPosition(headerMenu, Anchor::Top, {0.0f, -15.0f});
 
-        auto* backSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_03_001.png");
-        backSpr->setScale(0.65f);
-        auto* backBtn = CCMenuItemExt::createSpriteExtra(backSpr, [this](auto) {
-            this->onClose(nullptr);
-        });
-        headerMenu->addChildAtPosition(backBtn, Anchor::Left, {18.0f, 0.0f});
-
         auto* titleLbl = CCLabelBMFont::create("Axis", "bigFont.fnt");
-        titleLbl->setScale(0.58f);
+        titleLbl->setScale(0.56f);
         titleLbl->setAnchorPoint({0.0f, 0.5f});
-        headerMenu->addChildAtPosition(titleLbl, Anchor::Left, {38.0f, 0.0f});
+        headerMenu->addChildAtPosition(titleLbl, Anchor::Left, {12.0f, 0.0f});
 
         m_headerSubtitle = CCLabelBMFont::create("Level", "bigFont.fnt");
         m_headerSubtitle->setScale(0.42f);
         m_headerSubtitle->setAnchorPoint({0.0f, 0.5f});
         m_headerSubtitle->setColor(getAccentColor());
-        headerMenu->addChildAtPosition(m_headerSubtitle, Anchor::Left, {84.0f, -1.0f});
+        headerMenu->addChildAtPosition(m_headerSubtitle, Anchor::Left, {56.0f, -1.0f});
 
-        // Clickable Cheat Safety status pill on top right
+        // 1-Tap Search pill button
+        auto* searchBg = NineSlice::create("square02b_001.png");
+        searchBg->setContentSize({74.0f, 19.0f});
+        searchBg->setColor(getCardBgColor(false));
+        auto* searchIcon = CCSprite::createWithSpriteFrameName("gj_findBtn_001.png");
+        if (searchIcon) {
+            searchIcon->setScale(0.42f);
+            searchBg->addChildAtPosition(searchIcon, Anchor::Left, {12.0f, 0.0f});
+        }
+        auto* searchLbl = CCLabelBMFont::create("Search", "bigFont.fnt");
+        searchLbl->setScale(0.32f);
+        searchBg->addChildAtPosition(searchLbl, Anchor::Center, {6.0f, 0.0f});
+        auto* searchBtn = CCMenuItemExt::createSpriteExtra(searchBg, [this](auto) {
+            openSearchView();
+        });
+        headerMenu->addChildAtPosition(searchBtn, Anchor::Right, {-132.0f, 0.0f});
+
+        // Clickable Cheat Safety status pill
         m_statusBadgeBg = NineSlice::create("square02b_001.png");
-        m_statusBadgeBg->setContentSize({76.0f, 18.0f});
+        m_statusBadgeBg->setContentSize({72.0f, 19.0f});
         m_statusBadgeLbl = CCLabelBMFont::create("Legit", "bigFont.fnt");
-        m_statusBadgeLbl->setScale(0.32f);
+        m_statusBadgeLbl->setScale(0.31f);
         m_statusBadgeBg->addChildAtPosition(m_statusBadgeLbl, Anchor::Center);
         auto* badgeBtn = CCMenuItemExt::createSpriteExtra(m_statusBadgeBg, [this](auto) {
-            selectTab(10); // Cheat Safety tab
+            selectTab(7); // Settings / Safety tab
         });
-        headerMenu->addChildAtPosition(badgeBtn, Anchor::Right, {-48.0f, 0.0f});
+        headerMenu->addChildAtPosition(badgeBtn, Anchor::Right, {-56.0f, 0.0f});
 
-        // Left Sidebar (scrollable categories, QOLMod + Eclipse style)
-        CCSize sideSize{112.0f, 236.0f};
+        // Big easy-to-tap Close button on top-right
+        auto* closeSpr = CCSprite::createWithSpriteFrameName("GJ_closeBtn_001.png");
+        if (closeSpr) {
+            closeSpr->setScale(0.55f);
+        } else {
+            closeSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_03_001.png");
+            closeSpr->setScale(0.6f);
+        }
+        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeSpr, [this](auto) {
+            this->onClose(nullptr);
+        });
+        headerMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
+
+        // Left Sidebar: All 8 compact categories fit on screen WITHOUT scrolling!
+        CCSize sideSize{108.0f, 236.0f};
         m_sidebarBg = NineSlice::create("square02b_001.png");
         m_sidebarBg->setContentSize(sideSize);
         m_sidebarBg->setColor(getSubPanelBgColor());
         m_mainLayer->addChildAtPosition(m_sidebarBg, Anchor::BottomLeft, {sideSize.width * 0.5f + 8.0f, sideSize.height * 0.5f + 10.0f});
 
-        auto* tabScroll = ScrollLayer::create(CCSize{sideSize.width - 8.0f, sideSize.height - 6.0f});
-        tabScroll->setStealingTouches(true);
-        tabScroll->setCancelTouchLimit(8.0f);
-        tabScroll->setPosition({10.0f, 13.0f});
-        m_mainLayer->addChild(tabScroll, 2);
+        auto* tabMenu = CCMenu::create();
+        tabMenu->setContentSize(sideSize);
+        tabMenu->setPosition({8.0f, 10.0f});
+        tabMenu->setAnchorPoint({0.0f, 0.0f});
+        m_mainLayer->addChild(tabMenu, 2);
 
         m_tabBgs.clear();
         m_tabLabels.clear();
-        for (size_t i = 0; i < m_tabs.size(); ++i) {
-            auto* rowMenu = CCMenu::create();
-            rowMenu->setContentSize({sideSize.width - 12.0f, 23.0f});
-
+        int count = static_cast<int>(m_tabs.size());
+        float slotH = (sideSize.height - 12.0f) / static_cast<float>(std::max(1, count));
+        for (int i = 0; i < count; ++i) {
             auto* tBg = NineSlice::create("square02b_001.png");
-            tBg->setContentSize({sideSize.width - 14.0f, 21.0f});
+            tBg->setContentSize({sideSize.width - 10.0f, std::min(25.0f, slotH - 3.0f)});
             auto* tLbl = CCLabelBMFont::create(m_tabs[i].name.c_str(), "bigFont.fnt");
-            tLbl->limitLabelWidth(sideSize.width - 24.0f, 0.36f, 0.18f);
+            tLbl->limitLabelWidth(sideSize.width - 20.0f, 0.36f, 0.18f);
             tBg->addChildAtPosition(tLbl, Anchor::Center);
 
             m_tabBgs.push_back(tBg);
             m_tabLabels.push_back(tLbl);
 
-            int tabIdx = static_cast<int>(i);
-            auto* btn = CCMenuItemExt::createSpriteExtra(tBg, [this, tabIdx](auto) {
-                this->selectTab(tabIdx);
+            auto* btn = CCMenuItemExt::createSpriteExtra(tBg, [this, i](auto) {
+                this->selectTab(i);
             });
             btn->m_scaleMultiplier = 1.04f;
-            rowMenu->addChildAtPosition(btn, Anchor::Center);
-            tabScroll->m_contentLayer->addChild(rowMenu);
+            float cy = sideSize.height - 6.0f - (static_cast<float>(i) + 0.5f) * slotH;
+            btn->setPosition({sideSize.width * 0.5f, cy});
+            tabMenu->addChild(btn);
         }
-        tabScroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(2.0f));
-        tabScroll->scrollToTop();
-
-        auto* tabScrollbar = Scrollbar::create(tabScroll);
-        tabScrollbar->setPosition({sideSize.width + 6.0f, 13.0f + (sideSize.height - 6.0f) * 0.5f});
-        m_mainLayer->addChild(tabScrollbar, 3);
 
         // Right Content Area
-        CCSize contentSize{346.0f, 236.0f};
+        CCSize contentSize{350.0f, 236.0f};
         m_contentBg = NineSlice::create("square02b_001.png");
         m_contentBg->setContentSize(contentSize);
         m_contentBg->setColor(getSubPanelBgColor());
@@ -1722,13 +2051,6 @@ protected:
         m_contentHost->setContentSize(contentSize);
         m_contentHost->setPosition({m_size.width - contentSize.width - 8.0f, 10.0f});
         m_mainLayer->addChild(m_contentHost, 2);
-
-        // Subtle version footer (like QOLMod)
-        auto* verLbl = CCLabelBMFont::create("Axis v1.0.0  •  GD 2.2081", "chatFont.fnt");
-        verLbl->setScale(0.48f);
-        verLbl->setColor({135, 138, 160});
-        verLbl->setAnchorPoint({1.0f, 0.0f});
-        m_mainLayer->addChildAtPosition(verLbl, Anchor::BottomRight, {-10.0f, 1.5f});
 
         selectTab(s_selectedTabIndex);
         return true;
@@ -1745,7 +2067,6 @@ protected:
 
 // ============================================================================
 // AxisFloatingBall: QOLMod AndroidBall + Eclipse FloatingButton architecture
-// High-priority CCTouchDispatcher::touches interception + smooth lerp + bounce
 // ============================================================================
 class AxisFloatingBall : public cocos2d::CCNodeRGBA {
 public:
@@ -1768,6 +2089,22 @@ public:
         if (s_instance == this) {
             s_instance = nullptr;
         }
+    }
+
+    static bool isAnyMenuOpen() {
+#ifdef GEODE_IS_MOBILE
+        return MobileUI::get().isOpen();
+#else
+        return Menu::get().isOpen() || MobileUI::get().isOpen();
+#endif
+    }
+
+    static void toggleAnyMenu() {
+#ifdef GEODE_IS_MOBILE
+        MobileUI::get().toggle();
+#else
+        Menu::get().toggle();
+#endif
     }
 
     bool init() override {
@@ -1835,22 +2172,6 @@ public:
         return true;
     }
 
-    static bool isAnyMenuOpen() {
-#ifdef GEODE_IS_MOBILE
-        return MobileUI::get().isOpen();
-#else
-        return Menu::get().isOpen() || MobileUI::get().isOpen();
-#endif
-    }
-
-    static void toggleAnyMenu() {
-#ifdef GEODE_IS_MOBILE
-        MobileUI::get().toggle();
-#else
-        Menu::get().toggle();
-#endif
-    }
-
     void update(float) override {
         bool vis = shouldShow() && !isAnyMenuOpen();
         this->setVisible(vis);
@@ -1911,7 +2232,7 @@ public:
             m_targetPos.y = std::clamp(loc.y, 16.0f, std::max(20.0f, winSize.height - 16.0f));
             return true;
         }
-        return true; // swallow move while pressed on the ball
+        return true;
     }
 
     bool handleTouchEnded(CCTouch*) {

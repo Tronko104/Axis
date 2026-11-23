@@ -900,7 +900,6 @@ void Menu::drawLevelWindow() {
     Theme::toggleWithPopup("Noclip", "level.noclip", "LEVEL/NOCLIP/HACK_NOCLIP", [] {
         Theme::toggle("Player 1", "level.noclip.p1");
         Theme::toggle("Player 2", "level.noclip.p2");
-        Theme::toggle("Safe Mode", "level.noclip.safe_mode");
         Theme::toggleWithColor("Tint", "level.noclip.tint", "level.noclip.tint_color");
         Theme::toggle("Passable Platformer", "level.noclip.passable_plat", "LEVEL/NOCLIP/DROPDOWN/PLATFORMER_WALLS");
     });
@@ -1070,9 +1069,12 @@ void Menu::drawStatusWindow() {
         Theme::toggle("Only from Current %", "status.best_run.only_current");
     });
     statusItem("Noclip Accuracy", "status.noclip_accuracy", [] {
+        Theme::toggle("Only in Noclip", "status.noclip_accuracy.noclip_only");
         Theme::toggle("Show prefix", "status.noclip_accuracy.prefix");
     });
-    statusItem("Noclip Deaths", "status.noclip_deaths");
+    statusItem("Noclip Deaths", "status.noclip_deaths", [] {
+        Theme::toggle("Only in Noclip", "status.noclip_deaths.noclip_only");
+    });
     statusItem("Attempts", "status.attempts");
     statusItem("Jumps", "status.jumps");
     statusItem("Percentage", "status.percentage");

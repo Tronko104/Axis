@@ -85,13 +85,7 @@ static bool isTriggerObjectId(int id) {
 
 static bool isSafeModeEnforced() {
     auto& cfg = Config::get();
-    if (cfg.isSafeModeActive() || cfg.hasAttemptCheated() || s_runtime.trippedSafeMode) {
-        return true;
-    }
-    if (cfg.fast().noclip && cfg.getBool("level.noclip.safe_mode", false)) {
-        return true;
-    }
-    return false;
+    return cfg.isSafeModeActive() || cfg.hasAttemptCheated() || s_runtime.trippedSafeMode;
 }
 
 static cocos2d::ccColor3B toCCColor3B(std::array<float, 4> const& col) {

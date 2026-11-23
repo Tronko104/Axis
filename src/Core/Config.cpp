@@ -127,7 +127,6 @@ void Config::applyDefaults() {
 
     m_bools["level.noclip.p1"] = true;
     m_bools["level.noclip.p2"] = true;
-    m_bools["level.noclip.safe_mode"] = true;
     m_bools["level.noclip.tint"] = true;
     m_colors["level.noclip.tint_color"] = {1.0f, 0.0f, 0.0f, 1.0f};
     m_bools["level.noclip.passable_plat"] = false;
@@ -204,29 +203,37 @@ void Config::applyDefaults() {
     m_bools["level.startpos_switcher.switch_after_death"] = false;
     m_bools["level.startpos_switcher.quick_switch"] = false;
 
-    // Status defaults matching Mega Hack v9.1.3 showcase overlay
-    m_ints["status.font"] = 1;           // 0=Big Font, 1=Chat Font (clean sans-serif), 2=Gold Font
-    m_floats["status.scale"] = 1.0f;     // Scale 1x
-    m_floats["status.opacity"] = 1.0f;   // Opacity 1x
+    // Status defaults (QOLMod-style clean outlined bigFont counters)
+    m_ints["status.font"] = 0;           // 0=Big Font (QOLMod crisp outlined default), 1=Chat Font, 2=Gold Font
+    m_floats["status.scale"] = 0.75f;    // Compact clean QOLMod scale
+    m_floats["status.opacity"] = 0.60f;  // Subtle translucent QOLMod opacity
     m_bools["status.hide"] = false;
-    m_bools["status.fps"] = true;        // 120 FPS
-    m_bools["status.fps.units"] = true;
-    m_bools["status.cps"] = true;        // 0/0/0 CPS
-    m_bools["status.cps.units"] = true;
-    m_bools["status.cps.max"] = true;
-    m_bools["status.cps.total"] = true;
-    m_bools["status.percentage"] = true; // 100.00%
-    m_bools["status.percentage.units"] = true;
-    m_ints["status.percentage.pos"] = 0; // Top-left
-    m_bools["status.noclip_deaths"] = true; // 0 DEATHS
-    m_bools["status.noclip_deaths.units"] = true;
-    m_ints["status.noclip_deaths.pos"] = 0; // Top-left
-    m_strings["status.message.text"] = "Axis";
+    m_bools["status.cheat_indicator"] = true;
     m_bools["status.cheat_indicator.hide_legit"] = false;
+    m_ints["status.cheat_indicator.pos"] = 0;
+    m_bools["status.fps"] = true;
+    m_bools["status.fps.units"] = true;
+    m_ints["status.fps.pos"] = 0;
+    m_bools["status.cps"] = true;        // Clean "0 CPS" by default like QOLMod
+    m_bools["status.cps.units"] = true;
+    m_bools["status.cps.max"] = false;
+    m_bools["status.cps.total"] = false;
+    m_ints["status.cps.pos"] = 0;
+    m_bools["status.percentage"] = false;
+    m_bools["status.percentage.units"] = true;
+    m_ints["status.percentage.pos"] = 0;
+    m_bools["status.noclip_deaths"] = true;
+    m_bools["status.noclip_deaths.noclip_only"] = true;
+    m_bools["status.noclip_deaths.units"] = true;
+    m_ints["status.noclip_deaths.pos"] = 0;
+    m_bools["status.noclip_accuracy"] = true;
+    m_bools["status.noclip_accuracy.noclip_only"] = true;
+    m_bools["status.noclip_accuracy.prefix"] = false;
+    m_bools["status.noclip_accuracy.units"] = true;
+    m_ints["status.noclip_accuracy.pos"] = 0;
+    m_strings["status.message.text"] = "Axis";
     m_bools["status.best_run.accurate"] = true;
     m_bools["status.best_run.only_current"] = false;
-    m_bools["status.noclip_accuracy.prefix"] = true;
-    m_bools["status.noclip_accuracy.units"] = true;
     m_bools["status.clock.twelve_hour"] = false;
     m_bools["status.level_time.units"] = true;
     m_bools["status.attempts.units"] = true;
@@ -481,6 +488,22 @@ void Config::load() {
         m_ints["home.anim_speed"] = 250;
         save();
     }
+    if (ver < 4) {
+        m_ints["config.version"] = 4;
+        m_ints["status.font"] = 0;
+        m_floats["status.scale"] = 0.75f;
+        m_floats["status.opacity"] = 0.60f;
+        m_bools["status.cheat_indicator"] = true;
+        m_bools["status.cps.max"] = false;
+        m_bools["status.cps.total"] = false;
+        m_bools["status.percentage"] = false;
+        m_bools["status.noclip_deaths.noclip_only"] = true;
+        m_bools["status.noclip_accuracy"] = true;
+        m_bools["status.noclip_accuracy.noclip_only"] = true;
+        m_bools["status.noclip_accuracy.prefix"] = false;
+        m_bools.erase("level.noclip.safe_mode");
+        save();
+    }
 
     syncFastCache();
 }
@@ -675,9 +698,6 @@ bool Config::isFlaggedCheatActive() const {
 bool Config::isSafeModeActive() const {
     if (getBool("cheat_safety.safe_mode", false)) return true;
     if (getBool("cheat_safety.auto_safe_mode", false) && (isFlaggedCheatActive() || m_trippedAttempt)) {
-        return true;
-    }
-    if (m_fast.noclip && getBool("level.noclip.safe_mode", true)) {
         return true;
     }
     return false;

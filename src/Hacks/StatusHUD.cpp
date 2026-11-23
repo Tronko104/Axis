@@ -12,27 +12,43 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using namespace geode::prelude;
 using axis::core::Config;
 
 namespace axis::hacks {
 
-// Matches Menu.cpp: 0 = Big Font, 1 = Chat Font, 2 = Gold Font
+// Matches Menu.cpp / MobileUI.cpp: 0 = Big Font (QOLMod default), 1 = Chat Font, 2 = Gold Font
 static const char* getFontFile(int fontIdx) {
     switch (fontIdx) {
-        case 0: return "bigFont.fnt";
+        case 1: return "chatFont.fnt";
         case 2: return "goldFont.fnt";
-        default: return "chatFont.fnt";
+        default: return "bigFont.fnt";
     }
 }
 
-static float getFontBaseScale(int fontIdx) {
-    switch (fontIdx) {
-        case 0: return 0.34f; // bigFont.fnt is much larger natively
-        case 2: return 0.38f; // goldFont.fnt
-        default: return 0.60f; // chatFont.fnt
+static cocos2d::CCPoint getAnchorPointForIndex(int idx) {
+    // 0: Top-left, 1: Top-right, 2: Bottom-left, 3: Bottom-right, 4: Top-centre,
+    // 5: Bottom-centre, 6: Center-left, 7: Center-right, 8: Centre
+    switch (idx) {
+        case 0: return {0.0f, 1.0f};
+        case 1: return {1.0f, 1.0f};
+        case 2: return {0.0f, 0.0f};
+        case 3: return {1.0f, 0.0f};
+        case 4: return {0.5f, 1.0f};
+        case 5: return {0.5f, 0.0f};
+        case 6: return {0.0f, 0.5f};
+        case 7: return {1.0f, 0.5f};
+        case 8: return {0.5f, 0.5f};
+        default: return {0.0f, 1.0f};
     }
+}
+
+static int getAlignmentForAnchor(cocos2d::CCPoint anchor) {
+    if (anchor.x <= 0.01f) return kCCTextAlignmentLeft;
+    if (anchor.x >= 0.99f) return kCCTextAlignmentRight;
+    return kCCTextAlignmentCenter;
 }
 
 static void replaceAllInPlace(std::string& str, std::string_view from, std::string_view to) {
@@ -44,11 +60,59 @@ static void replaceAllInPlace(std::string& str, std::string_view from, std::stri
     }
 }
 
+// Replicates QOLMod LabelContainerLayer::sortNodeChildren
+static void sortAnchorChildren(CCNode* anchorNode, CCPoint anchorPt) {
+    if (!anchorNode) return;
+    auto* children = anchorNode->getChildren();
+    if (!children) return;
+
+    float totalHeight = 0.0f;
+    for (unsigned int i = 0; i < children->count(); ++i) {
+        auto* n = static_cast<CCNode*>(children->objectAtIndex(i));
+        if (!n || !n->isVisible()) continue;
+        totalHeight += n->boundingBox().size.height;
+    }
+
+    float y = 0.0f;
+    float modX = (anchorPt.x <= 0.01f) ? 0.5f : (anchorPt.x >= 0.99f ? -0.5f : 0.0f);
+
+    for (unsigned int i = 0; i < children->count(); ++i) {
+        auto* n = static_cast<CCNode*>(children->objectAtIndex(i));
+        if (!n || !n->isVisible()) continue;
+
+        auto bb = n->boundingBox();
+        float h = bb.size.height;
+        n->setPositionX(bb.size.width * modX);
+
+        if (anchorPt.y <= 0.01f) {
+            n->setPositionY(y + h * 0.5f);
+        } else if (anchorPt.y < 0.99f) {
+            n->setPositionY((totalHeight * 0.5f) - y - h * 0.5f);
+        } else {
+            n->setPositionY(-y - h * 0.5f);
+        }
+
+        y += h;
+    }
+}
+
 class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
+    static constexpr int kSlotCount = 20;
+
+    struct SlotState {
+        CCLabelBMFont* label = nullptr;
+        int anchorIdx = -1;
+        bool visible = false;
+        std::string text;
+        ccColor3B color{255, 255, 255};
+        bool isDot = false;
+    };
+
     struct Fields {
         CCNode* m_hudContainer = nullptr;
-        std::array<CCLabelBMFont*, 6> m_anchorLabels = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
-        std::array<std::string, 6> m_lastStrings;
+        std::array<CCNode*, 9> m_anchors{};
+        std::array<SlotState, kSlotCount> m_slots{};
+        float m_normScale = 0.44f;
         int m_lastFontIdx = -1;
         float m_lastScale = -1.0f;
         GLubyte m_lastOpacity = 255;
@@ -57,7 +121,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
     void ensureHUDNodes() {
         if (!m_uiLayer) return;
-        int fontIdx = std::clamp(Config::get().getInt("status.font", 1), 0, 2);
+        int fontIdx = std::clamp(Config::get().getInt("status.font", 0), 0, 2);
 
         if (m_fields->m_hudContainer && m_fields->m_lastFontIdx == fontIdx) {
             return;
@@ -69,57 +133,54 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
         m_fields->m_lastFontIdx = fontIdx;
         m_fields->m_hasAppliedStyle = false;
-        for (auto& s : m_fields->m_lastStrings) s.clear();
+
+        // Safe-zone inset matching QOLMod LabelManager (4px margin around edges)
+        constexpr float kSafeMargin = 4.0f;
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        CCSize containerSize{
+            std::max(100.0f, winSize.width - kSafeMargin * 2.0f),
+            std::max(100.0f, winSize.height - kSafeMargin * 2.0f)
+        };
 
         auto* container = CCNode::create();
         container->setID("axis-status-hud"_spr);
+        container->setContentSize(containerSize);
+        container->setPosition({kSafeMargin, kSafeMargin});
         m_uiLayer->addChild(container, 999);
         m_fields->m_hudContainer = container;
 
-        const char* fontFile = getFontFile(fontIdx);
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        for (int a = 0; a < 9; ++a) {
+            auto pt = getAnchorPointForIndex(a);
+            auto* anchorNode = CCNode::create();
+            anchorNode->setAnchorPoint(pt);
+            anchorNode->setPosition({containerSize.width * pt.x, containerSize.height * pt.y});
+            container->addChild(anchorNode);
+            m_fields->m_anchors[a] = anchorNode;
+        }
 
-        // Matches Menu.cpp positions:
-        // 0: Top-left, 1: Top-right, 2: Bottom-left, 3: Bottom-right, 4: Top-centre, 5: Bottom-centre
-        for (int i = 0; i < 6; ++i) {
+        const char* fontFile = getFontFile(fontIdx);
+
+        // Compute QOLMod exact normalized font height scale: (32.5f / lineHeight) * 0.44f
+        float normScale = 0.44f;
+        if (auto* probe = CCLabelBMFont::create("L", fontFile)) {
+            float lh = probe->getContentHeight();
+            if (lh > 1.0f) {
+                normScale = (32.5f / lh) * 0.44f;
+            }
+        }
+        m_fields->m_normScale = normScale;
+
+        for (int s = 0; s < kSlotCount; ++s) {
             auto* lbl = CCLabelBMFont::create("", fontFile);
             if (!lbl) continue;
-
-            switch (i) {
-                case 0: // Top-left
-                    lbl->setAnchorPoint({0.0f, 1.0f});
-                    lbl->setPosition({6.0f, winSize.height - 6.0f});
-                    lbl->setAlignment(kCCTextAlignmentLeft);
-                    break;
-                case 1: // Top-right
-                    lbl->setAnchorPoint({1.0f, 1.0f});
-                    lbl->setPosition({winSize.width - 6.0f, winSize.height - 6.0f});
-                    lbl->setAlignment(kCCTextAlignmentRight);
-                    break;
-                case 2: // Bottom-left
-                    lbl->setAnchorPoint({0.0f, 0.0f});
-                    lbl->setPosition({6.0f, 6.0f});
-                    lbl->setAlignment(kCCTextAlignmentLeft);
-                    break;
-                case 3: // Bottom-right
-                    lbl->setAnchorPoint({1.0f, 0.0f});
-                    lbl->setPosition({winSize.width - 6.0f, 6.0f});
-                    lbl->setAlignment(kCCTextAlignmentRight);
-                    break;
-                case 4: // Top-centre
-                    lbl->setAnchorPoint({0.5f, 1.0f});
-                    lbl->setPosition({winSize.width * 0.5f, winSize.height - 6.0f});
-                    lbl->setAlignment(kCCTextAlignmentCenter);
-                    break;
-                case 5: // Bottom-centre
-                    lbl->setAnchorPoint({0.5f, 0.0f});
-                    lbl->setPosition({winSize.width * 0.5f, 6.0f});
-                    lbl->setAlignment(kCCTextAlignmentCenter);
-                    break;
-            }
+            lbl->setAnchorPoint({0.5f, 0.5f});
             lbl->setVisible(false);
-            container->addChild(lbl);
-            m_fields->m_anchorLabels[i] = lbl;
+            m_fields->m_anchors[0]->addChild(lbl);
+
+            m_fields->m_slots[s] = SlotState{};
+            m_fields->m_slots[s].label = lbl;
+            m_fields->m_slots[s].anchorIdx = 0;
+            m_fields->m_slots[s].visible = false;
         }
     }
 
@@ -131,7 +192,6 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
         auto& cfg = Config::get();
 
-        // Honor status.hide
         if (cfg.getBool("status.hide", false)) {
             if (m_fields->m_hudContainer->isVisible()) {
                 m_fields->m_hudContainer->setVisible(false);
@@ -143,86 +203,112 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         }
 
         auto& rt = getRuntimeState();
-        int fontIdx = std::clamp(cfg.getInt("status.font", 1), 0, 2);
-
-        float opacityF = std::clamp(cfg.getFloat("status.opacity", 1.0f), 0.05f, 1.0f);
+        float userScale = std::clamp(cfg.getFloat("status.scale", 0.75f), 0.2f, 3.0f);
+        float baseScale = m_fields->m_normScale * userScale;
+        float opacityF = std::clamp(cfg.getFloat("status.opacity", 0.60f), 0.05f, 1.0f);
         GLubyte opacity = static_cast<GLubyte>(opacityF * 255.0f);
-        float scale = std::clamp(cfg.getFloat("status.scale", 1.0f), 0.2f, 3.0f) * getFontBaseScale(fontIdx);
 
-        std::array<std::string, 6> lines;
-        auto appendLine = [&lines](int pos, std::string const& text) {
-            if (text.empty()) return;
-            int idx = std::clamp(pos, 0, 5);
-            if (!lines[idx].empty()) lines[idx] += "\n";
-            lines[idx] += text;
+        bool styleChanged = !m_fields->m_hasAppliedStyle ||
+                            std::abs(baseScale - m_fields->m_lastScale) > 0.0005f ||
+                            opacity != m_fields->m_lastOpacity;
+
+        struct DesiredSlot {
+            bool active = false;
+            int anchor = 0;
+            std::string text;
+            ccColor3B color{255, 255, 255};
+            bool isDot = false;
         };
+        std::array<DesiredSlot, kSlotCount> desired{};
 
         float curPct = this->getCurrentPercent();
         int curCPS = getCurrentCPS();
         float measuredFPS = getMeasuredFPS();
+        bool noclipEnabled = cfg.fast().noclip;
 
-        // 1. Message
-        if (cfg.getBool("status.message", false)) {
-            std::string msg = cfg.getString("status.message.text", "Axis");
-            appendLine(cfg.getInt("status.message.pos", 0), msg);
-        }
-
-        // 2. Testmode
-        if (cfg.getBool("status.testmode", false) && m_isTestMode) {
-            appendLine(cfg.getInt("status.testmode.pos", 0), "Testmode");
-        }
-
-        // 3. Cheat Indicator
+        // 0: Cheat Indicator (QOLMod single colored dot '.')
         if (cfg.getBool("status.cheat_indicator", false)) {
             bool cheating = cfg.isFlaggedCheatActive();
             bool tripped = cfg.hasAttemptCheated() || rt.trippedSafeMode;
             bool hideLegit = cfg.getBool("status.cheat_indicator.hide_legit", false);
             if (cheating || tripped || !hideLegit) {
-                const char* statusStr = cheating ? "Cheating" : (tripped ? "Safe Mode" : "Legit");
-                appendLine(cfg.getInt("status.cheat_indicator.pos", 0), statusStr);
+                desired[0].active = true;
+                desired[0].anchor = std::clamp(cfg.getInt("status.cheat_indicator.pos", 0), 0, 8);
+                desired[0].text = ".";
+                desired[0].isDot = true;
+                if (cheating) desired[0].color = {255, 65, 85};
+                else if (tripped) desired[0].color = {255, 175, 55};
+                else desired[0].color = {85, 255, 110};
             }
         }
 
-        // 4. FPS Counter (real measured FPS)
+        // 1: FPS Counter (QOLMod "{fps} FPS")
         if (cfg.getBool("status.fps", false)) {
             bool units = cfg.getBool("status.fps.units", true);
-            appendLine(
-                cfg.getInt("status.fps.pos", 0),
-                units ? fmt::format("{:.0f} FPS", measuredFPS) : fmt::format("{:.0f}", measuredFPS)
-            );
+            desired[1].active = true;
+            desired[1].anchor = std::clamp(cfg.getInt("status.fps.pos", 0), 0, 8);
+            desired[1].text = units ? fmt::format("{:.0f} FPS", measuredFPS) : fmt::format("{:.0f}", measuredFPS);
         }
 
-        // 5. CPS Counter (Mega Hack v9.1.3 style: cur/max/total CPS)
+        // 2: CPS Counter (QOLMod "{total_cps} CPS", optional max/total)
         if (cfg.getBool("status.cps", false)) {
-            bool showMax = cfg.getBool("status.cps.max", true);
-            bool showTotal = cfg.getBool("status.cps.total", true);
+            bool showMax = cfg.getBool("status.cps.max", false);
+            bool showTotal = cfg.getBool("status.cps.total", false);
             bool units = cfg.getBool("status.cps.units", true);
             std::string cpsStr = fmt::format("{}", curCPS);
             if (showMax) cpsStr += fmt::format("/{}", rt.maxCPS);
             if (showTotal) cpsStr += fmt::format("/{}", rt.totalClicks);
             if (units) cpsStr += " CPS";
-            appendLine(cfg.getInt("status.cps.pos", 0), cpsStr);
+            desired[2].active = true;
+            desired[2].anchor = std::clamp(cfg.getInt("status.cps.pos", 0), 0, 8);
+            desired[2].text = std::move(cpsStr);
+            if (rt.isHoldingClick) {
+                desired[2].color = {135, 255, 155};
+            }
         }
 
-        // 6. Percentage
+        // 3: Noclip Accuracy (QOLMod noclipOnly support + clean "{acc}%")
+        if (cfg.getBool("status.noclip_accuracy", false) &&
+            (!cfg.getBool("status.noclip_accuracy.noclip_only", true) || noclipEnabled)) {
+            bool prefix = cfg.getBool("status.noclip_accuracy.prefix", false);
+            bool units = cfg.getBool("status.noclip_accuracy.units", true);
+            desired[3].active = true;
+            desired[3].anchor = std::clamp(cfg.getInt("status.noclip_accuracy.pos", 0), 0, 8);
+            desired[3].text = fmt::format("{}{:.2f}{}", prefix ? "Accuracy: " : "", rt.noclipAccuracy, units ? "%" : "");
+            if (rt.noclipCollidingNow) desired[3].color = {255, 100, 100};
+        }
+
+        // 4: Noclip Deaths (QOLMod noclipOnly + singular/plural "0 Deaths" / "1 Death")
+        if (cfg.getBool("status.noclip_deaths", false) &&
+            (!cfg.getBool("status.noclip_deaths.noclip_only", true) || noclipEnabled)) {
+            bool units = cfg.getBool("status.noclip_deaths.units", true);
+            desired[4].active = true;
+            desired[4].anchor = std::clamp(cfg.getInt("status.noclip_deaths.pos", 0), 0, 8);
+            if (units) {
+                desired[4].text = fmt::format("{} Death{}", rt.noclipDeaths, rt.noclipDeaths == 1 ? "" : "s");
+            } else {
+                desired[4].text = fmt::format("{}", rt.noclipDeaths);
+            }
+            if (rt.noclipCollidingNow) desired[4].color = {255, 100, 100};
+        }
+
+        // 5: Percentage
         if (cfg.getBool("status.percentage", false)) {
             bool units = cfg.getBool("status.percentage.units", true);
-            appendLine(
-                cfg.getInt("status.percentage.pos", 0),
-                units ? fmt::format("{:.2f}%", curPct) : fmt::format("{:.2f}", curPct)
-            );
+            desired[5].active = true;
+            desired[5].anchor = std::clamp(cfg.getInt("status.percentage.pos", 0), 0, 8);
+            desired[5].text = units ? fmt::format("{:.2f}%", curPct) : fmt::format("{:.2f}", curPct);
         }
 
-        // 7. Noclip Deaths
-        if (cfg.getBool("status.noclip_deaths", false)) {
-            bool units = cfg.getBool("status.noclip_deaths.units", true);
-            appendLine(
-                cfg.getInt("status.noclip_deaths.pos", 0),
-                units ? fmt::format("{} DEATHS", rt.noclipDeaths) : fmt::format("{}", rt.noclipDeaths)
-            );
+        // 6: Attempts
+        if (cfg.getBool("status.attempts", false)) {
+            bool units = cfg.getBool("status.attempts.units", true);
+            desired[6].active = true;
+            desired[6].anchor = std::clamp(cfg.getInt("status.attempts.pos", 0), 0, 8);
+            desired[6].text = units ? fmt::format("Attempt {}", m_attempts) : fmt::format("{}", m_attempts);
         }
 
-        // 8. Best Run
+        // 7: Best Run
         if (cfg.getBool("status.best_run", false)) {
             bool accurate = cfg.getBool("status.best_run.accurate", true);
             bool onlyCurrent = cfg.getBool("status.best_run.only_current", false);
@@ -230,76 +316,35 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             float startPct = rt.bestRunStart;
             float endPct = rt.bestRunEnd;
             if (!onlyCurrent || std::abs(startPct - rt.currentRunStart) < 0.5f) {
-                std::string runStr;
                 const char* pctSym = units ? "%" : "";
+                desired[7].active = true;
+                desired[7].anchor = std::clamp(cfg.getInt("status.best_run.pos", 0), 0, 8);
                 if (accurate) {
                     if (startPct < 0.01f) {
-                        runStr = fmt::format("Best Run: {:.2f}{}", endPct, pctSym);
+                        desired[7].text = fmt::format("Best Run: {:.2f}{}", endPct, pctSym);
                     } else {
-                        runStr = fmt::format("Best Run: {:.2f}{} - {:.2f}{}", startPct, pctSym, endPct, pctSym);
+                        desired[7].text = fmt::format("Best Run: {:.2f}{} - {:.2f}{}", startPct, pctSym, endPct, pctSym);
                     }
                 } else {
                     int sI = static_cast<int>(startPct);
                     int eI = static_cast<int>(endPct);
-                    if (sI == 0) {
-                        runStr = fmt::format("Best Run: {}{}", eI, pctSym);
-                    } else {
-                        runStr = fmt::format("Best Run: {}{} - {}{}", sI, pctSym, eI, pctSym);
-                    }
+                    if (sI == 0) desired[7].text = fmt::format("Best Run: {}{}", eI, pctSym);
+                    else desired[7].text = fmt::format("Best Run: {}{} - {}{}", sI, pctSym, eI, pctSym);
                 }
-                appendLine(cfg.getInt("status.best_run.pos", 0), runStr);
             }
         }
 
-        // 9. Noclip Accuracy
-        if (cfg.getBool("status.noclip_accuracy", false)) {
-            bool prefix = cfg.getBool("status.noclip_accuracy.prefix", true);
-            bool units = cfg.getBool("status.noclip_accuracy.units", true);
-            appendLine(
-                cfg.getInt("status.noclip_accuracy.pos", 0),
-                fmt::format("{}{:.2f}{}", prefix ? "Accuracy: " : "", rt.noclipAccuracy, units ? "%" : "")
-            );
-        }
-
-        // 10. Attempts
-        if (cfg.getBool("status.attempts", false)) {
-            bool units = cfg.getBool("status.attempts.units", true);
-            appendLine(
-                cfg.getInt("status.attempts.pos", 0),
-                units ? fmt::format("Attempt {}", m_attempts) : fmt::format("{}", m_attempts)
-            );
-        }
-
-        // 11. Jumps
-        if (cfg.getBool("status.jumps", false)) {
-            bool units = cfg.getBool("status.jumps.units", true);
-            appendLine(
-                cfg.getInt("status.jumps.pos", 0),
-                units ? fmt::format("Jumps: {}", m_jumps) : fmt::format("{}", m_jumps)
-            );
-        }
-
-        // 12. Level Time
-        if (cfg.getBool("status.level_time", false)) {
-            bool units = cfg.getBool("status.level_time.units", true);
-            appendLine(
-                cfg.getInt("status.level_time.pos", 0),
-                units ? fmt::format("{:.2f}s", m_attemptTime) : fmt::format("{:.2f}", m_attemptTime)
-            );
-        }
-
-        // 13. Session Time
+        // 8: Session Time
         if (cfg.getBool("status.session_time", false)) {
             int sec = static_cast<int>(rt.sessionStartTime);
             int mins = (sec / 60) % 60;
             int hrs = sec / 3600;
-            appendLine(
-                cfg.getInt("status.session_time.pos", 0),
-                fmt::format("{:02d}:{:02d}:{:02d}", hrs, mins, sec % 60)
-            );
+            desired[8].active = true;
+            desired[8].anchor = std::clamp(cfg.getInt("status.session_time.pos", 0), 0, 8);
+            desired[8].text = fmt::format("{:02d}:{:02d}:{:02d}", hrs, mins, sec % 60);
         }
 
-        // 14. Clock (matches Menu.cpp key status.clock.twelve_hour)
+        // 9: Clock
         if (cfg.getBool("status.clock", false)) {
             auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
             std::tm tmBuf{};
@@ -314,53 +359,87 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             } else {
                 oss << std::put_time(&tmBuf, "%H:%M:%S");
             }
-            appendLine(cfg.getInt("status.clock.pos", 1), oss.str());
+            desired[9].active = true;
+            desired[9].anchor = std::clamp(cfg.getInt("status.clock.pos", 1), 0, 8);
+            desired[9].text = oss.str();
         }
 
-        // 15. Frame Counter (matches Menu.cpp key status.frame)
+        // 10: Testmode
+        if (cfg.getBool("status.testmode", false) && m_isTestMode) {
+            desired[10].active = true;
+            desired[10].anchor = std::clamp(cfg.getInt("status.testmode.pos", 0), 0, 8);
+            desired[10].text = "Testmode";
+        }
+
+        // 11: Message
+        if (cfg.getBool("status.message", false)) {
+            std::string msg = cfg.getString("status.message.text", "Axis");
+            if (!msg.empty()) {
+                desired[11].active = true;
+                desired[11].anchor = std::clamp(cfg.getInt("status.message.pos", 0), 0, 8);
+                desired[11].text = std::move(msg);
+            }
+        }
+
+        // 12: Jumps
+        if (cfg.getBool("status.jumps", false)) {
+            bool units = cfg.getBool("status.jumps.units", true);
+            desired[12].active = true;
+            desired[12].anchor = std::clamp(cfg.getInt("status.jumps.pos", 0), 0, 8);
+            desired[12].text = units ? fmt::format("Jumps: {}", m_jumps) : fmt::format("{}", m_jumps);
+        }
+
+        // 13: Level Time
+        if (cfg.getBool("status.level_time", false)) {
+            bool units = cfg.getBool("status.level_time.units", true);
+            desired[13].active = true;
+            desired[13].anchor = std::clamp(cfg.getInt("status.level_time.pos", 0), 0, 8);
+            desired[13].text = units ? fmt::format("{:.2f}s", m_attemptTime) : fmt::format("{:.2f}", m_attemptTime);
+        }
+
+        // 14: Frame Counter
         if (cfg.getBool("status.frame", false)) {
             bool units = cfg.getBool("status.frame.units", true);
-            appendLine(
-                cfg.getInt("status.frame.pos", 0),
-                units ? fmt::format("Frame: {}", rt.totalFrames) : fmt::format("{}", rt.totalFrames)
-            );
+            desired[14].active = true;
+            desired[14].anchor = std::clamp(cfg.getInt("status.frame.pos", 0), 0, 8);
+            desired[14].text = units ? fmt::format("Frame: {}", rt.totalFrames) : fmt::format("{}", rt.totalFrames);
         }
 
-        // 16. Position
+        // 15: Position
         if (cfg.getBool("status.position", false) && m_player1) {
-            appendLine(
-                cfg.getInt("status.position.pos", 0),
-                fmt::format("X: {:.1f} Y: {:.1f}", m_player1->getPositionX(), m_player1->getPositionY())
-            );
+            desired[15].active = true;
+            desired[15].anchor = std::clamp(cfg.getInt("status.position.pos", 0), 0, 8);
+            desired[15].text = fmt::format("X: {:.1f} Y: {:.1f}", m_player1->getPositionX(), m_player1->getPositionY());
         }
 
-        // 17. Velocity
+        // 16: Velocity
         if (cfg.getBool("status.velocity", false) && m_player1) {
-            appendLine(
-                cfg.getInt("status.velocity.pos", 0),
-                fmt::format("Vel Y: {:.2f}", m_player1->m_yVelocity)
-            );
+            desired[16].active = true;
+            desired[16].anchor = std::clamp(cfg.getInt("status.velocity.pos", 0), 0, 8);
+            desired[16].text = fmt::format("Vel Y: {:.2f}", m_player1->m_yVelocity);
         }
 
-        // 18. Dead
+        // 17: Dead
         if (cfg.getBool("status.dead", false) && rt.isDead) {
-            appendLine(cfg.getInt("status.dead.pos", 0), "Dead");
+            desired[17].active = true;
+            desired[17].anchor = std::clamp(cfg.getInt("status.dead.pos", 0), 0, 8);
+            desired[17].text = "Dead";
+            desired[17].color = {255, 85, 85};
         }
 
-        // 19. Replay State (matches Menu.cpp key status.replay_state)
+        // 18: Replay State
         if (cfg.getBool("status.replay_state", false)) {
             int rState = cfg.fast().replayState;
             const char* sName = (rState == 1) ? "Recording" : (rState == 2 ? "Playing" : "Idle");
-            appendLine(
-                cfg.getInt("status.replay_state.pos", 3),
-                fmt::format("Replay: {} ({})", sName, rt.replayEvents.size())
-            );
+            desired[18].active = true;
+            desired[18].anchor = std::clamp(cfg.getInt("status.replay_state.pos", 3), 0, 8);
+            desired[18].text = fmt::format("Replay: {} ({})", sName, rt.replayEvents.size());
         }
 
-        // Custom Field Formatting lines (status.field.1 .. status.field.24)
+        // 19: Custom formatted fields (status.field.1..24 merged if set)
+        std::string customCombined;
         for (int i = 1; i <= 24; ++i) {
-            std::string key = fmt::format("status.field.{}", i);
-            std::string tmpl = cfg.getString(key, "");
+            std::string tmpl = cfg.getString(fmt::format("status.field.{}", i), "");
             if (tmpl.empty()) continue;
             replaceAllInPlace(tmpl, "{fps}", fmt::format("{:.0f}", measuredFPS));
             replaceAllInPlace(tmpl, "{cps}", fmt::format("{}", curCPS));
@@ -372,35 +451,69 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             replaceAllInPlace(tmpl, "{deaths}", fmt::format("{}", rt.noclipDeaths));
             replaceAllInPlace(tmpl, "{accuracy}", fmt::format("{:.2f}", rt.noclipAccuracy));
             replaceAllInPlace(tmpl, "{frame}", fmt::format("{}", rt.totalFrames));
-            appendLine(0, tmpl);
+            if (!customCombined.empty()) customCombined += "\n";
+            customCombined += tmpl;
+        }
+        if (!customCombined.empty()) {
+            desired[19].active = true;
+            desired[19].anchor = 0;
+            desired[19].text = std::move(customCombined);
         }
 
-        // Diff-only label updates (prevents rebuilding CCLabelBMFont glyphs every frame!)
-        bool styleChanged = !m_fields->m_hasAppliedStyle ||
-                            std::abs(scale - m_fields->m_lastScale) > 0.0005f ||
-                            opacity != m_fields->m_lastOpacity;
-
-        for (int i = 0; i < 6; ++i) {
-            auto* lbl = m_fields->m_anchorLabels[i];
+        // Apply diffs per slot & track which anchor containers need re-stacking
+        std::array<bool, 9> dirtyAnchors{};
+        for (int s = 0; s < kSlotCount; ++s) {
+            auto& slot = m_fields->m_slots[s];
+            auto const& want = desired[s];
+            auto* lbl = slot.label;
             if (!lbl) continue;
 
-            if (styleChanged) {
-                lbl->setScale(scale);
-                lbl->setOpacity(opacity);
+            if (want.active != slot.visible) {
+                slot.visible = want.active;
+                lbl->setVisible(want.active);
+                dirtyAnchors[std::clamp(slot.anchorIdx, 0, 8)] = true;
+                dirtyAnchors[want.anchor] = true;
             }
 
-            if (lines[i] != m_fields->m_lastStrings[i]) {
-                m_fields->m_lastStrings[i] = lines[i];
-                if (!lines[i].empty()) {
-                    lbl->setString(lines[i].c_str());
-                    lbl->setVisible(true);
-                } else {
-                    lbl->setVisible(false);
-                }
+            if (!want.active) continue;
+
+            if (want.anchor != slot.anchorIdx) {
+                dirtyAnchors[std::clamp(slot.anchorIdx, 0, 8)] = true;
+                lbl->retain();
+                lbl->removeFromParentAndCleanup(false);
+                m_fields->m_anchors[want.anchor]->addChild(lbl);
+                lbl->release();
+                lbl->setAlignment(static_cast<CCTextAlignment>(getAlignmentForAnchor(getAnchorPointForIndex(want.anchor))));
+                slot.anchorIdx = want.anchor;
+                dirtyAnchors[want.anchor] = true;
+            }
+
+            if (styleChanged || want.isDot != slot.isDot) {
+                slot.isDot = want.isDot;
+                lbl->setScale(want.isDot ? (baseScale * 1.45f) : baseScale);
+                lbl->setOpacity(want.isDot ? static_cast<GLubyte>(std::min(255, static_cast<int>(opacity) + 60)) : opacity);
+                dirtyAnchors[want.anchor] = true;
+            }
+
+            if (want.color.r != slot.color.r || want.color.g != slot.color.g || want.color.b != slot.color.b) {
+                slot.color = want.color;
+                lbl->setColor(want.color);
+            }
+
+            if (want.text != slot.text) {
+                slot.text = want.text;
+                lbl->setString(want.text.c_str());
+                dirtyAnchors[want.anchor] = true;
             }
         }
 
-        m_fields->m_lastScale = scale;
+        for (int a = 0; a < 9; ++a) {
+            if (dirtyAnchors[a] || styleChanged) {
+                sortAnchorChildren(m_fields->m_anchors[a], getAnchorPointForIndex(a));
+            }
+        }
+
+        m_fields->m_lastScale = baseScale;
         m_fields->m_lastOpacity = opacity;
         m_fields->m_hasAppliedStyle = true;
     }
