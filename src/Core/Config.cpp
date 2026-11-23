@@ -1,10 +1,21 @@
 #include "Config.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <matjson.hpp>
 
 using namespace geode::prelude;
 
 namespace axis::core {
+
+namespace {
+double steadyNow() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+} // namespace
 
 Config& Config::get() {
     static Config instance;
@@ -15,13 +26,14 @@ void Config::init() {
     if (m_initialized) return;
     applyDefaults();
     load();
+    syncFastCache();
     m_initialized = true;
 }
 
 void Config::applyDefaults() {
-    m_ints["config.version"] = 2;
+    m_ints["config.version"] = 3;
 
-    // Axis (Home) defaults matching Mega Hack v9.1.3 screenshot
+    // Mega Hack / Home defaults
     m_strings["home.search"] = "";
     m_bools["home.auto_select"] = false;
     m_bools["home.auto_update"] = false;
@@ -33,8 +45,15 @@ void Config::applyDefaults() {
     m_bools["home.theme.dark_text"] = false;
     m_floats["home.scale"] = 1.0f;       // Interface Scale 1x
     m_bools["home.auto_scale"] = false;
-    m_ints["home.anim_speed"] = 200;     // Animations 200ms (Mega Hack v9.1.3)
+    m_ints["home.anim_speed"] = 250;     // Animations 250ms (Eclipse / Mega Hack v9.1.3)
     m_bools["home.indicator_dot"] = false;
+#ifdef GEODE_IS_MOBILE
+    m_bools["home.floating_button"] = true;
+#else
+    m_bools["home.floating_button"] = false;
+#endif
+    m_floats["home.floating_button.x"] = 48.0f;
+    m_floats["home.floating_button.y"] = 200.0f;
 
     // Screenshot defaults
     m_ints["screenshot.mode"] = 0;       // Mode: Save & copy
@@ -83,6 +102,10 @@ void Config::applyDefaults() {
 
     m_bools["level.cbf.click_on_steps"] = false;
     m_bools["level.force_ice.disable"] = false;
+
+    m_ints["level.frame_stepper.step_key"] = static_cast<int>(cocos2d::KEY_C);
+    m_ints["level.frame_stepper.back_key"] = 0;
+    m_ints["level.frame_stepper.pause_key"] = 0;
 
     m_bools["level.hitbox_mult.hazards"] = true;
     m_floats["level.hitbox_mult.hazards_val"] = 0.5f;
@@ -165,6 +188,8 @@ void Config::applyDefaults() {
     m_bools["level.smart_startpos.mirror"] = true;
     m_bools["level.smart_startpos.legacy"] = false;
 
+    m_ints["level.startpos_switcher.left_key"] = static_cast<int>(cocos2d::KEY_Q);
+    m_ints["level.startpos_switcher.right_key"] = static_cast<int>(cocos2d::KEY_E);
     m_bools["level.startpos_switcher.classic_ui"] = true;
     m_bools["level.startpos_switcher.hide_ui"] = false;
     m_bools["level.startpos_switcher.allow_rated"] = true;
@@ -174,25 +199,32 @@ void Config::applyDefaults() {
     m_bools["level.startpos_switcher.quick_switch"] = false;
 
     // Status defaults matching Mega Hack v9.1.3 showcase overlay
-    m_ints["status.font"] = 0;           // Clean sans-serif font
+    m_ints["status.font"] = 1;           // 0=Big Font, 1=Chat Font (clean sans-serif), 2=Gold Font
     m_floats["status.scale"] = 1.0f;     // Scale 1x
     m_floats["status.opacity"] = 1.0f;   // Opacity 1x
     m_bools["status.hide"] = false;
     m_bools["status.fps"] = true;        // 120 FPS
+    m_bools["status.fps.units"] = true;
     m_bools["status.cps"] = true;        // 0/0/0 CPS
-    m_bools["status.cps.triple"] = true;
+    m_bools["status.cps.units"] = true;
+    m_bools["status.cps.max"] = true;
+    m_bools["status.cps.total"] = true;
     m_bools["status.percentage"] = true; // 100.00%
+    m_bools["status.percentage.units"] = true;
     m_ints["status.percentage.pos"] = 0; // Top-left
     m_bools["status.noclip_deaths"] = true; // 0 DEATHS
+    m_bools["status.noclip_deaths.units"] = true;
     m_ints["status.noclip_deaths.pos"] = 0; // Top-left
     m_strings["status.message.text"] = "Axis";
     m_bools["status.cheat_indicator.hide_legit"] = false;
-    m_bools["status.cps.max"] = true;
-    m_bools["status.cps.total"] = true;
     m_bools["status.best_run.accurate"] = true;
     m_bools["status.best_run.only_current"] = false;
     m_bools["status.noclip_accuracy.prefix"] = true;
+    m_bools["status.noclip_accuracy.units"] = true;
     m_bools["status.clock.twelve_hour"] = false;
+    m_bools["status.level_time.units"] = true;
+    m_bools["status.attempts.units"] = true;
+    m_bools["status.jumps.units"] = true;
 
     // Universal defaults matching screenshot
     m_colors["universal.custom_bg.color"] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -231,16 +263,16 @@ void Config::applyDefaults() {
     m_bools["replay.block_inputs"] = true;
     m_ints["replay.convert_format"] = 0; // 0 = .json, 1 = .gdr
 
-    // Register flagged cheat keys
+    // Register flagged cheat keys (demonListOnly = flagged strictly on DemonList/Axis, allowed on Leaderboards)
     registerCheatKey("bypass.anti_kick", "Anti-Kick");
     registerCheatKey("creator.level_edit", "Level Edit");
     registerCheatKey("cosmetic.no_camera", "No Camera");
     registerCheatKey("cosmetic.no_camera_zoom", "No Camera Zoom");
     registerCheatKey("cosmetic.no_mirror", "No Mirror");
-    registerCheatKey("cosmetic.no_shaders", "No Shaders");
-    registerCheatKey("cosmetic.player_on_top", "Player on Top");
+    registerCheatKey("cosmetic.no_shaders", "No Shaders", true);
+    registerCheatKey("cosmetic.player_on_top", "Player on Top", true);
     registerCheatKey("level.0_practice_complete", "0% Practice Complete");
-    registerCheatKey("level.allow_pause_buffering", "Allow Pause Buffering");
+    registerCheatKey("level.allow_pause_buffering", "Allow Pause Buffering", true);
     registerCheatKey("level.all_modes_platformer", "All Modes Platformer");
     registerCheatKey("level.auto_clicker", "Auto Clicker");
     registerCheatKey("level.auto_pickup_coins", "Auto Pickup Coins");
@@ -263,9 +295,93 @@ void Config::applyDefaults() {
     registerCheatKey("display.physics_tps", "Physics TPS");
 }
 
+void Config::syncFastCache() {
+    auto& f = m_fast;
+    f.speedhackEnabled = getBool("speedhack.enabled", false);
+    f.speedhackAudio = getBool("speedhack.audio", true);
+    f.speedhackClassic = getBool("speedhack.classic", false);
+    f.speedhackSpeed = std::clamp(getFloat("speedhack.speed", 0.4f), 0.01f, 100.0f);
+    f.lockDelta = getBool("display.lock_delta", false);
+    f.realTime = getBool("display.real_time", false);
+    f.unlockFps = getBool("display.unlock_fps", true);
+    f.targetFps = std::clamp(getInt("display.fps", 120), 10, 3600);
+    f.physicsTpsEnabled = getBool("display.physics_tps", false);
+    f.physicsTps = std::clamp(getInt("display.tps", 240), 60, 3600);
+    f.vsync = getBool("display.vsync", false);
+
+    f.noclip = getBool("level.noclip", false);
+    f.noclipP1 = getBool("level.noclip.p1", true);
+    f.noclipP2 = getBool("level.noclip.p2", true);
+    f.noclipTint = getBool("level.noclip.tint", true);
+    f.noclipTintColor = getColor("level.noclip.tint_color", {1.0f, 0.0f, 0.0f, 1.0f});
+
+    f.hitboxMultiplier = getBool("level.hitbox_multiplier", false);
+    f.hitboxMultHazards = getBool("level.hitbox_mult.hazards", true);
+    f.hitboxMultHazardsVal = getFloat("level.hitbox_mult.hazards_val", 0.5f);
+    f.hitboxMultSaws = getBool("level.hitbox_mult.saws", true);
+    f.hitboxMultSawsVal = getFloat("level.hitbox_mult.saws_val", 0.5f);
+    f.hitboxMultSolids = getBool("level.hitbox_mult.solids", false);
+    f.hitboxMultSolidsVal = getFloat("level.hitbox_mult.solids_val", 1.0f);
+
+    f.showHitboxes = getBool("level.show_hitboxes", false);
+    f.showHitboxesOnDeath = getBool("level.show_hitboxes_on_death", false);
+    f.showHitboxesOnDeathNoclip = getBool("level.show_hitboxes_on_death.noclip", true);
+    f.showHitboxesTrail = getBool("level.show_hitboxes_trail", false);
+    f.showHitboxesFill = getBool("level.show_hitboxes.fill", false);
+    f.showHitboxesOpacity = getFloat("level.show_hitboxes.opacity", 100.0f);
+    f.showHitboxesStroke = getFloat("level.show_hitboxes.stroke", 1.5f);
+    f.showHitboxesPlayer = getBool("level.show_hitboxes.player", true);
+    f.showHitboxesPlayerCol = getBool("level.show_hitboxes.player_col", true);
+    f.showHitboxesSolids = getBool("level.show_hitboxes.solids", true);
+    f.showHitboxesHazards = getBool("level.show_hitboxes.hazards", true);
+    f.showHitboxesPassable = getBool("level.show_hitboxes.passable", true);
+    f.showHitboxesSpecials = getBool("level.show_hitboxes.specials", true);
+    f.showHitboxesSolidsColor = getColor("level.show_hitboxes.solids_color", {0.0f, 0.25f, 1.0f, 1.0f});
+    f.showHitboxesHazardsColor = getColor("level.show_hitboxes.hazards_color", {1.0f, 0.0f, 0.0f, 1.0f});
+    f.showHitboxesPassableColor = getColor("level.show_hitboxes.passable_color", {0.0f, 1.0f, 1.0f, 1.0f});
+    f.showHitboxesSpecialsColor = getColor("level.show_hitboxes.specials_color", {0.0f, 1.0f, 0.0f, 1.0f});
+
+    f.showLayout = getBool("level.show_layout", false);
+    f.showTriggers = getBool("level.show_triggers", false);
+    f.jumpHack = getBool("level.jump_hack", false);
+    f.frameStepper = getBool("level.frame_stepper", false);
+    f.autoClicker = getBool("level.auto_clicker", false);
+    f.stopTriggersOnDeath = getBool("cosmetic.stop_triggers_on_death", false);
+    f.allModesPlatformer = getBool("level.all_modes_platformer", false);
+    f.forcePlatformer = getBool("level.force_platformer", false);
+    f.forceIce = getBool("level.force_ice", false);
+    f.forceIceDisable = getBool("level.force_ice.disable", false);
+    f.collectCoinsPractice = getBool("level.collect_coins_practice", false);
+    f.replayState = getInt("replay.state", 0);
+    f.replayBlockInputs = getBool("replay.block_inputs", true);
+
+    f.noParticles = getBool("cosmetic.no_particles", false);
+    f.noParticlesClassic = getBool("cosmetic.no_particles_classic", false);
+    f.noGlow = getBool("cosmetic.no_glow", false);
+    f.noShaders = getBool("cosmetic.no_shaders", false);
+    f.noPulse = getBool("cosmetic.no_pulse", false);
+    f.noWaveTrail = getBool("cosmetic.no_wave_trail", false);
+    f.noWavePulse = getBool("cosmetic.no_wave_pulse", false);
+    f.wavePulseSize = getBool("cosmetic.wave_pulse_size", false);
+    f.wavePulseMult = std::clamp(getFloat("cosmetic.wave_pulse_size.mult", 2.1f), 0.0f, 10.0f);
+    f.solidWaveTrail = getBool("cosmetic.solid_wave_trail", false);
+    f.noTrail = getBool("cosmetic.no_trail", false);
+    f.trailAlwaysOn = getBool("cosmetic.trail_always_on", false);
+    f.noTrailBehindWave = getBool("cosmetic.no_trail_behind_wave", false);
+    f.hidePlayer = getBool("cosmetic.hide_player", false);
+    f.noDashFire = getBool("cosmetic.no_dash_fire", false);
+    f.noRobotFire = getBool("cosmetic.no_robot_fire", false);
+    f.noSwingFire = getBool("cosmetic.no_swing_fire", false);
+    f.accuratePercentage = getBool("cosmetic.accurate_percentage", false);
+    f.accuratePercentageBetter = getBool("cosmetic.accurate_percentage.better_calc", true);
+    f.accuratePercentageDecimals = std::clamp(getInt("cosmetic.accurate_percentage.decimals", 2), 0, 8);
+    f.smoothEditorTrail = getBool("creator.smooth_editor_trail", false);
+}
+
 void Config::load() {
     auto path = Mod::get()->getSaveDir() / "axis_config.json";
-    if (!std::filesystem::exists(path)) return;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return;
 
     std::ifstream ifs(path);
     if (!ifs.is_open()) return;
@@ -311,38 +427,90 @@ void Config::load() {
         }
     }
 
-    // Migrate old v1 config to Mega Hack v9.1.3 Mauve theme & 1x scale
-    if (getInt("config.version", 1) < 2) {
-        m_ints["config.version"] = 2;
+    // Never keep speedhack or replay playback active across restarts (prevents startup freezes)
+    m_bools["speedhack.enabled"] = false;
+    m_ints["replay.state"] = 0;
+
+    // Migrate old configs cleanly
+    int ver = getInt("config.version", 1);
+    if (ver < 2) {
         m_ints["home.theme"] = 0;
-        m_colors["home.theme.accent"] = {0.796f, 0.651f, 0.969f, 1.0f};       // #cba6f7
-        m_colors["home.theme.title_accent"] = {0.796f, 0.651f, 0.969f, 1.0f}; // #cba6f7
-        m_colors["home.theme.background"] = {0.118f, 0.118f, 0.180f, 1.0f};   // #1e1e2e
+        m_colors["home.theme.accent"] = {0.796f, 0.651f, 0.969f, 1.0f};
+        m_colors["home.theme.title_accent"] = {0.796f, 0.651f, 0.969f, 1.0f};
+        m_colors["home.theme.background"] = {0.118f, 0.118f, 0.180f, 1.0f};
         m_floats["home.scale"] = 1.0f;
         m_floats["speedhack.speed"] = 0.4f;
         m_ints["display.fps"] = 120;
         m_ints["display.tps"] = 240;
+    }
+    if (ver < 3) {
+        m_ints["config.version"] = 3;
+        // Old v2 configs stored raw ImGuiKey (>= 512) in keybind ints; clear invalid values
+        static const char* kKeybindKeys[] = {
+            "home.shortcut.alt", "home.shortcut.iconic", "keybinds.chosen_key",
+            "utility.p1_click", "utility.p2_click", "utility.p1_left", "utility.p1_right",
+            "utility.p2_left", "utility.p2_right", "level.auto_deafen.shortcut",
+            "level.frame_stepper.step_key", "level.frame_stepper.back_key", "level.frame_stepper.pause_key",
+            "level.startpos_switcher.left_key", "level.startpos_switcher.right_key"
+        };
+        for (const char* k : kKeybindKeys) {
+            auto it = m_ints.find(k);
+            if (it != m_ints.end() && it->second >= 512) {
+                it->second = 0;
+            }
+        }
+        if (m_ints["level.startpos_switcher.left_key"] == 0) {
+            m_ints["level.startpos_switcher.left_key"] = static_cast<int>(cocos2d::KEY_Q);
+        }
+        if (m_ints["level.startpos_switcher.right_key"] == 0) {
+            m_ints["level.startpos_switcher.right_key"] = static_cast<int>(cocos2d::KEY_E);
+        }
+        if (m_ints["level.frame_stepper.step_key"] == 0) {
+            m_ints["level.frame_stepper.step_key"] = static_cast<int>(cocos2d::KEY_C);
+        }
+        // Fix old status.font=0 which used to mean Chat Font
+        if (getInt("status.font", 0) == 0) {
+            m_ints["status.font"] = 1;
+        }
+        m_ints["home.anim_speed"] = 250;
         save();
     }
+
+    syncFastCache();
+}
+
+void Config::markDirty() {
+    syncFastCache();
+    m_dirty = true;
+    m_lastDirtyTime = steadyNow();
+}
+
+void Config::flushSave(bool force) {
+    if (!m_dirty) return;
+    if (!force && (steadyNow() - m_lastDirtyTime) < 0.35) return;
+    save();
 }
 
 void Config::save() {
+    syncFastCache();
+    m_dirty = false;
+
     matjson::Value root = matjson::Value::object();
     matjson::Value boolsObj = matjson::Value::object();
     for (auto const& [k, v] : m_bools) boolsObj[k] = v;
-    root["bools"] = boolsObj;
+    root["bools"] = std::move(boolsObj);
 
     matjson::Value intsObj = matjson::Value::object();
     for (auto const& [k, v] : m_ints) intsObj[k] = v;
-    root["ints"] = intsObj;
+    root["ints"] = std::move(intsObj);
 
     matjson::Value floatsObj = matjson::Value::object();
     for (auto const& [k, v] : m_floats) floatsObj[k] = static_cast<double>(v);
-    root["floats"] = floatsObj;
+    root["floats"] = std::move(floatsObj);
 
     matjson::Value stringsObj = matjson::Value::object();
     for (auto const& [k, v] : m_strings) stringsObj[k] = v;
-    root["strings"] = stringsObj;
+    root["strings"] = std::move(stringsObj);
 
     matjson::Value colorsObj = matjson::Value::object();
     for (auto const& [k, v] : m_colors) {
@@ -352,24 +520,41 @@ void Config::save() {
             static_cast<double>(v[2]),
             static_cast<double>(v[3])
         };
-        colorsObj[k] = arr;
+        colorsObj[k] = std::move(arr);
     }
-    root["colors"] = colorsObj;
+    root["colors"] = std::move(colorsObj);
 
-    auto path = Mod::get()->getSaveDir() / "axis_config.json";
-    std::ofstream ofs(path);
+    auto saveDir = Mod::get()->getSaveDir();
+    std::error_code ec;
+    std::filesystem::create_directories(saveDir, ec);
+    auto path = saveDir / "axis_config.json";
+    auto tmpPath = saveDir / "axis_config.json.tmp";
+
+    std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
     if (ofs.is_open()) {
-        ofs << root.dump(2);
+        std::string dumped = root.dump(2);
+        ofs.write(dumped.data(), static_cast<std::streamsize>(dumped.size()));
+        ofs.flush();
+        ofs.close();
+
+        std::filesystem::rename(tmpPath, path, ec);
+        if (ec) {
+            // Fallback for Android filesystems where cross-rename can fail
+            ec.clear();
+            std::filesystem::copy_file(tmpPath, path, std::filesystem::copy_options::overwrite_existing, ec);
+            std::filesystem::remove(tmpPath, ec);
+        }
     }
 }
 
-bool Config::getBool(const std::string& key, bool defaultVal) const {
+bool Config::getBool(std::string_view key, bool defaultVal) const {
     auto it = m_bools.find(key);
     return it != m_bools.end() ? it->second : defaultVal;
 }
 
 void Config::setBool(const std::string& key, bool val) {
     m_bools[key] = val;
+    syncFastCache();
 }
 
 bool& Config::refBool(const std::string& key, bool defaultVal) {
@@ -377,13 +562,14 @@ bool& Config::refBool(const std::string& key, bool defaultVal) {
     return it->second;
 }
 
-int Config::getInt(const std::string& key, int defaultVal) const {
+int Config::getInt(std::string_view key, int defaultVal) const {
     auto it = m_ints.find(key);
     return it != m_ints.end() ? it->second : defaultVal;
 }
 
 void Config::setInt(const std::string& key, int val) {
     m_ints[key] = val;
+    syncFastCache();
 }
 
 int& Config::refInt(const std::string& key, int defaultVal) {
@@ -391,13 +577,14 @@ int& Config::refInt(const std::string& key, int defaultVal) {
     return it->second;
 }
 
-float Config::getFloat(const std::string& key, float defaultVal) const {
+float Config::getFloat(std::string_view key, float defaultVal) const {
     auto it = m_floats.find(key);
     return it != m_floats.end() ? it->second : defaultVal;
 }
 
 void Config::setFloat(const std::string& key, float val) {
     m_floats[key] = val;
+    syncFastCache();
 }
 
 float& Config::refFloat(const std::string& key, float defaultVal) {
@@ -405,7 +592,7 @@ float& Config::refFloat(const std::string& key, float defaultVal) {
     return it->second;
 }
 
-std::string Config::getString(const std::string& key, const std::string& defaultVal) const {
+std::string Config::getString(std::string_view key, const std::string& defaultVal) const {
     auto it = m_strings.find(key);
     return it != m_strings.end() ? it->second : defaultVal;
 }
@@ -419,13 +606,14 @@ std::string& Config::refString(const std::string& key, const std::string& defaul
     return it->second;
 }
 
-std::array<float, 4> Config::getColor(const std::string& key, std::array<float, 4> defaultVal) const {
+std::array<float, 4> Config::getColor(std::string_view key, std::array<float, 4> defaultVal) const {
     auto it = m_colors.find(key);
     return it != m_colors.end() ? it->second : defaultVal;
 }
 
 void Config::setColor(const std::string& key, std::array<float, 4> val) {
     m_colors[key] = val;
+    syncFastCache();
 }
 
 std::array<float, 4>& Config::refColor(const std::string& key, std::array<float, 4> defaultVal) {
@@ -433,27 +621,48 @@ std::array<float, 4>& Config::refColor(const std::string& key, std::array<float,
     return it->second;
 }
 
-void Config::registerCheatKey(const std::string& key, const std::string& displayName) {
-    m_cheatKeys[key] = displayName;
+void Config::registerCheatKey(const std::string& key, const std::string& displayName, bool demonListOnly) {
+    m_cheatKeys[key] = CheatEntry{displayName, demonListOnly};
+}
+
+bool Config::isKeyFlaggedByRuleset(std::string_view key) const {
+    auto ruleset = static_cast<Ruleset>(std::clamp(getInt("cheat_safety.ruleset", 0), 0, 3));
+    if (ruleset == Ruleset::None) return false;
+
+    auto it = m_cheatKeys.find(key);
+    if (it == m_cheatKeys.end()) return false;
+
+    if (ruleset == Ruleset::Leaderboards && it->second.demonListOnly) {
+        return false;
+    }
+
+    if (key == "speedhack.enabled") {
+        return m_fast.speedhackEnabled && std::abs(m_fast.speedhackSpeed - 1.0f) > 0.001f;
+    }
+    if (key == "display.physics_tps") {
+        return m_fast.physicsTpsEnabled && m_fast.physicsTps != 240;
+    }
+    if (key == "level.show_hitboxes") {
+        if (!m_fast.showHitboxes) return false;
+        // Show Hitboxes is legal in Practice Mode (same rule as Mega Hack / Eclipse)
+        if (auto* pl = PlayLayer::get(); pl && pl->m_isPracticeMode) {
+            return false;
+        }
+        return true;
+    }
+    return getBool(key, false);
 }
 
 bool Config::isFlaggedCheatActive() const {
-    for (auto const& [key, name] : m_cheatKeys) {
-        if (key == "speedhack.enabled") {
-            if (getBool(key, false) && std::abs(getFloat("speedhack.speed", 1.0f) - 1.0f) > 0.001f) {
-                return true;
-            }
-            continue;
+    auto ruleset = static_cast<Ruleset>(std::clamp(getInt("cheat_safety.ruleset", 0), 0, 3));
+    if (ruleset == Ruleset::None) return false;
+
+    for (auto const& [key, entry] : m_cheatKeys) {
+        if (isKeyFlaggedByRuleset(key)) {
+            return true;
         }
-        if (key == "display.physics_tps") {
-            if (getBool(key, false) && getInt("display.tps", 240) != 240) {
-                return true;
-            }
-            continue;
-        }
-        if (getBool(key, false)) return true;
     }
-    if (getInt("replay.state", 0) == 2) return true; // Playing macro
+    if (m_fast.replayState == 2) return true; // Playing macro
     return false;
 }
 
@@ -462,7 +671,7 @@ bool Config::isSafeModeActive() const {
     if (getBool("cheat_safety.auto_safe_mode", false) && (isFlaggedCheatActive() || m_trippedAttempt)) {
         return true;
     }
-    if (getBool("level.noclip", false) && getBool("level.noclip.safe_mode", true)) {
+    if (m_fast.noclip && getBool("level.noclip.safe_mode", true)) {
         return true;
     }
     return false;
@@ -479,25 +688,27 @@ void Config::resetAttemptCheated() {
 }
 
 void Config::disableAllFlaggedCheats() {
-    for (auto const& [key, name] : m_cheatKeys) {
-        setBool(key, false);
+    for (auto const& [key, entry] : m_cheatKeys) {
+        m_bools[key] = false;
     }
     if (getInt("replay.state", 0) == 2) {
-        setInt("replay.state", 0);
+        m_ints["replay.state"] = 0;
     }
+    m_trippedAttempt = false;
     save();
 }
 
 std::vector<std::string> Config::getActiveCheatNames() const {
     std::vector<std::string> res;
-    for (auto const& [key, name] : m_cheatKeys) {
-        if (getBool(key, false)) {
-            res.push_back(name);
+    for (auto const& [key, entry] : m_cheatKeys) {
+        if (isKeyFlaggedByRuleset(key)) {
+            res.push_back(entry.displayName);
         }
     }
-    if (getInt("replay.state", 0) == 2) {
+    if (m_fast.replayState == 2) {
         res.push_back("Replay Play");
     }
+    std::sort(res.begin(), res.end());
     return res;
 }
 

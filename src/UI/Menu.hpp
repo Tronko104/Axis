@@ -1,6 +1,7 @@
 #pragma once
 
 #include <imgui.h>
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <vector>
@@ -8,14 +9,14 @@
 namespace axis::ui {
 
 struct MoveAction {
-    ImVec2* targetVec = nullptr;
+    size_t windowIndex = 0;
     ImVec2 start{0.0f, 0.0f};
     ImVec2 end{0.0f, 0.0f};
     ImVec2 delta{0.0f, 0.0f};
     double duration = 0.25;
     double totalTime = 0.0;
 
-    void update(double dt);
+    ImVec2 evaluate(double dt);
     bool isFinished() const;
     double getProgress() const;
 };
@@ -46,10 +47,10 @@ private:
     Menu() = default;
     void setupWindows();
     void updateWindowLayout(ImVec2 displaySize, float effectiveScale);
-    void triggerWindowAnimations(bool state);
+    void triggerWindowAnimations(bool state, ImVec2 displaySize, float effectiveScale);
     static ImVec2 randomWindowPosition(const ImVec2& screenSize, const ImVec2& windowSize);
 
-    // Window drawers matching the 15 windows in the screenshot
+    // Window drawers matching the 15 windows in Mega Hack v9.1.3
     void drawAxisWindow();
     void drawScreenshotWindow();
     void drawBypassWindow();
@@ -69,6 +70,9 @@ private:
     bool m_initialized = false;
     bool m_isOpen = false;
     bool m_justToggled = false;
+    bool m_pendingToggleAnim = false;
+    bool m_focusSearchNextFrame = false;
+    bool m_hasMeasuredSizes = false;
     int m_sortFrames = 3;
     float m_animProgress = 0.0f;
     ImVec2 m_lastDisplaySize{0.0f, 0.0f};

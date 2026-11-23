@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Geode/Geode.hpp>
+#include <imgui.h>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -46,6 +47,8 @@ public:
     const std::unordered_map<std::string, BoundHack>& getAllKeybinds() const { return m_binds; }
 
     static std::string keyToString(cocos2d::enumKeyCodes key);
+    static cocos2d::enumKeyCodes imguiKeyToCocos(ImGuiKey key);
+    static ImGuiKey cocosKeyToImGui(cocos2d::enumKeyCodes key);
 
 private:
     KeybindManager() = default;

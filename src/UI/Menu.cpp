@@ -9,7 +9,10 @@
 #include <imgui-cocos.hpp>
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <filesystem>
+#include <random>
 
 using namespace geode::prelude;
 using axis::core::Config;
@@ -18,34 +21,41 @@ using axis::core::Localisation;
 
 namespace axis::ui {
 
+namespace {
+
 inline double easeInOutQuad(double t) {
     return t < 0.5 ? (2.0 * t * t) : (1.0 - std::pow(-2.0 * t + 2.0, 2.0) / 2.0);
 }
 
-void MoveAction::update(double dt) {
+std::mt19937& getRng() {
+    static std::mt19937 rng(std::random_device{}());
+    return rng;
+}
+
+float randomFloat(float minVal, float maxVal) {
+    if (maxVal <= minVal) return minVal;
+    std::uniform_real_distribution<float> dist(minVal, maxVal);
+    return dist(getRng());
+}
+
+} // namespace
+
+ImVec2 MoveAction::evaluate(double dt) {
     if (duration <= 0.0) {
-        if (targetVec) {
-            targetVec->x = end.x;
-            targetVec->y = end.y;
-        }
         totalTime = duration;
-        return;
+        return end;
     }
-    if (isFinished()) return;
-    totalTime += dt;
+    if (isFinished()) {
+        return end;
+    }
+    totalTime += std::max(0.0, dt);
     if (totalTime >= duration) {
-        if (targetVec) {
-            targetVec->x = end.x;
-            targetVec->y = end.y;
-        }
-        return;
+        totalTime = duration;
+        return end;
     }
     double t = std::clamp(totalTime / duration, 0.0, 1.0);
     float eased = static_cast<float>(easeInOutQuad(t));
-    if (targetVec) {
-        targetVec->x = start.x + delta.x * eased;
-        targetVec->y = start.y + delta.y * eased;
-    }
+    return ImVec2(start.x + delta.x * eased, start.y + delta.y * eased);
 }
 
 bool MoveAction::isFinished() const {
@@ -71,13 +81,15 @@ void Menu::init() {
         .setup([this] {
             auto& io = ImGui::GetIO();
             io.IniFilename = nullptr;
+            std::error_code ec;
             auto fontPath = Mod::get()->getResourcesDir() / "Poppins.ttf";
-            if (!std::filesystem::exists(fontPath)) {
+            if (!std::filesystem::exists(fontPath, ec)) {
                 fontPath = Mod::get()->getResourcesDir() / "fonts" / "Poppins.ttf";
             }
-            if (std::filesystem::exists(fontPath)) {
+            if (std::filesystem::exists(fontPath, ec)) {
                 m_sizedFonts.clear();
-                static const float kSizes[] = {8.5f, 9.0f, 9.5f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f, 20.0f, 22.0f, 24.0f};
+                // 4 strategic sizes keep atlas compact (<2048px) on Android while staying razor-sharp from 576p to 4K
+                static const float kSizes[] = {11.0f, 14.0f, 18.0f, 24.0f};
                 for (float sz : kSizes) {
                     ImFontConfig fontCfg;
                     fontCfg.OversampleH = 2;
@@ -85,7 +97,7 @@ void Menu::init() {
                     fontCfg.PixelSnapH = true;
                     if (ImFont* f = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), sz, &fontCfg)) {
                         m_sizedFonts.emplace_back(sz, f);
-                        if (std::abs(sz - 17.0f) < 0.1f) {
+                        if (std::abs(sz - 18.0f) < 0.1f) {
                             m_font = f;
                         }
                     }
@@ -98,10 +110,10 @@ void Menu::init() {
                 }
 
                 ImFontConfig wmCfg;
-                wmCfg.OversampleH = 2;
-                wmCfg.OversampleV = 2;
+                wmCfg.OversampleH = 1;
+                wmCfg.OversampleV = 1;
                 wmCfg.PixelSnapH = true;
-                m_watermarkFont = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 48.0f, &wmCfg);
+                m_watermarkFont = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 44.0f, &wmCfg);
             }
         })
         .draw([this] {
@@ -112,39 +124,21 @@ void Menu::init() {
 }
 
 ImVec2 Menu::randomWindowPosition(const ImVec2& screenSize, const ImVec2& windowSize) {
-    ImVec2 target;
     float w = windowSize.x > 10.0f ? windowSize.x : 200.0f;
     float h = windowSize.y > 10.0f ? windowSize.y : 200.0f;
 
     // Pick a random side of the screen (0: top, 1: bottom, 2: left, 3: right) matching Eclipse mod menu
-    int side = rand() % 4;
-    switch (side) {
-        case 0: { // Top
-            int maxRange = std::max(1, static_cast<int>(screenSize.x - w));
-            float rx = static_cast<float>(rand() % maxRange);
-            target = ImVec2(rx, -h - 40.0f);
-            break;
-        }
-        case 1: { // Bottom
-            int maxRange = std::max(1, static_cast<int>(screenSize.x - w));
-            float rx = static_cast<float>(rand() % maxRange);
-            target = ImVec2(rx, screenSize.y + 40.0f);
-            break;
-        }
-        case 2: { // Left
-            int maxRange = std::max(1, static_cast<int>(screenSize.y - h));
-            float ry = static_cast<float>(rand() % maxRange);
-            target = ImVec2(-w - 40.0f, ry);
-            break;
-        }
-        default: { // Right
-            int maxRange = std::max(1, static_cast<int>(screenSize.y - h));
-            float ry = static_cast<float>(rand() % maxRange);
-            target = ImVec2(screenSize.x + 40.0f, ry);
-            break;
-        }
+    std::uniform_int_distribution<int> sideDist(0, 3);
+    switch (sideDist(getRng())) {
+        case 0: // Top
+            return ImVec2(randomFloat(0.0f, std::max(0.0f, screenSize.x - w)), -h - 40.0f);
+        case 1: // Bottom
+            return ImVec2(randomFloat(0.0f, std::max(0.0f, screenSize.x - w)), screenSize.y + 40.0f);
+        case 2: // Left
+            return ImVec2(-w - 40.0f, randomFloat(0.0f, std::max(0.0f, screenSize.y - h)));
+        default: // Right
+            return ImVec2(screenSize.x + 40.0f, randomFloat(0.0f, std::max(0.0f, screenSize.y - h)));
     }
-    return target;
 }
 
 void Menu::updateWindowLayout(ImVec2 displaySize, float effectiveScale) {
@@ -157,38 +151,38 @@ void Menu::updateWindowLayout(ImVec2 displaySize, float effectiveScale) {
 
     std::array<float, NUM_COLS> colY{};
     colY.fill(topMargin);
+    float frameH = ImGui::GetFrameHeight();
     for (auto& win : m_windows) {
         int c = std::clamp(win.column, 0, NUM_COLS - 1);
         win.pos = ImVec2(margin + c * (colWidth + margin), colY[c]);
-        float estimatedH = win.collapsed ? ImGui::GetFrameHeight() : (win.size.y > 14.0f ? win.size.y : 160.0f * effectiveScale);
+        float estimatedH = win.collapsed ? frameH : (win.size.y > 14.0f ? win.size.y : 160.0f * effectiveScale);
         colY[c] += estimatedH + margin;
     }
 }
 
-void Menu::triggerWindowAnimations(bool state) {
+void Menu::triggerWindowAnimations(bool state, ImVec2 displaySize, float effectiveScale) {
     m_actions.clear();
-    double duration = static_cast<double>(Config::get().getInt("home.anim_speed", 250)) / 1000.0;
-    auto screenSize = ImGui::GetIO().DisplaySize;
-    if (screenSize.x <= 0.0f || screenSize.y <= 0.0f) {
-        screenSize = ImVec2(1920.0f, 1080.0f);
+    double duration = static_cast<double>(std::clamp(Config::get().getInt("home.anim_speed", 250), 0, 2000)) / 1000.0;
+    if (displaySize.x <= 0.0f || displaySize.y <= 0.0f) {
+        displaySize = ImVec2(1920.0f, 1080.0f);
     }
 
-    float userScale = Config::get().getFloat("home.scale", 1.0f);
-    float rawResScale = (screenSize.x > 0.0f) ? (screenSize.x / 1920.0f) : 1.0f;
-    float effectiveScale = std::clamp(rawResScale * userScale, 0.45f, 2.5f);
-    updateWindowLayout(screenSize, effectiveScale);
+    if (!m_hasMeasuredSizes) {
+        updateWindowLayout(displaySize, effectiveScale);
+    }
 
-    for (auto& win : m_windows) {
-        ImVec2 offscreen = randomWindowPosition(screenSize, win.size);
+    m_actions.reserve(m_windows.size());
+    for (size_t i = 0; i < m_windows.size(); ++i) {
+        auto& win = m_windows[i];
+        ImVec2 offscreen = randomWindowPosition(displaySize, win.size);
         ImVec2 target = state ? win.pos : offscreen;
 
-        if (state) {
-            // Opening: Start from offscreen scatter position
+        if (state && m_animProgress <= 0.01f) {
             win.drawPos = offscreen;
         }
 
         MoveAction action;
-        action.targetVec = &win.drawPos;
+        action.windowIndex = i;
         action.start = win.drawPos;
         action.end = target;
         action.delta = ImVec2(target.x - win.drawPos.x, target.y - win.drawPos.y);
@@ -201,10 +195,13 @@ void Menu::triggerWindowAnimations(bool state) {
 void Menu::toggle() {
     m_isOpen = !m_isOpen;
     m_justToggled = true;
+    m_pendingToggleAnim = true;
+    if (m_isOpen && Config::get().getBool("home.auto_select", false)) {
+        m_focusSearchNextFrame = true;
+    }
     if (!m_isOpen) {
         Config::get().save();
     }
-    triggerWindowAnimations(m_isOpen);
 
 #ifdef GEODE_IS_DESKTOP
     if (auto* glv = cocos2d::CCEGLView::sharedOpenGLView()) {
@@ -225,6 +222,7 @@ void Menu::toggle() {
 
 void Menu::sortInterface() {
     m_sortFrames = 3;
+    m_actions.clear();
 }
 
 void Menu::setupWindows() {
@@ -251,11 +249,31 @@ void Menu::setupWindows() {
 
 void Menu::draw() {
     auto& io = ImGui::GetIO();
-    float dt = io.DeltaTime;
+    float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
 
-    // Update Eclipse-style MoveActions
+    // Flush any debounced config edits safely on the main thread
+    Config::get().flushSave(false);
+
+    float userScale = Config::get().getFloat("home.scale", 1.0f);
+    if (Config::get().getBool("home.auto_scale", false)) {
+        userScale = 1.0f;
+    }
+    float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
+    float effectiveScale = std::clamp(rawResScale * userScale, 0.45f, 2.5f);
+
+    // Trigger pending Eclipse open/close animations safely INSIDE an ImGui frame
+    if (m_pendingToggleAnim) {
+        m_pendingToggleAnim = false;
+        Theme::applyStyle(effectiveScale);
+        triggerWindowAnimations(m_isOpen, io.DisplaySize, effectiveScale);
+    }
+
+    // Update Eclipse-style MoveActions safely by window index
     for (auto& action : m_actions) {
-        action.update(dt);
+        ImVec2 nextPos = action.evaluate(dt);
+        if (action.windowIndex < m_windows.size()) {
+            m_windows[action.windowIndex].drawPos = nextPos;
+        }
     }
     std::erase_if(m_actions, [](const MoveAction& a) {
         return a.isFinished();
@@ -289,31 +307,33 @@ void Menu::draw() {
     // Handle Tab, Escape, and custom Alt shortcut key while ImGui has input focus
     if (m_justToggled) {
         m_justToggled = false;
-    } else if (m_isOpen) {
+    } else if (m_isOpen && !io.WantTextInput) {
         int altKey = Config::get().getInt("home.shortcut.alt", 0);
         bool altPressed = false;
-        if (altKey != 0) {
-            for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
-                if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false)) {
-                    if (k == altKey) { altPressed = true; break; }
-                }
+        if (altKey > 0 && altKey < 512) {
+            ImGuiKey ik = KeybindManager::cocosKeyToImGui(static_cast<cocos2d::enumKeyCodes>(altKey));
+            if (ik != ImGuiKey_None && ImGui::IsKeyPressed(ik, false)) {
+                altPressed = true;
             }
         }
+        bool anyPopup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) || altPressed ||
-            (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))) {
+            (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !anyPopup)) {
+            toggle();
+        }
+    } else if (m_isOpen && io.WantTextInput) {
+        // Allow Escape to close text focus or menu cleanly
+        if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
             toggle();
         }
     }
 
-    float userScale = Config::get().getFloat("home.scale", 1.0f);
-    float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
-    float effectiveScale = std::clamp(rawResScale * userScale, 0.45f, 2.5f);
     Theme::applyStyle(effectiveScale);
 
-    // Select crisp native font closest to target pixel height (16.8px at 1080p = 9.0px at 576p)
+    // Select crisp native font closest to target pixel height (16.8px at 1080p)
     float targetFontPx = 16.8f * effectiveScale;
     ImFont* activeFont = m_font;
-    float activeFontBaseSz = 17.0f;
+    float activeFontBaseSz = 18.0f;
     if (!m_sizedFonts.empty()) {
         float bestDiff = 1e9f;
         for (auto const& [sz, f] : m_sizedFonts) {
@@ -326,7 +346,7 @@ void Menu::draw() {
         }
     }
     if (activeFont) {
-        io.FontGlobalScale = std::clamp(targetFontPx / activeFontBaseSz, 0.85f, 1.25f);
+        io.FontGlobalScale = std::clamp(targetFontPx / activeFontBaseSz, 0.70f, 1.35f);
         ImGui::PushFont(activeFont);
     } else {
         io.FontGlobalScale = std::clamp(effectiveScale, 0.6f, 1.6f);
@@ -360,6 +380,14 @@ void Menu::draw() {
             for (auto& win : m_windows) {
                 win.drawPos = win.pos;
             }
+        } else {
+            // Keep opening animation targets aligned with freshly measured layout positions
+            for (auto& act : m_actions) {
+                if (m_isOpen && act.windowIndex < m_windows.size()) {
+                    act.end = m_windows[act.windowIndex].pos;
+                    act.delta = ImVec2(act.end.x - act.start.x, act.end.y - act.start.y);
+                }
+            }
         }
     }
 
@@ -370,6 +398,7 @@ void Menu::draw() {
     colWidth = std::max(85.0f * effectiveScale, colWidth);
 
     float colAlpha = std::clamp(m_animProgress * 1.5f, 0.0f, 1.0f);
+    bool darkText = Config::get().getBool("home.theme.dark_text", false);
 
     for (auto& win : m_windows) {
         ImGui::SetNextWindowPos(win.drawPos, ImGuiCond_Always);
@@ -401,39 +430,46 @@ void Menu::draw() {
             float winW = ImGui::GetWindowWidth();
             auto cTitle = Config::get().getColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
             ImU32 headerCol = ImGui::ColorConvertFloat4ToU32(ImVec4(cTitle[0], cTitle[1], cTitle[2], colAlpha));
-            ImU32 whiteCol = ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, colAlpha));
+            ImU32 titleTextCol = darkText
+                ? ImGui::ColorConvertFloat4ToU32(ImVec4(0.10f, 0.10f, 0.14f, colAlpha))
+                : ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, colAlpha));
 
             auto* dl = ImGui::GetWindowDrawList();
             dl->AddRectFilled(winPos, ImVec2(winPos.x + winW, winPos.y + headerH), headerCol);
 
-            // Minus '-' icon on the left side of the header bar
+            // Minus '-' (or '+' when collapsed) icon on the left side of the header bar
             float minusY = std::round(winPos.y + headerH * 0.5f);
-            dl->AddLine(
-                ImVec2(winPos.x + 5.0f * effectiveScale, minusY),
-                ImVec2(winPos.x + 11.0f * effectiveScale, minusY),
-                whiteCol,
-                std::max(1.2f, 1.8f * effectiveScale)
-            );
+            float iconLeft = winPos.x + 5.0f * effectiveScale;
+            float iconRight = winPos.x + 11.0f * effectiveScale;
+            float iconThick = std::max(1.2f, 1.8f * effectiveScale);
+            dl->AddLine(ImVec2(iconLeft, minusY), ImVec2(iconRight, minusY), titleTextCol, iconThick);
+            if (win.collapsed) {
+                float iconMidX = std::round((iconLeft + iconRight) * 0.5f);
+                float halfH = 3.0f * effectiveScale;
+                dl->AddLine(ImVec2(iconMidX, minusY - halfH), ImVec2(iconMidX, minusY + halfH), titleTextCol, iconThick);
+            }
 
             // Centered window title
             ImVec2 textSz = ImGui::CalcTextSize(win.title.c_str());
             dl->AddText(
                 ImVec2(std::round(winPos.x + (winW - textSz.x) * 0.5f), std::round(winPos.y + (headerH - textSz.y) * 0.5f)),
-                whiteCol,
+                titleTextCol,
                 win.title.c_str()
             );
 
             // Invisible button over header for collapsing and dragging
             ImGui::SetCursorScreenPos(winPos);
             if (ImGui::InvisibleButton("##header_btn", ImVec2(winW, headerH))) {
-                if (!ImGui::IsMouseDragging(0)) {
+                if (!ImGui::IsMouseDragging(0, 3.0f)) {
                     win.collapsed = !win.collapsed;
                 }
             }
-            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
-                win.pos.x += io.MouseDelta.x;
-                win.pos.y += io.MouseDelta.y;
-                ImGui::SetWindowPos(win.pos);
+            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 2.0f)) {
+                win.pos.x = std::clamp(win.pos.x + io.MouseDelta.x, 0.0f, std::max(0.0f, io.DisplaySize.x - winW));
+                win.pos.y = std::clamp(win.pos.y + io.MouseDelta.y, 0.0f, std::max(0.0f, io.DisplaySize.y - headerH));
+                win.drawPos = win.pos;
+                m_actions.clear();
+                ImGui::SetWindowPos(win.drawPos);
             }
 
             if (!win.collapsed && win.drawContent) {
@@ -467,13 +503,14 @@ void Menu::draw() {
         ImGui::PopFont();
     }
 
+    m_hasMeasuredSizes = true;
     if (m_sortFrames > 0 && m_isOpen && m_animProgress >= 0.999f) {
         m_sortFrames--;
     }
 }
 
 // ============================================================================
-// 1. Axis (Mega Hack) Window
+// 1. Mega Hack (Axis) Window
 // ============================================================================
 void Menu::drawAxisWindow() {
     float totalW = ImGui::GetContentRegionAvail().x;
@@ -483,6 +520,10 @@ void Menu::drawAxisWindow() {
     // Row 1: Search + Auto-Select
     ImGui::PushItemWidth(leftW);
     auto& searchStr = Config::get().refString("home.search", "");
+    if (m_focusSearchNextFrame) {
+        ImGui::SetKeyboardFocusHere();
+        m_focusSearchNextFrame = false;
+    }
     ImGui::InputTextWithHint("##search", "Search", &searchStr);
     ImGui::PopItemWidth();
     ImGui::SameLine(0.0f, 2.0f);
@@ -500,7 +541,10 @@ void Menu::drawAxisWindow() {
             bool sel = (Config::get().getString("home.language", "en-GB") == l);
             if (ImGui::Selectable(l, sel)) {
                 Config::get().setString("home.language", l);
-                Config::get().save();
+                if (!Localisation::get().loadLanguage(l)) {
+                    Localisation::get().loadLanguage("en-GB");
+                }
+                Config::get().markDirty();
             }
         }
     });
@@ -556,17 +600,17 @@ void Menu::drawAxisWindow() {
                         Config::get().setColor("home.theme.background", {0.14f, 0.15f, 0.18f, 1.0f});
                         break;
                 }
-                Config::get().save();
+                Config::get().markDirty();
             }
         }
         ImGui::Separator();
         ImGui::Text("Advanced");
         auto& acc = Config::get().refColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
-        if (ImGui::ColorEdit3("Accent", acc.data())) Config::get().save();
+        if (ImGui::ColorEdit3("Accent", acc.data())) Config::get().markDirty();
         auto& tAcc = Config::get().refColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
-        if (ImGui::ColorEdit3("Title Accent", tAcc.data())) Config::get().save();
+        if (ImGui::ColorEdit3("Title Accent", tAcc.data())) Config::get().markDirty();
         auto& bg = Config::get().refColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
-        if (ImGui::ColorEdit3("Background", bg.data())) Config::get().save();
+        if (ImGui::ColorEdit3("Background", bg.data())) Config::get().markDirty();
         Theme::toggle("Dark Text", "home.theme.dark_text");
     });
 
@@ -577,7 +621,7 @@ void Menu::drawAxisWindow() {
         for (int i = 0; i < 4; ++i) {
             if (ImGui::RadioButton(rules[i], r == i)) {
                 r = i;
-                Config::get().save();
+                Config::get().markDirty();
             }
         }
         ImGui::Separator();
@@ -605,13 +649,14 @@ void Menu::drawAxisWindow() {
     Theme::submenuPopup("Miscellaneous", "home_misc", [] {
         Theme::toggle("Indicator Dot", "home.indicator_dot", "HOME/DOT");
         Theme::toggle("Auto Scale", "home.auto_scale", "HOME/SCALE/AUTO");
+        Theme::toggle("Floating Button", "home.floating_button");
         if (Theme::actionButton("Licenses")) {
             FLAlertLayer::create("Axis Licenses", "Axis Mod Menu\nUses Geode SDK, Dear ImGui, gd-imgui-cocos, and Poppins Font (SIL OFL 1.1).", "OK")->show();
         }
         if (Theme::actionButton("Load Language")) {
             Localisation::get().loadLanguage(Config::get().getString("home.language", "en-GB"));
         }
-        if (Theme::actionButton("Import v8 Save")) {
+        if (Theme::actionButton("Reload Config")) {
             Config::get().load();
         }
     });
@@ -633,7 +678,7 @@ void Menu::drawScreenshotWindow() {
         for (int i = 0; i < 3; ++i) {
             if (ImGui::RadioButton(modes[i], m == i)) {
                 m = i;
-                Config::get().save();
+                Config::get().markDirty();
             }
         }
     });
@@ -682,7 +727,7 @@ void Menu::drawCreatorWindow() {
     Theme::toggle("Level Edit", "creator.level_edit", "CREATOR/HACK_LEVEL_EDIT");
     Theme::toggleWithPopup("Multiple Editor Trails", "creator.multiple_editor_trails", "CREATOR/MULTIPLE_EDITOR_TRAILS/HACK_MULTIPLE_EDITOR_TRAILS", [] {
         Theme::actionButton("Clear All");
-        Theme::actionButton("Clear Lastest");
+        Theme::actionButton("Clear Latest");
         Theme::actionButton("Clear Oldest");
         Theme::spinnerFloat("##trails_op", "Transparency", "", "creator.multiple_trails.opacity", 0.05f, 0.0f, 1.0f, "%.2f");
     });
@@ -785,7 +830,7 @@ void Menu::drawLevelWindow() {
         static const char* acModes[] = {"Both Players", "Player 1", "Player 2"};
         int& m = Config::get().refInt("level.auto_clicker.mode", 0);
         for (int i = 0; i < 3; ++i) {
-            if (ImGui::RadioButton(acModes[i], m == i)) { m = i; Config::get().save(); }
+            if (ImGui::RadioButton(acModes[i], m == i)) { m = i; Config::get().markDirty(); }
         }
     });
     Theme::toggleWithPopup("Auto Deafen", "level.auto_deafen", "LEVEL/AUTO_DEAFEN/HACK_AUTO_DEAFEN", [] {
@@ -811,9 +856,13 @@ void Menu::drawLevelWindow() {
         Theme::toggle("Coin 3", "level.auto_pickup_coins.coin_2");
     });
     Theme::toggle("Auto Song Download", "level.auto_song_download", "LEVEL/HACK_AUTO_SONG_DOWNLOAD");
-    Theme::toggleWithPopup("Click Between Frames", "level.cbf", "LEVEL/CBF/HACK_CBF", [] {
-        Theme::toggle("Click on Steps", "level.cbf.click_on_steps", "LEVEL/CBF/DROPDOWN/CLICK_ON_STEPS");
-    });
+    if (Theme::toggleWithPopup("Click Between Frames", "level.cbf", "LEVEL/CBF/HACK_CBF", [] {
+        if (Theme::toggle("Click on Steps", "level.cbf.click_on_steps", "LEVEL/CBF/DROPDOWN/CLICK_ON_STEPS")) {
+            hacks::syncCBFSettings();
+        }
+    })) {
+        hacks::syncCBFSettings();
+    }
     Theme::toggle("Click Between Steps", "level.click_between_steps", "LEVEL/HACK_CBF_GMVAR_CBS");
     Theme::toggle("Click on Steps", "level.click_on_steps", "LEVEL/HACK_CBF_GMVAR_COS");
     Theme::toggle("Checkpoint Limit Bypass", "level.checkpoint_limit_bypass", "LEVEL/HACK_CHECKPOINT_LIMIT_BYPASS");
@@ -886,7 +935,7 @@ void Menu::drawLevelWindow() {
         Theme::toggle("Show Axis-Aligned", "level.show_hitboxes.axis_aligned", "LEVEL/SHOW_HITBOXES/DROPDOWN/AXIS_ALIGNED_BOX");
         Theme::toggle("Fill Hitboxes", "level.show_hitboxes.fill");
         Theme::spinnerFloat("##sh_op", "Opacity", "%", "level.show_hitboxes.opacity", 1.0f, 0.0f, 100.0f, "%.0f");
-        Theme::spinnerFloat("##sh_st", "Stroke Size", "", "level.show_hitboxes.stroke", 0.25f, 0.5f, 10.0f, "%.2f");
+        Theme::spinnerFloat("##sh_st", "Stroke Size", "", "level.show_hitboxes.stroke", 0.25f, 0.25f, 10.0f, "%.2f");
         Theme::toggle("Hide Activated Objects", "level.show_hitboxes.hide_used");
         Theme::toggle("Show Active Only", "level.show_hitboxes.active_only");
         Theme::toggle("Selected Objects Only", "level.show_hitboxes.selected_only", "LEVEL/SHOW_HITBOXES/DROPDOWN/SELECTED_OBJECTS");
@@ -950,25 +999,27 @@ void Menu::drawStatusWindow() {
     Theme::submenuPopup("Field Formatting", "status_fields", [] {
         for (int i = 1; i <= 24; ++i) {
             auto& lineStr = Config::get().refString(fmt::format("status.field.{}", i), "");
-            ImGui::InputText(fmt::format("Status Line {}", i).c_str(), &lineStr);
+            if (ImGui::InputText(fmt::format("Status Line {}", i).c_str(), &lineStr)) {
+                Config::get().markDirty();
+            }
         }
     });
 
     static const char* fonts[] = {"Big Font", "Chat Font", "Gold Font"};
-    int fIdx = std::clamp(Config::get().getInt("status.font", 0), 0, 2);
+    int fIdx = std::clamp(Config::get().getInt("status.font", 1), 0, 2);
     std::string fontLabel = fmt::format("Font: {}", fonts[fIdx]);
     Theme::submenuPopup(fontLabel.c_str(), "status_font", [] {
-        int& f = Config::get().refInt("status.font", 0);
+        int& f = Config::get().refInt("status.font", 1);
         for (int i = 0; i < 3; ++i) {
-            if (ImGui::RadioButton(fonts[i], f == i)) { f = i; Config::get().save(); }
+            if (ImGui::RadioButton(fonts[i], f == i)) { f = i; Config::get().markDirty(); }
         }
     });
 
     float totalW = ImGui::GetContentRegionAvail().x;
     float halfW = (totalW - 2.0f) * 0.5f;
-    Theme::spinnerFloat("##st_scale", "Scale", "x", "status.scale", 0.05f, 0.2f, 3.0f, "%.0f", halfW);
+    Theme::spinnerFloat("##st_scale", "Scale", "x", "status.scale", 0.05f, 0.2f, 3.0f, "%.2f", halfW);
     ImGui::SameLine(0.0f, 2.0f);
-    Theme::spinnerFloat("##st_opac", "Opacity", "x", "status.opacity", 0.05f, 0.05f, 1.0f, "%.0f", halfW);
+    Theme::spinnerFloat("##st_opac", "Opacity", "x", "status.opacity", 0.05f, 0.05f, 1.0f, "%.2f", halfW);
 
     Theme::toggle("Hide Status", "status.hide");
 
@@ -982,7 +1033,7 @@ void Menu::drawStatusWindow() {
                 for (int i = 0; i < 6; ++i) {
                     if (ImGui::Selectable(positions[i], pos == i)) {
                         pos = i;
-                        Config::get().save();
+                        Config::get().markDirty();
                     }
                 }
             });
@@ -998,7 +1049,9 @@ void Menu::drawStatusWindow() {
 
     statusItem("Message", "status.message", [] {
         auto& msg = Config::get().refString("status.message.text", "Axis");
-        ImGui::InputText("Message", &msg);
+        if (ImGui::InputText("Message", &msg)) {
+            Config::get().markDirty();
+        }
     });
     statusItem("Testmode", "status.testmode");
     statusItem("Cheat Indicator", "status.cheat_indicator", [] {
@@ -1048,13 +1101,19 @@ void Menu::drawUniversalWindow() {
     Theme::toggleWithPopup("Pitch Shifter", "universal.pitch_shifter", "UNIVERSAL/PITCH_SHIFTER/HACK_PITCH_SHIFTER", [] {
         Theme::spinnerFloat("##ps_semi", "Semitones", "", "universal.pitch_shifter.semitones", 0.5f, -12.0f, 12.0f, "%.1f");
     });
-    Theme::toggleWithPopup("Thread Priority", "universal.thread_priority", "UNIVERSAL/THREAD_PRIORITY/HACK_THREAD_PRIORITY", [] {
+    if (Theme::toggleWithPopup("Thread Priority", "universal.thread_priority", "UNIVERSAL/THREAD_PRIORITY/HACK_THREAD_PRIORITY", [] {
         static const char* prios[] = {"Lowest", "Low", "Normal", "High", "Highest"};
         int& p = Config::get().refInt("universal.thread_priority.level", 2);
         for (int i = 0; i < 5; ++i) {
-            if (ImGui::RadioButton(prios[i], p == i)) { p = i; Config::get().save(); }
+            if (ImGui::RadioButton(prios[i], p == i)) {
+                p = i;
+                Config::get().markDirty();
+                hacks::applyThreadPriority();
+            }
         }
-    });
+    })) {
+        hacks::applyThreadPriority();
+    }
     Theme::toggleWithPopup("Transition Customiser", "universal.transition_customiser", "UNIVERSAL/TRANSITION_CUSTOMISER/HACK_TRANSITION_CUSTOMISER", [] {
         static const char* transitions[] = {
             "Fade (default)", "Cross Fade", "Fade Bottom Left", "Fade Down",
@@ -1067,7 +1126,9 @@ void Menu::drawUniversalWindow() {
             "Zoom Flip Angular", "Zoom Flip X", "Zoom Flip Y"
         };
         int& t = Config::get().refInt("universal.transition_customiser.type", 0);
-        ImGui::Combo("Select Transition", &t, transitions, 31);
+        if (ImGui::Combo("Select Transition", &t, transitions, 31)) {
+            Config::get().markDirty();
+        }
         Theme::spinnerFloat("##tc_dur", "Duration", "s", "universal.transition_customiser.duration", 0.05f, 0.0f, 5.0f, "%.2f");
     });
     Theme::toggle("Transparent Lists", "universal.transparent_lists", "UNIVERSAL/HACK_TRANSPARENT_LISTS");
@@ -1083,7 +1144,7 @@ void Menu::drawCheatSafetyWindow() {
     Theme::submenuPopup(ruleLabel.c_str(), "cs_ruleset", [] {
         int& r = Config::get().refInt("cheat_safety.ruleset", 0);
         for (int i = 0; i < 4; ++i) {
-            if (ImGui::RadioButton(rules[i], r == i)) { r = i; Config::get().save(); }
+            if (ImGui::RadioButton(rules[i], r == i)) { r = i; Config::get().markDirty(); }
         }
     });
 
@@ -1137,7 +1198,7 @@ void Menu::drawDisplayWindow() {
     Theme::submenuPopup(fsModes[fsIdx], "display_fs_mode", [] {
         int& m = Config::get().refInt("display.fullscreen_mode", 1);
         for (int i = 0; i < 2; ++i) {
-            if (ImGui::RadioButton(fsModes[i], m == i)) { m = i; Config::get().save(); }
+            if (ImGui::RadioButton(fsModes[i], m == i)) { m = i; Config::get().markDirty(); }
         }
     }, "", halfW);
 }
@@ -1269,8 +1330,20 @@ void Menu::drawUtilityWindow() {
 void Menu::drawReplayWindow() {
     int& state = Config::get().refInt("replay.state", 0); // 0=Off, 1=Record, 2=Play
     Theme::splitRadioDots(
-        "Record", state == 1, [&state] { state = (state == 1 ? 0 : 1); Config::get().save(); },
-        "Play",   state == 2, [&state] { state = (state == 2 ? 0 : 2); Config::get().save(); }
+        "Record", state == 1, [&state] {
+            state = (state == 1 ? 0 : 1);
+            Config::get().markDirty();
+        },
+        "Play", state == 2, [&state] {
+            state = (state == 2 ? 0 : 2);
+            if (state == 2 && hacks::getRuntimeState().replayEvents.empty()) {
+                std::string fname = Config::get().getString("replay.filename", "");
+                if (!fname.empty()) {
+                    hacks::loadReplay(fname);
+                }
+            }
+            Config::get().markDirty();
+        }
     );
 
     // Row 2: Filename input + dropdown arrow with corner triangle
@@ -1298,7 +1371,8 @@ void Menu::drawReplayWindow() {
             for (auto const& f : files) {
                 if (ImGui::Selectable(f.c_str(), fname == f)) {
                     fname = f;
-                    Config::get().save();
+                    hacks::loadReplay(f);
+                    Config::get().markDirty();
                 }
             }
         }

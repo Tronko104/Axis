@@ -1,5 +1,7 @@
 #include "Localisation.hpp"
+#include "Config.hpp"
 #include <Geode/Geode.hpp>
+#include <filesystem>
 #include <fstream>
 #include <matjson.hpp>
 
@@ -13,16 +15,20 @@ Localisation& Localisation::get() {
 }
 
 void Localisation::init() {
-    loadLanguage("en-GB");
+    std::string lang = Config::get().getString("home.language", "en-GB");
+    if (!loadLanguage(lang)) {
+        loadLanguage("en-GB");
+    }
 }
 
 bool Localisation::loadLanguage(const std::string& langCode) {
     auto resDir = Mod::get()->getResourcesDir();
+    std::error_code ec;
     auto path = resDir / (langCode + ".json");
-    if (!std::filesystem::exists(path)) {
+    if (!std::filesystem::exists(path, ec)) {
         path = resDir / "langs" / (langCode + ".json");
     }
-    if (!std::filesystem::exists(path)) {
+    if (!std::filesystem::exists(path, ec)) {
         return false;
     }
 

@@ -3,9 +3,11 @@
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCCircleWave.hpp>
+#include <Geode/modify/CCMotionStreak.hpp>
 #include <Geode/modify/CCParticleSystemQuad.hpp>
 #include <Geode/modify/DrawGridLayer.hpp>
 #include <Geode/modify/EditLevelLayer.hpp>
+#include <Geode/modify/EditorOptionsLayer.hpp>
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -14,7 +16,10 @@
 #include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/modify/LevelInfoLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
+#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/ShaderLayer.hpp>
 #include <Geode/modify/ShareLevelLayer.hpp>
+#include <Geode/modify/SongSelectNode.hpp>
 #include <Geode/modify/UILayer.hpp>
 
 #include <algorithm>
@@ -26,14 +31,48 @@ using axis::core::Config;
 namespace axis::hacks {
 
 // ============================================================================
-// LevelInfoLayer: Copy Hack
+// LevelInfoLayer: Copy Hack (save/restore password) & Auto Song Download
 // ============================================================================
 class $modify(AxisLevelInfoLayerHook, LevelInfoLayer) {
     bool init(GJGameLevel* level, bool challenge) {
-        if (level && Config::get().getBool("creator.copy_hack", false)) {
+        if (!level) return LevelInfoLayer::init(level, challenge);
+        auto origPass = level->m_password;
+        if (Config::get().getBool("creator.copy_hack", false)) {
             level->m_password = 1;
         }
-        return LevelInfoLayer::init(level, challenge);
+        bool ret = LevelInfoLayer::init(level, challenge);
+        level->m_password = origPass;
+        return ret;
+    }
+
+    void levelDownloadFinished(GJGameLevel* level) {
+        if (level) {
+            auto origPass = level->m_password;
+            if (Config::get().getBool("creator.copy_hack", false)) {
+                level->m_password = 1;
+            }
+            LevelInfoLayer::levelDownloadFinished(level);
+            level->m_password = origPass;
+        } else {
+            LevelInfoLayer::levelDownloadFinished(level);
+        }
+
+        if (Config::get().getBool("level.auto_song_download", false)) {
+            if (m_songWidget && m_songWidget->m_downloadBtn && m_songWidget->m_downloadBtn->isVisible()) {
+                m_songWidget->m_downloadBtn->activate();
+            }
+        }
+    }
+
+    void tryCloneLevel(CCObject* sender) {
+        if (m_level && Config::get().getBool("creator.copy_hack", false)) {
+            auto origPass = m_level->m_password;
+            m_level->m_password = 1;
+            LevelInfoLayer::tryCloneLevel(sender);
+            m_level->m_password = origPass;
+            return;
+        }
+        LevelInfoLayer::tryCloneLevel(sender);
     }
 };
 
@@ -71,64 +110,69 @@ class $modify(AxisShareLevelLayerHook, ShareLevelLayer) {
 };
 
 // ============================================================================
-// PauseLayer: Level Edit, Hide Pause Menu, Confirm Quit/Restart/Practice
+// PauseLayer & EditorPauseLayer: Native Level Edit, Hide Pause Menu,
+// Confirm Exit / Restart / Full Reset / Practice / Normal (with recursion guards)
 // ============================================================================
 class $modify(AxisPauseLayerHook, PauseLayer) {
-    void customSetup() {
-        PauseLayer::customSetup();
+    struct Fields {
+        bool m_confirmQuit = false;
+        bool m_confirmRestart = false;
+        bool m_confirmRestartFull = false;
+        bool m_confirmPractice = false;
+        bool m_confirmNormal = false;
+    };
 
-        // Creator: Level Edit button on any level if missing
-        if (Config::get().getBool("creator.level_edit", false)) {
-            if (auto* pl = PlayLayer::get()) {
-                if (pl->m_level && pl->m_level->m_levelType != GJLevelType::Editor) {
-                    if (auto* menu = this->getChildByID("center-button-menu")) {
-                        if (!menu->getChildByID("edit-button")) {
-                            auto* spr = CCSprite::createWithSpriteFrameName("GJ_editBtn_001.png");
-                            if (spr) {
-                                spr->setScale(0.75f);
-                                auto* btn = CCMenuItemSpriteExtra::create(
-                                    spr, this, menu_selector(PauseLayer::onEdit)
-                                );
-                                btn->setID("edit-button");
-                                menu->addChild(btn);
-                                menu->updateLayout();
-                            }
-                        }
-                    }
-                }
-            }
+    void customSetup() {
+        auto* bgl = GJBaseGameLayer::get();
+        GJLevelType origType = GJLevelType::Local;
+        bool swappedType = false;
+
+        if (bgl && bgl->m_level && Config::get().getBool("creator.level_edit", false)) {
+            origType = bgl->m_level->m_levelType;
+            bgl->m_level->m_levelType = GJLevelType::Editor;
+            swappedType = true;
         }
 
-        // Cosmetic: Hide Pause Menu
-        if (Config::get().getBool("cosmetic.hide_pause_menu", false) || Config::get().getBool("interface.hide_pause_menu", false)) {
+        PauseLayer::customSetup();
+
+        if (swappedType && bgl && bgl->m_level) {
+            bgl->m_level->m_levelType = origType;
+        }
+
+        auto& cfg = Config::get();
+        if (cfg.getBool("cosmetic.hide_pause_menu", false) || cfg.getBool("interface.hide_pause_menu", false)) {
             this->setVisible(false);
+        }
+
+        if (cfg.getBool("interface.hide_pause_iconic", false)) {
+            if (auto* btn = this->getChildByIDRecursive("icon-kit-button")) {
+                btn->setVisible(false);
+            }
+            if (auto* btn2 = this->getChildByIDRecursive("garage-button")) {
+                btn2->setVisible(false);
+            }
         }
     }
 
-    void onEdit(CCObject* sender) {
+    void onTryEdit(CCObject* sender) {
         if (Config::get().getBool("creator.level_edit", false)) {
-            if (auto* pl = PlayLayer::get()) {
-                if (pl->m_level) {
-                    auto origType = pl->m_level->m_levelType;
-                    pl->m_level->m_levelType = GJLevelType::Editor;
-                    PauseLayer::onEdit(sender);
-                    pl->m_level->m_levelType = origType;
-                    return;
-                }
-            }
+            PauseLayer::goEdit();
+            return;
         }
-        PauseLayer::onEdit(sender);
+        PauseLayer::onTryEdit(sender);
     }
 
     void onQuit(CCObject* sender) {
-        if (Config::get().getBool("level.confirm_exit", false)) {
+        if (!m_fields->m_confirmQuit && Config::get().getBool("level.confirm_exit", false)) {
             geode::createQuickPopup(
                 "Confirm Quit",
-                "Are you sure you want to exit the level?",
+                "Are you sure you want to <cr>exit</c> the level?",
                 "Cancel", "Exit",
                 [this, sender](auto*, bool btn2) {
                     if (btn2) {
+                        m_fields->m_confirmQuit = true;
                         PauseLayer::onQuit(sender);
+                        m_fields->m_confirmQuit = false;
                     }
                 }
             );
@@ -138,14 +182,17 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
     }
 
     void onRestart(CCObject* sender) {
-        if (Config::get().getBool("level.confirm_reset", false) || Config::get().getBool("level.confirm_restart", false)) {
+        if (!m_fields->m_confirmRestart &&
+            (Config::get().getBool("level.confirm_reset", false) || Config::get().getBool("level.confirm_restart", false))) {
             geode::createQuickPopup(
                 "Confirm Restart",
-                "Are you sure you want to restart the level?",
+                "Are you sure you want to <cr>restart</c> the level?",
                 "Cancel", "Restart",
                 [this, sender](auto*, bool btn2) {
                     if (btn2) {
+                        m_fields->m_confirmRestart = true;
                         PauseLayer::onRestart(sender);
+                        m_fields->m_confirmRestart = false;
                     }
                 }
             );
@@ -154,15 +201,36 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
         PauseLayer::onRestart(sender);
     }
 
-    void onPracticeMode(CCObject* sender) {
-        if (Config::get().getBool("level.confirm_practice", false)) {
+    void onRestartFull(CCObject* sender) {
+        if (!m_fields->m_confirmRestartFull && Config::get().getBool("level.confirm_full_reset", false)) {
             geode::createQuickPopup(
-                "Confirm Practice",
-                "Are you sure you want to toggle Practice Mode?",
-                "Cancel", "Confirm",
+                "Confirm Full Restart",
+                "Are you sure you want to <cr>fully restart</c> the level from 0%?",
+                "Cancel", "Restart",
                 [this, sender](auto*, bool btn2) {
                     if (btn2) {
+                        m_fields->m_confirmRestartFull = true;
+                        PauseLayer::onRestartFull(sender);
+                        m_fields->m_confirmRestartFull = false;
+                    }
+                }
+            );
+            return;
+        }
+        PauseLayer::onRestartFull(sender);
+    }
+
+    void onPracticeMode(CCObject* sender) {
+        if (!m_fields->m_confirmPractice && Config::get().getBool("level.confirm_practice", false)) {
+            geode::createQuickPopup(
+                "Confirm Practice",
+                "Are you sure you want to enter <cg>Practice Mode</c>?",
+                "Cancel", "Practice",
+                [this, sender](auto*, bool btn2) {
+                    if (btn2) {
+                        m_fields->m_confirmPractice = true;
                         PauseLayer::onPracticeMode(sender);
+                        m_fields->m_confirmPractice = false;
                     }
                 }
             );
@@ -170,10 +238,49 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
         }
         PauseLayer::onPracticeMode(sender);
     }
+
+    void onNormalMode(CCObject* sender) {
+        if (!m_fields->m_confirmNormal && Config::get().getBool("level.confirm_normal", false)) {
+            geode::createQuickPopup(
+                "Confirm Normal Mode",
+                "Are you sure you want to exit <cg>Practice Mode</c>?",
+                "Cancel", "Normal",
+                [this, sender](auto*, bool btn2) {
+                    if (btn2) {
+                        m_fields->m_confirmNormal = true;
+                        PauseLayer::onNormalMode(sender);
+                        m_fields->m_confirmNormal = false;
+                    }
+                }
+            );
+            return;
+        }
+        PauseLayer::onNormalMode(sender);
+    }
+};
+
+class $modify(AxisEditorPauseLayerHook, EditorPauseLayer) {
+    void customSetup() {
+        auto* bgl = GJBaseGameLayer::get();
+        GJLevelType origType = GJLevelType::Local;
+        bool swappedType = false;
+
+        if (bgl && bgl->m_level && Config::get().getBool("creator.level_edit", false)) {
+            origType = bgl->m_level->m_levelType;
+            bgl->m_level->m_levelType = GJLevelType::Editor;
+            swappedType = true;
+        }
+
+        EditorPauseLayer::customSetup();
+
+        if (swappedType && bgl && bgl->m_level) {
+            bgl->m_level->m_levelType = origType;
+        }
+    }
 };
 
 // ============================================================================
-// EditorUI: Free Scroll, Hide UI, Editor Extension
+// EditorUI: Free Scroll, Hide UI, Custom Object Bypass (null-safe)
 // ============================================================================
 class $modify(AxisEditorUIHook, EditorUI) {
     void constrainGameLayerPosition(float x, float y) {
@@ -190,10 +297,93 @@ class $modify(AxisEditorUIHook, EditorUI) {
         }
         return true;
     }
+
+    void onNewCustomItem(CCObject* sender) {
+        if (Config::get().getBool("creator.custom_object_bypass", false)) {
+            if (auto* gm = GameManager::sharedState()) {
+                cocos2d::CCArray* newObjs = nullptr;
+                if (!m_selectedObjects || m_selectedObjects->count() == 0) {
+                    if (!m_selectedObject) return;
+                    newObjs = cocos2d::CCArray::createWithObject(m_selectedObject);
+                } else {
+                    newObjs = m_selectedObjects;
+                }
+                if (newObjs && newObjs->count() > 0) {
+                    gm->addNewCustomObject(copyObjects(newObjs, false, false));
+                    m_selectedObjectIndex = 0;
+                    reloadCustomItems();
+                }
+                return;
+            }
+        }
+        EditorUI::onNewCustomItem(sender);
+    }
 };
 
 // ============================================================================
-// DrawGridLayer: Hide Grid, Hide Preview Line, Hide Trigger Lines
+// LevelEditorLayer: Smooth Editor Trail
+// ============================================================================
+class $modify(AxisSmoothTrailLELHook, LevelEditorLayer) {
+    void postUpdate(float dt) {
+        if (Config::get().fast().smoothEditorTrail) {
+            m_trailTimer = 0.1f;
+        }
+        LevelEditorLayer::postUpdate(dt);
+    }
+};
+
+// ============================================================================
+// SongSelectNode: Default Song Bypass
+// ============================================================================
+class $modify(AxisDefaultSongHook, SongSelectNode) {
+    void audioPrevious(CCObject* sender) {
+        if (Config::get().getBool("creator.default_song_bypass", false)) {
+            m_selectedSongID = std::max(0, m_selectedSongID - 1);
+            this->updateAudioLabel();
+            return;
+        }
+        SongSelectNode::audioPrevious(sender);
+    }
+
+    void audioNext(CCObject* sender) {
+        if (Config::get().getBool("creator.default_song_bypass", false)) {
+            m_selectedSongID = std::max(0, m_selectedSongID + 1);
+            this->updateAudioLabel();
+            return;
+        }
+        SongSelectNode::audioNext(sender);
+    }
+};
+
+// ============================================================================
+// EditorOptionsLayer: Toolbox Button Bypass
+// ============================================================================
+class $modify(AxisToolboxBypassHook, EditorOptionsLayer) {
+    void onButtonRows(CCObject* sender) {
+        if (Config::get().getBool("creator.toolbox_button_bypass", false) && sender) {
+            m_buttonRows = std::max(1, m_buttonRows + (sender->getTag() ? 1 : -1));
+            if (m_buttonRowsLabel) {
+                m_buttonRowsLabel->setString(fmt::format("{}", m_buttonRows).c_str());
+            }
+            return;
+        }
+        EditorOptionsLayer::onButtonRows(sender);
+    }
+
+    void onButtonsPerRow(CCObject* sender) {
+        if (Config::get().getBool("creator.toolbox_button_bypass", false) && sender) {
+            m_buttonsPerRow = std::max(1, m_buttonsPerRow + (sender->getTag() ? 1 : -1));
+            if (m_buttonsPerRowLabel) {
+                m_buttonsPerRowLabel->setString(fmt::format("{}", m_buttonsPerRow).c_str());
+            }
+            return;
+        }
+        EditorOptionsLayer::onButtonsPerRow(sender);
+    }
+};
+
+// ============================================================================
+// DrawGridLayer: Hide Grid
 // ============================================================================
 class $modify(AxisDrawGridLayerHook, DrawGridLayer) {
     void draw() {
@@ -205,15 +395,84 @@ class $modify(AxisDrawGridLayerHook, DrawGridLayer) {
 };
 
 // ============================================================================
-// GameObject: No Glow, Force Don't Fade, Force Don't Enter
+// ShaderLayer: No Shaders
+// ============================================================================
+class $modify(AxisShaderLayerHook, ShaderLayer) {
+    void performCalculations() {
+        if (Config::get().fast().noShaders) {
+            return;
+        }
+        ShaderLayer::performCalculations();
+    }
+};
+
+// ============================================================================
+// PlayLayer Cosmetics: No Pulse, Accurate Percentage, Show Total Attempts
+// ============================================================================
+class $modify(AxisCosmeticPlayLayerHook, PlayLayer) {
+    void updateVisibility(float dt) {
+        if (Config::get().fast().noPulse) {
+            auto* fmod = FMODAudioEngine::get();
+            float origPulse1 = fmod ? fmod->m_pulse1 : 0.7f;
+            float origAudioScale = m_audioEffectsLayer ? m_audioEffectsLayer->m_audioScale : 0.7f;
+
+            if (fmod) fmod->m_pulse1 = 0.7f;
+            if (m_audioEffectsLayer) m_audioEffectsLayer->m_audioScale = 0.7f;
+
+            PlayLayer::updateVisibility(dt);
+
+            if (fmod) fmod->m_pulse1 = origPulse1;
+            if (m_audioEffectsLayer) m_audioEffectsLayer->m_audioScale = origAudioScale;
+            return;
+        }
+        PlayLayer::updateVisibility(dt);
+    }
+
+    void updateProgressbar() {
+        PlayLayer::updateProgressbar();
+
+        auto const& fast = Config::get().fast();
+        if (!fast.accuratePercentage || !m_percentageLabel || !m_level) return;
+        if (m_level->isPlatformer()) return;
+
+        float pct = this->getCurrentPercent();
+        if (fast.accuratePercentageBetter && m_player1 && m_levelLength > 0.0f) {
+            float rawPct = (m_player1->getPositionX() / m_levelLength) * 100.0f;
+            pct = std::clamp(rawPct, 0.0f, 100.0f);
+            if (m_progressFill && m_progressBar) {
+                auto barRect = m_progressBar->getTextureRect();
+                float maxW = std::max(0.0f, barRect.size.width - 5.0f);
+                m_progressFill->setTextureRect({
+                    0.0f, 0.0f,
+                    maxW * (pct / 100.0f),
+                    barRect.size.height * 0.5f
+                });
+            }
+        }
+
+        int decimals = std::clamp(fast.accuratePercentageDecimals, 0, 8);
+        m_percentageLabel->setString(fmt::format("{:.{}f}%", pct, decimals).c_str());
+    }
+
+    void updateAttempts() {
+        PlayLayer::updateAttempts();
+        if (Config::get().getBool("cosmetic.show_total_attempts", false) && m_attemptLabel && m_level) {
+            m_attemptLabel->setString(fmt::format("Attempt {}", m_level->m_attempts.value()).c_str());
+        }
+    }
+};
+
+// ============================================================================
+// GameObject: No Glow, Force Don't Fade, Force Don't Enter (FastConfig hot-path)
 // ============================================================================
 class $modify(AxisGameObjectHook, GameObject) {
     void customSetup() {
         GameObject::customSetup();
-        auto& cfg = Config::get();
-        if (cfg.getBool("cosmetic.no_glow", false)) {
+        auto const& fast = Config::get().fast();
+        if (fast.noGlow) {
             this->m_hasNoGlow = true;
         }
+        auto& cfg = Config::get();
         if (cfg.getBool("cosmetic.force_dont_fade", false)) {
             this->m_ignoreFade = true;
         }
@@ -228,21 +487,38 @@ class $modify(AxisGameObjectHook, GameObject) {
 // ============================================================================
 class $modify(AxisHardStreakHook, HardStreak) {
     void updateStroke(float dt) {
-        auto& cfg = Config::get();
-        if (cfg.getBool("cosmetic.no_wave_trail", false)) {
+        auto const& fast = Config::get().fast();
+        if (fast.noWaveTrail) {
             this->setVisible(false);
             return;
         }
-        if (cfg.getBool("cosmetic.no_wave_pulse", false)) {
-            this->m_pulseSize = 1.0f;
-        } else if (cfg.getBool("cosmetic.wave_pulse_size", false)) {
-            this->m_pulseSize = std::clamp(cfg.getFloat("cosmetic.wave_pulse_size.mult", 2.1f), 0.0f, 10.0f);
+        if (!this->isVisible()) {
+            this->setVisible(true);
         }
-        if (cfg.getBool("cosmetic.solid_wave_trail", false)) {
+        if (fast.noWavePulse) {
+            this->m_pulseSize = 1.0f;
+        } else if (fast.wavePulseSize) {
+            this->m_pulseSize = std::clamp(fast.wavePulseMult, 0.0f, 10.0f);
+        }
+        if (fast.solidWaveTrail) {
             this->m_isSolid = true;
             this->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
         }
         HardStreak::updateStroke(dt);
+    }
+};
+
+// ============================================================================
+// CCMotionStreak: Trail Cutting (allocator-safe fade/segment scaling)
+// ============================================================================
+class $modify(AxisMotionStreakHook, cocos2d::CCMotionStreak) {
+    bool initWithFade(float fade, float minSeg, float stroke, cocos2d::ccColor3B const& color, cocos2d::CCTexture2D* texture) {
+        if (Config::get().getBool("cosmetic.trail_cutting", false)) {
+            float rate = std::clamp(Config::get().getFloat("cosmetic.trail_cutting.rate", 1.0f), 0.1f, 10.0f);
+            fade = std::max(0.01f, fade / rate);
+            minSeg = std::max(0.1f, minSeg * rate);
+        }
+        return CCMotionStreak::initWithFade(fade, minSeg, stroke, color, texture);
     }
 };
 
@@ -265,12 +541,12 @@ class $modify(AxisCircleWaveHook, CCCircleWave) {
 };
 
 // ============================================================================
-// CCParticleSystemQuad: No Particles
+// CCParticleSystemQuad: No Particles (zero-alloc FastConfig hot-path)
 // ============================================================================
 class $modify(AxisParticlesHook, CCParticleSystemQuad) {
     void draw() {
-        auto& cfg = Config::get();
-        if ((cfg.getBool("cosmetic.no_particles", false) || cfg.getBool("cosmetic.no_particles_classic", false)) && PlayLayer::get()) {
+        auto const& fast = Config::get().fast();
+        if ((fast.noParticles || fast.noParticlesClassic) && PlayLayer::get()) {
             return;
         }
         CCParticleSystemQuad::draw();
@@ -278,7 +554,7 @@ class $modify(AxisParticlesHook, CCParticleSystemQuad) {
 };
 
 // ============================================================================
-// UILayer: Hide Pause Button & Hide Practice Buttons
+// UILayer: Hide Pause Button, Hide Practice Buttons, Allow Pause Buffering
 // ============================================================================
 class $modify(AxisUILayerHook, UILayer) {
     bool init(GJBaseGameLayer* gameLayer) {
@@ -295,55 +571,81 @@ class $modify(AxisUILayerHook, UILayer) {
         }
         return true;
     }
-};
 
-// ============================================================================
-// EditorUI: Custom Object Bypass
-// ============================================================================
-class $modify(AxisCustomObjectBypassHook, EditorUI) {
-    void onNewCustomItem(CCObject* sender) {
-        if (Config::get().getBool("creator.custom_object_bypass", false)) {
-            if (auto* gm = GameManager::sharedState()) {
-                cocos2d::CCArray* newObjs = nullptr;
-                if (!m_selectedObjects || m_selectedObjects->count() == 0) {
-                    newObjs = cocos2d::CCArray::createWithObject(m_selectedObject);
-                } else {
-                    newObjs = m_selectedObjects;
-                }
-                gm->addNewCustomObject(copyObjects(newObjs, false, false));
-                m_selectedObjectIndex = 0;
-                reloadCustomItems();
+    void onPause(CCObject* sender) {
+        if (Config::get().getBool("level.allow_pause_buffering", false)) {
+            if (auto* pl = PlayLayer::get()) {
+                uint32_t orig = pl->m_gameState.m_pauseCounter;
+                pl->m_gameState.m_pauseCounter = 0;
+                UILayer::onPause(sender);
+                pl->m_gameState.m_pauseCounter = orig;
                 return;
             }
         }
-        EditorUI::onNewCustomItem(sender);
+        UILayer::onPause(sender);
     }
 };
 
 // ============================================================================
-// GJBaseGameLayer: Collect Coins In Practice
+// GJBaseGameLayer: Collect Coins In Practice, All Modes Platformer, No Camera Zoom
 // ============================================================================
 class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
     void collisionCheckObjects(PlayerObject* player, gd::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
-        if (m_isPracticeMode &&
-            (Config::get().getBool("level.collect_coins_practice", false) || Config::get().getBool("cosmetic.coins_practice", false)) &&
-            sectionObjects && player) {
-            for (int i = 0; i < objectCount; ++i) {
-                if (i < static_cast<int>(sectionObjects->size())) {
-                    auto* obj = sectionObjects->at(i);
-                    if (obj && (obj->m_objectType == GameObjectType::SecretCoin || obj->m_objectType == GameObjectType::UserCoin)) {
-                        if (player->getObjectRect().intersectsRect(obj->getObjectRect())) {
-                            if (auto* effectObj = typeinfo_cast<EffectGameObject*>(obj)) {
-                                this->pickupItem(effectObj);
-                            }
+        auto const& fast = Config::get().fast();
+
+        if (m_isPracticeMode && fast.collectCoinsPractice && sectionObjects && player) {
+            int count = std::min(objectCount, static_cast<int>(sectionObjects->size()));
+            auto playerRect = player->getObjectRect();
+            for (int i = 0; i < count; ++i) {
+                auto* obj = sectionObjects->at(i);
+                if (obj && (obj->m_objectType == GameObjectType::SecretCoin || obj->m_objectType == GameObjectType::UserCoin)) {
+                    if (playerRect.intersectsRect(obj->getObjectRect())) {
+                        if (auto* effectObj = typeinfo_cast<EffectGameObject*>(obj)) {
+                            this->pickupItem(effectObj);
                         }
                     }
                 }
             }
         }
+
         GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
+
+        if (m_isPlatformer && fast.allModesPlatformer && sectionObjects && player) {
+            int count = std::min(objectCount, static_cast<int>(sectionObjects->size()));
+            auto playerRect = player->getObjectRect();
+            for (int i = 0; i < count; ++i) {
+                auto* obj = sectionObjects->at(i);
+                if (!obj || obj->m_isDecoration || obj->m_isDecoration2 || obj->m_shouldDeactivate) {
+                    continue;
+                }
+                if (obj->m_objectType != GameObjectType::WavePortal && obj->m_objectType != GameObjectType::SwingPortal) {
+                    continue;
+                }
+                auto* eff = typeinfo_cast<EffectGameObject*>(obj);
+                if (!eff) continue;
+
+                bool intersects = false;
+                if (obj->m_orientedBox && player->m_orientedBox) {
+                    intersects = obj->m_orientedBox->overlaps(player->m_orientedBox);
+                } else {
+                    intersects = playerRect.intersectsRect(obj->getObjectRect());
+                }
+
+                if (intersects && this->canBeActivatedByPlayer(player, eff)) {
+                    this->playerWillSwitchMode(player, obj);
+                    this->switchToFlyMode(player, obj, false, static_cast<int>(obj->m_objectType));
+                    obj->playShineEffect();
+                }
+            }
+        }
+    }
+
+    void updateZoom(float zoom, float duration, int easing, float rate, int uniqueID, int controlID) {
+        if (Config::get().getBool("cosmetic.no_camera_zoom", false)) {
+            return;
+        }
+        GJBaseGameLayer::updateZoom(zoom, duration, easing, rate, uniqueID, controlID);
     }
 };
 
 } // namespace axis::hacks
-

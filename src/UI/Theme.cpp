@@ -30,6 +30,13 @@ ImVec4 getWindowBgColor() {
     return ImVec4(c[0], c[1], c[2], c[3]);
 }
 
+ImVec4 getNormalTextColor() {
+    if (Config::get().getBool("home.theme.dark_text", false)) {
+        return ImVec4(0.12f, 0.12f, 0.16f, 1.0f);
+    }
+    return ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
+}
+
 ImU32 toU32(ImVec4 c, float alphaMult = 1.0f) {
     c.w *= ImGui::GetStyle().Alpha * alphaMult;
     return ImGui::ColorConvertFloat4ToU32(c);
@@ -40,6 +47,23 @@ float getEffectiveScale() {
     float userScale = Config::get().getFloat("home.scale", 1.0f);
     float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
     return std::clamp(rawResScale * userScale, 0.45f, 2.5f);
+}
+
+bool containsCaseInsensitive(std::string_view haystack, std::string_view needle) {
+    if (needle.empty()) return false;
+    if (needle.size() > haystack.size()) return false;
+    for (size_t i = 0; i <= haystack.size() - needle.size(); ++i) {
+        bool ok = true;
+        for (size_t j = 0; j < needle.size(); ++j) {
+            if (std::tolower(static_cast<unsigned char>(haystack[i + j])) !=
+                std::tolower(static_cast<unsigned char>(needle[j]))) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return true;
+    }
+    return false;
 }
 
 void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float scale, bool drawRightBar = true) {
@@ -104,6 +128,20 @@ void drawCornerTriangle(ImVec2 minPt, ImVec2 maxPt, ImVec4 col, float scale) {
     );
 }
 
+ImVec2 computeClampedPopupPos(ImVec2 anchorRightTop, float scale) {
+    auto displaySize = ImGui::GetIO().DisplaySize;
+    float approxPopupW = 200.0f * scale;
+    float x = anchorRightTop.x - 2.0f * scale;
+    if (displaySize.x > 0.0f && x + approxPopupW > displaySize.x) {
+        x = std::max(4.0f, displaySize.x - approxPopupW - 4.0f);
+    }
+    float y = anchorRightTop.y;
+    if (displaySize.y > 0.0f && y > displaySize.y - 80.0f * scale) {
+        y = std::max(4.0f, displaySize.y - 120.0f * scale);
+    }
+    return ImVec2(x, y);
+}
+
 } // namespace
 
 void Theme::drawCornerArrow(ImVec2 minPt, ImVec2 maxPt, float scale) {
@@ -141,6 +179,7 @@ void Theme::applyStyle(float scale) {
     ImVec4 accent = getAccentColor();
     ImVec4 titleAccent = getTitleAccentColor();
     ImVec4 winBg = getWindowBgColor();
+    bool darkText = Config::get().getBool("home.theme.dark_text", false);
 
     auto& colors = style.Colors;
     colors[ImGuiCol_WindowBg] = winBg;
@@ -153,7 +192,7 @@ void Theme::applyStyle(float scale) {
     colors[ImGuiCol_TitleBgActive] = titleAccent;
     colors[ImGuiCol_TitleBgCollapsed] = titleAccent;
 
-    colors[ImGuiCol_Text] = ImVec4(0.92f, 0.92f, 0.95f, 1.0f);
+    colors[ImGuiCol_Text] = darkText ? ImVec4(0.10f, 0.10f, 0.14f, 1.0f) : ImVec4(0.92f, 0.92f, 0.95f, 1.0f);
     colors[ImGuiCol_TextDisabled] = ImVec4(0.52f, 0.51f, 0.58f, 1.0f);
 
     colors[ImGuiCol_FrameBg] = ImVec4(0.075f, 0.075f, 0.114f, 1.0f); // #13131d
@@ -180,11 +219,7 @@ void Theme::applyStyle(float scale) {
 bool Theme::isSearchMatch(const std::string& label, std::string& outQuery) {
     outQuery = Config::get().getString("home.search", "");
     if (outQuery.empty()) return false;
-    std::string lLower = label;
-    std::string qLower = outQuery;
-    std::transform(lLower.begin(), lLower.end(), lLower.begin(), [](unsigned char c) { return std::tolower(c); });
-    std::transform(qLower.begin(), qLower.end(), qLower.begin(), [](unsigned char c) { return std::tolower(c); });
-    return lLower.find(qLower) != std::string::npos;
+    return containsCaseInsensitive(label, outQuery);
 }
 
 void Theme::drawTooltip(const std::string& tipKey) {
@@ -221,7 +256,7 @@ bool Theme::toggle(const char* label, const std::string& configKey, const std::s
     if (searching) {
         textCol = matched ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f) : ImVec4(0.38f, 0.38f, 0.44f, 0.50f);
     } else {
-        textCol = value ? getAccentColor() : ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
+        textCol = value ? getAccentColor() : getNormalTextColor();
     }
 
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
@@ -237,7 +272,7 @@ bool Theme::toggle(const char* label, const std::string& configKey, const std::s
         if (!KeybindManager::get().handleHackClick(configKey, label)) {
             value = !value;
             Config::get().markAttemptCheated();
-            Config::get().save();
+            Config::get().markDirty();
         }
     }
 
@@ -270,7 +305,7 @@ bool Theme::toggleWithPopup(
     if (searching) {
         textCol = matched ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f) : ImVec4(0.38f, 0.38f, 0.44f, 0.50f);
     } else {
-        textCol = value ? getAccentColor() : ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
+        textCol = value ? getAccentColor() : getNormalTextColor();
     }
 
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
@@ -284,7 +319,7 @@ bool Theme::toggleWithPopup(
         if (!KeybindManager::get().handleHackClick(configKey, label)) {
             value = !value;
             Config::get().markAttemptCheated();
-            Config::get().save();
+            Config::get().markDirty();
         }
     }
     drawTooltip(tipKey);
@@ -295,7 +330,7 @@ bool Theme::toggleWithPopup(
 
     ImVec2 arrowMin = ImGui::GetItemRectMin();
     ImVec2 arrowMax = ImGui::GetItemRectMax();
-    ImVec4 triCol = value ? ImVec4(0.88f, 0.88f, 0.92f, 1.0f) : ImVec4(0.459f, 0.447f, 0.506f, 1.0f); // #757281 in Mega Hack v9.1.3
+    ImVec4 triCol = value ? ImVec4(0.88f, 0.88f, 0.92f, 1.0f) : ImVec4(0.459f, 0.447f, 0.506f, 1.0f);
     drawCornerTriangle(arrowMin, arrowMax, triCol, scale);
 
     ImGui::PopStyleVar(2);
@@ -304,7 +339,7 @@ bool Theme::toggleWithPopup(
     std::string popupName = fmt::format("##popup_{}", configKey);
     if (openPopup) {
         ImGui::OpenPopup(popupName.c_str());
-        ImGui::SetNextWindowPos(ImVec2(arrowMax.x - 2.0f * scale, arrowMin.y), ImGuiCond_Appearing);
+        ImGui::SetNextWindowPos(computeClampedPopupPos(ImVec2(arrowMax.x, arrowMin.y), scale), ImGuiCond_Appearing);
     }
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(175.0f * scale, 0.0f), ImVec2(330.0f * scale, 430.0f * scale));
@@ -327,8 +362,7 @@ void Theme::submenuPopup(
     float totalW = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     float h = ImGui::GetFrameHeight();
 
-    ImVec4 textCol(0.84f, 0.84f, 0.88f, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_Text, textCol);
+    ImGui::PushStyleColor(ImGuiCol_Text, getNormalTextColor());
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
 
     std::string btnId = fmt::format("{}##sub_{}", label, popupId);
@@ -346,7 +380,7 @@ void Theme::submenuPopup(
     std::string pName = fmt::format("##popup_sub_{}", popupId);
     if (clicked) {
         ImGui::OpenPopup(pName.c_str());
-        ImGui::SetNextWindowPos(ImVec2(itemMax.x - 2.0f * scale, itemMin.y), ImGuiCond_Appearing);
+        ImGui::SetNextWindowPos(computeClampedPopupPos(ImVec2(itemMax.x, itemMin.y), scale), ImGuiCond_Appearing);
     }
 
     ImGui::SetNextWindowSizeConstraints(ImVec2(175.0f * scale, 0.0f), ImVec2(330.0f * scale, 430.0f * scale));
@@ -379,7 +413,7 @@ bool Theme::toggleWithColor(
         ImGuiColorEditFlags_PickerHueBar | ImGuiColorEditFlags_AlphaBar |
         ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_DisplayHSV
     )) {
-        Config::get().save();
+        Config::get().markDirty();
     }
     return clicked;
 }
@@ -389,7 +423,7 @@ bool Theme::actionButton(const char* label, const std::string& tipKey, float wid
     float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     float h = ImGui::GetFrameHeight();
 
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.86f, 0.86f, 0.90f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, getNormalTextColor());
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
 
     bool clicked = ImGui::Button(label, ImVec2(w, h));
@@ -438,11 +472,14 @@ bool Theme::spinnerFloat(
     }
 
     ImGui::PushItemWidth(w);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.84f, 0.84f, 0.88f, 1.0f));
-    bool changed = ImGui::DragFloat(id, &val, step, minVal, maxVal, fmtStr.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, getNormalTextColor());
+    bool changed = ImGui::DragFloat(id, &val, step, minVal, maxVal, fmtStr.c_str(), ImGuiSliderFlags_AlwaysClamp);
     if (changed) {
         val = std::clamp(val, minVal, maxVal);
-        Config::get().save();
+        Config::get().syncFastCache();
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        Config::get().markDirty();
     }
     ImGui::PopStyleColor();
     ImGui::PopItemWidth();
@@ -470,11 +507,14 @@ bool Theme::spinnerInt(
     }
 
     ImGui::PushItemWidth(w);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.84f, 0.84f, 0.88f, 1.0f));
-    bool changed = ImGui::DragInt(id, &val, static_cast<float>(step), minVal, maxVal, fmtStr.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, getNormalTextColor());
+    bool changed = ImGui::DragInt(id, &val, static_cast<float>(step), minVal, maxVal, fmtStr.c_str(), ImGuiSliderFlags_AlwaysClamp);
     if (changed) {
         val = std::clamp(val, minVal, maxVal);
-        Config::get().save();
+        Config::get().syncFastCache();
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        Config::get().markDirty();
     }
     ImGui::PopStyleColor();
     ImGui::PopItemWidth();
@@ -572,7 +612,7 @@ bool Theme::radioDotRow(const char* label, bool active, float width) {
         drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + w, curScreen.y + h), true, scale, false);
     }
 
-    ImVec4 textCol = active ? getAccentColor() : ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
+    ImVec4 textCol = active ? getAccentColor() : getNormalTextColor();
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
 
@@ -610,7 +650,7 @@ bool Theme::keybindBox(const char* label, const std::string& keyConfigId, float 
 
     int keyVal = Config::get().getInt(keyConfigId, 0);
     std::string disp = label;
-    if (keyVal > 0) {
+    if (keyVal > 0 && keyVal < 512) {
         disp = fmt::format("{}: {}", label, KeybindManager::keyToString(static_cast<cocos2d::enumKeyCodes>(keyVal)));
     }
 
@@ -631,24 +671,37 @@ bool Theme::keybindBox(const char* label, const std::string& keyConfigId, float 
         ImGui::OpenPopup(popupName.c_str());
     }
 
+    bool valueChanged = false;
     if (ImGui::BeginPopup(popupName.c_str())) {
         ImGui::Text("Press a key for %s (ESC to clear)...", label);
         for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
-            if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k))) {
-                if (k == ImGuiKey_Escape) {
+            ImGuiKey ik = static_cast<ImGuiKey>(k);
+            // Ignore mouse/gamepad/modifier-meta pseudo keys
+            if (ik >= ImGuiKey_MouseLeft && ik <= ImGuiKey_MouseWheelY) continue;
+            if (ik == ImGuiMod_Ctrl || ik == ImGuiMod_Shift || ik == ImGuiMod_Alt || ik == ImGuiMod_Super) continue;
+
+            if (ImGui::IsKeyPressed(ik, false)) {
+                if (ik == ImGuiKey_Escape) {
                     Config::get().setInt(keyConfigId, 0);
-                } else {
-                    Config::get().setInt(keyConfigId, k);
+                    Config::get().markDirty();
+                    valueChanged = true;
+                    ImGui::CloseCurrentPopup();
+                    break;
                 }
-                Config::get().save();
-                ImGui::CloseCurrentPopup();
-                break;
+                auto cocosKey = KeybindManager::imguiKeyToCocos(ik);
+                if (cocosKey != cocos2d::KEY_None) {
+                    Config::get().setInt(keyConfigId, static_cast<int>(cocosKey));
+                    Config::get().markDirty();
+                    valueChanged = true;
+                    ImGui::CloseCurrentPopup();
+                    break;
+                }
             }
         }
         ImGui::EndPopup();
     }
 
-    return clicked;
+    return valueChanged;
 }
 
 } // namespace axis::ui

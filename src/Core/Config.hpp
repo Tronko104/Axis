@@ -2,18 +2,116 @@
 
 #include <Geode/Geode.hpp>
 #include <array>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace axis::core {
+
+struct TransparentStringHash {
+    using is_transparent = void;
+    size_t operator()(std::string_view sv) const noexcept {
+        return std::hash<std::string_view>{}(sv);
+    }
+    size_t operator()(const std::string& s) const noexcept {
+        return std::hash<std::string_view>{}(s);
+    }
+    size_t operator()(const char* s) const noexcept {
+        return std::hash<std::string_view>{}(s);
+    }
+};
 
 enum class Ruleset : int {
     Axis = 0,
     DemonList = 1,
     Leaderboards = 2,
     None = 3
+};
+
+// Zero-allocation hot-path cache refreshed whenever config mutates.
+// Eliminates string hashing in per-object / per-frame hooks (getObjectRect, drawPolygon, particles, etc.).
+struct FastConfig {
+    // Speedhack & Display
+    bool speedhackEnabled = false;
+    bool speedhackAudio = true;
+    bool speedhackClassic = false;
+    float speedhackSpeed = 0.4f;
+    bool lockDelta = false;
+    bool realTime = false;
+    bool unlockFps = true;
+    int targetFps = 120;
+    bool physicsTpsEnabled = false;
+    int physicsTps = 240;
+    bool vsync = false;
+
+    // Level hot-path
+    bool noclip = false;
+    bool noclipP1 = true;
+    bool noclipP2 = true;
+    bool noclipTint = true;
+    std::array<float, 4> noclipTintColor = {1.0f, 0.0f, 0.0f, 1.0f};
+    bool hitboxMultiplier = false;
+    bool hitboxMultHazards = true;
+    float hitboxMultHazardsVal = 0.5f;
+    bool hitboxMultSaws = true;
+    float hitboxMultSawsVal = 0.5f;
+    bool hitboxMultSolids = false;
+    float hitboxMultSolidsVal = 1.0f;
+    bool showHitboxes = false;
+    bool showHitboxesOnDeath = false;
+    bool showHitboxesOnDeathNoclip = true;
+    bool showHitboxesTrail = false;
+    bool showHitboxesFill = false;
+    float showHitboxesOpacity = 100.0f;
+    float showHitboxesStroke = 1.5f;
+    bool showHitboxesPlayer = true;
+    bool showHitboxesPlayerCol = true;
+    bool showHitboxesSolids = true;
+    bool showHitboxesHazards = true;
+    bool showHitboxesPassable = true;
+    bool showHitboxesSpecials = true;
+    std::array<float, 4> showHitboxesSolidsColor = {0.0f, 0.25f, 1.0f, 1.0f};
+    std::array<float, 4> showHitboxesHazardsColor = {1.0f, 0.0f, 0.0f, 1.0f};
+    std::array<float, 4> showHitboxesPassableColor = {0.0f, 1.0f, 1.0f, 1.0f};
+    std::array<float, 4> showHitboxesSpecialsColor = {0.0f, 1.0f, 0.0f, 1.0f};
+    bool showLayout = false;
+    bool showTriggers = false;
+    bool jumpHack = false;
+    bool frameStepper = false;
+    bool autoClicker = false;
+    bool stopTriggersOnDeath = false;
+    bool allModesPlatformer = false;
+    bool forcePlatformer = false;
+    bool forceIce = false;
+    bool forceIceDisable = false;
+    bool collectCoinsPractice = false;
+    int replayState = 0;
+    bool replayBlockInputs = true;
+
+    // Cosmetic hot-path
+    bool noParticles = false;
+    bool noParticlesClassic = false;
+    bool noGlow = false;
+    bool noShaders = false;
+    bool noPulse = false;
+    bool noWaveTrail = false;
+    bool noWavePulse = false;
+    bool wavePulseSize = false;
+    float wavePulseMult = 2.1f;
+    bool solidWaveTrail = false;
+    bool noTrail = false;
+    bool trailAlwaysOn = false;
+    bool noTrailBehindWave = false;
+    bool hidePlayer = false;
+    bool noDashFire = false;
+    bool noRobotFire = false;
+    bool noSwingFire = false;
+    bool accuratePercentage = false;
+    bool accuratePercentageBetter = true;
+    int accuratePercentageDecimals = 2;
+    bool smoothEditorTrail = false;
 };
 
 class Config {
@@ -23,29 +121,35 @@ public:
     void init();
     void load();
     void save();
+    void markDirty();
+    void flushSave(bool force = false);
+    void syncFastCache();
 
-    bool getBool(const std::string& key, bool defaultVal = false) const;
+    const FastConfig& fast() const noexcept { return m_fast; }
+
+    bool getBool(std::string_view key, bool defaultVal = false) const;
     void setBool(const std::string& key, bool val);
     bool& refBool(const std::string& key, bool defaultVal = false);
 
-    int getInt(const std::string& key, int defaultVal = 0) const;
+    int getInt(std::string_view key, int defaultVal = 0) const;
     void setInt(const std::string& key, int val);
     int& refInt(const std::string& key, int defaultVal = 0);
 
-    float getFloat(const std::string& key, float defaultVal = 0.0f) const;
+    float getFloat(std::string_view key, float defaultVal = 0.0f) const;
     void setFloat(const std::string& key, float val);
     float& refFloat(const std::string& key, float defaultVal = 0.0f);
 
-    std::string getString(const std::string& key, const std::string& defaultVal = "") const;
+    std::string getString(std::string_view key, const std::string& defaultVal = "") const;
     void setString(const std::string& key, const std::string& val);
     std::string& refString(const std::string& key, const std::string& defaultVal = "");
 
-    std::array<float, 4> getColor(const std::string& key, std::array<float, 4> defaultVal = {1.f, 1.f, 1.f, 1.f}) const;
+    std::array<float, 4> getColor(std::string_view key, std::array<float, 4> defaultVal = {1.f, 1.f, 1.f, 1.f}) const;
     void setColor(const std::string& key, std::array<float, 4> val);
     std::array<float, 4>& refColor(const std::string& key, std::array<float, 4> defaultVal = {1.f, 1.f, 1.f, 1.f});
 
     // Cheat Safety & Rulesets
-    void registerCheatKey(const std::string& key, const std::string& displayName);
+    void registerCheatKey(const std::string& key, const std::string& displayName, bool demonListOnly = false);
+    bool isKeyFlaggedByRuleset(std::string_view key) const;
     bool isFlaggedCheatActive() const;
     bool isCheating() const { return isFlaggedCheatActive(); }
     bool isSafeModeActive() const;
@@ -59,14 +163,25 @@ private:
     Config() = default;
     void applyDefaults();
 
-    mutable std::unordered_map<std::string, bool> m_bools;
-    mutable std::unordered_map<std::string, int> m_ints;
-    mutable std::unordered_map<std::string, float> m_floats;
-    mutable std::unordered_map<std::string, std::string> m_strings;
-    mutable std::unordered_map<std::string, std::array<float, 4>> m_colors;
-    std::unordered_map<std::string, std::string> m_cheatKeys;
+    struct CheatEntry {
+        std::string displayName;
+        bool demonListOnly = false;
+    };
+
+    template <typename V>
+    using StringMap = std::unordered_map<std::string, V, TransparentStringHash, std::equal_to<>>;
+
+    mutable StringMap<bool> m_bools;
+    mutable StringMap<int> m_ints;
+    mutable StringMap<float> m_floats;
+    mutable StringMap<std::string> m_strings;
+    mutable StringMap<std::array<float, 4>> m_colors;
+    StringMap<CheatEntry> m_cheatKeys;
+    FastConfig m_fast;
     bool m_trippedAttempt = false;
     bool m_initialized = false;
+    bool m_dirty = false;
+    double m_lastDirtyTime = 0.0;
 };
 
 } // namespace axis::core

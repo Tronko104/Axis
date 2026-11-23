@@ -1,5 +1,6 @@
 #include "KeybindManager.hpp"
 #include "Config.hpp"
+#include <filesystem>
 #include <fstream>
 #include <matjson.hpp>
 
@@ -14,11 +15,16 @@ KeybindManager& KeybindManager::get() {
 
 void KeybindManager::init() {
     load();
+    int chosen = Config::get().getInt("keybinds.chosen_key", 0);
+    if (chosen > 0 && chosen < 512) {
+        m_pendingKey = static_cast<cocos2d::enumKeyCodes>(chosen);
+    }
 }
 
 void KeybindManager::load() {
     auto path = Mod::get()->getSaveDir() / "axis_keybinds.json";
-    if (!std::filesystem::exists(path)) return;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return;
 
     std::ifstream ifs(path);
     if (!ifs.is_open()) return;
@@ -31,32 +37,64 @@ void KeybindManager::load() {
     if (!root.isArray()) return;
 
     m_binds.clear();
+    bool migrated = false;
     for (auto const& item : root.asArray().unwrap()) {
         if (!item.isObject()) continue;
         std::string id = item["id"].asString().unwrapOr("");
         std::string name = item["name"].asString().unwrapOr(id);
         int keyInt = static_cast<int>(item["key"].asInt().unwrapOr(0));
-        if (!id.empty() && keyInt != 0) {
-            m_binds[id] = BoundHack{id, name, static_cast<cocos2d::enumKeyCodes>(keyInt)};
+        if (id.empty() || keyInt <= 0) continue;
+
+        // Migrate legacy ImGuiKey integers (>= 512) stored by older builds
+        cocos2d::enumKeyCodes key = cocos2d::KEY_None;
+        if (keyInt >= 512) {
+            key = imguiKeyToCocos(static_cast<ImGuiKey>(keyInt));
+            migrated = true;
+        } else {
+            key = static_cast<cocos2d::enumKeyCodes>(keyInt);
         }
+
+        if (key != cocos2d::KEY_None) {
+            m_binds[id] = BoundHack{id, name, key};
+        }
+    }
+    if (migrated) {
+        save();
     }
 }
 
 void KeybindManager::save() {
     std::vector<matjson::Value> arr;
+    arr.reserve(m_binds.size());
     for (auto const& [id, bind] : m_binds) {
         if (bind.key == cocos2d::KEY_None) continue;
         matjson::Value obj = matjson::Value::object();
         obj["id"] = bind.hackId;
         obj["name"] = bind.displayName;
         obj["key"] = static_cast<int>(bind.key);
-        arr.push_back(obj);
+        arr.push_back(std::move(obj));
     }
-    matjson::Value root = arr;
-    auto path = Mod::get()->getSaveDir() / "axis_keybinds.json";
-    std::ofstream ofs(path);
+    matjson::Value root = std::move(arr);
+
+    auto saveDir = Mod::get()->getSaveDir();
+    std::error_code ec;
+    std::filesystem::create_directories(saveDir, ec);
+    auto path = saveDir / "axis_keybinds.json";
+    auto tmpPath = saveDir / "axis_keybinds.json.tmp";
+
+    std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
     if (ofs.is_open()) {
-        ofs << root.dump(2);
+        std::string dumped = root.dump(2);
+        ofs.write(dumped.data(), static_cast<std::streamsize>(dumped.size()));
+        ofs.flush();
+        ofs.close();
+
+        std::filesystem::rename(tmpPath, path, ec);
+        if (ec) {
+            ec.clear();
+            std::filesystem::copy_file(tmpPath, path, std::filesystem::copy_options::overwrite_existing, ec);
+            std::filesystem::remove(tmpPath, ec);
+        }
     }
 }
 
@@ -76,18 +114,22 @@ void KeybindManager::onKeyDown(cocos2d::enumKeyCodes key) {
         return;
     }
 
+    bool toggledAny = false;
     for (auto const& [id, bind] : m_binds) {
         if (bind.key == key) {
             auto actIt = m_actions.find(id);
             if (actIt != m_actions.end() && actIt->second) {
                 actIt->second();
             } else {
-                // Toggle boolean config key directly
                 bool cur = Config::get().getBool(id, false);
                 Config::get().setBool(id, !cur);
-                Config::get().save();
+                Config::get().markAttemptCheated();
+                toggledAny = true;
             }
         }
+    }
+    if (toggledAny) {
+        Config::get().markDirty();
     }
 }
 
@@ -95,12 +137,22 @@ bool KeybindManager::handleHackClick(const std::string& hackId, const std::strin
     if (m_bindMode == BindMode::SetHack) {
         if (m_pendingKey != cocos2d::KEY_None) {
             setKeybind(hackId, displayName, m_pendingKey);
+            Notification::create(
+                fmt::format("Bound '{}' to {}", displayName, keyToString(m_pendingKey)),
+                NotificationIcon::Success,
+                1.2f
+            )->show();
         }
         m_bindMode = BindMode::None;
         return true;
     }
     if (m_bindMode == BindMode::RemoveHack) {
         removeKeybind(hackId);
+        Notification::create(
+            fmt::format("Removed keybind from '{}'", displayName),
+            NotificationIcon::Info,
+            1.2f
+        )->show();
         m_bindMode = BindMode::None;
         return true;
     }
@@ -122,19 +174,178 @@ cocos2d::enumKeyCodes KeybindManager::getKeybindForHack(const std::string& hackI
     return it != m_binds.end() ? it->second.key : cocos2d::KEY_None;
 }
 
+cocos2d::enumKeyCodes KeybindManager::imguiKeyToCocos(ImGuiKey key) {
+    using namespace cocos2d;
+    if (key >= ImGuiKey_A && key <= ImGuiKey_Z) {
+        return static_cast<enumKeyCodes>(KEY_A + (key - ImGuiKey_A));
+    }
+    if (key >= ImGuiKey_0 && key <= ImGuiKey_9) {
+        return static_cast<enumKeyCodes>(KEY_Zero + (key - ImGuiKey_0));
+    }
+    if (key >= ImGuiKey_F1 && key <= ImGuiKey_F12) {
+        return static_cast<enumKeyCodes>(KEY_F1 + (key - ImGuiKey_F1));
+    }
+    if (key >= ImGuiKey_Keypad0 && key <= ImGuiKey_Keypad9) {
+        return static_cast<enumKeyCodes>(KEY_NumPad0 + (key - ImGuiKey_Keypad0));
+    }
+    switch (key) {
+        case ImGuiKey_Tab:           return KEY_Tab;
+        case ImGuiKey_LeftArrow:     return KEY_Left;
+        case ImGuiKey_RightArrow:    return KEY_Right;
+        case ImGuiKey_UpArrow:       return KEY_Up;
+        case ImGuiKey_DownArrow:     return KEY_Down;
+        case ImGuiKey_PageUp:        return KEY_PageUp;
+        case ImGuiKey_PageDown:      return KEY_PageDown;
+        case ImGuiKey_Home:          return KEY_Home;
+        case ImGuiKey_End:           return KEY_End;
+        case ImGuiKey_Insert:        return KEY_Insert;
+        case ImGuiKey_Delete:        return KEY_Delete;
+        case ImGuiKey_Backspace:     return KEY_Backspace;
+        case ImGuiKey_Space:         return KEY_Space;
+        case ImGuiKey_Enter:         return KEY_Enter;
+        case ImGuiKey_KeypadEnter:   return KEY_Enter;
+        case ImGuiKey_Escape:        return KEY_Escape;
+        case ImGuiKey_LeftCtrl:      return KEY_LeftControl;
+        case ImGuiKey_RightCtrl:     return KEY_RightControl;
+        case ImGuiKey_LeftShift:     return KEY_LeftShift;
+        case ImGuiKey_RightShift:    return KEY_RightShift;
+        case ImGuiKey_LeftAlt:       return KEY_Alt;
+        case ImGuiKey_RightAlt:      return KEY_Alt;
+        case ImGuiKey_CapsLock:      return KEY_CapsLock;
+        case ImGuiKey_Apostrophe:    return KEY_OEM7;
+        case ImGuiKey_Comma:         return KEY_OEMComma;
+        case ImGuiKey_Minus:         return KEY_OEMMinus;
+        case ImGuiKey_Period:        return KEY_OEMPeriod;
+        case ImGuiKey_Slash:         return KEY_OEM2;
+        case ImGuiKey_Semicolon:     return KEY_OEM1;
+        case ImGuiKey_Equal:         return KEY_OEMPlus;
+        case ImGuiKey_LeftBracket:   return KEY_OEM4;
+        case ImGuiKey_Backslash:     return KEY_OEM5;
+        case ImGuiKey_RightBracket:  return KEY_OEM6;
+        case ImGuiKey_GraveAccent:   return KEY_OEM3;
+        default:                     return KEY_None;
+    }
+}
+
+ImGuiKey KeybindManager::cocosKeyToImGui(cocos2d::enumKeyCodes key) {
+    using namespace cocos2d;
+    if (key >= KEY_A && key <= KEY_Z) {
+        return static_cast<ImGuiKey>(ImGuiKey_A + (key - KEY_A));
+    }
+    if (key >= KEY_Zero && key <= KEY_Nine) {
+        return static_cast<ImGuiKey>(ImGuiKey_0 + (key - KEY_Zero));
+    }
+    if (key >= KEY_F1 && key <= KEY_F12) {
+        return static_cast<ImGuiKey>(ImGuiKey_F1 + (key - KEY_F1));
+    }
+    if (key >= KEY_NumPad0 && key <= KEY_NumPad9) {
+        return static_cast<ImGuiKey>(ImGuiKey_Keypad0 + (key - KEY_NumPad0));
+    }
+    switch (key) {
+        case KEY_Tab:           return ImGuiKey_Tab;
+        case KEY_Left:
+        case KEY_ArrowLeft:     return ImGuiKey_LeftArrow;
+        case KEY_Right:
+        case KEY_ArrowRight:    return ImGuiKey_RightArrow;
+        case KEY_Up:
+        case KEY_ArrowUp:       return ImGuiKey_UpArrow;
+        case KEY_Down:
+        case KEY_ArrowDown:     return ImGuiKey_DownArrow;
+        case KEY_PageUp:        return ImGuiKey_PageUp;
+        case KEY_PageDown:      return ImGuiKey_PageDown;
+        case KEY_Home:          return ImGuiKey_Home;
+        case KEY_End:           return ImGuiKey_End;
+        case KEY_Insert:        return ImGuiKey_Insert;
+        case KEY_Delete:        return ImGuiKey_Delete;
+        case KEY_Backspace:     return ImGuiKey_Backspace;
+        case KEY_Space:         return ImGuiKey_Space;
+        case KEY_Enter:         return ImGuiKey_Enter;
+        case KEY_Escape:        return ImGuiKey_Escape;
+        case KEY_Control:
+        case KEY_LeftControl:   return ImGuiKey_LeftCtrl;
+        case KEY_RightControl:  return ImGuiKey_RightCtrl;
+        case KEY_Shift:
+        case KEY_LeftShift:     return ImGuiKey_LeftShift;
+        case KEY_RightShift:    return ImGuiKey_RightShift;
+        case KEY_Alt:           return ImGuiKey_LeftAlt;
+        case KEY_CapsLock:      return ImGuiKey_CapsLock;
+        case KEY_OEM7:          return ImGuiKey_Apostrophe;
+        case KEY_OEMComma:      return ImGuiKey_Comma;
+        case KEY_OEMMinus:      return ImGuiKey_Minus;
+        case KEY_OEMPeriod:     return ImGuiKey_Period;
+        case KEY_OEM2:          return ImGuiKey_Slash;
+        case KEY_OEM1:          return ImGuiKey_Semicolon;
+        case KEY_OEMPlus:       return ImGuiKey_Equal;
+        case KEY_OEM4:          return ImGuiKey_LeftBracket;
+        case KEY_OEM5:          return ImGuiKey_Backslash;
+        case KEY_OEM6:          return ImGuiKey_RightBracket;
+        case KEY_OEM3:          return ImGuiKey_GraveAccent;
+        default:                return ImGuiKey_None;
+    }
+}
+
 std::string KeybindManager::keyToString(cocos2d::enumKeyCodes key) {
-    if (key == cocos2d::KEY_None || static_cast<int>(key) <= 0) return "N/A";
-    auto* dispatcher = cocos2d::CCDirector::sharedDirector()->getKeyboardDispatcher();
-    if (dispatcher) {
-        if (const char* name = dispatcher->keyToString(key)) {
-            return name;
+    using namespace cocos2d;
+    if (key == KEY_None || static_cast<int>(key) <= 0) return "N/A";
+    if (key >= KEY_A && key <= KEY_Z) {
+        return std::string(1, static_cast<char>('A' + (key - KEY_A)));
+    }
+    if (key >= KEY_Zero && key <= KEY_Nine) {
+        return std::string(1, static_cast<char>('0' + (key - KEY_Zero)));
+    }
+    if (key >= KEY_F1 && key <= KEY_F12) {
+        return fmt::format("F{}", 1 + (key - KEY_F1));
+    }
+    if (key >= KEY_NumPad0 && key <= KEY_NumPad9) {
+        return fmt::format("Num {}", key - KEY_NumPad0);
+    }
+    switch (key) {
+        case KEY_Tab:           return "Tab";
+        case KEY_Space:         return "Space";
+        case KEY_Enter:         return "Enter";
+        case KEY_Escape:        return "Esc";
+        case KEY_Backspace:     return "Bksp";
+        case KEY_Left:
+        case KEY_ArrowLeft:     return "Left";
+        case KEY_Right:
+        case KEY_ArrowRight:    return "Right";
+        case KEY_Up:
+        case KEY_ArrowUp:       return "Up";
+        case KEY_Down:
+        case KEY_ArrowDown:     return "Down";
+        case KEY_PageUp:        return "PgUp";
+        case KEY_PageDown:      return "PgDn";
+        case KEY_Home:          return "Home";
+        case KEY_End:           return "End";
+        case KEY_Insert:        return "Ins";
+        case KEY_Delete:        return "Del";
+        case KEY_Shift:
+        case KEY_LeftShift:     return "LShift";
+        case KEY_RightShift:    return "RShift";
+        case KEY_Control:
+        case KEY_LeftControl:   return "LCtrl";
+        case KEY_RightControl:  return "RCtrl";
+        case KEY_Alt:           return "Alt";
+        case KEY_CapsLock:      return "Caps";
+        case KEY_OEM3:          return "`";
+        case KEY_OEMMinus:      return "-";
+        case KEY_OEMPlus:       return "=";
+        case KEY_OEM4:          return "[";
+        case KEY_OEM6:          return "]";
+        case KEY_OEM5:          return "\\";
+        case KEY_OEM1:          return ";";
+        case KEY_OEM7:          return "'";
+        case KEY_OEMComma:      return ",";
+        case KEY_OEMPeriod:     return ".";
+        case KEY_OEM2:          return "/";
+        default: break;
+    }
+    if (auto* dir = CCDirector::sharedDirector()) {
+        if (auto* dispatcher = dir->getKeyboardDispatcher()) {
+            if (const char* name = dispatcher->keyToString(key)) {
+                return name;
+            }
         }
-    }
-    if (key >= cocos2d::KEY_A && key <= cocos2d::KEY_Z) {
-        return std::string(1, static_cast<char>('A' + (key - cocos2d::KEY_A)));
-    }
-    if (key >= cocos2d::KEY_Zero && key <= cocos2d::KEY_Nine) {
-        return std::string(1, static_cast<char>('0' + (key - cocos2d::KEY_Zero)));
     }
     return fmt::format("Key {}", static_cast<int>(key));
 }
