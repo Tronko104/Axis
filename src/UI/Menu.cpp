@@ -1,4 +1,5 @@
 #include "Menu.hpp"
+#include "MobileUI.hpp"
 #include "Theme.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/KeybindManager.hpp"
@@ -649,7 +650,9 @@ void Menu::drawAxisWindow() {
     Theme::submenuPopup("Miscellaneous", "home_misc", [] {
         Theme::toggle("Indicator Dot", "home.indicator_dot", "HOME/DOT");
         Theme::toggle("Auto Scale", "home.auto_scale", "HOME/SCALE/AUTO");
-        Theme::toggle("Floating Button", "home.floating_button");
+        if (Theme::toggle("Floating Button", "home.floating_button")) {
+            MobileUI::get().refreshFloatingButton();
+        }
         if (Theme::actionButton("Licenses")) {
             FLAlertLayer::create("Axis Licenses", "Axis Mod Menu\nUses Geode SDK, Dear ImGui, gd-imgui-cocos, and Poppins Font (SIL OFL 1.1).", "OK")->show();
         }

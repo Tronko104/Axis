@@ -52,8 +52,14 @@ void Config::applyDefaults() {
 #else
     m_bools["home.floating_button"] = false;
 #endif
-    m_floats["home.floating_button.x"] = 48.0f;
-    m_floats["home.floating_button.y"] = 200.0f;
+    m_floats["home.floating_button.x"] = 32.0f;
+    m_floats["home.floating_button.y"] = 180.0f;
+    m_bools["home.floating_button.show_in_level"] = true;
+    m_bools["home.floating_button.show_in_editor"] = true;
+    m_bools["home.floating_button.allow_drag"] = true;
+    m_bools["home.floating_button.smooth_move"] = true;
+    m_floats["home.floating_button.scale"] = 0.85f;
+    m_floats["home.floating_button.opacity"] = 0.55f;
 
     // Screenshot defaults
     m_ints["screenshot.mode"] = 0;       // Mode: Save & copy
