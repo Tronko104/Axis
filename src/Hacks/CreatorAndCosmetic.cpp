@@ -124,7 +124,7 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
 
     void customSetup() {
         auto* bgl = GJBaseGameLayer::get();
-        GJLevelType origType = GJLevelType::Local;
+        GJLevelType origType{};
         bool swappedType = false;
 
         if (bgl && bgl->m_level && Config::get().getBool("creator.level_edit", false)) {
@@ -262,7 +262,7 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
 class $modify(AxisEditorPauseLayerHook, EditorPauseLayer) {
     void customSetup() {
         auto* bgl = GJBaseGameLayer::get();
-        GJLevelType origType = GJLevelType::Local;
+        GJLevelType origType{};
         bool swappedType = false;
 
         if (bgl && bgl->m_level && Config::get().getBool("creator.level_edit", false)) {
