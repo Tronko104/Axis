@@ -54,7 +54,7 @@ void Config::applyDefaults() {
 #endif
     m_floats["home.floating_button.x"] = 32.0f;
     m_floats["home.floating_button.y"] = 180.0f;
-    m_bools["home.floating_button.show_in_level"] = true;
+    m_bools["home.floating_button.show_in_level"] = false;
     m_bools["home.floating_button.show_in_editor"] = true;
     m_bools["home.floating_button.allow_drag"] = true;
     m_bools["home.floating_button.smooth_move"] = true;
@@ -502,6 +502,11 @@ void Config::load() {
         m_bools["status.noclip_accuracy.noclip_only"] = true;
         m_bools["status.noclip_accuracy.prefix"] = false;
         m_bools.erase("level.noclip.safe_mode");
+        save();
+    }
+    if (ver < 5) {
+        m_ints["config.version"] = 5;
+        m_bools["home.floating_button.show_in_level"] = false;
         save();
     }
 
