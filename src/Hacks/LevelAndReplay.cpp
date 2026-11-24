@@ -155,6 +155,14 @@ static bool isLayoutGameplayObject(GameObject* obj) {
     }
 }
 
+static bool isLayoutObjectKept(GameObject* obj) {
+    if (!obj) return false;
+    if (obj->m_objectID == 44 || obj->m_objectID == 31) return true;
+    if (typeinfo_cast<ParticleGameObject*>(obj)) return false;
+    if (obj->m_isDecoration || obj->m_isDecoration2 || obj->m_isNoTouch) return false;
+    return isLayoutGameplayObject(obj);
+}
+
 static cocos2d::ccColor3B toCCColor3B(std::array<float, 4> const& col) {
     return {
         static_cast<GLubyte>(std::clamp(col[0], 0.0f, 1.0f) * 255.0f),
@@ -1706,6 +1714,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         cocos2d::CCLayerColor* m_layoutBgLayer = nullptr;
         float m_noclipTintAlpha = 0.0f;
         std::unordered_set<GameObject*> m_unhiddenLayoutObjects;
+        std::unordered_set<GameObject*> m_invisibleLayoutObjects;
     };
 
     void applyForcePlatformer(bool active) {
@@ -1785,12 +1794,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
     void applyLayoutToObject(GameObject* obj, bool colorObjs, cocos2d::ccColor3B objCol) {
         if (!obj) return;
+        if (typeinfo_cast<ParticleGameObject*>(obj)) {
+            obj->setVisible(false);
+            if (obj->m_particle) obj->m_particle->setVisible(false);
+            return;
+        }
         if (obj->m_objectType == GameObjectType::Modifier && !isSpeedPortalId(obj->m_objectID)) return;
 
-        bool isPinnedSpecial = (obj->m_objectID == 44 || obj->m_objectID == 31);
-        bool keepGameplay = isPinnedSpecial ||
-            (isLayoutGameplayObject(obj) && !obj->m_isDecoration && !obj->m_isDecoration2 && !obj->m_isNoTouch);
-        if (!keepGameplay) {
+        if (!isLayoutObjectKept(obj)) {
             obj->setVisible(false);
             if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
             if (obj->m_particle) obj->m_particle->setVisible(false);
@@ -1805,7 +1816,15 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 obj->activateObject();
             }
         }
+        if (obj->m_isInvisible) {
+            m_fields->m_invisibleLayoutObjects.insert(obj);
+            obj->m_isInvisible = false;
+        }
 
+        obj->m_areaOpacityRelated = 255;
+        obj->m_areaOpacityValue = 1.0f;
+        obj->m_opacityMod = 1.0f;
+        obj->m_opacityMod2 = 1.0f;
         obj->setVisible(true);
         if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
         if (colorObjs) {
@@ -1916,6 +1935,12 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 }
             }
             m_fields->m_unhiddenLayoutObjects.clear();
+            for (auto* obj : m_fields->m_invisibleLayoutObjects) {
+                if (obj) {
+                    obj->m_isInvisible = true;
+                }
+            }
+            m_fields->m_invisibleLayoutObjects.clear();
             if (m_effectManager) {
                 m_effectManager->updateColorEffects(0.0f);
             }
@@ -1925,6 +1950,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         auto& cfg = Config::get();
         bool colorObjs = cfg.getBool("level.show_layout.obj", true);
         auto objCol = toCCColor3B(cfg.getColor("level.show_layout.obj_color", {1.0f, 1.0f, 1.0f, 1.0f}));
+
+        if (!m_fields->m_wasShowLayout && m_objects) {
+            for (unsigned int i = 0; i < m_objects->count(); ++i) {
+                if (auto* obj = static_cast<GameObject*>(m_objects->objectAtIndex(i))) {
+                    applyLayoutToObject(obj, colorObjs, objCol);
+                }
+            }
+        }
 
         int secCount = static_cast<int>(m_sections.size());
         int minX = std::max(0, m_leftSectionIndex - 2);
@@ -1948,6 +1981,16 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         for (int i = 0; i < activeCount; ++i) {
             applyLayoutToObject(m_activeObjects[i], colorObjs, objCol);
         }
+    }
+
+    void updateInvisibleBlock(GameObject* object, float rightFadeBound, float leftFadeBound, float rightFadeWidth, float leftFadeWidth, cocos2d::ccColor3B const& lbgColor) {
+        if (Config::get().fast().showLayout && object) {
+            object->m_areaOpacityRelated = 255;
+            object->setOpacity(255);
+            object->setVisible(true);
+            return;
+        }
+        PlayLayer::updateInvisibleBlock(object, rightFadeBound, leftFadeBound, rightFadeWidth, leftFadeWidth, lbgColor);
     }
 
     void updateVisibility(float dt) {
@@ -2001,6 +2044,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         m_fields->m_wasShowLayout = false;
         m_fields->m_wasForcePlatformer = false;
         m_fields->m_unhiddenLayoutObjects.clear();
+        m_fields->m_invisibleLayoutObjects.clear();
 
         if (Config::get().isFlaggedCheatActive()) {
             Config::get().markAttemptCheated();
@@ -2163,6 +2207,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         cfg.resetAttemptCheated();
         s_runtime.trippedSafeMode = false;
         m_fields->m_unhiddenLayoutObjects.clear();
+        m_fields->m_invisibleLayoutObjects.clear();
         s_startPositions.clear();
         s_currentStartPosIndex = -1;
         s_pendingStartPosSwitch = false;
@@ -2798,6 +2843,19 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
             return;
         }
         GameObject::customSetup();
+    }
+
+    void setVisible(bool visible) {
+        if (visible && Config::get().fast().showLayout && PlayLayer::get()) {
+            if (typeinfo_cast<ParticleGameObject*>(this)) {
+                visible = false;
+            } else if (this->m_objectType != GameObjectType::Modifier || isSpeedPortalId(this->m_objectID)) {
+                if (!isLayoutObjectKept(this)) {
+                    visible = false;
+                }
+            }
+        }
+        GameObject::setVisible(visible);
     }
 
     void determineSlopeDirection() {

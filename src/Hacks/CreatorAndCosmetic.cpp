@@ -650,7 +650,7 @@ class $modify(AxisCircleWaveHook, CCCircleWave) {
 class $modify(AxisParticlesHook, CCParticleSystemQuad) {
     void draw() {
         auto const& fast = Config::get().fast();
-        if ((fast.noParticles || fast.noParticlesClassic) && PlayLayer::get()) {
+        if ((fast.noParticles || fast.noParticlesClassic || fast.showLayout) && PlayLayer::get()) {
             return;
         }
         CCParticleSystemQuad::draw();
