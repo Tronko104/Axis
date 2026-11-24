@@ -7,10 +7,10 @@
 		"ios": "2.2081"
 	},
 	"early-load": true,
-	"id": "tronko104.axis",
+	"id": "axis",
 	"name": "Axis",
 	"version": "v1.0.0",
-	"developer": "Tronko104",
+	"developer": "Axis",
 	"description": "A comprehensive gameplay, creator, cosmetic, and replay mod menu for Geometry Dash.",
 	"links": {
 		"source": "https://github.com/Tronko104/Axis"
