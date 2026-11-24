@@ -233,7 +233,7 @@ void Menu::setupWindows() {
         {"Mega Hack",    0, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawAxisWindow(); }},
         {"Keybinds",     0, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawKeybindsWindow(); }},
         {"Bypass",       1, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawBypassWindow(); }},
-        {"Replay",       1, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawReplayWindow(); }},
+        {"Favorites",    1, 1, {0, 0}, {0, 0}, {0, 0}, false, true,  [this] { drawFavoritesWindow(); }},
         {"Creator",      2, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawCreatorWindow(); }},
         {"Cosmetic",     3, 0, {0, 0}, {0, 0}, {0, 0}, false, true,  [this] { drawCosmeticWindow(); }},
         {"Level",        4, 0, {0, 0}, {0, 0}, {0, 0}, false, true,  [this] { drawLevelWindow(); }},
@@ -1330,90 +1330,17 @@ void Menu::drawUtilityWindow() {
 }
 
 // ============================================================================
-// 15. Replay Window
+// 15. Favorites Window (Right-click any toggle to pin/unpin)
 // ============================================================================
-void Menu::drawReplayWindow() {
-    int& state = Config::get().refInt("replay.state", 0); // 0=Off, 1=Record, 2=Play
-    Theme::splitRadioDots(
-        "Record", state == 1, [&state] {
-            state = (state == 1 ? 0 : 1);
-            Config::get().markDirty();
-        },
-        "Play", state == 2, [&state] {
-            state = (state == 2 ? 0 : 2);
-            if (state == 2 && hacks::getRuntimeState().replayEvents.empty()) {
-                std::string fname = Config::get().getString("replay.filename", "");
-                if (!fname.empty()) {
-                    hacks::loadReplay(fname);
-                }
-            }
-            Config::get().markDirty();
-        }
-    );
-
-    // Row 2: Filename input + dropdown arrow with corner triangle
-    float totalW = ImGui::GetContentRegionAvail().x;
-    auto& io = ImGui::GetIO();
-    float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
-    float scale = std::clamp(rawResScale * Config::get().getFloat("home.scale", 1.0f), 0.45f, 2.5f);
-    float arrowW = std::max(14.0f * scale, totalW * 0.11f);
-    float inputW = totalW - arrowW;
-    ImGui::PushItemWidth(inputW);
-    auto& fname = Config::get().refString("replay.filename", "");
-    ImGui::InputTextWithHint("##replay_fname", "Filename", &fname);
-    ImGui::PopItemWidth();
-    ImGui::SameLine(0.0f, 0.0f);
-    if (ImGui::Button("##replay_files_btn", ImVec2(arrowW, ImGui::GetFrameHeight()))) {
-        ImGui::OpenPopup("##replay_files_popup");
+void Menu::drawFavoritesWindow() {
+    auto favs = Config::get().getFavorites(); // copy so unpinning inside loop is safe
+    if (favs.empty()) {
+        ImGui::TextDisabled("Right-click any hack");
+        ImGui::TextDisabled("to save it here.");
+        return;
     }
-    Theme::drawCornerArrow(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), scale);
-
-    if (ImGui::BeginPopup("##replay_files_popup")) {
-        auto files = hacks::listReplays();
-        if (files.empty()) {
-            ImGui::TextDisabled("No Files Found...");
-        } else {
-            for (auto const& f : files) {
-                if (ImGui::Selectable(f.c_str(), fname == f)) {
-                    fname = f;
-                    hacks::loadReplay(f);
-                    Config::get().markDirty();
-                }
-            }
-        }
-        ImGui::EndPopup();
-    }
-
-    // Row 3: Auto-save | Save
-    Theme::splitToggleButton("Auto-save", "replay.auto_save", "Save", [] {
-        hacks::saveCurrentReplay();
-    });
-
-    // Row 4: Clear & New | Delete
-    Theme::splitButtons(
-        "Clear & New", [] { hacks::clearCurrentReplay(); }, "",
-        "Delete", [] { hacks::deleteCurrentReplay(); }, ""
-    );
-
-    // Row 5: Gameplay Options
-    Theme::submenuPopup("Gameplay Options", "replay_gameplay", [] {
-        Theme::toggle("Allow Randomness", "replay.allow_randomness");
-        Theme::toggle("Block Inputs", "replay.block_inputs");
-    });
-
-    // Row 6: Convert (.json, .gdr)
-    Theme::submenuPopup("Convert (.json, .gdr)", "replay_convert", [] {
-        if (Theme::actionButton("Export as .json")) {
-            hacks::convertCurrentReplay(true);
-        }
-        if (Theme::actionButton("Export as .gdr")) {
-            hacks::convertCurrentReplay(false);
-        }
-    });
-
-    // Row 7: Open Folder
-    if (Theme::actionButton("Open Folder", "REPLAY/OPEN_DIR")) {
-        hacks::openReplaysFolder();
+    for (auto const& fav : favs) {
+        Theme::toggle(fav.label.c_str(), fav.key);
     }
 }
 

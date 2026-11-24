@@ -96,9 +96,24 @@ static std::string toLowerAscii(std::string_view sv) {
     return out;
 }
 
+static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSize, cocos2d::ccColor3B color = {255, 255, 255}) {
+    if (!spritePath || !spritePath[0]) return nullptr;
+    auto* spr = CCSprite::create(spritePath);
+    if (!spr) return nullptr;
+    auto sz = spr->getContentSize();
+    float maxDim = std::max(sz.width, sz.height);
+    if (maxDim > 0.01f) {
+        spr->setScale(targetSize / maxDim);
+    }
+    spr->setColor(color);
+    return spr;
+}
+
 class AxisMobileMenu;
+class AxisXdBotPopup;
 static AxisMobileMenu* s_activeMenu = nullptr;
-static int s_selectedTabIndex = 0; // 0 = Level (most used on Android)
+static AxisXdBotPopup* s_activeXdBot = nullptr;
+static int s_selectedTabIndex = 1; // 0 = Favorites, 1 = Level (opened by default)
 
 // ============================================================================
 // AxisValueEditPopup: Tap any slider's numeric badge to type an exact value
@@ -205,6 +220,86 @@ protected:
             }
         }
         this->onClose(nullptr);
+    }
+};
+
+class AxisTextEditPopup : public geode::Popup {
+public:
+    static AxisTextEditPopup* create(
+        std::string const& title,
+        std::string const& initialText,
+        std::string const& placeholder,
+        std::function<void(std::string const&)> onApply
+    ) {
+        auto* ret = new AxisTextEditPopup();
+        if (ret && ret->initText(title, initialText, placeholder, std::move(onApply))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    TextInput* m_input = nullptr;
+    std::function<void(std::string const&)> m_onApply;
+
+    bool initText(
+        std::string const& title,
+        std::string const& initialText,
+        std::string const& placeholder,
+        std::function<void(std::string const&)> onApply
+    ) {
+        if (!Popup::init(260.0f, 132.0f)) return false;
+        m_onApply = std::move(onApply);
+        m_bgSprite->setVisible(false);
+
+        auto* border = NineSlice::create("square02b_001.png");
+        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
+        border->setColor(getAccentColor());
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+
+        auto* bg = NineSlice::create("square02b_001.png");
+        bg->setContentSize(m_size);
+        bg->setColor(getPanelBgColor());
+        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
+
+        auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
+        titleLbl->limitLabelWidth(200.0f, 0.45f, 0.2f);
+        titleLbl->setColor(getAccentColor());
+        m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -18.0f});
+
+        m_input = TextInput::create(205.0f, placeholder);
+        m_input->setString(initialText);
+        m_mainLayer->addChildAtPosition(m_input, Anchor::Center, {0.0f, 4.0f});
+
+        auto* okMenu = CCMenu::create();
+        okMenu->setContentSize({180.0f, 30.0f});
+        auto* okSpr = NineSlice::create("square02b_001.png");
+        okSpr->setContentSize({104.0f, 26.0f});
+        okSpr->setColor(getAccentColor());
+        if (auto* ic = makeIconSprite("axis_ic_save.png"_spr, 12.0f, {20, 20, 34})) {
+            okSpr->addChildAtPosition(ic, Anchor::Left, {14.0f, 0.0f});
+        }
+        auto* okLbl = CCLabelBMFont::create("Apply", "bigFont.fnt");
+        okLbl->setScale(0.43f);
+        okLbl->setColor({20, 20, 34});
+        okSpr->addChildAtPosition(okLbl, Anchor::Center, {7.0f, 0.0f});
+
+        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this](auto) {
+            if (m_input && m_onApply) {
+                m_onApply(m_input->getString());
+            }
+            this->onClose(nullptr);
+        });
+        okMenu->addChildAtPosition(okBtn, Anchor::Center);
+        m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 20.0f});
+
+        if (m_closeBtn) {
+            m_closeBtn->setPosition({m_size.width - 16.0f, m_size.height - 16.0f});
+            m_closeBtn->setScale(0.65f);
+        }
+        return true;
     }
 };
 
@@ -371,6 +466,10 @@ public:
 
     void finalize() {
         flushPendingGrid();
+    }
+
+    void setFavoriteCallback(std::function<void()> cb) {
+        m_onFavToggled = std::move(cb);
     }
 
     void addHeader(std::string const& title) {
@@ -782,7 +881,12 @@ public:
         m_parent->addChild(menu);
     }
 
-    void addButton(std::string const& label, std::function<void()> onClick, bool accent = false) {
+    void addButton(
+        std::string const& label,
+        std::function<void()> onClick,
+        bool accent = false,
+        char const* iconPath = nullptr
+    ) {
         flushPendingGrid();
         auto* menu = CCMenu::create();
         menu->setContentSize({m_width, 30.0f});
@@ -792,10 +896,17 @@ public:
         spr->setColor(accent ? getAccentColor() : getCardBgColor(false));
         spr->setOpacity(accent ? 235 : 210);
 
+        ccColor3B fg = accent ? ccColor3B{20, 20, 34} : ccColor3B{245, 246, 252};
+        bool hasIcon = false;
+        if (auto* ic = makeIconSprite(iconPath, 13.0f, accent ? fg : getAccentColor())) {
+            spr->addChildAtPosition(ic, Anchor::Left, {14.0f, 0.0f});
+            hasIcon = true;
+        }
+
         auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->limitLabelWidth(m_width - 22.0f, 0.41f, 0.18f);
-        if (accent) lbl->setColor({20, 20, 34});
-        spr->addChildAtPosition(lbl, Anchor::Center);
+        lbl->limitLabelWidth(m_width - (hasIcon ? 42.0f : 22.0f), 0.41f, 0.18f);
+        if (accent) lbl->setColor(fg);
+        spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 7.0f : 0.0f, 0.0f});
 
         auto* btn = CCMenuItemExt::createSpriteExtra(spr, [onClick](auto) {
             if (onClick) onClick();
@@ -810,22 +921,30 @@ public:
         std::string const& label2,
         std::function<void()> cb2,
         bool accent1 = false,
-        bool accent2 = false
+        bool accent2 = false,
+        char const* icon1 = nullptr,
+        char const* icon2 = nullptr
     ) {
         flushPendingGrid();
         auto* menu = CCMenu::create();
         menu->setContentSize({m_width, 29.0f});
         float btnW = (m_width - 8.0f) * 0.5f;
 
-        auto makeBtn = [&](std::string const& label, std::function<void()> cb, bool accent, Anchor anchor, float xOff) {
+        auto makeBtn = [&](std::string const& label, std::function<void()> cb, bool accent, char const* iconPath, Anchor anchor, float xOff) {
             auto* spr = NineSlice::create("square02b_001.png");
             spr->setContentSize({btnW, 25.0f});
             spr->setColor(accent ? getAccentColor() : getCardBgColor(false));
             spr->setOpacity(accent ? 235 : 210);
+            ccColor3B fg = accent ? ccColor3B{20, 20, 34} : ccColor3B{245, 246, 252};
+            bool hasIcon = false;
+            if (auto* ic = makeIconSprite(iconPath, 12.0f, accent ? fg : getAccentColor())) {
+                spr->addChildAtPosition(ic, Anchor::Left, {12.0f, 0.0f});
+                hasIcon = true;
+            }
             auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-            lbl->limitLabelWidth(btnW - 12.0f, 0.39f, 0.18f);
-            if (accent) lbl->setColor({20, 20, 34});
-            spr->addChildAtPosition(lbl, Anchor::Center);
+            lbl->limitLabelWidth(btnW - (hasIcon ? 30.0f : 12.0f), 0.38f, 0.17f);
+            if (accent) lbl->setColor(fg);
+            spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 6.0f : 0.0f, 0.0f});
 
             auto* btn = CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
                 if (cb) cb();
@@ -833,8 +952,8 @@ public:
             menu->addChildAtPosition(btn, anchor, {xOff, 0.0f});
         };
 
-        makeBtn(label1, std::move(cb1), accent1, Anchor::Left, btnW * 0.5f + 2.0f);
-        makeBtn(label2, std::move(cb2), accent2, Anchor::Right, -(btnW * 0.5f + 2.0f));
+        makeBtn(label1, std::move(cb1), accent1, icon1, Anchor::Left, btnW * 0.5f + 2.0f);
+        makeBtn(label2, std::move(cb2), accent2, icon2, Anchor::Right, -(btnW * 0.5f + 2.0f));
         m_parent->addChild(menu);
     }
 
@@ -871,6 +990,7 @@ private:
     CCNode* m_parent = nullptr;
     float m_width = 320.0f;
     CCNode* m_pendingLeftCard = nullptr;
+    std::function<void()> m_onFavToggled;
 
     CCNode* makeToggleCard(
         float colW,
@@ -1003,12 +1123,13 @@ CCNode* MobileContentBuilder::makeToggleCard(
     bool isCheating = Config::get().isKeyFlaggedByRuleset(key);
     auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
     lbl->setAnchorPoint({0.0f, 0.5f});
-    float textMaxW = colW - (optionsFn ? 54.0f : 32.0f);
-    lbl->limitLabelWidth(textMaxW, 0.36f, 0.16f);
+    float rightReserve = optionsFn ? 44.0f : 24.0f;
+    float textMaxW = std::max(40.0f, colW - 28.0f - rightReserve);
+    lbl->limitLabelWidth(textMaxW, 0.35f, 0.15f);
     lbl->setColor(isCheating ? ccColor3B{243, 165, 188} : ccColor3B{245, 246, 252});
-    menu->addChildAtPosition(lbl, Anchor::Left, {27.0f, 0.0f});
+    menu->addChildAtPosition(lbl, Anchor::Left, {26.0f, 0.0f});
 
-    auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.64f, [key, bg, onChanged](CCMenuItemToggler* sender) {
+    auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.62f, [key, bg, onChanged](CCMenuItemToggler* sender) {
         bool newVal = !sender->isToggled();
         Config::get().setBool(key, newVal);
         Config::get().markDirty();
@@ -1019,10 +1140,10 @@ CCNode* MobileContentBuilder::makeToggleCard(
         if (onChanged) onChanged(newVal);
     });
     toggler->toggle(curVal);
-    menu->addChildAtPosition(toggler, Anchor::Left, {14.0f, 0.0f});
+    menu->addChildAtPosition(toggler, Anchor::Left, {13.5f, 0.0f});
 
-    // Make the entire label/card area toggle the hack on tap (way more comfortable on phone!)
-    float tapW = colW - (optionsFn ? 24.0f : 2.0f);
+    // Make the label/card area toggle the hack on tap (stopping before star/gear icons)
+    float tapW = std::max(40.0f, colW - rightReserve);
     auto* tapZone = CCNode::create();
     tapZone->setContentSize({tapW, 27.0f});
     auto* rowTapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [toggler](auto) {
@@ -1031,13 +1152,38 @@ CCNode* MobileContentBuilder::makeToggleCard(
     rowTapBtn->m_scaleMultiplier = 1.0f;
     menu->addChildAtPosition(rowTapBtn, Anchor::Left, {tapW * 0.5f + 1.0f, 0.0f});
 
-    if (optionsFn) {
-        auto* gearBtn = CCMenuItemExt::createSpriteExtraWithFrameName("GJ_optionsBtn02_001.png", 0.52f, [label, optionsFn](auto) {
-            if (auto* pop = AxisMobileOptionsPopup::create(label, optionsFn)) {
-                pop->show();
+    // Crisp Lucide Star favorite button (zero emojis)
+    bool isFav = Config::get().isFavorite(key);
+    auto* starOff = makeIconSprite("axis_ic_star.png"_spr, 11.5f, {150, 155, 180});
+    auto* starOn = makeIconSprite("axis_ic_star_fill.png"_spr, 11.5f, {255, 214, 72});
+    if (starOff && starOn) {
+        starOff->setOpacity(150);
+        auto onFavCb = m_onFavToggled;
+        auto* favToggler = CCMenuItemExt::createToggler(starOff, starOn, [key, label, onFavCb](CCMenuItemToggler*) {
+            Config::get().toggleFavorite(key, label);
+            if (onFavCb) {
+                Loader::get()->queueInMainThread([onFavCb] { onFavCb(); });
             }
         });
-        menu->addChildAtPosition(gearBtn, Anchor::Right, {-13.0f, 0.0f});
+        favToggler->toggle(isFav);
+        float starX = optionsFn ? -31.0f : -12.0f;
+        menu->addChildAtPosition(favToggler, Anchor::Right, {starX, 0.0f});
+    }
+
+    if (optionsFn) {
+        CCSprite* gearSpr = makeIconSprite("axis_ic_settings.png"_spr, 12.5f, getAccentColor());
+        if (!gearSpr) {
+            gearSpr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn02_001.png");
+            if (gearSpr) gearSpr->setScale(0.48f);
+        }
+        if (gearSpr) {
+            auto* gearBtn = CCMenuItemExt::createSpriteExtra(gearSpr, [label, optionsFn](auto) {
+                if (auto* pop = AxisMobileOptionsPopup::create(label, optionsFn)) {
+                    pop->show();
+                }
+            });
+            menu->addChildAtPosition(gearBtn, Anchor::Right, {-12.0f, 0.0f});
+        }
     }
 
     return menu;
@@ -1400,12 +1546,14 @@ public:
 protected:
     struct TabDef {
         std::string name;
+        char const* icon;
         std::function<void(MobileContentBuilder&)> draw;
     };
 
     std::vector<TabDef> m_tabs;
     std::vector<NineSlice*> m_tabBgs;
     std::vector<CCLabelBMFont*> m_tabLabels;
+    std::vector<CCSprite*> m_tabIcons;
     CCNode* m_contentHost = nullptr;
     CCLabelBMFont* m_headerSubtitle = nullptr;
     CCLabelBMFont* m_statusBadgeLbl = nullptr;
@@ -1505,14 +1653,52 @@ protected:
             if (m_tabLabels[i]) {
                 m_tabLabels[i]->setColor(active ? ccColor3B{20, 20, 34} : ccColor3B{235, 238, 250});
             }
+            if (i < m_tabIcons.size() && m_tabIcons[i]) {
+                m_tabIcons[i]->setColor(active ? ccColor3B{20, 20, 34} : acc);
+            }
         }
     }
 
     void registerTabs() {
         m_tabs.clear();
 
-        // 0. Level (most used on Android — opened by default in 2-column QOLMod grid!)
-        m_tabs.push_back({"Level", [this](MobileContentBuilder& b) {
+        // 0. Favorites (pinned hacks with 1-tap star on any card)
+        m_tabs.push_back({"Favorites", "axis_ic_star_fill.png"_spr, [this](MobileContentBuilder& b) {
+            b.setFavoriteCallback([this] {
+                if (!m_searchMode && s_selectedTabIndex == 0) {
+                    selectTab(0);
+                }
+            });
+            b.addHeader("Saved Favorites");
+            auto favs = Config::get().getFavorites();
+            if (favs.empty()) {
+                b.addNote("Tap the star icon on any hack to save it here.");
+                return;
+            }
+            auto catalog = getAllSearchableHacks();
+            for (auto const& fav : favs) {
+                SearchableHack const* match = nullptr;
+                for (auto const& h : catalog) {
+                    if (h.key == fav.key) {
+                        match = &h;
+                        break;
+                    }
+                }
+                if (match) {
+                    b.addToggle(match->label, match->key, match->optionsFn, [this, match](bool v) {
+                        if (match->onChanged) match->onChanged(v);
+                        updateStatusBadge();
+                    });
+                } else {
+                    b.addToggle(fav.label, fav.key, nullptr, [this](bool) {
+                        updateStatusBadge();
+                    });
+                }
+            }
+        }});
+
+        // 1. Level (most used on Android — opened by default in 2-column QOLMod grid!)
+        m_tabs.push_back({"Level", "axis_ic_gamepad_2.png"_spr, [this](MobileContentBuilder& b) {
             b.addHeader("Gameplay");
             b.addToggle("Noclip", "level.noclip", makeNoclipOptions(), [this](bool) { updateStatusBadge(); });
             b.addToggle("Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions(), [this](bool) { updateStatusBadge(); });
@@ -1558,8 +1744,8 @@ protected:
             b.addToggle("Confirm Normal", "level.confirm_normal");
         }});
 
-        // 1. Cosmetic (no Hide Pause Menu softlock, no stubs)
-        m_tabs.push_back({"Cosmetic", [](MobileContentBuilder& b) {
+        // 2. Cosmetic (no Hide Pause Menu softlock, no stubs)
+        m_tabs.push_back({"Cosmetic", "axis_ic_palette.png"_spr, [](MobileContentBuilder& b) {
             b.addHeader("Wave & Trails");
             b.addToggle("Solid Wave", "cosmetic.solid_wave_trail");
             b.addToggle("Wave Pulse", "cosmetic.wave_pulse_size", makeWavePulseOptions());
@@ -1599,8 +1785,8 @@ protected:
             b.addToggle("Hide Pause Btn", "cosmetic.hide_pause_button");
         }});
 
-        // 2. Speed / FPS (merged Speedhack + FPS + Physics TPS with smooth sliders!)
-        m_tabs.push_back({"Speed / FPS", [this](MobileContentBuilder& b) {
+        // 3. Speed / FPS (merged Speedhack + FPS + Physics TPS with smooth sliders!)
+        m_tabs.push_back({"Speed / FPS", "axis_ic_gauge.png"_spr, [this](MobileContentBuilder& b) {
             b.addHeader("Speedhack");
             b.addToggle("Enable Speed", "speedhack.enabled", nullptr, [this](bool) { updateStatusBadge(); });
             b.addToggle("Audio Pitch", "speedhack.audio");
@@ -1621,8 +1807,8 @@ protected:
             b.addIntSlider("Physics TPS", "display.tps", 60, 480, " Hz");
         }});
 
-        // 3. Bypass
-        m_tabs.push_back({"Bypass", [](MobileContentBuilder& b) {
+        // 4. Bypass
+        m_tabs.push_back({"Bypass", "axis_ic_lock_open.png"_spr, [](MobileContentBuilder& b) {
             b.addHeader("Unlocks & Limits");
             b.addToggle("Unlock Icons", "bypass.unlock_icons");
             b.addToggle("Main Levels", "bypass.main_levels");
@@ -1637,8 +1823,8 @@ protected:
             b.addToggle("Unlock Vaults", "bypass.unlock_vaults");
         }});
 
-        // 4. Creator
-        m_tabs.push_back({"Creator", [](MobileContentBuilder& b) {
+        // 5. Creator
+        m_tabs.push_back({"Creator", "axis_ic_hammer.png"_spr, [](MobileContentBuilder& b) {
             b.addHeader("Level & Editor");
             b.addToggle("Copy Hack", "creator.copy_hack");
             b.addToggle("Verify Hack", "creator.verify_hack");
@@ -1653,47 +1839,8 @@ protected:
             b.addToggle("Toolbox Bypass", "creator.toolbox_button_bypass");
         }});
 
-        // 5. Replay
-        m_tabs.push_back({"Replay", [this](MobileContentBuilder& b) {
-            b.addHeader("Replay Bot");
-            b.addCycle("Mode", "replay.state", {"Off", "Record", "Play"}, [this](int st) {
-                if (st == 2 && hacks::getRuntimeState().replayEvents.empty()) {
-                    std::string fn = Config::get().getString("replay.filename", "");
-                    if (!fn.empty()) hacks::loadReplay(fn);
-                }
-                updateStatusBadge();
-            });
-            b.addToggle("Auto-Save", "replay.auto_save");
-            b.addToggle("Block Inputs", "replay.block_inputs");
-            b.addTextInput("Filename", "replay.filename", "axis_replay");
-            b.addSplitButtons(
-                "Save Replay", [this] { hacks::saveCurrentReplay(); selectTab(s_selectedTabIndex); },
-                "Clear Buffer", [] { hacks::clearCurrentReplay(); }
-            );
-            b.addSplitButtons(
-                "Export .json", [] { hacks::convertCurrentReplay(true); },
-                "Export .gdr", [] { hacks::convertCurrentReplay(false); }
-            );
-
-            auto files = hacks::listReplays();
-            b.addHeader(fmt::format("Saved Replays ({})", files.size()));
-            if (files.empty()) {
-                b.addNote("No replays saved yet.");
-            } else {
-                for (auto const& f : files) {
-                    bool sel = (Config::get().getString("replay.filename", "") == f);
-                    b.addButton(sel ? ("> " + f) : f, [this, f] {
-                        Config::get().setString("replay.filename", f);
-                        Config::get().markDirty();
-                        hacks::loadReplay(f);
-                        selectTab(s_selectedTabIndex);
-                    }, sel);
-                }
-            }
-        }});
-
         // 6. Labels (QOLMod-style Status HUD!)
-        m_tabs.push_back({"Labels", [](MobileContentBuilder& b) {
+        m_tabs.push_back({"Labels", "axis_ic_tag.png"_spr, [](MobileContentBuilder& b) {
             b.addHeader("QOLMod-Style HUD");
             b.addToggle("Hide All Labels", "status.hide");
             b.addToggle("Cheat Indicator", "status.cheat_indicator", [](MobileContentBuilder& sb) {
@@ -1752,7 +1899,7 @@ protected:
         }});
 
         // 7. Settings (Cheat Safety + Universal Audio/Visual + Floating Ball + Theme + Quick Actions)
-        m_tabs.push_back({"Settings", [this](MobileContentBuilder& b) {
+        m_tabs.push_back({"Settings", "axis_ic_settings.png"_spr, [this](MobileContentBuilder& b) {
             b.addHeader("Cheat Safety");
             b.addToggle("Safe Mode", "cheat_safety.safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
             b.addToggle("Auto Safe Mode", "cheat_safety.auto_safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
@@ -1765,7 +1912,7 @@ protected:
                 Config::get().disableAllFlaggedCheats();
                 updateStatusBadge();
                 Notification::create("Disabled all flagged cheats", NotificationIcon::Success, 1.3f)->show();
-            }, true);
+            }, true, "axis_ic_shield.png"_spr);
 
             b.addHeader("Quick Actions");
             b.addButtonRow({
@@ -1779,7 +1926,9 @@ protected:
             });
             b.addSplitButtons(
                 "Uncomplete Level", [] { hacks::uncompleteCurrentLevel(); },
-                "GD Settings", [this] { closeNow(); hacks::openGameSettings(); }
+                "GD Settings", [this] { closeNow(); hacks::openGameSettings(); },
+                false, false,
+                "axis_ic_trash_2.png"_spr, "axis_ic_settings.png"_spr
             );
 
             b.addHeader("Universal & Audio");
@@ -1813,7 +1962,7 @@ protected:
                 Config::get().setFloat("home.floating_button.y", ws.height * 0.5f);
                 Config::get().markDirty();
                 MobileUI::get().refreshFloatingButton();
-            });
+            }, false, "axis_ic_layout_grid.png"_spr);
 
             b.addHeader("Theme");
             b.addCycle("Preset", "home.theme", {
@@ -1963,48 +2112,48 @@ protected:
         m_headerSubtitle->setColor(getAccentColor());
         headerMenu->addChildAtPosition(m_headerSubtitle, Anchor::Left, {56.0f, -1.0f});
 
-        // 1-Tap Search pill button
+        // 1-Tap Search pill button with crisp Lucide icon
         auto* searchBg = NineSlice::create("square02b_001.png");
-        searchBg->setContentSize({74.0f, 19.0f});
+        searchBg->setContentSize({76.0f, 19.0f});
         searchBg->setColor(getCardBgColor(false));
-        auto* searchIcon = CCSprite::createWithSpriteFrameName("gj_findBtn_001.png");
-        if (searchIcon) {
-            searchIcon->setScale(0.42f);
-            searchBg->addChildAtPosition(searchIcon, Anchor::Left, {12.0f, 0.0f});
+        if (auto* searchIcon = makeIconSprite("axis_ic_search.png"_spr, 11.0f, getAccentColor())) {
+            searchBg->addChildAtPosition(searchIcon, Anchor::Left, {11.0f, 0.0f});
         }
         auto* searchLbl = CCLabelBMFont::create("Search", "bigFont.fnt");
         searchLbl->setScale(0.32f);
-        searchBg->addChildAtPosition(searchLbl, Anchor::Center, {6.0f, 0.0f});
+        searchBg->addChildAtPosition(searchLbl, Anchor::Center, {7.0f, 0.0f});
         auto* searchBtn = CCMenuItemExt::createSpriteExtra(searchBg, [this](auto) {
             openSearchView();
         });
-        headerMenu->addChildAtPosition(searchBtn, Anchor::Right, {-132.0f, 0.0f});
+        headerMenu->addChildAtPosition(searchBtn, Anchor::Right, {-136.0f, 0.0f});
 
-        // Clickable Cheat Safety status pill
+        // Clickable Cheat Safety status pill with crisp shield icon
         m_statusBadgeBg = NineSlice::create("square02b_001.png");
-        m_statusBadgeBg->setContentSize({72.0f, 19.0f});
+        m_statusBadgeBg->setContentSize({78.0f, 19.0f});
+        if (auto* shieldIcon = makeIconSprite("axis_ic_shield.png"_spr, 10.5f, {255, 255, 255})) {
+            m_statusBadgeBg->addChildAtPosition(shieldIcon, Anchor::Left, {10.0f, 0.0f});
+        }
         m_statusBadgeLbl = CCLabelBMFont::create("Legit", "bigFont.fnt");
-        m_statusBadgeLbl->setScale(0.31f);
-        m_statusBadgeBg->addChildAtPosition(m_statusBadgeLbl, Anchor::Center);
+        m_statusBadgeLbl->setScale(0.30f);
+        m_statusBadgeBg->addChildAtPosition(m_statusBadgeLbl, Anchor::Center, {6.0f, 0.0f});
         auto* badgeBtn = CCMenuItemExt::createSpriteExtra(m_statusBadgeBg, [this](auto) {
             selectTab(7); // Settings / Safety tab
         });
         headerMenu->addChildAtPosition(badgeBtn, Anchor::Right, {-56.0f, 0.0f});
 
-        // Big easy-to-tap Close button on top-right
-        auto* closeSpr = CCSprite::createWithSpriteFrameName("GJ_closeBtn_001.png");
-        if (closeSpr) {
-            closeSpr->setScale(0.55f);
-        } else {
-            closeSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_03_001.png");
-            closeSpr->setScale(0.6f);
+        // Sleek easy-to-tap Close button on top-right with crisp Lucide X logo
+        auto* closeBg = NineSlice::create("square02b_001.png");
+        closeBg->setContentSize({20.0f, 20.0f});
+        closeBg->setColor({175, 50, 75});
+        if (auto* xIcon = makeIconSprite("axis_ic_x.png"_spr, 12.0f, {255, 255, 255})) {
+            closeBg->addChildAtPosition(xIcon, Anchor::Center);
         }
-        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeSpr, [this](auto) {
+        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [this](auto) {
             this->onClose(nullptr);
         });
         headerMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
 
-        // Left Sidebar: All 8 compact categories fit on screen WITHOUT scrolling!
+        // Left Sidebar: All 8 compact categories with crisp icons fit on screen WITHOUT scrolling!
         CCSize sideSize{108.0f, 236.0f};
         m_sidebarBg = NineSlice::create("square02b_001.png");
         m_sidebarBg->setContentSize(sideSize);
@@ -2019,17 +2168,26 @@ protected:
 
         m_tabBgs.clear();
         m_tabLabels.clear();
+        m_tabIcons.clear();
         int count = static_cast<int>(m_tabs.size());
         float slotH = (sideSize.height - 12.0f) / static_cast<float>(std::max(1, count));
         for (int i = 0; i < count; ++i) {
             auto* tBg = NineSlice::create("square02b_001.png");
             tBg->setContentSize({sideSize.width - 10.0f, std::min(25.0f, slotH - 3.0f)});
+
+            CCSprite* tIcon = makeIconSprite(m_tabs[i].icon, 11.5f, getAccentColor());
+            if (tIcon) {
+                tBg->addChildAtPosition(tIcon, Anchor::Left, {11.0f, 0.0f});
+            }
+
             auto* tLbl = CCLabelBMFont::create(m_tabs[i].name.c_str(), "bigFont.fnt");
-            tLbl->limitLabelWidth(sideSize.width - 20.0f, 0.36f, 0.18f);
-            tBg->addChildAtPosition(tLbl, Anchor::Center);
+            tLbl->setAnchorPoint({0.0f, 0.5f});
+            tLbl->limitLabelWidth(sideSize.width - 34.0f, 0.34f, 0.17f);
+            tBg->addChildAtPosition(tLbl, Anchor::Left, {22.0f, 0.0f});
 
             m_tabBgs.push_back(tBg);
             m_tabLabels.push_back(tLbl);
+            m_tabIcons.push_back(tIcon);
 
             auto* btn = CCMenuItemExt::createSpriteExtra(tBg, [this, i](auto) {
                 this->selectTab(i);
@@ -2066,6 +2224,687 @@ protected:
 };
 
 // ============================================================================
+// AxisMacroLoadPopup: Scrollable Saved Macro Browser for AxisXdBotPopup
+// ============================================================================
+class AxisMacroLoadPopup : public geode::Popup {
+public:
+    static AxisMacroLoadPopup* create(std::function<void()> onMacroChanged) {
+        auto* ret = new AxisMacroLoadPopup();
+        if (ret && ret->initBrowser(std::move(onMacroChanged))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    std::function<void()> m_onMacroChanged;
+    ScrollLayer* m_scroll = nullptr;
+    CCSize m_listSize{316.0f, 178.0f};
+
+    bool initBrowser(std::function<void()> onMacroChanged) {
+        if (!Popup::init(356.0f, 232.0f)) return false;
+        m_onMacroChanged = std::move(onMacroChanged);
+        m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
+
+        auto* border = NineSlice::create("square02b_001.png");
+        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
+        border->setColor(getAccentColor());
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+
+        auto* panel = NineSlice::create("square02b_001.png");
+        panel->setContentSize(m_size);
+        panel->setColor(getPanelBgColor());
+        m_mainLayer->addChildAtPosition(panel, Anchor::Center);
+
+        auto* headerMenu = CCMenu::create();
+        headerMenu->setContentSize({m_size.width, 30.0f});
+        m_mainLayer->addChildAtPosition(headerMenu, Anchor::Top, {0.0f, -15.0f});
+
+        if (auto* ic = makeIconSprite("axis_ic_folder_open.png"_spr, 13.0f, getAccentColor())) {
+            headerMenu->addChildAtPosition(ic, Anchor::Left, {16.0f, 0.0f});
+        }
+        auto* titleLbl = CCLabelBMFont::create("Load Macro", "goldFont.fnt");
+        titleLbl->setScale(0.55f);
+        titleLbl->setAnchorPoint({0.0f, 0.5f});
+        headerMenu->addChildAtPosition(titleLbl, Anchor::Left, {28.0f, 0.0f});
+
+        auto* closeBg = NineSlice::create("square02b_001.png");
+        closeBg->setContentSize({19.0f, 19.0f});
+        closeBg->setColor({175, 50, 75});
+        if (auto* xIc = makeIconSprite("axis_ic_x.png"_spr, 11.0f, {255, 255, 255})) {
+            closeBg->addChildAtPosition(xIc, Anchor::Center);
+        }
+        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [this](auto) {
+            this->onClose(nullptr);
+        });
+        headerMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
+
+        auto* listBg = NineSlice::create("square02b_001.png");
+        listBg->setContentSize(m_listSize + CCSize{14.0f, 6.0f});
+        listBg->setColor(getSubPanelBgColor());
+        m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, m_listSize.height * 0.5f + 10.0f});
+
+        m_scroll = ScrollLayer::create(m_listSize);
+        m_scroll->setStealingTouches(true);
+        m_scroll->setCancelTouchLimit(8.0f);
+        m_scroll->setPosition({14.0f, 10.0f});
+        m_mainLayer->addChild(m_scroll, 2);
+
+        auto* sb = Scrollbar::create(m_scroll);
+        sb->setPosition({m_size.width - 12.0f, 10.0f + m_listSize.height * 0.5f});
+        m_mainLayer->addChild(sb, 3);
+
+        rebuildList();
+        return true;
+    }
+
+    void rebuildList() {
+        if (!m_scroll) return;
+        m_scroll->m_contentLayer->removeAllChildren();
+
+        auto files = hacks::listReplays();
+        std::string cur = Config::get().getString("replay.filename", "");
+
+        if (files.empty()) {
+            auto* row = CCNode::create();
+            row->setContentSize({m_listSize.width - 6.0f, 34.0f});
+            auto* lbl = CCLabelBMFont::create("No saved macros found.", "chatFont.fnt");
+            lbl->setScale(0.70f);
+            lbl->setColor({185, 190, 210});
+            row->addChildAtPosition(lbl, Anchor::Center);
+            m_scroll->m_contentLayer->addChild(row);
+        } else {
+            float rowW = m_listSize.width - 6.0f;
+            for (auto const& f : files) {
+                bool sel = (f == cur);
+                auto* menu = CCMenu::create();
+                menu->setContentSize({rowW, 29.0f});
+
+                auto* bg = NineSlice::create("square02b_001.png");
+                bg->setContentSize({rowW - 2.0f, 27.0f});
+                bg->setColor(getCardBgColor(sel));
+                bg->setOpacity(sel ? 230 : 175);
+                menu->addChildAtPosition(bg, Anchor::Center);
+
+                if (auto* ic = makeIconSprite("axis_ic_play_fill.png"_spr, 10.0f, sel ? getAccentColor() : ccColor3B{165, 170, 195})) {
+                    menu->addChildAtPosition(ic, Anchor::Left, {12.0f, 0.0f});
+                }
+
+                auto* nameLbl = CCLabelBMFont::create(f.c_str(), "bigFont.fnt");
+                nameLbl->setAnchorPoint({0.0f, 0.5f});
+                nameLbl->limitLabelWidth(rowW - 102.0f, 0.37f, 0.16f);
+                nameLbl->setColor(sel ? getAccentColor() : ccColor3B{245, 246, 252});
+                menu->addChildAtPosition(nameLbl, Anchor::Left, {24.0f, 0.0f});
+
+                // Load button
+                auto* loadBg = NineSlice::create("square02b_001.png");
+                loadBg->setContentSize({48.0f, 21.0f});
+                loadBg->setColor(getAccentColor());
+                auto* loadLbl = CCLabelBMFont::create("Load", "bigFont.fnt");
+                loadLbl->setScale(0.32f);
+                loadLbl->setColor({20, 20, 34});
+                loadBg->addChildAtPosition(loadLbl, Anchor::Center);
+                auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [this, f](auto) {
+                    Config::get().setString("replay.filename", f);
+                    Config::get().markDirty();
+                    hacks::loadReplay(f);
+                    if (m_onMacroChanged) m_onMacroChanged();
+                    this->onClose(nullptr);
+                });
+                menu->addChildAtPosition(loadBtn, Anchor::Right, {-52.0f, 0.0f});
+
+                // Delete button with trash icon
+                auto* delBg = NineSlice::create("square02b_001.png");
+                delBg->setContentSize({22.0f, 21.0f});
+                delBg->setColor({170, 50, 72});
+                if (auto* tIc = makeIconSprite("axis_ic_trash_2.png"_spr, 11.0f, {255, 255, 255})) {
+                    delBg->addChildAtPosition(tIc, Anchor::Center);
+                }
+                auto* delBtn = CCMenuItemExt::createSpriteExtra(delBg, [this, f](auto) {
+                    Config::get().setString("replay.filename", f);
+                    hacks::deleteCurrentReplay();
+                    if (m_onMacroChanged) m_onMacroChanged();
+                    rebuildList();
+                });
+                menu->addChildAtPosition(delBtn, Anchor::Right, {-14.0f, 0.0f});
+
+                m_scroll->m_contentLayer->addChild(menu);
+            }
+        }
+
+        m_scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
+        m_scroll->scrollToTop();
+    }
+};
+
+// ============================================================================
+// AxisXdBotPopup: Dedicated xdBot-style Macro Popup (PauseLayer right button)
+// Modeled directly on Zilko/xdBot RecordLayer with crisp Lucide icons (no emoji)
+// ============================================================================
+class AxisXdBotPopup : public geode::Popup {
+public:
+    static AxisXdBotPopup* create() {
+        auto* ret = new AxisXdBotPopup();
+        if (ret && ret->initXdBot()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    static inline int s_settingsPage = 0;
+
+    CCMenuItemToggler* m_recToggler = nullptr;
+    CCMenuItemToggler* m_playToggler = nullptr;
+    CCLabelBMFont* m_actionsLbl = nullptr;
+    CCLabelBMFont* m_fileLbl = nullptr;
+    CCNode* m_settingsHost = nullptr;
+    std::vector<CCSprite*> m_pageDots;
+
+    ~AxisXdBotPopup() override {
+        if (s_activeXdBot == this) {
+            s_activeXdBot = nullptr;
+        }
+    }
+
+    CCMenuItemSpriteExtra* makeIconActionBtn(
+        float w,
+        float h,
+        std::string const& text,
+        char const* iconPath,
+        ccColor3B bgCol,
+        ccColor3B fgCol,
+        std::function<void()> cb
+    ) {
+        auto* spr = NineSlice::create("square02b_001.png");
+        spr->setContentSize({w, h});
+        spr->setColor(bgCol);
+        spr->setOpacity(230);
+
+        bool hasIcon = false;
+        if (auto* ic = makeIconSprite(iconPath, 10.5f, fgCol)) {
+            spr->addChildAtPosition(ic, Anchor::Left, {9.5f, 0.0f});
+            hasIcon = true;
+        }
+        auto* lbl = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
+        lbl->limitLabelWidth(w - (hasIcon ? 22.0f : 8.0f), 0.31f, 0.14f);
+        lbl->setColor(fgCol);
+        spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 5.5f : 0.0f, 0.0f});
+
+        return CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
+            if (cb) cb();
+        });
+    }
+
+    void refreshMacroHeader() {
+        auto& rt = hacks::getRuntimeState();
+        if (m_actionsLbl) {
+            m_actionsLbl->setString(fmt::format("Actions: {}", rt.replayEvents.size()).c_str());
+        }
+        if (m_fileLbl) {
+            std::string fn = Config::get().getString("replay.filename", "");
+            if (fn.empty()) fn = "axis_replay";
+            m_fileLbl->setString(fn.c_str());
+            m_fileLbl->limitLabelWidth(134.0f, 0.34f, 0.16f);
+        }
+        int st = Config::get().getInt("replay.state", 0);
+        if (m_recToggler) m_recToggler->toggle(st == 1);
+        if (m_playToggler) m_playToggler->toggle(st == 2);
+    }
+
+    void updatePageDots() {
+        for (int i = 0; i < static_cast<int>(m_pageDots.size()); ++i) {
+            if (!m_pageDots[i]) continue;
+            bool active = (i == s_settingsPage);
+            m_pageDots[i]->setScale(active ? 0.42f : 0.30f);
+            m_pageDots[i]->setOpacity(active ? 255 : 85);
+            m_pageDots[i]->setColor(active ? getAccentColor() : ccColor3B{200, 200, 220});
+        }
+    }
+
+    struct XdSettingRow {
+        std::string label;
+        std::string toggleKey;
+        std::string valueKey;
+        bool isFloat = false;
+        float minVal = 0.0f;
+        float maxVal = 1.0f;
+        int decimals = 2;
+        std::string suffix;
+    };
+
+    void rebuildSettingsPage() {
+        if (!m_settingsHost) return;
+        m_settingsHost->removeAllChildren();
+        updatePageDots();
+
+        static std::vector<std::vector<XdSettingRow>> const kPages = {
+            {
+                {"TPS Bypass:",    "display.physics_tps", "display.tps",          false, 60.0f,  1000.0f, 0, ""},
+                {"Speedhack:",     "speedhack.enabled",   "speedhack.speed",      true,  0.05f,  5.0f,    2, "x"},
+                {"Random Seed:",   "level.random_seed",   "level.random_seed.seed", false, 1.0f, 99999.0f, 0, ""},
+                {"Enable Noclip:", "level.noclip",        "",                     false, 0.0f,   0.0f,    0, ""},
+                {"Frame Stepper:", "level.frame_stepper", "",                     false, 0.0f,   0.0f,    0, ""},
+                {"Auto Clicker:",  "level.auto_clicker",  "",                     false, 0.0f,   0.0f,    0, ""},
+            },
+            {
+                {"Respawn Delay:", "level.respawn_time",      "level.respawn_time.ms", false, 0.0f, 2000.0f, 0, "ms"},
+                {"No Death VFX:",  "cosmetic.no_death_effect","", false, 0.0f, 0.0f, 0, ""},
+                {"No Respawn:",    "cosmetic.no_respawn_flash","", false, 0.0f, 0.0f, 0, ""},
+                {"Layout Mode:",   "level.show_layout",       "", false, 0.0f, 0.0f, 0, ""},
+                {"Practice Music:","level.practice_music",    "", false, 0.0f, 0.0f, 0, ""},
+                {"Auto Safe Mode:","cheat_safety.auto_safe_mode","", false, 0.0f, 0.0f, 0, ""},
+            }
+        };
+
+        int page = std::clamp(s_settingsPage, 0, static_cast<int>(kPages.size()) - 1);
+        auto const& rows = kPages[page];
+        CCSize hostSz = m_settingsHost->getContentSize();
+        float rowH = hostSz.height / 6.0f;
+
+        auto* menu = CCMenu::create();
+        menu->setContentSize(hostSz);
+        menu->setPosition({0.0f, 0.0f});
+        m_settingsHost->addChild(menu);
+
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+            auto const& r = rows[i];
+            float cy = hostSz.height - (static_cast<float>(i) + 0.5f) * rowH;
+
+            bool curVal = Config::get().getBool(r.toggleKey, false);
+            auto* rowBg = NineSlice::create("square02b_001.png");
+            rowBg->setContentSize({hostSz.width - 4.0f, rowH - 4.0f});
+            rowBg->setColor(getCardBgColor(curVal));
+            rowBg->setOpacity(curVal ? 215 : 145);
+            rowBg->setPosition({hostSz.width * 0.5f, cy});
+            m_settingsHost->addChild(rowBg, -1);
+
+            auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.58f, [key = r.toggleKey, rowBg](CCMenuItemToggler* sender) {
+                bool nv = !sender->isToggled();
+                Config::get().setBool(key, nv);
+                Config::get().markDirty();
+                if (rowBg) {
+                    rowBg->setColor(getCardBgColor(nv));
+                    rowBg->setOpacity(nv ? 215 : 145);
+                }
+            });
+            toggler->toggle(curVal);
+            toggler->setPosition({16.0f, cy});
+            menu->addChild(toggler);
+
+            bool hasVal = !r.valueKey.empty();
+            auto* lbl = CCLabelBMFont::create(r.label.c_str(), "bigFont.fnt");
+            lbl->setAnchorPoint({0.0f, 0.5f});
+            lbl->limitLabelWidth(hostSz.width - (hasVal ? 94.0f : 36.0f), 0.35f, 0.16f);
+            lbl->setPosition({30.0f, cy});
+            m_settingsHost->addChild(lbl, 1);
+
+            float tapW = hostSz.width - (hasVal ? 64.0f : 8.0f);
+            auto* tapNode = CCNode::create();
+            tapNode->setContentSize({tapW, rowH - 4.0f});
+            auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapNode, [toggler](auto) {
+                if (toggler) toggler->activate();
+            });
+            tapBtn->m_scaleMultiplier = 1.0f;
+            tapBtn->setPosition({tapW * 0.5f + 2.0f, cy});
+            menu->addChild(tapBtn);
+
+            if (hasVal) {
+                auto fmtVal = [r]() -> std::string {
+                    if (r.isFloat) {
+                        float v = Config::get().getFloat(r.valueKey, r.minVal);
+                        return fmt::format("{:.{}f}{}", v, r.decimals, r.suffix);
+                    }
+                    int v = Config::get().getInt(r.valueKey, static_cast<int>(r.minVal));
+                    return fmt::format("{}{}", v, r.suffix);
+                };
+                auto* vBg = NineSlice::create("square02b_001.png");
+                vBg->setContentSize({54.0f, 17.0f});
+                vBg->setColor(getAccentColor());
+                vBg->setOpacity(225);
+                auto* vLbl = CCLabelBMFont::create(fmtVal().c_str(), "bigFont.fnt");
+                vLbl->limitLabelWidth(48.0f, 0.30f, 0.15f);
+                vLbl->setColor({20, 20, 34});
+                vBg->addChildAtPosition(vLbl, Anchor::Center);
+
+                auto* vBtn = CCMenuItemExt::createSpriteExtra(vBg, [r, vLbl, fmtVal](auto) {
+                    float cur = r.isFloat
+                        ? Config::get().getFloat(r.valueKey, r.minVal)
+                        : static_cast<float>(Config::get().getInt(r.valueKey, static_cast<int>(r.minVal)));
+                    auto* pop = AxisValueEditPopup::create(r.label, cur, r.minVal, r.maxVal, !r.isFloat, r.decimals,
+                        [r, vLbl, fmtVal](float nv) {
+                            if (r.isFloat) {
+                                Config::get().setFloat(r.valueKey, nv);
+                            } else {
+                                Config::get().setInt(r.valueKey, static_cast<int>(std::lround(nv)));
+                            }
+                            Config::get().markDirty();
+                            if (vLbl) {
+                                vLbl->setString(fmtVal().c_str());
+                                vLbl->limitLabelWidth(48.0f, 0.30f, 0.15f);
+                            }
+                        });
+                    if (pop) pop->show();
+                });
+                vBtn->setPosition({hostSz.width - 32.0f, cy});
+                menu->addChild(vBtn);
+            }
+        }
+    }
+
+    bool initXdBot() {
+        if (!Popup::init(455.0f, 271.0f)) return false;
+        s_activeXdBot = this;
+
+        m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
+
+        auto acc = getAccentColor();
+        auto bgCol = getPanelBgColor();
+        auto subCol = getSubPanelBgColor();
+
+        // Outer Accent Border + Main Panel
+        auto* border = NineSlice::create("square02b_001.png");
+        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
+        border->setColor(acc);
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+
+        auto* panel = NineSlice::create("square02b_001.png");
+        panel->setContentSize(m_size);
+        panel->setColor(bgCol);
+        m_mainLayer->addChildAtPosition(panel, Anchor::Center);
+
+        // Top Bar: Bot Logo + "xdBot" title + Close X button
+        auto* topMenu = CCMenu::create();
+        topMenu->setContentSize({m_size.width, 28.0f});
+        m_mainLayer->addChildAtPosition(topMenu, Anchor::Top, {0.0f, -14.0f});
+
+        if (auto* botIc = makeIconSprite("axis_ic_bot.png"_spr, 15.0f, acc)) {
+            topMenu->addChildAtPosition(botIc, Anchor::Left, {17.0f, 0.0f});
+        }
+        auto* topTitle = CCLabelBMFont::create("Axis xdBot", "bigFont.fnt");
+        topTitle->setScale(0.46f);
+        topTitle->setAnchorPoint({0.0f, 0.5f});
+        topTitle->setColor({245, 246, 252});
+        topMenu->addChildAtPosition(topTitle, Anchor::Left, {30.0f, 0.0f});
+
+        auto* closeBg = NineSlice::create("square02b_001.png");
+        closeBg->setContentSize({19.0f, 19.0f});
+        closeBg->setColor({175, 50, 75});
+        if (auto* xIc = makeIconSprite("axis_ic_x.png"_spr, 11.0f, {255, 255, 255})) {
+            closeBg->addChildAtPosition(xIc, Anchor::Center);
+        }
+        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [this](auto) {
+            this->onClose(nullptr);
+        });
+        topMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
+
+        // ====================================================================
+        // TOP-LEFT PANEL: Macro (Record / Play + Actions + Save / Load / Clear)
+        // ====================================================================
+        CCSize macroBoxSz{204.0f, 114.0f};
+        auto* macroBox = NineSlice::create("square02b_001.png");
+        macroBox->setContentSize(macroBoxSz);
+        macroBox->setColor(subCol);
+        macroBox->setPosition({10.0f + macroBoxSz.width * 0.5f, m_size.height - 28.0f - macroBoxSz.height * 0.5f});
+        m_mainLayer->addChild(macroBox, 1);
+
+        auto* macroMenu = CCMenu::create();
+        macroMenu->setContentSize(macroBoxSz);
+        macroMenu->setPosition({0.0f, 0.0f});
+        macroBox->addChild(macroMenu, 2);
+
+        auto* macroTitle = CCLabelBMFont::create("Macro", "goldFont.fnt");
+        macroTitle->setScale(0.56f);
+        macroBox->addChildAtPosition(macroTitle, Anchor::Top, {0.0f, -12.0f});
+
+        m_actionsLbl = CCLabelBMFont::create("Actions: 0", "chatFont.fnt");
+        m_actionsLbl->setAnchorPoint({0.0f, 0.5f});
+        m_actionsLbl->setScale(0.58f);
+        m_actionsLbl->setOpacity(175);
+        macroBox->addChildAtPosition(m_actionsLbl, Anchor::TopLeft, {8.0f, -12.0f});
+
+        // Record & Play big checkboxes (exact xdBot layout!)
+        m_recToggler = CCMenuItemExt::createTogglerWithStandardSprites(0.76f, [this](CCMenuItemToggler* sender) {
+            bool turningOn = !sender->isToggled();
+            int newState = turningOn ? 1 : 0;
+            Config::get().setInt("replay.state", newState);
+            Config::get().markDirty();
+            if (turningOn && m_playToggler) m_playToggler->toggle(false);
+        });
+        m_recToggler->setPosition({54.0f, 70.0f});
+        macroMenu->addChild(m_recToggler);
+
+        if (auto* recIc = makeIconSprite("axis_ic_circle_dot_fill.png"_spr, 10.0f, {245, 95, 115})) {
+            macroBox->addChildAtPosition(recIc, Anchor::BottomLeft, {31.0f, 48.0f});
+        }
+        auto* recLbl = CCLabelBMFont::create("Record", "bigFont.fnt");
+        recLbl->setScale(0.32f);
+        recLbl->setPosition({60.0f, 48.0f});
+        macroBox->addChild(recLbl, 2);
+
+        m_playToggler = CCMenuItemExt::createTogglerWithStandardSprites(0.76f, [this](CCMenuItemToggler* sender) {
+            bool turningOn = !sender->isToggled();
+            int newState = turningOn ? 2 : 0;
+            Config::get().setInt("replay.state", newState);
+            if (newState == 2 && hacks::getRuntimeState().replayEvents.empty()) {
+                std::string fn = Config::get().getString("replay.filename", "");
+                if (!fn.empty()) hacks::loadReplay(fn);
+            }
+            Config::get().markDirty();
+            if (turningOn && m_recToggler) m_recToggler->toggle(false);
+            refreshMacroHeader();
+        });
+        m_playToggler->setPosition({150.0f, 70.0f});
+        macroMenu->addChild(m_playToggler);
+
+        if (auto* playIc = makeIconSprite("axis_ic_play_fill.png"_spr, 10.0f, {115, 240, 145})) {
+            macroBox->addChildAtPosition(playIc, Anchor::BottomLeft, {132.0f, 48.0f});
+        }
+        auto* playLbl = CCLabelBMFont::create("Play", "bigFont.fnt");
+        playLbl->setScale(0.32f);
+        playLbl->setPosition({154.0f, 48.0f});
+        macroBox->addChild(playLbl, 2);
+
+        // Save / Load / Clear buttons with crisp icons
+        auto* saveBtn = makeIconActionBtn(60.0f, 22.0f, "Save", "axis_ic_save.png"_spr, acc, {20, 20, 34}, [this] {
+            if (Config::get().getString("replay.filename", "").empty()) {
+                if (auto* pl = PlayLayer::get(); pl && pl->m_level) {
+                    Config::get().setString("replay.filename", pl->m_level->m_levelName);
+                } else {
+                    Config::get().setString("replay.filename", "axis_replay");
+                }
+            }
+            hacks::saveCurrentReplay();
+            refreshMacroHeader();
+        });
+        saveBtn->setPosition({36.0f, 20.0f});
+        macroMenu->addChild(saveBtn);
+
+        auto* loadBtn = makeIconActionBtn(60.0f, 22.0f, "Load", "axis_ic_folder_open.png"_spr, getCardBgColor(false), {245, 246, 252}, [this] {
+            if (auto* pop = AxisMacroLoadPopup::create([this] { refreshMacroHeader(); })) {
+                pop->show();
+            }
+        });
+        loadBtn->setPosition({102.0f, 20.0f});
+        macroMenu->addChild(loadBtn);
+
+        auto* clearBtn = makeIconActionBtn(60.0f, 22.0f, "Clear", "axis_ic_eraser.png"_spr, getCardBgColor(false), {245, 246, 252}, [this] {
+            hacks::clearCurrentReplay();
+            refreshMacroHeader();
+        });
+        clearBtn->setPosition({168.0f, 20.0f});
+        macroMenu->addChild(clearBtn);
+
+        // ====================================================================
+        // BOTTOM-LEFT PANEL: Macro File & Tools (Filename + Options + Export)
+        // ====================================================================
+        CCSize toolsBoxSz{204.0f, 114.0f};
+        auto* toolsBox = NineSlice::create("square02b_001.png");
+        toolsBox->setContentSize(toolsBoxSz);
+        toolsBox->setColor(subCol);
+        toolsBox->setPosition({10.0f + toolsBoxSz.width * 0.5f, 10.0f + toolsBoxSz.height * 0.5f});
+        m_mainLayer->addChild(toolsBox, 1);
+
+        auto* toolsMenu = CCMenu::create();
+        toolsMenu->setContentSize(toolsBoxSz);
+        toolsMenu->setPosition({0.0f, 0.0f});
+        toolsBox->addChild(toolsMenu, 2);
+
+        auto* toolsTitle = CCLabelBMFont::create("Macro Tools", "goldFont.fnt");
+        toolsTitle->setScale(0.54f);
+        toolsBox->addChildAtPosition(toolsTitle, Anchor::Top, {0.0f, -12.0f});
+
+        // Clickable filename badge (opens AxisTextEditPopup cleanly)
+        auto* fnBg = NineSlice::create("square02b_001.png");
+        fnBg->setContentSize({188.0f, 21.0f});
+        fnBg->setColor(getCardBgColor(false));
+        if (auto* penIc = makeIconSprite("axis_ic_pencil.png"_spr, 10.5f, acc)) {
+            fnBg->addChildAtPosition(penIc, Anchor::Left, {11.0f, 0.0f});
+        }
+        m_fileLbl = CCLabelBMFont::create("axis_replay", "bigFont.fnt");
+        m_fileLbl->setAnchorPoint({0.0f, 0.5f});
+        m_fileLbl->limitLabelWidth(154.0f, 0.34f, 0.16f);
+        fnBg->addChildAtPosition(m_fileLbl, Anchor::Left, {23.0f, 0.0f});
+
+        auto* fnBtn = CCMenuItemExt::createSpriteExtra(fnBg, [this](auto) {
+            std::string cur = Config::get().getString("replay.filename", "axis_replay");
+            if (auto* pop = AxisTextEditPopup::create("Macro Name", cur, "axis_replay", [this](std::string const& s) {
+                Config::get().setString("replay.filename", s);
+                Config::get().markDirty();
+                refreshMacroHeader();
+            })) {
+                pop->show();
+            }
+        });
+        fnBtn->setPosition({102.0f, 80.0f});
+        toolsMenu->addChild(fnBtn);
+
+        // Two compact toggles: Auto-Save & Block Inputs
+        auto addCompactToggle = [&](float x, float y, char const* text, char const* key) {
+            bool val = Config::get().getBool(key, false);
+            auto* tg = CCMenuItemExt::createTogglerWithStandardSprites(0.55f, [key](CCMenuItemToggler* s) {
+                Config::get().setBool(key, !s->isToggled());
+                Config::get().markDirty();
+            });
+            tg->toggle(val);
+            tg->setPosition({x, y});
+            toolsMenu->addChild(tg);
+
+            auto* lb = CCLabelBMFont::create(text, "bigFont.fnt");
+            lb->setAnchorPoint({0.0f, 0.5f});
+            lb->limitLabelWidth(72.0f, 0.30f, 0.15f);
+            lb->setPosition({x + 12.0f, y});
+            toolsBox->addChild(lb, 2);
+        };
+        addCompactToggle(18.0f, 52.0f, "Auto-Save", "replay.auto_save");
+        addCompactToggle(112.0f, 52.0f, "Block Input", "replay.block_inputs");
+
+        // Export JSON / Export GDR / Delete buttons with crisp icons
+        auto* jsonBtn = makeIconActionBtn(60.0f, 22.0f, "JSON", "axis_ic_file_down.png"_spr, getCardBgColor(false), {245, 246, 252}, [] {
+            hacks::convertCurrentReplay(true);
+        });
+        jsonBtn->setPosition({36.0f, 20.0f});
+        toolsMenu->addChild(jsonBtn);
+
+        auto* gdrBtn = makeIconActionBtn(60.0f, 22.0f, "GDR", "axis_ic_file_down.png"_spr, getCardBgColor(false), {245, 246, 252}, [] {
+            hacks::convertCurrentReplay(false);
+        });
+        gdrBtn->setPosition({102.0f, 20.0f});
+        toolsMenu->addChild(gdrBtn);
+
+        auto* delBtn = makeIconActionBtn(60.0f, 22.0f, "Delete", "axis_ic_trash_2.png"_spr, {165, 48, 70}, {255, 255, 255}, [this] {
+            hacks::deleteCurrentReplay();
+            refreshMacroHeader();
+        });
+        delBtn->setPosition({168.0f, 20.0f});
+        toolsMenu->addChild(delBtn);
+
+        // ====================================================================
+        // RIGHT PANEL: Paginated xdBot Settings (with page dots & < > arrows)
+        // ====================================================================
+        CCSize setBoxSz{223.0f, 233.0f};
+        auto* setBox = NineSlice::create("square02b_001.png");
+        setBox->setContentSize(setBoxSz);
+        setBox->setColor(subCol);
+        setBox->setPosition({m_size.width - 10.0f - setBoxSz.width * 0.5f, 10.0f + setBoxSz.height * 0.5f});
+        m_mainLayer->addChild(setBox, 1);
+
+        auto* setTitle = CCLabelBMFont::create("Settings", "goldFont.fnt");
+        setTitle->setScale(0.60f);
+        setBox->addChildAtPosition(setTitle, Anchor::Top, {0.0f, -13.0f});
+
+        // Page indicator dots (exact xdBot RecordLayer touch!)
+        m_pageDots.clear();
+        constexpr int kNumPages = 2;
+        float dotSpacing = 10.0f;
+        float dotStartX = setBoxSz.width * 0.5f - ((kNumPages - 1) * dotSpacing) * 0.5f;
+        for (int i = 0; i < kNumPages; ++i) {
+            auto* dot = CCSprite::create("smallDot.png");
+            if (dot) {
+                dot->setPosition({dotStartX + i * dotSpacing, setBoxSz.height - 26.0f});
+                setBox->addChild(dot, 2);
+                m_pageDots.push_back(dot);
+            }
+        }
+
+        // Left / Right page chevron buttons
+        auto* navMenu = CCMenu::create();
+        navMenu->setContentSize(setBoxSz);
+        navMenu->setPosition({0.0f, 0.0f});
+        setBox->addChild(navMenu, 3);
+
+        auto* prevBg = NineSlice::create("square02b_001.png");
+        prevBg->setContentSize({20.0f, 18.0f});
+        prevBg->setColor(getCardBgColor(false));
+        if (auto* lIc = makeIconSprite("axis_ic_chevron_left.png"_spr, 11.0f, acc)) {
+            prevBg->addChildAtPosition(lIc, Anchor::Center);
+        }
+        auto* prevBtn = CCMenuItemExt::createSpriteExtra(prevBg, [this](auto) {
+            s_settingsPage = (s_settingsPage + 1) % 2;
+            rebuildSettingsPage();
+        });
+        prevBtn->setPosition({18.0f, setBoxSz.height - 17.0f});
+        navMenu->addChild(prevBtn);
+
+        auto* nextBg = NineSlice::create("square02b_001.png");
+        nextBg->setContentSize({20.0f, 18.0f});
+        nextBg->setColor(getCardBgColor(false));
+        if (auto* rIc = makeIconSprite("axis_ic_chevron_right.png"_spr, 11.0f, acc)) {
+            nextBg->addChildAtPosition(rIc, Anchor::Center);
+        }
+        auto* nextBtn = CCMenuItemExt::createSpriteExtra(nextBg, [this](auto) {
+            s_settingsPage = (s_settingsPage + 1) % 2;
+            rebuildSettingsPage();
+        });
+        nextBtn->setPosition({setBoxSz.width - 18.0f, setBoxSz.height - 17.0f});
+        navMenu->addChild(nextBtn);
+
+        m_settingsHost = CCNode::create();
+        m_settingsHost->setContentSize({setBoxSz.width - 10.0f, setBoxSz.height - 38.0f});
+        m_settingsHost->setPosition({5.0f, 5.0f});
+        setBox->addChild(m_settingsHost, 2);
+
+        refreshMacroHeader();
+        rebuildSettingsPage();
+        return true;
+    }
+
+    void onClose(CCObject* sender) override {
+        Config::get().flushSave(true);
+        if (s_activeXdBot == this) {
+            s_activeXdBot = nullptr;
+        }
+        Popup::onClose(sender);
+    }
+};
+
+// ============================================================================
 // AxisFloatingBall: QOLMod AndroidBall + Eclipse FloatingButton architecture
 // ============================================================================
 class AxisFloatingBall : public cocos2d::CCNodeRGBA {
@@ -2092,6 +2931,7 @@ public:
     }
 
     static bool isAnyMenuOpen() {
+        if (s_activeXdBot != nullptr) return true;
 #ifdef GEODE_IS_MOBILE
         return MobileUI::get().isOpen();
 #else
@@ -2367,27 +3207,63 @@ class $modify(AxisBallTouchHook, cocos2d::CCTouchDispatcher) {
     }
 };
 
-#ifdef GEODE_IS_MOBILE
 // ============================================================================
-// Mobile PauseLayer Shortcut Button + Frame Stepper On-Screen UI
+// PauseLayer Right-Side Dedicated xdBot Button (All Platforms) + Mobile Fallback
 // ============================================================================
-class $modify(AxisMobilePauseHook, PauseLayer) {
+class $modify(AxisXdBotPauseHook, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
-        if (auto* menu = this->getChildByID("left-button-menu")) {
-            auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
-            if (auto* spr = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Small)) {
-                auto* btn = CCMenuItemExt::createSpriteExtra(spr, [](auto) {
-                    MobileUI::get().toggle();
-                });
-                btn->setID("axis-pause-button"_spr);
-                menu->addChild(btn);
-                menu->updateLayout();
+
+        // Dedicated xdBot macro button on the RIGHT side of PauseLayer (just like xdBot!)
+        CCNode* rightMenu = this->getChildByID("right-button-menu");
+        CCSprite* btnSpr = nullptr;
+        if (auto* botIcon = makeIconSprite("axis_ic_bot.png"_spr, 22.0f, {255, 255, 255})) {
+            btnSpr = CircleButtonSprite::create(botIcon, CircleBaseColor::DarkPurple, CircleBaseSize::Small);
+        }
+        if (!btnSpr) {
+            btnSpr = CCSprite::createWithSpriteFrameName("GJ_playBtn2_001.png");
+            if (btnSpr) btnSpr->setScale(0.35f);
+        }
+        if (btnSpr) {
+            auto* xdBtn = CCMenuItemExt::createSpriteExtra(btnSpr, [](auto) {
+                MobileUI::get().openXdBotPopup();
+            });
+            xdBtn->setID("axis-xdbot-pause-button"_spr);
+            if (rightMenu) {
+                rightMenu->addChild(xdBtn);
+                rightMenu->updateLayout();
+            } else {
+                auto* fallbackMenu = CCMenu::create();
+                fallbackMenu->setID("axis-xdbot-fallback-menu"_spr);
+                auto winSize = CCDirector::sharedDirector()->getWinSize();
+                xdBtn->setPosition({winSize.width - 34.0f, winSize.height * 0.5f + 56.0f});
+                fallbackMenu->setPosition({0.0f, 0.0f});
+                fallbackMenu->addChild(xdBtn);
+                this->addChild(fallbackMenu, 10);
             }
         }
+
+#ifdef GEODE_IS_MOBILE
+        // Only show left-side fallback menu shortcut if the user disabled the floating ball
+        // (Fixes duplicate Axis menu button appearing on PauseLayer!)
+        if (!Config::get().getBool("home.floating_button", true)) {
+            if (auto* leftMenu = this->getChildByID("left-button-menu")) {
+                auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
+                if (auto* spr = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Small)) {
+                    auto* btn = CCMenuItemExt::createSpriteExtra(spr, [](auto) {
+                        MobileUI::get().toggle();
+                    });
+                    btn->setID("axis-pause-button"_spr);
+                    leftMenu->addChild(btn);
+                    leftMenu->updateLayout();
+                }
+            }
+        }
+#endif
     }
 };
 
+#ifdef GEODE_IS_MOBILE
 class $modify(AxisMobileUILayerHook, UILayer) {
     bool init(GJBaseGameLayer* bgl) {
         if (!UILayer::init(bgl)) return false;
@@ -2439,6 +3315,13 @@ void MobileUI::toggle() {
 
 bool MobileUI::isOpen() const {
     return s_activeMenu != nullptr;
+}
+
+void MobileUI::openXdBotPopup() {
+    if (s_activeXdBot) return;
+    if (auto* pop = AxisXdBotPopup::create()) {
+        pop->show();
+    }
 }
 
 void MobileUI::refreshFloatingButton() {

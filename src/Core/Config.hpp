@@ -159,6 +159,15 @@ public:
     void disableAllFlaggedCheats();
     std::vector<std::string> getActiveCheatNames() const;
 
+    // Favorites (ordered, persisted in "home.favorites" as "key|label;key|label")
+    struct FavoriteEntry {
+        std::string key;
+        std::string label;
+    };
+    std::vector<FavoriteEntry> const& getFavorites() const;
+    bool isFavorite(std::string_view key) const;
+    void toggleFavorite(const std::string& key, const std::string& label);
+
 private:
     Config() = default;
     void applyDefaults();
@@ -182,6 +191,9 @@ private:
     bool m_initialized = false;
     bool m_dirty = false;
     double m_lastDirtyTime = 0.0;
+
+    mutable std::string m_favCacheSrc = "\x01";
+    mutable std::vector<FavoriteEntry> m_favCache;
 };
 
 } // namespace axis::core

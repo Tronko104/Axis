@@ -16,6 +16,9 @@
 		"source": "https://github.com/Tronko104/Axis"
 	},
 	"resources": {
+		"sprites": [
+			"resources/icons/*.png"
+		],
 		"files": [
 			"resources/fonts/*.ttf",
 			"resources/langs/*.json"

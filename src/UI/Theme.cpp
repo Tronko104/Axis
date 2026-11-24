@@ -128,6 +128,20 @@ void drawCornerTriangle(ImVec2 minPt, ImVec2 maxPt, ImVec4 col, float scale) {
     );
 }
 
+void drawVectorStar(ImDrawList* dl, ImVec2 center, float outerR, ImU32 col) {
+    float innerR = outerR * 0.44f;
+    ImVec2 pts[10];
+    constexpr float kPi = 3.14159265358979323846f;
+    for (int i = 0; i < 10; ++i) {
+        float angle = -kPi * 0.5f + static_cast<float>(i) * (kPi / 5.0f);
+        float r = (i % 2 == 0) ? outerR : innerR;
+        pts[i] = ImVec2(center.x + std::cos(angle) * r, center.y + std::sin(angle) * r);
+    }
+    for (int i = 0; i < 10; ++i) {
+        dl->AddTriangleFilled(center, pts[i], pts[(i + 1) % 10], col);
+    }
+}
+
 ImVec2 computeClampedPopupPos(ImVec2 anchorRightTop, float scale) {
     auto displaySize = ImGui::GetIO().DisplaySize;
     float approxPopupW = 200.0f * scale;
@@ -275,6 +289,17 @@ bool Theme::toggle(const char* label, const std::string& configKey, const std::s
             Config::get().markDirty();
         }
     }
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+        Config::get().toggleFavorite(configKey, label);
+    }
+    if (Config::get().isFavorite(configKey)) {
+        drawVectorStar(
+            ImGui::GetWindowDrawList(),
+            ImVec2(curScreen.x + w - 10.5f * scale, curScreen.y + h * 0.5f),
+            3.6f * scale,
+            toU32(ImVec4(1.0f, 0.84f, 0.28f, 0.95f))
+        );
+    }
 
     drawTooltip(tipKey);
     return clicked;
@@ -321,6 +346,17 @@ bool Theme::toggleWithPopup(
             Config::get().markAttemptCheated();
             Config::get().markDirty();
         }
+    }
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+        Config::get().toggleFavorite(configKey, label);
+    }
+    if (Config::get().isFavorite(configKey)) {
+        drawVectorStar(
+            ImGui::GetWindowDrawList(),
+            ImVec2(curScreen.x + btnW - 7.0f * scale, curScreen.y + h * 0.5f),
+            3.6f * scale,
+            toU32(ImVec4(1.0f, 0.84f, 0.28f, 0.95f))
+        );
     }
     drawTooltip(tipKey);
 

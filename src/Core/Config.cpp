@@ -738,4 +738,55 @@ std::vector<std::string> Config::getActiveCheatNames() const {
     return res;
 }
 
+std::vector<Config::FavoriteEntry> const& Config::getFavorites() const {
+    auto it = m_strings.find("home.favorites");
+    std::string const& src = (it != m_strings.end()) ? it->second : std::string();
+    if (src == m_favCacheSrc) return m_favCache;
+
+    m_favCacheSrc = src;
+    m_favCache.clear();
+    size_t start = 0;
+    while (start < src.size()) {
+        size_t end = src.find(';', start);
+        if (end == std::string::npos) end = src.size();
+        std::string item = src.substr(start, end - start);
+        if (!item.empty()) {
+            size_t bar = item.find('|');
+            FavoriteEntry e;
+            e.key = item.substr(0, bar);
+            e.label = (bar == std::string::npos) ? e.key : item.substr(bar + 1);
+            if (!e.key.empty()) m_favCache.push_back(std::move(e));
+        }
+        start = end + 1;
+    }
+    return m_favCache;
+}
+
+bool Config::isFavorite(std::string_view key) const {
+    for (auto const& e : getFavorites()) {
+        if (e.key == key) return true;
+    }
+    return false;
+}
+
+void Config::toggleFavorite(const std::string& key, const std::string& label) {
+    if (key.empty()) return;
+    auto list = getFavorites(); // copy
+    auto found = std::find_if(list.begin(), list.end(), [&](FavoriteEntry const& e) { return e.key == key; });
+    if (found != list.end()) {
+        list.erase(found);
+    } else {
+        std::string clean = label;
+        clean.erase(std::remove_if(clean.begin(), clean.end(), [](char c) { return c == ';' || c == '|'; }), clean.end());
+        list.push_back({key, clean.empty() ? key : clean});
+    }
+    std::string out;
+    for (auto const& e : list) {
+        if (!out.empty()) out += ';';
+        out += e.key + "|" + e.label;
+    }
+    m_strings["home.favorites"] = out;
+    markDirty();
+}
+
 } // namespace axis::core

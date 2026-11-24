@@ -65,7 +65,7 @@ private:
     void drawDisplayWindow();
     void drawKeybindsWindow();
     void drawUtilityWindow();
-    void drawReplayWindow();
+    void drawFavoritesWindow();
 
     bool m_initialized = false;
     bool m_isOpen = false;

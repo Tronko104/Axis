@@ -19,6 +19,9 @@ public:
     void toggle();
     bool isOpen() const;
 
+    // Opens the dedicated xdBot-style Replay/Macro popup (triggered from PauseLayer right menu).
+    void openXdBotPopup();
+
     // Refresh floating button visuals (color, scale, opacity, visibility) after config changes.
     void refreshFloatingButton();
 };
