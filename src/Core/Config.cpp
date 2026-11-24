@@ -200,7 +200,7 @@ void Config::applyDefaults() {
     m_bools["level.startpos_switcher.classic_ui"] = true;
     m_bools["level.startpos_switcher.hide_ui"] = false;
     m_bools["level.startpos_switcher.allow_rated"] = true;
-    m_bools["level.startpos_switcher.disable_practice"] = false;
+    m_bools["level.startpos_switcher.disable_practice"] = true;
     m_floats["level.startpos_switcher.ui_scale"] = 1.0f;
     m_bools["level.startpos_switcher.switch_after_death"] = false;
     m_bools["level.startpos_switcher.quick_switch"] = false;
@@ -534,6 +534,11 @@ void Config::load() {
         m_ints["home.floating_button.shape"] = 0;
         m_floats["home.floating_button.opacity"] = 1.0f;
         m_bools["level.show_hitboxes_on_death.trail"] = false;
+        save();
+    }
+    if (ver < 8) {
+        m_ints["config.version"] = 8;
+        m_bools["level.startpos_switcher.disable_practice"] = true;
         save();
     }
 

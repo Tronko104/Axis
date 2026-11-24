@@ -274,7 +274,7 @@ static std::string getHackDescription(std::string const& key, std::string const&
         {"level.startpos_switcher.classic_ui", "Shows quick left/right StartPos switcher arrows on screen."},
         {"level.startpos_switcher.hide_ui", "Hides the on-screen StartPos switcher overlay while keeping switching enabled."},
         {"level.startpos_switcher.allow_rated", "Allows switching between StartPos objects even inside rated levels."},
-        {"level.startpos_switcher.disable_practice", "Disables StartPos switching while in Practice Mode."},
+        {"level.startpos_switcher.disable_practice", "Disables StartPos switching and hides its on-screen buttons in Practice Mode."},
         {"level.startpos_switcher.switch_after_death", "Waits until after the player respawns to apply a StartPos change."},
         {"level.smart_startpos.gamemode", "Automatically restores the correct gamemode at each StartPos."},
         {"level.smart_startpos.speed", "Automatically restores the correct speed portal state at each StartPos."},
@@ -375,22 +375,46 @@ protected:
         boxBg->setColor(getSubPanelBgColor());
         m_mainLayer->addChildAtPosition(boxBg, Anchor::Center, {0.0f, 4.0f});
 
-        auto* descLbl = CCLabelBMFont::create(description.c_str(), "chatFont.fnt", 390.0f, kCCTextAlignmentCenter);
+        auto* descLbl = CCLabelBMFont::create(description.c_str(), "chatFont.fnt", 300.0f, kCCTextAlignmentCenter);
         if (descLbl) {
-            descLbl->setWidth(390.0f);
-            float sc = 0.66f;
+            descLbl->setWidth(300.0f);
             auto sz = descLbl->getContentSize();
-            constexpr float kMaxW = 268.0f;
-            constexpr float kMaxH = 74.0f;
-            if (sz.width > 1.0f && sz.width * sc > kMaxW) {
-                sc = std::min(sc, kMaxW / sz.width);
+            float realW = sz.width;
+            float realH = sz.height;
+            float centerOffX = 0.0f;
+            if (auto* children = descLbl->getChildren(); children && children->count() > 0) {
+                float minX = 1e9f, maxX = -1e9f;
+                float minY = 1e9f, maxY = -1e9f;
+                for (unsigned int i = 0; i < children->count(); ++i) {
+                    if (auto* ch = static_cast<CCNode*>(children->objectAtIndex(i))) {
+                        auto bb = ch->boundingBox();
+                        minX = std::min(minX, bb.getMinX());
+                        maxX = std::max(maxX, bb.getMaxX());
+                        minY = std::min(minY, bb.getMinY());
+                        maxY = std::max(maxY, bb.getMaxY());
+                    }
+                }
+                if (maxX > minX) {
+                    realW = std::max(realW, maxX - minX);
+                    centerOffX = ((minX + maxX) * 0.5f) - (sz.width * 0.5f);
+                }
+                if (maxY > minY) {
+                    realH = std::max(realH, maxY - minY);
+                }
             }
-            if (sz.height > 1.0f && sz.height * sc > kMaxH) {
-                sc = std::min(sc, kMaxH / sz.height);
+            float sc = 0.62f;
+            constexpr float kMaxW = 248.0f;
+            constexpr float kMaxH = 72.0f;
+            if (realW > 1.0f && realW * sc > kMaxW) {
+                sc = std::min(sc, kMaxW / realW);
             }
-            descLbl->setScale(std::max(0.26f, sc));
+            if (realH > 1.0f && realH * sc > kMaxH) {
+                sc = std::min(sc, kMaxH / realH);
+            }
+            sc = std::max(0.24f, sc);
+            descLbl->setScale(sc);
             descLbl->setColor({236, 238, 248});
-            boxBg->addChildAtPosition(descLbl, Anchor::Center);
+            boxBg->addChildAtPosition(descLbl, Anchor::Center, {-centerOffX * sc, 0.0f});
         }
 
         auto* okMenu = CCMenu::create();
@@ -2548,7 +2572,7 @@ static OptionsBuilderFn makeStartPosOptions() {
         b.addToggle("On-Screen Arrows", "level.startpos_switcher.classic_ui");
         b.addToggle("Hide HUD", "level.startpos_switcher.hide_ui");
         b.addToggle("Allow in Rated", "level.startpos_switcher.allow_rated");
-        b.addToggle("Disable Practice", "level.startpos_switcher.disable_practice");
+        b.addToggle("Disable in Practice", "level.startpos_switcher.disable_practice");
         b.addToggle("Switch on Death", "level.startpos_switcher.switch_after_death");
         b.addFloatSlider("Switcher Scale", "level.startpos_switcher.ui_scale", 0.4f, 2.5f, 2, "x");
         b.addSplitButtons(

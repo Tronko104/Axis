@@ -116,41 +116,33 @@ static double getSteadySeconds() {
 }
 
 void recordFrameTimestamp() {
-    double now = getSteadySeconds();
-    if (s_runtime.fpsWindowStart <= 0.0) {
-        s_runtime.fpsWindowStart = now;
-        s_runtime.fpsLastSample = now;
-        s_runtime.fpsFrameAccum = 0;
+    using namespace std::chrono;
+    static bool s_initialized = false;
+    static steady_clock::time_point s_lastUpdate{};
+    static float s_fpsAccumDelta = 0.0f;
+    static uint32_t s_frames = 0;
+
+    auto now = steady_clock::now();
+    if (!s_initialized) {
+        s_initialized = true;
+        s_lastUpdate = now;
         return;
     }
 
-    double frameDelta = now - s_runtime.fpsLastSample;
-    s_runtime.fpsLastSample = now;
-
-    if (frameDelta < 0.0002) {
-        return;
-    }
-    if ((frameDelta > 0.35 && s_runtime.fpsFrameAccum == 0) || frameDelta > 1.0) {
-        s_runtime.fpsWindowStart = now;
-        s_runtime.fpsFrameAccum = 0;
+    auto duration = now - s_lastUpdate;
+    s_lastUpdate = now;
+    double micros = static_cast<double>(duration_cast<microseconds>(duration).count());
+    if (micros <= 100.0) {
         return;
     }
 
-    s_runtime.fpsFrameAccum++;
-    double elapsed = now - s_runtime.fpsWindowStart;
-    bool readyInitial = (!s_runtime.fpsHasSample && elapsed >= 0.25 && s_runtime.fpsFrameAccum >= 4);
-    bool readyPeriodic = (elapsed >= 1.0 && s_runtime.fpsFrameAccum >= 4) || (elapsed >= 1.5 && s_runtime.fpsFrameAccum >= 1);
-    if (readyInitial || readyPeriodic) {
-        float rawFps = static_cast<float>(static_cast<double>(s_runtime.fpsFrameAccum) / elapsed);
-        int targetFps = static_cast<int>(std::clamp(std::round(rawFps), 1.0f, 9999.0f));
-        int prevFps = static_cast<int>(std::round(s_runtime.measuredFPS));
-        int tolerance = std::max(1, prevFps / 45);
-        if (!s_runtime.fpsHasSample || std::abs(targetFps - prevFps) > tolerance) {
-            s_runtime.measuredFPS = static_cast<float>(targetFps);
-        }
-        s_runtime.fpsHasSample = true;
-        s_runtime.fpsWindowStart = now;
-        s_runtime.fpsFrameAccum = 0;
+    double instantFps = 1'000'000.0 / micros;
+    s_fpsAccumDelta += static_cast<float>(1.0 / instantFps);
+    s_frames++;
+    if (s_fpsAccumDelta >= 0.1f) {
+        s_runtime.measuredFPS = static_cast<float>(s_frames) / s_fpsAccumDelta;
+        s_frames = 0;
+        s_fpsAccumDelta = 0.0f;
     }
 }
 
@@ -420,7 +412,7 @@ void switchStartPosToIndex(int index) {
     if (!cfg.getBool("level.startpos_switcher.allow_rated", false) && pl->m_level && pl->m_level->m_stars.value() > 0) {
         return;
     }
-    if (cfg.getBool("level.startpos_switcher.disable_practice", false) && pl->m_isPracticeMode) {
+    if (cfg.getBool("level.startpos_switcher.disable_practice", true) && pl->m_isPracticeMode) {
         return;
     }
 
@@ -483,6 +475,7 @@ public:
         this->addChild(m_nextBtn);
         this->addChild(m_label);
         this->setAnchorPoint({0.0f, 0.0f});
+        this->onTick(0.0f);
         this->schedule(schedule_selector(AxisStartPosSwitcherNode::onTick), 0.0f);
         return true;
     }
@@ -497,6 +490,13 @@ public:
         m_timeSinceAction = 0.0f;
     }
 
+    void setAllHidden() {
+        this->setVisible(false);
+        if (m_prevBtn) m_prevBtn->setVisible(false);
+        if (m_nextBtn) m_nextBtn->setVisible(false);
+        if (m_label) m_label->setVisible(false);
+    }
+
     void onTick(float dt) {
         auto& cfg = Config::get();
         bool enabled = cfg.getBool("level.startpos_switcher", false) && !s_startPositions.empty();
@@ -504,22 +504,23 @@ public:
         bool classicUi = cfg.getBool("level.startpos_switcher.classic_ui", true);
 
         if (!enabled || hideUi) {
-            this->setVisible(false);
+            setAllHidden();
             return;
         }
         if (m_playLayer) {
             if (!cfg.getBool("level.startpos_switcher.allow_rated", false) &&
                 m_playLayer->m_level && m_playLayer->m_level->m_stars.value() > 0) {
-                this->setVisible(false);
+                setAllHidden();
                 return;
             }
-            if (cfg.getBool("level.startpos_switcher.disable_practice", false) && m_playLayer->m_isPracticeMode) {
-                this->setVisible(false);
+            if (cfg.getBool("level.startpos_switcher.disable_practice", true) && m_playLayer->m_isPracticeMode) {
+                setAllHidden();
                 return;
             }
         }
 
         this->setVisible(true);
+        if (m_label) m_label->setVisible(true);
         if (m_prevBtn) m_prevBtn->setVisible(classicUi);
         if (m_nextBtn) m_nextBtn->setVisible(classicUi);
 

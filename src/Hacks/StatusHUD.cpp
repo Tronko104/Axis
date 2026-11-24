@@ -323,7 +323,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             desired[2].anchor = std::clamp(cfg.getInt("status.cps.pos", 0), 0, 8);
             desired[2].text = std::move(cpsStr);
             if (isClickHighlightActive()) {
-                desired[2].color = {135, 255, 155};
+                desired[2].color = {0, 255, 0};
             }
         }
 
