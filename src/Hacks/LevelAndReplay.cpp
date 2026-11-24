@@ -61,6 +61,9 @@ static int s_originalSectionIndex = -1;
 
 // Replay practice checkpoint rollback frames
 static std::unordered_map<CheckpointObject*, int> s_checkpointFrames;
+static bool s_resetProgressTracker = false;
+static bool s_syncCheckpointTracker = false;
+static int s_checkpointTrackerStep = -1;
 
 // Smart StartPos portal cache for the active PlayLayer
 static std::vector<GameObject*> s_gamemodePortals;
@@ -640,6 +643,14 @@ bool loadReplay(const std::string& filename) {
 
     s_runtime.replayEvents = std::move(loaded);
     s_runtime.replayPlaybackCursor = 0;
+    if (Config::get().fast().replayState == 2) {
+        if (auto* pl = PlayLayer::get(); pl && pl->m_started && !pl->m_hasCompletedLevel && s_runtime.totalFrames > 0) {
+            while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size() &&
+                   s_runtime.replayEvents[s_runtime.replayPlaybackCursor].frame < s_runtime.totalFrames) {
+                s_runtime.replayPlaybackCursor++;
+            }
+        }
+    }
     s_runtime.replayDirty = false;
     s_runtime.continueAfterPlayback = false;
 
@@ -1164,7 +1175,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     };
 
     struct Fields {
-        int m_lastPhysicsStep = -1;
+        int m_lastProgressStep = -1;
         int m_lastFrameSeen = 0;
         bool m_hasRecordedBtn[2][4]{};
         bool m_lastRecordedDown[2][4]{};
@@ -1227,18 +1238,46 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         m_fields->m_captureQueued.clear();
         m_fields->m_playbackQueued.clear();
 
+        bool newPhysicsStep = false;
         if (livePlay) {
+            if (s_resetProgressTracker || s_runtime.totalFrames == 0) {
+                s_resetProgressTracker = false;
+                s_syncCheckpointTracker = false;
+                m_fields->m_lastProgressStep = -1;
+                std::memset(m_fields->m_hasRecordedBtn, 0, sizeof(m_fields->m_hasRecordedBtn));
+                std::memset(m_fields->m_lastRecordedDown, 0, sizeof(m_fields->m_lastRecordedDown));
+            } else if (s_syncCheckpointTracker) {
+                s_syncCheckpointTracker = false;
+                m_fields->m_lastProgressStep = s_checkpointTrackerStep;
+                std::memset(m_fields->m_hasRecordedBtn, 0, sizeof(m_fields->m_hasRecordedBtn));
+                std::memset(m_fields->m_lastRecordedDown, 0, sizeof(m_fields->m_lastRecordedDown));
+            }
+
+            // Advance physics-step frame counter once per physics step using m_currentProgress
+            // (m_currentStep remains 0 during normal play in GD 2.2081!)
+            int curStep = static_cast<int>((m_gameState.m_currentProgress + 1) / 2);
+            if (curStep != m_fields->m_lastProgressStep) {
+                m_fields->m_lastProgressStep = curStep;
+                s_runtime.totalFrames++;
+                s_cbfStepInputs.clear();
+                newPhysicsStep = true;
+            }
+
             checkContinueTransition();
         }
 
-        bool isRecordingNow = livePlay && (Config::get().fast().replayState == 1);
-        bool isPlayingNow = livePlay && (Config::get().fast().replayState == 2);
+        int replayState = Config::get().fast().replayState;
+        bool isRecordingNow = livePlay && (replayState == 1);
+        bool isPlayingNow = livePlay && (replayState == 2) && !s_runtime.replayEvents.empty();
 
         // Capture queued inputs (and CBF sub-step timing only when CBF is active) before queue drains
         if (isRecordingNow) {
             bool cbfOn = isCbfActive();
             double denom = std::max(static_cast<double>(dt), 1e-6);
             for (auto const& cmd : m_queuedButtons) {
+                if (!clearInputQueue && cmd.m_timestamp >= m_timestamp + dt) {
+                    break;
+                }
                 int btn = static_cast<int>(cmd.m_button);
                 double off = cbfOn ? std::clamp((cmd.m_timestamp - m_timestamp) / denom, 0.0, 0.9999) : 0.0;
                 m_fields->m_captureQueued.push_back({btn, cmd.m_isPush, cmd.m_isPlayer2, off});
@@ -1264,6 +1303,55 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             }
         }
 
+        if (livePlay && newPhysicsStep) {
+            // Auto Clicker (Hold / Release / Offset / Mode)
+            if (fast.autoClicker) {
+                auto& cfg = Config::get();
+                int holdFrames = std::max(1, cfg.getInt("level.auto_clicker.hold", 1));
+                int relFrames = std::max(1, cfg.getInt("level.auto_clicker.release", 5));
+                int offsetFrames = std::max(0, cfg.getInt("level.auto_clicker.offset", 0));
+                int cycle = holdFrames + relFrames;
+                if (s_runtime.totalFrames >= offsetFrames) {
+                    int posInCycle = (s_runtime.totalFrames - offsetFrames) % cycle;
+                    int mode = cfg.getInt("level.auto_clicker.mode", 0); // 0=Both, 1=P1, 2=P2
+                    if (posInCycle == 0) {
+                        if (mode == 0 || mode == 1) this->handleButton(true, 1, true);
+                        if (mode == 0 || mode == 2) this->handleButton(true, 1, false);
+                    } else if (posInCycle == holdFrames) {
+                        if (mode == 0 || mode == 1) this->handleButton(false, 1, true);
+                        if (mode == 0 || mode == 2) this->handleButton(false, 1, false);
+                    }
+                }
+            }
+
+            // Deterministic Replay Playback (with optional CBF sub-step splitting)
+            if (isPlayingNow) {
+                bool cbfOn = isCbfActive();
+                struct ReplayGuard {
+                    ReplayGuard() { s_runtime.isReplayingInput = true; }
+                    ~ReplayGuard() { s_runtime.isReplayingInput = false; }
+                } guard;
+                while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size() &&
+                       s_runtime.replayEvents[s_runtime.replayPlaybackCursor].frame <= s_runtime.totalFrames) {
+                    auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
+                    bool p2 = ev.player2;
+                    if (!m_levelSettings || !m_levelSettings->m_twoPlayerMode) {
+                        p2 = false;
+                    }
+                    if (cbfOn && ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
+                        s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2});
+                    } else {
+#ifdef GEODE_IS_MOBILE
+                        m_allowedButtons.clear();
+#endif
+                        GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
+                    }
+                    s_runtime.replayPlaybackCursor++;
+                }
+                checkContinueTransition();
+            }
+        }
+
         m_fields->m_captureQueued.clear();
         m_fields->m_playbackQueued.clear();
     }
@@ -1286,7 +1374,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         }
 
         // Block live user inputs during Replay playback (before CPS tracking and before GD handles click!)
-        if (fast.replayState == 2 && fast.replayBlockInputs && !s_runtime.isReplayingInput && !matchedQueuedMacro) {
+        if (fast.replayState == 2 && !s_runtime.replayEvents.empty() &&
+            fast.replayBlockInputs && !s_runtime.isReplayingInput && !matchedQueuedMacro) {
             return;
         }
 
@@ -1318,69 +1407,6 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         auto const& fast = Config::get().fast();
         auto* pl = PlayLayer::get();
         auto* ed = (!pl) ? LevelEditorLayer::get() : nullptr;
-
-        if (s_runtime.totalFrames == 0) {
-            m_fields->m_lastPhysicsStep = -1;
-        }
-
-        // Advance physics-step frame counter once per physics step (immune to display FPS & CBF sub-steps)
-        bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead;
-        if (livePlay && m_currentStep != m_fields->m_lastPhysicsStep) {
-            m_fields->m_lastPhysicsStep = m_currentStep;
-            s_runtime.totalFrames++;
-            s_cbfStepInputs.clear();
-
-            // Auto Clicker (Hold / Release / Offset / Mode)
-            if (fast.autoClicker) {
-                auto& cfg = Config::get();
-                int holdFrames = std::max(1, cfg.getInt("level.auto_clicker.hold", 1));
-                int relFrames = std::max(1, cfg.getInt("level.auto_clicker.release", 5));
-                int offsetFrames = std::max(0, cfg.getInt("level.auto_clicker.offset", 0));
-                int cycle = holdFrames + relFrames;
-                if (s_runtime.totalFrames >= offsetFrames) {
-                    int posInCycle = (s_runtime.totalFrames - offsetFrames) % cycle;
-                    int mode = cfg.getInt("level.auto_clicker.mode", 0); // 0=Both, 1=P1, 2=P2
-                    if (posInCycle == 0) {
-                        if (mode == 0 || mode == 1) this->handleButton(true, 1, true);
-                        if (mode == 0 || mode == 2) this->handleButton(true, 1, false);
-                    } else if (posInCycle == holdFrames) {
-                        if (mode == 0 || mode == 1) this->handleButton(false, 1, true);
-                        if (mode == 0 || mode == 2) this->handleButton(false, 1, false);
-                    }
-                }
-            }
-
-            // Deterministic Replay Playback (with optional CBF sub-step splitting)
-            if (fast.replayState == 2 && !s_runtime.replayEvents.empty()) {
-                bool cbfOn = isCbfActive();
-                struct ReplayGuard {
-                    ReplayGuard() { s_runtime.isReplayingInput = true; }
-                    ~ReplayGuard() { s_runtime.isReplayingInput = false; }
-                } guard;
-                while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size() &&
-                       s_runtime.replayEvents[s_runtime.replayPlaybackCursor].frame <= s_runtime.totalFrames) {
-                    auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
-                    bool p2 = ev.player2;
-                    if (m_levelSettings && !m_levelSettings->m_platformerMode &&
-                        GameManager::sharedState()->getGameVariable("0010")) {
-                        p2 = !p2;
-                    }
-                    if (!m_levelSettings || (!m_levelSettings->m_twoPlayerMode && !m_gameState.m_isDualMode)) {
-                        p2 = false;
-                    }
-                    if (cbfOn && ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
-                        s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2});
-                    } else {
-#ifdef GEODE_IS_MOBILE
-                        m_allowedButtons.clear();
-#endif
-                        GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
-                    }
-                    s_runtime.replayPlaybackCursor++;
-                }
-                checkContinueTransition();
-            }
-        }
 
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
 
@@ -1645,6 +1671,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.noclipDeaths = 0;
         s_runtime.noclipFrames = 0;
         s_runtime.totalFrames = 0;
+        s_resetProgressTracker = true;
+        s_syncCheckpointTracker = false;
         s_runtime.noclipAccuracy = 100.0f;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
@@ -1791,11 +1819,20 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
     void loadFromCheckpoint(CheckpointObject* cp) {
         m_fields->m_hasRespawnedWithCheckpoint = true;
-        if (cp && Config::get().fast().replayState == 1) {
+        int cpFrame = -1;
+        if (cp) {
             auto it = s_checkpointFrames.find(cp);
             if (it != s_checkpointFrames.end()) {
-                int cpFrame = it->second;
-                s_runtime.totalFrames = cpFrame;
+                cpFrame = it->second;
+            }
+        }
+        PlayLayer::loadFromCheckpoint(cp);
+        if (cpFrame >= 0) {
+            s_runtime.totalFrames = cpFrame;
+            s_checkpointTrackerStep = static_cast<int>((this->m_gameState.m_currentProgress + 1) / 2);
+            s_syncCheckpointTracker = true;
+            int rState = Config::get().fast().replayState;
+            if (rState == 1) {
                 auto& evs = s_runtime.replayEvents;
                 evs.erase(
                     std::remove_if(evs.begin(), evs.end(), [cpFrame](ReplayInputEvent const& e) {
@@ -1803,9 +1840,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                     }),
                     evs.end()
                 );
+            } else if (rState == 2) {
+                s_runtime.replayPlaybackCursor = 0;
+                while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size() &&
+                       s_runtime.replayEvents[s_runtime.replayPlaybackCursor].frame <= cpFrame) {
+                    s_runtime.replayPlaybackCursor++;
+                }
             }
         }
-        PlayLayer::loadFromCheckpoint(cp);
     }
 
     void onQuit() {
@@ -2149,6 +2191,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.noclipDeaths = 0;
         s_runtime.noclipFrames = 0;
         s_runtime.totalFrames = 0;
+        s_resetProgressTracker = true;
+        s_syncCheckpointTracker = false;
         s_runtime.noclipAccuracy = 100.0f;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
