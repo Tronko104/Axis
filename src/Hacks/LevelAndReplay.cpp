@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <unordered_map>
+#include <unordered_set>
 
 using namespace geode::prelude;
 using axis::core::Config;
@@ -98,9 +99,13 @@ static bool isSafeModeEnforced() {
     return Config::get().isSafeModeActive();
 }
 
+static bool isSpeedPortalId(int id) {
+    return id == 200 || id == 201 || id == 202 || id == 203 || id == 1334;
+}
+
 static bool isLayoutGameplayObject(GameObject* obj) {
     if (!obj) return false;
-    if (obj->m_objectID == 44 || obj->m_objectID == 31) return true;
+    if (obj->m_objectID == 44 || obj->m_objectID == 31 || isSpeedPortalId(obj->m_objectID)) return true;
     switch (obj->m_objectType) {
         case GameObjectType::Solid:
         case GameObjectType::Hazard:
@@ -1156,7 +1161,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         if (fast.forceIce) {
             this->m_isOnIce = !fast.forceIceDisable;
         }
-        if (fast.forcePlatformer) {
+        if (fast.forcePlatformer && !m_isPlatformer) {
             this->togglePlatformerMode(true);
         }
 
@@ -1652,37 +1657,6 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         }
         GJBaseGameLayer::toggleFlipped(flip, noEffects);
     }
-
-    void collisionCheckObjects(PlayerObject* object, gd::vector<GameObject*>* objects, int objectCount, float dt) {
-        GJBaseGameLayer::collisionCheckObjects(object, objects, objectCount, dt);
-
-        if (!m_isPlatformer || !Config::get().fast().allModesPlatformer) return;
-        if (!object || !objects) return;
-
-        int count = std::min(objectCount, static_cast<int>(objects->size()));
-        for (int i = 0; i < count; ++i) {
-            auto* obj = (*objects)[i];
-            if (!obj) continue;
-            if (obj->m_isDecoration || obj->m_isDecoration2 || obj->m_shouldDeactivate) continue;
-
-            if (obj->m_objectType == GameObjectType::WavePortal ||
-                obj->m_objectType == GameObjectType::SwingPortal) {
-                if (auto* eff = typeinfo_cast<EffectGameObject*>(obj)) {
-                    bool intersects = false;
-                    if (obj->m_orientedBox && object->m_orientedBox) {
-                        intersects = obj->m_orientedBox->overlaps(object->m_orientedBox);
-                    } else {
-                        intersects = object->getObjectRect().intersectsRect(obj->getObjectRect());
-                    }
-                    if (intersects && this->canBeActivatedByPlayer(object, eff)) {
-                        this->playerWillSwitchMode(object, obj);
-                        this->switchToFlyMode(object, obj, false, static_cast<int>(obj->m_objectType));
-                        obj->playShineEffect();
-                    }
-                }
-            }
-        }
-    }
 };
 
 // ============================================================================
@@ -1727,10 +1701,21 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         bool m_instantCompleteDone = false;
         bool m_completedRun = false;
         bool m_wasShowLayout = false;
+        bool m_wasForcePlatformer = false;
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
         cocos2d::CCLayerColor* m_layoutBgLayer = nullptr;
         float m_noclipTintAlpha = 0.0f;
+        std::unordered_set<GameObject*> m_unhiddenLayoutObjects;
     };
+
+    void applyForcePlatformer(bool active) {
+        bool levelPlat = (m_levelSettings && m_levelSettings->m_platformerMode);
+        bool shouldPlat = active || levelPlat;
+        if (m_player1) m_player1->togglePlatformerMode(shouldPlat);
+        if (m_player2) m_player2->togglePlatformerMode(shouldPlat);
+        if (m_uiLayer) m_uiLayer->togglePlatformerMode(shouldPlat);
+        m_fields->m_wasForcePlatformer = active;
+    }
 
     static GameObject* findClosestPortalBefore(std::vector<GameObject*> const& portals, float targetX) {
         GameObject* closest = nullptr;
@@ -1798,10 +1783,13 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
     }
 
-    static void applyLayoutToObject(GameObject* obj, bool colorObjs, cocos2d::ccColor3B objCol) {
+    void applyLayoutToObject(GameObject* obj, bool colorObjs, cocos2d::ccColor3B objCol) {
         if (!obj) return;
-        if (obj->m_objectType == GameObjectType::Modifier) return;
-        bool keepGameplay = isLayoutGameplayObject(obj) && !obj->m_isDecoration && !obj->m_isDecoration2;
+        if (obj->m_objectType == GameObjectType::Modifier && !isSpeedPortalId(obj->m_objectID)) return;
+
+        bool isPinnedSpecial = (obj->m_objectID == 44 || obj->m_objectID == 31);
+        bool keepGameplay = isPinnedSpecial ||
+            (isLayoutGameplayObject(obj) && !obj->m_isDecoration && !obj->m_isDecoration2 && !obj->m_isNoTouch);
         if (!keepGameplay) {
             obj->setVisible(false);
             if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
@@ -1809,13 +1797,26 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             return;
         }
         if (obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp) return;
+
+        if (obj->m_isHide) {
+            m_fields->m_unhiddenLayoutObjects.insert(obj);
+            obj->m_isHide = false;
+            if (!obj->m_isActivated) {
+                obj->activateObject();
+            }
+        }
+
         obj->setVisible(true);
         if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
         if (colorObjs) {
             obj->setOpacity(255);
             obj->setObjectColor(objCol);
             obj->setChildColor(objCol);
-            if (obj->m_colorSprite) obj->m_colorSprite->setColor(objCol);
+            if (obj->m_colorSprite) {
+                obj->m_colorSprite->setVisible(true);
+                obj->m_colorSprite->setOpacity(255);
+                obj->m_colorSprite->setColor(objCol);
+            }
         }
     }
 
@@ -1908,6 +1909,13 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     void applyShowLayout(bool active) {
         applyShowLayoutColors();
         if (!active) {
+            for (auto* obj : m_fields->m_unhiddenLayoutObjects) {
+                if (obj) {
+                    obj->m_isHide = true;
+                    obj->setVisible(false);
+                }
+            }
+            m_fields->m_unhiddenLayoutObjects.clear();
             if (m_effectManager) {
                 m_effectManager->updateColorEffects(0.0f);
             }
@@ -1919,14 +1927,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         auto objCol = toCCColor3B(cfg.getColor("level.show_layout.obj_color", {1.0f, 1.0f, 1.0f, 1.0f}));
 
         int secCount = static_cast<int>(m_sections.size());
-        int minX = std::max(0, m_leftSectionIndex);
-        int maxX = std::min(secCount - 1, m_rightSectionIndex);
+        int minX = std::max(0, m_leftSectionIndex - 2);
+        int maxX = std::min(secCount - 1, m_rightSectionIndex + 2);
         for (int x = minX; x <= maxX; ++x) {
             auto* col = m_sections[x];
             if (!col) continue;
             int colCount = static_cast<int>(col->size());
-            int minY = std::max(0, m_bottomSectionIndex);
-            int maxY = std::min(colCount - 1, m_topSectionIndex);
+            int minY = std::max(0, m_bottomSectionIndex - 2);
+            int maxY = std::min(colCount - 1, m_topSectionIndex + 2);
             for (int y = minY; y <= maxY; ++y) {
                 auto* sec = (*col)[y];
                 if (!sec) continue;
@@ -1990,6 +1998,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         m_fields->m_hasRespawnedWithCheckpoint = false;
         m_fields->m_instantCompleteDone = false;
         m_fields->m_completedRun = false;
+        m_fields->m_wasShowLayout = false;
+        m_fields->m_wasForcePlatformer = false;
+        m_fields->m_unhiddenLayoutObjects.clear();
 
         if (Config::get().isFlaggedCheatActive()) {
             Config::get().markAttemptCheated();
@@ -1997,6 +2008,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
         if (!PlayLayer::init(level, useReplay, dontCreateObjects)) {
             return false;
+        }
+
+        if (Config::get().fast().forcePlatformer) {
+            applyForcePlatformer(true);
         }
 
         return true;
@@ -2147,6 +2162,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
         cfg.resetAttemptCheated();
         s_runtime.trippedSafeMode = false;
+        m_fields->m_unhiddenLayoutObjects.clear();
         s_startPositions.clear();
         s_currentStartPosIndex = -1;
         s_pendingStartPosSwitch = false;
@@ -2253,8 +2269,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (Config::get().fast().replayState == 1 && !s_runtime.isReplayingInput) {
             auto releaseForPlayer = [&](PlayerObject* p, bool isP1) {
                 if (!p) return;
+                bool plat = (m_levelSettings && m_levelSettings->m_platformerMode) || Config::get().fast().forcePlatformer;
                 for (int btn = 1; btn <= 3; ++btn) {
-                    if (btn > 1 && (!m_levelSettings || !m_levelSettings->m_platformerMode)) continue;
+                    if (btn > 1 && !plat) continue;
                     auto it = p->m_holdingButtons.find(btn);
                     if (it != p->m_holdingButtons.end() && it->second) {
                         this->handleButton(false, btn, isP1);
@@ -2290,6 +2307,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             cfg.markAttemptCheated();
         }
         s_runtime.trippedSafeMode = isSafeModeEnforced();
+
+        if (fast.forcePlatformer != m_fields->m_wasForcePlatformer) {
+            applyForcePlatformer(fast.forcePlatformer);
+        }
 
         // Keep Show Layout colors stable against color triggers and handle live toggle
         if (fast.showLayout || m_fields->m_wasShowLayout) {
@@ -2507,6 +2528,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
 
         PlayLayer::resetLevel();
+
+        if (cfg.fast().forcePlatformer || m_fields->m_wasForcePlatformer) {
+            applyForcePlatformer(cfg.fast().forcePlatformer);
+        }
 
         // StartPos Reset Camera
         if (s_currentStartPosIndex >= 0 && cfg.getBool("cosmetic.startpos_reset_camera", false)) {
