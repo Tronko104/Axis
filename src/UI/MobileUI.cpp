@@ -304,6 +304,113 @@ protected:
     }
 };
 
+class AxisPositionPickerPopup : public geode::Popup {
+public:
+    static AxisPositionPickerPopup* create(
+        std::string const& labelTitle,
+        std::string const& posKey,
+        std::function<void(int)> onPicked = nullptr
+    ) {
+        auto* ret = new AxisPositionPickerPopup();
+        if (ret && ret->initPicker(labelTitle, posKey, std::move(onPicked))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    bool initPicker(
+        std::string const& labelTitle,
+        std::string const& posKey,
+        std::function<void(int)> onPicked
+    ) {
+        if (!Popup::init(212.0f, 174.0f)) return false;
+        m_bgSprite->setVisible(false);
+
+        auto* border = NineSlice::create("square02b_001.png");
+        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
+        border->setColor(getAccentColor());
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+
+        auto* bg = NineSlice::create("square02b_001.png");
+        bg->setContentSize(m_size);
+        bg->setColor(getPanelBgColor());
+        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
+
+        auto* titleLbl = CCLabelBMFont::create(fmt::format("{} Position", labelTitle).c_str(), "bigFont.fnt");
+        titleLbl->limitLabelWidth(164.0f, 0.42f, 0.2f);
+        titleLbl->setColor(getAccentColor());
+        m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -16.0f});
+
+        if (m_closeBtn) {
+            m_closeBtn->setPosition({m_size.width - 15.0f, m_size.height - 15.0f});
+            m_closeBtn->setScale(0.65f);
+        }
+
+        static constexpr std::array<char const*, 9> kFullNames = {
+            "Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right",
+            "Top-Center", "Bottom-Center", "Center-Left", "Center-Right", "Center"
+        };
+        static constexpr std::array<int, 9> kGridPos = {
+            0, 4, 1,
+            6, 8, 7,
+            2, 5, 3
+        };
+        static constexpr std::array<char const*, 9> kShort = {
+            "TL", "TC", "TR",
+            "CL", "C",  "CR",
+            "BL", "BC", "BR"
+        };
+
+        int curPos = std::clamp(Config::get().getInt(posKey, 0), 0, 8);
+        auto* subLbl = CCLabelBMFont::create(kFullNames[curPos], "chatFont.fnt");
+        subLbl->setScale(0.70f);
+        subLbl->setColor({210, 214, 232});
+        m_mainLayer->addChildAtPosition(subLbl, Anchor::Top, {0.0f, -33.0f});
+
+        auto* menu = CCMenu::create();
+        menu->setContentSize({180.0f, 118.0f});
+        m_mainLayer->addChildAtPosition(menu, Anchor::Bottom, {0.0f, 68.0f});
+
+        auto acc = getAccentColor();
+        constexpr float cellW = 54.0f;
+        constexpr float cellH = 33.0f;
+        constexpr float gap = 5.0f;
+
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                int cell = r * 3 + c;
+                int targetPos = kGridPos[cell];
+                bool active = (targetPos == curPos);
+
+                auto* spr = NineSlice::create("square02b_001.png");
+                spr->setContentSize({cellW, cellH});
+                spr->setColor(active ? acc : getCardBgColor(false));
+                spr->setOpacity(active ? 245 : 215);
+
+                auto* cLbl = CCLabelBMFont::create(kShort[cell], "bigFont.fnt");
+                cLbl->setScale(0.38f);
+                cLbl->setColor(active ? ccColor3B{20, 20, 34} : ccColor3B{235, 238, 250});
+                spr->addChildAtPosition(cLbl, Anchor::Center);
+
+                auto* btn = CCMenuItemExt::createSpriteExtra(spr, [this, posKey, targetPos, onPicked](auto) {
+                    Config::get().setInt(posKey, targetPos);
+                    Config::get().markDirty();
+                    if (onPicked) onPicked(targetPos);
+                    this->onClose(nullptr);
+                });
+                float cx = 90.0f + (c - 1) * (cellW + gap);
+                float cy = 59.0f + (1 - r) * (cellH + gap);
+                btn->setPosition({cx, cy});
+                menu->addChild(btn);
+            }
+        }
+        return true;
+    }
+};
+
 // ============================================================================
 // AxisTouchSlider: Smooth, thumb-friendly Mauve slider (never steals scroll!)
 // ============================================================================
@@ -454,12 +561,13 @@ protected:
 // MobileContentBuilder: QOLMod 2-Column Grid + Full-Row Tap + Touch Sliders
 // ============================================================================
 class AxisMobileOptionsPopup;
+static void refreshLabelsListBadges();
 using OptionsBuilderFn = std::function<void(class MobileContentBuilder&)>;
 
 class MobileContentBuilder {
 public:
-    MobileContentBuilder(CCNode* contentLayer, float width)
-        : m_parent(contentLayer), m_width(width) {}
+    MobileContentBuilder(CCNode* contentLayer, float width, ScrollLayer* scroll = nullptr)
+        : m_parent(contentLayer), m_width(width), m_scroll(scroll) {}
 
     ~MobileContentBuilder() {
         flushPendingGrid();
@@ -1085,66 +1193,20 @@ public:
         m_parent->addChild(menu);
     }
 
-    void addOrderControls(std::string const& label, std::string const& key, int defaultOrder) {
+    void addCustomNode(CCNode* node) {
         flushPendingGrid();
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 32.0f});
-
-        auto* card = NineSlice::create("square02b_001.png");
-        card->setContentSize({m_width - 2.0f, 28.0f});
-        card->setColor(getCardBgColor(false));
-        card->setOpacity(170);
-        menu->addChildAtPosition(card, Anchor::Center);
-
-        auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(140.0f, 0.36f, 0.16f);
-        lbl->setColor({245, 246, 252});
-        menu->addChildAtPosition(lbl, Anchor::Left, {12.0f, 0.0f});
-
-        int curOrder = Config::get().getInt(key, defaultOrder);
-        auto* valBg = NineSlice::create("square02b_001.png");
-        valBg->setContentSize({44.0f, 20.0f});
-        valBg->setColor({30, 31, 46});
-        auto* valLbl = CCLabelBMFont::create(fmt::format("#{}", curOrder).c_str(), "bigFont.fnt");
-        valLbl->setScale(0.30f);
-        valLbl->setColor(getAccentColor());
-        valBg->addChildAtPosition(valLbl, Anchor::Center);
-        menu->addChildAtPosition(valBg, Anchor::Right, {-66.0f, 0.0f});
-
-        auto makeArrow = [&](float rotDeg, int delta) {
-            auto* bBg = NineSlice::create("square02b_001.png");
-            bBg->setContentSize({26.0f, 20.0f});
-            bBg->setColor({44, 46, 68});
-            if (auto* ic = makeIconSprite("axis_ic_chevron_left.png"_spr, 11.0f, getAccentColor())) {
-                ic->setRotation(rotDeg);
-                bBg->addChildAtPosition(ic, Anchor::Center);
-            }
-            return CCMenuItemExt::createSpriteExtra(bBg, [key, defaultOrder, delta, valLbl](auto) {
-                int v = Config::get().getInt(key, defaultOrder) + delta;
-                v = std::clamp(v, -50, 50);
-                Config::get().setInt(key, v);
-                Config::get().markDirty();
-                if (valLbl) valLbl->setString(fmt::format("#{}", v).c_str());
-            });
-        };
-
-        // Up moves label higher in stack (lower order index)
-        auto* upBtn = makeArrow(90.0f, -1);
-        upBtn->setPosition({m_width - 110.0f, 16.0f});
-        menu->addChild(upBtn);
-
-        // Down moves label lower in stack (higher order index)
-        auto* downBtn = makeArrow(-90.0f, +1);
-        downBtn->setPosition({m_width - 22.0f, 16.0f});
-        menu->addChild(downBtn);
-
-        m_parent->addChild(menu);
+        if (node && m_parent) {
+            m_parent->addChild(node);
+        }
     }
+
+    ScrollLayer* scrollLayer() const { return m_scroll; }
+    float contentWidth() const { return m_width; }
 
 private:
     CCNode* m_parent = nullptr;
     float m_width = 320.0f;
+    ScrollLayer* m_scroll = nullptr;
     CCNode* m_pendingLeftCard = nullptr;
     std::function<void()> m_onFavToggled;
 
@@ -1254,6 +1316,7 @@ protected:
 
     void onClose(CCObject* sender) override {
         Config::get().flushSave(true);
+        refreshLabelsListBadges();
         Popup::onClose(sender);
     }
 };
@@ -1370,12 +1433,624 @@ static int getDefaultStatusOrder(std::string const& key) {
     return 0;
 }
 
-static void addStatusItemOptions(MobileContentBuilder& b, std::string const& key, std::function<void(MobileContentBuilder&)> extra = nullptr) {
+static char const* getShortPosCode(int pos) {
+    static constexpr std::array<char const*, 9> kPosCodes = {
+        "TL", "TR", "BL", "BR", "TC", "BC", "CL", "CR", "C"
+    };
+    return kPosCodes[std::clamp(pos, 0, 8)];
+}
+
+static char const* getShortAlignName(int align) {
+    static constexpr std::array<char const*, 4> kAlignNames = {
+        "Auto", "Left", "Cntr", "Rght"
+    };
+    return kAlignNames[std::clamp(align, 0, 3)];
+}
+
+static void addStatusItemOptions(
+    MobileContentBuilder& b,
+    std::string const& key,
+    bool hasUnits,
+    std::function<void(MobileContentBuilder&)> extra = nullptr
+) {
     b.addAlignmentGrid("Position", key + ".pos");
-    b.addOrderControls("Stack Order", key + ".order", getDefaultStatusOrder(key));
     b.addCycle("Text Align", key + ".align", {"Auto", "Left", "Center", "Right"});
-    b.addToggle("Show Units", key + ".units");
+    if (hasUnits) {
+        b.addToggle("Show Units", key + ".units");
+    }
     if (extra) extra(b);
+}
+
+enum class StatusQuickKind {
+    None,
+    Units,
+    CheatHideLegit,
+    Clock12h,
+    MessageText
+};
+
+struct StatusLabelSpec {
+    std::string label;
+    std::string key;
+    bool hasUnits = false;
+    StatusQuickKind quick = StatusQuickKind::None;
+    OptionsBuilderFn extraOptions;
+};
+
+static std::vector<StatusLabelSpec> getAllStatusLabelSpecs() {
+    auto mk = [](std::string label, std::string key, bool hasUnits, StatusQuickKind quick, std::function<void(MobileContentBuilder&)> extra = nullptr) -> StatusLabelSpec {
+        OptionsBuilderFn fn = [key, hasUnits, extra](MobileContentBuilder& b) {
+            addStatusItemOptions(b, key, hasUnits, extra);
+        };
+        return {std::move(label), std::move(key), hasUnits, quick, std::move(fn)};
+    };
+
+    return {
+        mk("Cheat Indicator", "status.cheat_indicator", false, StatusQuickKind::CheatHideLegit, [](MobileContentBuilder& x) {
+            x.addToggle("Hide when Legit", "status.cheat_indicator.hide_legit");
+        }),
+        mk("FPS Counter", "status.fps", true, StatusQuickKind::Units),
+        mk("CPS Counter", "status.cps", true, StatusQuickKind::Units, [](MobileContentBuilder& x) {
+            x.addToggle("Show Max", "status.cps.max");
+            x.addToggle("Show Total", "status.cps.total");
+        }),
+        mk("Noclip Accuracy", "status.noclip_accuracy", true, StatusQuickKind::Units, [](MobileContentBuilder& x) {
+            x.addToggle("Only in Noclip", "status.noclip_accuracy.noclip_only");
+            x.addToggle("Show Prefix", "status.noclip_accuracy.prefix");
+        }),
+        mk("Noclip Deaths", "status.noclip_deaths", true, StatusQuickKind::Units, [](MobileContentBuilder& x) {
+            x.addToggle("Only in Noclip", "status.noclip_deaths.noclip_only");
+        }),
+        mk("Percentage", "status.percentage", true, StatusQuickKind::Units),
+        mk("Attempts", "status.attempts", true, StatusQuickKind::Units),
+        mk("Best Run", "status.best_run", true, StatusQuickKind::Units, [](MobileContentBuilder& x) {
+            x.addToggle("Accurate %", "status.best_run.accurate");
+            x.addToggle("Only Current %", "status.best_run.only_current");
+        }),
+        mk("Session Time", "status.session_time", false, StatusQuickKind::None),
+        mk("Clock", "status.clock", false, StatusQuickKind::Clock12h, [](MobileContentBuilder& x) {
+            x.addToggle("12-hour", "status.clock.twelve_hour");
+        }),
+        mk("Testmode", "status.testmode", false, StatusQuickKind::None),
+        mk("Custom Message", "status.message", false, StatusQuickKind::MessageText, [](MobileContentBuilder& x) {
+            x.addTextInput("Text", "status.message.text", "Axis");
+        }),
+        mk("Jumps", "status.jumps", true, StatusQuickKind::Units),
+        mk("Level Time", "status.level_time", true, StatusQuickKind::Units),
+        mk("Frame Counter", "status.frame", true, StatusQuickKind::Units),
+        mk("Position", "status.position", false, StatusQuickKind::None),
+        mk("Velocity", "status.velocity", false, StatusQuickKind::None),
+        mk("Dead", "status.dead", false, StatusQuickKind::None),
+        mk("Replay State", "status.replay_state", false, StatusQuickKind::None),
+    };
+}
+
+class AxisLabelsReorderList : public cocos2d::CCNode {
+public:
+    static constexpr float kRowH = 31.0f;
+    static constexpr float kRowGap = 3.0f;
+    static constexpr float kRowPitch = kRowH + kRowGap;
+
+    static AxisLabelsReorderList* getActive() {
+        return s_activeList;
+    }
+
+    static void refreshActiveRows() {
+        if (s_activeList) {
+            s_activeList->refreshAllBadges();
+        }
+    }
+
+    static AxisLabelsReorderList* create(float width, ScrollLayer* scroll) {
+        auto* ret = new AxisLabelsReorderList();
+        if (ret && ret->initList(width, scroll)) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    ~AxisLabelsReorderList() override {
+        if (s_activeList == this) {
+            s_activeList = nullptr;
+        }
+    }
+
+    bool handleTouchBegan(CCTouch* touch) {
+        if (!touch || !isEffectivelyVisible() || !isMainMenuTopModal()) return false;
+        if (m_dragIdx != -1 || m_rows.empty()) return false;
+
+        CCPoint worldPt = touch->getLocation();
+        if (m_scroll) {
+            CCPoint inScroll = m_scroll->convertToNodeSpace(worldPt);
+            auto scrollSz = m_scroll->getContentSize();
+            if (inScroll.x < 0.0f || inScroll.x > scrollSz.width ||
+                inScroll.y < 0.0f || inScroll.y > scrollSz.height) {
+                return false;
+            }
+        }
+
+        CCPoint localPt = this->convertToNodeSpace(worldPt);
+        // Far-left grip zone ("tre righe orizzontali che formano un quadrato")
+        if (localPt.x < -4.0f || localPt.x > 26.0f) return false;
+
+        float totalH = this->getContentSize().height;
+        if (localPt.y < -2.0f || localPt.y > totalH + 2.0f) return false;
+
+        for (int i = 0; i < static_cast<int>(m_rows.size()); ++i) {
+            float ry = slotBottomY(i);
+            if (localPt.y >= ry - 1.5f && localPt.y <= ry + kRowH + 1.5f) {
+                m_dragIdx = i;
+                m_dragTouchId = touch->getID();
+                m_lastTouchWorld = worldPt;
+                m_dragOffsetY = m_rows[i].rowNode->getPositionY() - localPt.y;
+                if (m_rows[i].rowNode) {
+                    m_rows[i].rowNode->stopAllActions();
+                    m_rows[i].rowNode->setZOrder(100);
+                }
+                setRowDragHighlight(m_rows[i], true);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool handleTouchMoved(CCTouch* touch) {
+        if (m_dragIdx == -1 || !touch || touch->getID() != m_dragTouchId) return false;
+        m_lastTouchWorld = touch->getLocation();
+        updateDragAtWorldPos(m_lastTouchWorld);
+        return true;
+    }
+
+    bool handleTouchEnded(CCTouch* touch) {
+        if (m_dragIdx == -1 || !touch || touch->getID() != m_dragTouchId) return false;
+        int idx = m_dragIdx;
+        m_dragIdx = -1;
+        m_dragTouchId = -1;
+
+        if (idx >= 0 && idx < static_cast<int>(m_rows.size())) {
+            auto& row = m_rows[idx];
+            if (row.rowNode) {
+                row.rowNode->stopAllActions();
+                row.rowNode->setZOrder(1);
+                row.rowNode->runAction(CCEaseSineOut::create(CCMoveTo::create(0.09f, {0.0f, slotBottomY(idx)})));
+            }
+            setRowDragHighlight(row, false);
+        }
+
+        saveOrderToConfig();
+        Config::get().flushSave(true);
+        return true;
+    }
+
+protected:
+    struct RowEntry {
+        StatusLabelSpec spec;
+        CCMenu* rowNode = nullptr;
+        NineSlice* cardBg = nullptr;
+        std::array<CCLayerColor*, 3> gripBars{};
+        CCMenuItemToggler* checkbox = nullptr;
+        NineSlice* quickBg = nullptr;
+        CCLabelBMFont* quickLbl = nullptr;
+        NineSlice* alignBg = nullptr;
+        CCLabelBMFont* alignLbl = nullptr;
+        NineSlice* posBg = nullptr;
+        CCLabelBMFont* posLbl = nullptr;
+    };
+
+    static inline AxisLabelsReorderList* s_activeList = nullptr;
+    ScrollLayer* m_scroll = nullptr;
+    float m_width = 334.0f;
+    std::vector<RowEntry> m_rows;
+    int m_dragIdx = -1;
+    int m_dragTouchId = -1;
+    float m_dragOffsetY = 0.0f;
+    CCPoint m_lastTouchWorld{};
+
+    static bool isMainMenuTopModal() {
+        auto* menuNode = reinterpret_cast<CCNode*>(s_activeMenu);
+        if (!menuNode || !menuNode->isVisible()) return false;
+        auto* scene = CCScene::get();
+        if (!scene) return false;
+        auto* children = scene->getChildren();
+        if (!children) return false;
+        FLAlertLayer* topAlert = nullptr;
+        int topZ = -2147483647;
+        for (unsigned int i = 0; i < children->count(); ++i) {
+            auto* n = static_cast<CCNode*>(children->objectAtIndex(i));
+            if (!n || !n->isVisible()) continue;
+            if (auto* alert = typeinfo_cast<FLAlertLayer*>(n)) {
+                if (alert->getZOrder() >= topZ) {
+                    topZ = alert->getZOrder();
+                    topAlert = alert;
+                }
+            }
+        }
+        return static_cast<CCNode*>(topAlert) == menuNode;
+    }
+
+    bool isEffectivelyVisible() {
+        for (CCNode* p = this; p != nullptr; p = p->getParent()) {
+            if (!p->isVisible()) return false;
+        }
+        return true;
+    }
+
+    float slotBottomY(int idx) const {
+        float totalH = this->getContentSize().height;
+        return totalH - static_cast<float>(idx + 1) * kRowH - static_cast<float>(idx) * kRowGap;
+    }
+
+    void setRowDragHighlight(RowEntry& r, bool dragging) {
+        auto acc = getAccentColor();
+        bool enabled = Config::get().getBool(r.spec.key, false);
+        if (r.cardBg) {
+            r.cardBg->setColor(dragging ? acc : getCardBgColor(enabled));
+            r.cardBg->setOpacity(dragging ? 235 : (enabled ? 225 : 175));
+        }
+        ccColor3B barCol = dragging ? ccColor3B{20, 20, 34} : ccColor3B{175, 180, 205};
+        for (auto* bar : r.gripBars) {
+            if (bar) bar->setColor(barCol);
+        }
+    }
+
+    void saveOrderToConfig() {
+        auto& cfg = Config::get();
+        for (int i = 0; i < static_cast<int>(m_rows.size()); ++i) {
+            cfg.setInt(m_rows[i].spec.key + ".order", i);
+        }
+        cfg.markDirty();
+    }
+
+    void updateRowBadges(RowEntry& r) {
+        auto& cfg = Config::get();
+        auto acc = getAccentColor();
+        bool enabled = cfg.getBool(r.spec.key, false);
+
+        if (r.cardBg && (m_dragIdx < 0 || &m_rows[m_dragIdx] != &r)) {
+            r.cardBg->setColor(getCardBgColor(enabled));
+            r.cardBg->setOpacity(enabled ? 225 : 175);
+        }
+
+        if (r.posLbl) {
+            int p = cfg.getInt(r.spec.key + ".pos", 0);
+            r.posLbl->setString(getShortPosCode(p));
+            r.posLbl->setColor(acc);
+        }
+
+        if (r.alignLbl) {
+            int al = cfg.getInt(r.spec.key + ".align", 0);
+            r.alignLbl->setString(getShortAlignName(al));
+            r.alignLbl->limitLabelWidth(34.0f, 0.27f, 0.14f);
+        }
+
+        if (r.quickBg && r.quickLbl) {
+            bool on = false;
+            switch (r.spec.quick) {
+                case StatusQuickKind::Units:
+                    on = cfg.getBool(r.spec.key + ".units", true);
+                    r.quickLbl->setString("Units");
+                    break;
+                case StatusQuickKind::CheatHideLegit:
+                    on = cfg.getBool("status.cheat_indicator.hide_legit", false);
+                    r.quickLbl->setString("Legit");
+                    break;
+                case StatusQuickKind::Clock12h:
+                    on = cfg.getBool("status.clock.twelve_hour", false);
+                    r.quickLbl->setString("12h");
+                    break;
+                case StatusQuickKind::MessageText:
+                    on = true;
+                    r.quickLbl->setString("Text");
+                    break;
+                default:
+                    break;
+            }
+            r.quickLbl->limitLabelWidth(40.0f, 0.27f, 0.14f);
+            r.quickBg->setColor(on ? acc : ccColor3B{36, 38, 56});
+            r.quickBg->setOpacity(on ? 225 : 210);
+            r.quickLbl->setColor(on ? ccColor3B{20, 20, 34} : ccColor3B{210, 214, 232});
+        }
+    }
+
+    void refreshAllBadges() {
+        for (auto& r : m_rows) {
+            updateRowBadges(r);
+        }
+    }
+
+    void updateDragAtWorldPos(CCPoint worldPt) {
+        if (m_dragIdx < 0 || m_dragIdx >= static_cast<int>(m_rows.size())) return;
+        CCPoint localPt = this->convertToNodeSpace(worldPt);
+        float totalH = this->getContentSize().height;
+        float maxBottom = std::max(0.0f, totalH - kRowH);
+        float newBottomY = std::clamp(localPt.y + m_dragOffsetY, 0.0f, maxBottom);
+
+        if (m_rows[m_dragIdx].rowNode) {
+            m_rows[m_dragIdx].rowNode->setPositionY(newBottomY);
+        }
+
+        float dragCenterY = newBottomY + kRowH * 0.5f;
+        int n = static_cast<int>(m_rows.size());
+        int targetIdx = std::clamp(static_cast<int>(std::floor((totalH - dragCenterY) / kRowPitch)), 0, n - 1);
+
+        if (targetIdx != m_dragIdx) {
+            int step = (targetIdx > m_dragIdx) ? 1 : -1;
+            while (m_dragIdx != targetIdx) {
+                int nextIdx = m_dragIdx + step;
+                std::swap(m_rows[m_dragIdx], m_rows[nextIdx]);
+                auto& displaced = m_rows[m_dragIdx];
+                if (displaced.rowNode) {
+                    displaced.rowNode->stopAllActions();
+                    displaced.rowNode->runAction(CCEaseSineOut::create(
+                        CCMoveTo::create(0.09f, {0.0f, slotBottomY(m_dragIdx)})
+                    ));
+                }
+                m_dragIdx = nextIdx;
+            }
+            saveOrderToConfig();
+        }
+    }
+
+    void update(float dt) override {
+        if (m_dragIdx == -1 || !m_scroll || !m_scroll->m_contentLayer) return;
+        if (!isEffectivelyVisible() || !isMainMenuTopModal()) {
+            m_dragIdx = -1;
+            m_dragTouchId = -1;
+            return;
+        }
+
+        CCPoint inScroll = m_scroll->convertToNodeSpace(m_lastTouchWorld);
+        float viewH = m_scroll->getContentSize().height;
+        float contentH = m_scroll->m_contentLayer->getContentSize().height;
+        if (contentH <= viewH + 1.0f) return;
+
+        float scrollDelta = 0.0f;
+        constexpr float kEdgeZone = 22.0f;
+        constexpr float kScrollSpeed = 165.0f;
+
+        if (inScroll.y > viewH - kEdgeZone) {
+            float factor = std::clamp((inScroll.y - (viewH - kEdgeZone)) / kEdgeZone, 0.25f, 1.0f);
+            scrollDelta = -kScrollSpeed * factor * dt; // move contentLayer down to reveal higher items
+        } else if (inScroll.y < kEdgeZone) {
+            float factor = std::clamp((kEdgeZone - inScroll.y) / kEdgeZone, 0.25f, 1.0f);
+            scrollDelta = kScrollSpeed * factor * dt; // move contentLayer up to reveal lower items
+        }
+
+        if (std::abs(scrollDelta) > 0.001f) {
+            float curY = m_scroll->m_contentLayer->getPositionY();
+            float minY = std::min(0.0f, viewH - contentH);
+            float clampedY = std::clamp(curY + scrollDelta, minY, 0.0f);
+            if (std::abs(clampedY - curY) > 0.001f) {
+                m_scroll->m_contentLayer->setPositionY(clampedY);
+                updateDragAtWorldPos(m_lastTouchWorld);
+            }
+        }
+    }
+
+    bool initList(float width, ScrollLayer* scroll) {
+        if (!CCNode::init()) return false;
+        m_width = width;
+        m_scroll = scroll;
+        s_activeList = this;
+
+        auto specs = getAllStatusLabelSpecs();
+        auto& cfg = Config::get();
+
+        // Sort strictly according to saved .order (fallback to default index)
+        std::vector<std::pair<int, StatusLabelSpec>> ordered;
+        ordered.reserve(specs.size());
+        for (auto& sp : specs) {
+            int ord = cfg.getInt(sp.key + ".order", getDefaultStatusOrder(sp.key));
+            ordered.emplace_back(ord, std::move(sp));
+        }
+        std::stable_sort(ordered.begin(), ordered.end(), [](auto const& a, auto const& b) {
+            return a.first < b.first;
+        });
+
+        int n = static_cast<int>(ordered.size());
+        float totalH = static_cast<float>(n) * kRowH + static_cast<float>(std::max(0, n - 1)) * kRowGap;
+        this->setContentSize({width, totalH});
+        this->setAnchorPoint({0.5f, 0.5f});
+
+        m_rows.clear();
+        m_rows.resize(n);
+
+        for (int i = 0; i < n; ++i) {
+            RowEntry& row = m_rows[i];
+            row.spec = std::move(ordered[i].second);
+            std::string const key = row.spec.key;
+            std::string const label = row.spec.label;
+
+            auto* menu = CCMenu::create();
+            menu->setContentSize({width, kRowH});
+            menu->ignoreAnchorPointForPosition(false);
+            menu->setAnchorPoint({0.0f, 0.0f});
+            menu->setPosition({0.0f, slotBottomY(i)});
+            this->addChild(menu, 1);
+            row.rowNode = menu;
+
+            bool curVal = cfg.getBool(key, false);
+            auto* bg = NineSlice::create("square02b_001.png");
+            bg->setContentSize({width - 2.0f, kRowH - 2.0f});
+            bg->setColor(getCardBgColor(curVal));
+            bg->setOpacity(curVal ? 225 : 175);
+            menu->addChildAtPosition(bg, Anchor::Center);
+            row.cardBg = bg;
+
+            // Far left: three horizontal lines forming a 12x12 square (≡ drag handle)
+            auto* gripContainer = CCNode::create();
+            gripContainer->setContentSize({12.0f, 12.0f});
+            gripContainer->setAnchorPoint({0.5f, 0.5f});
+            gripContainer->setPosition({13.0f, kRowH * 0.5f});
+            for (int bIdx = 0; bIdx < 3; ++bIdx) {
+                auto* bar = CCLayerColor::create({175, 180, 205, 235}, 12.0f, 2.0f);
+                bar->setPosition({0.0f, static_cast<float>(bIdx) * 5.0f});
+                gripContainer->addChild(bar);
+                row.gripBars[bIdx] = bar;
+            }
+            menu->addChild(gripContainer, 2);
+
+            // Square checkbox on left
+            auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.58f, [this, key](CCMenuItemToggler* sender) {
+                bool newVal = !sender->isToggled();
+                Config::get().setBool(key, newVal);
+                Config::get().markDirty();
+                for (auto& r : m_rows) {
+                    if (r.spec.key == key) {
+                        updateRowBadges(r);
+                        break;
+                    }
+                }
+            });
+            toggler->toggle(curVal);
+            toggler->setPosition({33.0f, kRowH * 0.5f});
+            menu->addChild(toggler, 2);
+            row.checkbox = toggler;
+
+            // Label name
+            auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
+            lbl->setAnchorPoint({0.0f, 0.5f});
+            lbl->limitLabelWidth(104.0f, 0.34f, 0.15f);
+            lbl->setColor({245, 246, 252});
+            lbl->setPosition({45.0f, kRowH * 0.5f});
+            menu->addChild(lbl, 2);
+
+            // Tap zone over label name toggles checkbox cleanly
+            auto* tapZone = CCNode::create();
+            tapZone->setContentSize({108.0f, kRowH - 4.0f});
+            auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [toggler](auto) {
+                if (toggler) toggler->activate();
+            });
+            tapBtn->m_scaleMultiplier = 1.0f;
+            tapBtn->setPosition({98.0f, kRowH * 0.5f});
+            menu->addChild(tapBtn, 1);
+
+            // ---- Right side: all options for this label ----
+            // 1. Gear (Full options popup) at far right (x = width - 14)
+            CCSprite* gearSpr = makeIconSprite("axis_ic_settings.png"_spr, 12.5f, getAccentColor());
+            if (!gearSpr) {
+                gearSpr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn02_001.png");
+                if (gearSpr) gearSpr->setScale(0.46f);
+            }
+            if (gearSpr) {
+                auto optsFn = row.spec.extraOptions;
+                auto* gearBtn = CCMenuItemExt::createSpriteExtra(gearSpr, [label, optsFn](auto) {
+                    if (auto* pop = AxisMobileOptionsPopup::create(label, optsFn)) {
+                        pop->show();
+                    }
+                });
+                gearBtn->setPosition({width - 14.0f, kRowH * 0.5f});
+                menu->addChild(gearBtn, 2);
+            }
+
+            // 2. Favorite Star (x = width - 33)
+            auto* starOff = makeIconSprite("axis_ic_star.png"_spr, 11.0f, {135, 140, 165});
+            auto* starOn = makeIconSprite("axis_ic_star_fill.png"_spr, 11.0f, {255, 212, 68});
+            if (starOff && starOn) {
+                starOff->setOpacity(115);
+                auto* favBtn = CCMenuItemExt::createToggler(starOn, starOff, [key, label](CCMenuItemToggler*) {
+                    Config::get().toggleFavorite(key, label);
+                });
+                favBtn->toggle(Config::get().isFavorite(key));
+                favBtn->setPosition({width - 33.0f, kRowH * 0.5f});
+                menu->addChild(favBtn, 2);
+            }
+
+            // 3. Position Pill [TL] (x = width - 58, w = 30) -> 1-tap 3x3 picker
+            auto* posBg = NineSlice::create("square02b_001.png");
+            posBg->setContentSize({30.0f, 19.0f});
+            posBg->setColor({36, 38, 56});
+            posBg->setOpacity(220);
+            auto* posLbl = CCLabelBMFont::create("TL", "bigFont.fnt");
+            posLbl->setScale(0.28f);
+            posBg->addChildAtPosition(posLbl, Anchor::Center);
+            row.posBg = posBg;
+            row.posLbl = posLbl;
+            auto* posBtn = CCMenuItemExt::createSpriteExtra(posBg, [this, label, key](auto) {
+                if (auto* pop = AxisPositionPickerPopup::create(label, key + ".pos", [this](int) {
+                    refreshAllBadges();
+                })) {
+                    pop->show();
+                }
+            });
+            posBtn->setPosition({width - 58.0f, kRowH * 0.5f});
+            menu->addChild(posBtn, 2);
+
+            // 4. Text Align Pill [Auto] (x = width - 96, w = 38) -> 1-tap cycle
+            auto* alignBg = NineSlice::create("square02b_001.png");
+            alignBg->setContentSize({38.0f, 19.0f});
+            alignBg->setColor({36, 38, 56});
+            alignBg->setOpacity(215);
+            auto* alignLbl = CCLabelBMFont::create("Auto", "bigFont.fnt");
+            alignLbl->setScale(0.27f);
+            alignLbl->setColor({220, 224, 240});
+            alignBg->addChildAtPosition(alignLbl, Anchor::Center);
+            row.alignBg = alignBg;
+            row.alignLbl = alignLbl;
+            auto* alignBtn = CCMenuItemExt::createSpriteExtra(alignBg, [this, key](auto) {
+                int nextAl = (Config::get().getInt(key + ".align", 0) + 1) % 4;
+                Config::get().setInt(key + ".align", nextAl);
+                Config::get().markDirty();
+                refreshAllBadges();
+            });
+            alignBtn->setPosition({width - 96.0f, kRowH * 0.5f});
+            menu->addChild(alignBtn, 2);
+
+            // 5. Quick Label-Specific Pill (x = width - 142, w = 46)
+            if (row.spec.quick != StatusQuickKind::None) {
+                auto* qBg = NineSlice::create("square02b_001.png");
+                qBg->setContentSize({46.0f, 19.0f});
+                auto* qLbl = CCLabelBMFont::create("", "bigFont.fnt");
+                qLbl->setScale(0.27f);
+                qBg->addChildAtPosition(qLbl, Anchor::Center);
+                row.quickBg = qBg;
+                row.quickLbl = qLbl;
+
+                StatusQuickKind qKind = row.spec.quick;
+                auto* qBtn = CCMenuItemExt::createSpriteExtra(qBg, [this, key, qKind](auto) {
+                    auto& c = Config::get();
+                    if (qKind == StatusQuickKind::Units) {
+                        bool nv = !c.getBool(key + ".units", true);
+                        c.setBool(key + ".units", nv);
+                        c.markDirty();
+                        refreshAllBadges();
+                    } else if (qKind == StatusQuickKind::CheatHideLegit) {
+                        bool nv = !c.getBool("status.cheat_indicator.hide_legit", false);
+                        c.setBool("status.cheat_indicator.hide_legit", nv);
+                        c.markDirty();
+                        refreshAllBadges();
+                    } else if (qKind == StatusQuickKind::Clock12h) {
+                        bool nv = !c.getBool("status.clock.twelve_hour", false);
+                        c.setBool("status.clock.twelve_hour", nv);
+                        c.markDirty();
+                        refreshAllBadges();
+                    } else if (qKind == StatusQuickKind::MessageText) {
+                        std::string cur = c.getString("status.message.text", "Axis");
+                        if (auto* pop = AxisTextEditPopup::create("Message Text", cur, "Axis", [this](std::string const& txt) {
+                            Config::get().setString("status.message.text", txt);
+                            Config::get().markDirty();
+                            refreshAllBadges();
+                        })) {
+                            pop->show();
+                        }
+                    }
+                });
+                qBtn->setPosition({width - 142.0f, kRowH * 0.5f});
+                menu->addChild(qBtn, 2);
+            }
+
+            updateRowBadges(row);
+        }
+
+        this->scheduleUpdate();
+        return true;
+    }
+};
+
+static void refreshLabelsListBadges() {
+    AxisLabelsReorderList::refreshActiveRows();
 }
 
 static OptionsBuilderFn makeNoclipOptions() {
@@ -1537,7 +2212,7 @@ static OptionsBuilderFn makeTrailCuttingOptions() {
 }
 
 static std::vector<SearchableHack> getAllSearchableHacks() {
-    return {
+    std::vector<SearchableHack> hacks = {
         // Level (working Android gameplay features only)
         {"Level", "Noclip", "level.noclip", makeNoclipOptions()},
         {"Level", "Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions()},
@@ -1644,38 +2319,8 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Creator", "Smooth Trail", "creator.smooth_editor_trail", nullptr},
         {"Creator", "Toolbox Bypass", "creator.toolbox_button_bypass", nullptr},
 
-        // Labels (QOLMod-style)
+        // Labels + Settings
         {"Labels", "Hide Labels", "status.hide", nullptr},
-        {"Labels", "Cheat Indicator", "status.cheat_indicator", [](MobileContentBuilder& b) {
-            addStatusItemOptions(b, "status.cheat_indicator", [](MobileContentBuilder& sb) {
-                sb.addToggle("Hide when Legit", "status.cheat_indicator.hide_legit");
-            });
-        }},
-        {"Labels", "FPS Counter", "status.fps", [](MobileContentBuilder& b) { addStatusItemOptions(b, "status.fps"); }},
-        {"Labels", "CPS Counter", "status.cps", [](MobileContentBuilder& b) {
-            addStatusItemOptions(b, "status.cps", [](MobileContentBuilder& sb) {
-                sb.addToggle("Show Max", "status.cps.max");
-                sb.addToggle("Show Total", "status.cps.total");
-            });
-        }},
-        {"Labels", "Noclip Accuracy", "status.noclip_accuracy", [](MobileContentBuilder& b) {
-            addStatusItemOptions(b, "status.noclip_accuracy", [](MobileContentBuilder& sb) {
-                sb.addToggle("Only in Noclip", "status.noclip_accuracy.noclip_only");
-                sb.addToggle("Show Prefix", "status.noclip_accuracy.prefix");
-            });
-        }},
-        {"Labels", "Noclip Deaths", "status.noclip_deaths", [](MobileContentBuilder& b) {
-            addStatusItemOptions(b, "status.noclip_deaths", [](MobileContentBuilder& sb) {
-                sb.addToggle("Only in Noclip", "status.noclip_deaths.noclip_only");
-            });
-        }},
-        {"Labels", "Percentage", "status.percentage", [](MobileContentBuilder& b) { addStatusItemOptions(b, "status.percentage"); }},
-        {"Labels", "Best Run", "status.best_run", [](MobileContentBuilder& b) {
-            addStatusItemOptions(b, "status.best_run", [](MobileContentBuilder& sb) {
-                sb.addToggle("Accurate %", "status.best_run.accurate");
-                sb.addToggle("Only Current %", "status.best_run.only_current");
-            });
-        }},
         {"Labels", "Hide Rec Label", "status.hide_recording_label", nullptr},
 
         // Universal & Settings
@@ -1690,6 +2335,10 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Settings", "No Transition", "universal.no_transition", nullptr},
         {"Settings", "Transparent Lists", "universal.transparent_lists", nullptr},
     };
+    for (auto const& sp : getAllStatusLabelSpecs()) {
+        hacks.push_back({"Labels", sp.label, sp.key, sp.extraOptions, nullptr});
+    }
+    return hacks;
 }
 
 // ============================================================================
@@ -2005,64 +2654,19 @@ protected:
             b.addToggle("Toolbox Bypass", "creator.toolbox_button_bypass");
         }});
 
-        // 6. Labels (Eclipse-style Status HUD: 3x3 grid + stack order inside each label's gear popup)
+        // 6. Labels (Vertical stacked Eclipse-style list: hold ≡ on far left to drag-reorder, checkbox on left, options on right)
         m_tabs.push_back({"Labels", "axis_ic_tag.png"_spr, [](MobileContentBuilder& b) {
-            b.addHeader("Status HUD");
+            b.addHeader("Appearance & Visibility");
             b.addToggle("Hide All Labels", "status.hide");
             b.addToggle("Hide Rec Label", "status.hide_recording_label");
-            b.addToggle("Cheat Indicator", "status.cheat_indicator", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.cheat_indicator", [](MobileContentBuilder& x) {
-                    x.addToggle("Hide when Legit", "status.cheat_indicator.hide_legit");
-                });
-            });
-            b.addToggle("FPS Counter", "status.fps", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.fps"); });
-            b.addToggle("CPS Counter", "status.cps", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.cps", [](MobileContentBuilder& x) {
-                    x.addToggle("Show Max", "status.cps.max");
-                    x.addToggle("Show Total", "status.cps.total");
-                });
-            });
-            b.addToggle("Noclip Accuracy", "status.noclip_accuracy", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.noclip_accuracy", [](MobileContentBuilder& x) {
-                    x.addToggle("Only in Noclip", "status.noclip_accuracy.noclip_only");
-                    x.addToggle("Show Prefix", "status.noclip_accuracy.prefix");
-                });
-            });
-            b.addToggle("Noclip Deaths", "status.noclip_deaths", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.noclip_deaths", [](MobileContentBuilder& x) {
-                    x.addToggle("Only in Noclip", "status.noclip_deaths.noclip_only");
-                });
-            });
-            b.addToggle("Percentage", "status.percentage", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.percentage"); });
-            b.addToggle("Best Run", "status.best_run", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.best_run", [](MobileContentBuilder& x) {
-                    x.addToggle("Accurate %", "status.best_run.accurate");
-                    x.addToggle("Only Current %", "status.best_run.only_current");
-                });
-            });
-            b.addToggle("Attempts", "status.attempts", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.attempts"); });
-            b.addToggle("Jumps", "status.jumps", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.jumps"); });
-            b.addToggle("Level Time", "status.level_time", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.level_time"); });
-            b.addToggle("Session Time", "status.session_time", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.session_time"); });
-            b.addToggle("Clock", "status.clock", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.clock", [](MobileContentBuilder& x) {
-                    x.addToggle("12-hour", "status.clock.twelve_hour");
-                });
-            });
-            b.addToggle("Testmode", "status.testmode", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.testmode"); });
-            b.addToggle("Position", "status.position", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.position"); });
-            b.addToggle("Velocity", "status.velocity", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.velocity"); });
-            b.addToggle("Replay State", "status.replay_state", [](MobileContentBuilder& sb) { addStatusItemOptions(sb, "status.replay_state"); });
-            b.addToggle("Custom Message", "status.message", [](MobileContentBuilder& sb) {
-                addStatusItemOptions(sb, "status.message", [](MobileContentBuilder& x) {
-                    x.addTextInput("Text", "status.message.text", "Axis");
-                });
-            });
-
-            b.addHeader("Appearance");
             b.addCycle("Font", "status.font", {"Big Font", "Chat Font", "Gold Font"});
             b.addFloatSlider("Label Scale", "status.scale", 0.3f, 2.0f, 2, "x");
             b.addFloatSlider("Label Opacity", "status.opacity", 0.1f, 1.0f, 2, "");
+
+            b.addHeader("Status Labels (Hold = to Reorder)");
+            if (auto* list = AxisLabelsReorderList::create(b.contentWidth(), b.scrollLayer())) {
+                b.addCustomNode(list);
+            }
         }});
 
         // 7. Settings (Cheat Safety + Universal Audio/Visual + Floating Ball + Theme + Quick Actions)
@@ -2229,7 +2833,7 @@ protected:
         scroll->setPosition({2.0f, 3.0f});
 
         {
-            MobileContentBuilder builder(scroll->m_contentLayer, listSize.width - 6.0f);
+            MobileContentBuilder builder(scroll->m_contentLayer, listSize.width - 6.0f, scroll);
             m_tabs[idx].draw(builder);
             builder.finalize();
         }
@@ -3176,8 +3780,24 @@ class $modify(AxisBallTouchHook, cocos2d::CCTouchDispatcher) {
 
     void touches(cocos2d::CCSet* pTouches, cocos2d::CCEvent* pEvent, unsigned int uIndex) {
         if (pTouches) {
-            if (auto* ball = AxisFloatingBall::get(); ball && ball->shouldShow() && !AxisFloatingBall::isAnyMenuOpen()) {
-                if (auto* touch = static_cast<CCTouch*>(pTouches->anyObject())) {
+            if (auto* touch = static_cast<CCTouch*>(pTouches->anyObject())) {
+                if (auto* list = AxisLabelsReorderList::getActive()) {
+                    switch (uIndex) {
+                        case ccTouchType::CCTOUCHBEGAN:
+                            if (list->handleTouchBegan(touch)) return;
+                            break;
+                        case ccTouchType::CCTOUCHMOVED:
+                            if (list->handleTouchMoved(touch)) return;
+                            break;
+                        case ccTouchType::CCTOUCHENDED:
+                        case ccTouchType::CCTOUCHCANCELLED:
+                            if (list->handleTouchEnded(touch)) return;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+                if (auto* ball = AxisFloatingBall::get(); ball && ball->shouldShow() && !AxisFloatingBall::isAnyMenuOpen()) {
                     switch (uIndex) {
                         case ccTouchType::CCTOUCHBEGAN:
                             if (ball->handleTouchBegan(touch)) return;

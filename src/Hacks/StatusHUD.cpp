@@ -89,7 +89,7 @@ static void sortAnchorChildren(CCNode* anchorNode, CCPoint anchorPt) {
         n->setPositionX(bb.size.width * modX);
 
         if (anchorPt.y <= 0.01f) {
-            n->setPositionY(y + h * 0.5f);
+            n->setPositionY(totalHeight - y - h * 0.5f);
         } else if (anchorPt.y < 0.99f) {
             n->setPositionY((totalHeight * 0.5f) - y - h * 0.5f);
         } else {
@@ -132,6 +132,9 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         int order = -999;
         int alignMode = -1;
         bool visible = false;
+        bool styleApplied = false;
+        float appliedScale = -1.0f;
+        GLubyte appliedOpacity = 0;
         std::string text;
         ccColor3B color{255, 255, 255};
         bool isDot = false;
@@ -214,10 +217,16 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         }
         m_fields->m_normScale = normScale;
 
+        auto& cfg = Config::get();
+        float initBaseScale = normScale * std::clamp(cfg.getFloat("status.scale", 0.75f), 0.2f, 3.0f);
+        GLubyte initOpacity = static_cast<GLubyte>(std::clamp(cfg.getFloat("status.opacity", 0.60f), 0.05f, 1.0f) * 255.0f);
+
         for (int s = 0; s < kSlotCount; ++s) {
             auto* lbl = CCLabelBMFont::create("", fontFile);
             if (!lbl) continue;
             lbl->setAnchorPoint({0.5f, 0.5f});
+            lbl->setScale(initBaseScale);
+            lbl->setOpacity(initOpacity);
             lbl->setVisible(false);
             m_fields->m_anchors[0]->addChild(lbl);
 
@@ -563,10 +572,17 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
                 dirtyAnchors[want.anchor] = true;
             }
 
-            if (styleChanged || want.isDot != slot.isDot) {
+            float targetScale = want.isDot ? (baseScale * 1.45f) : baseScale;
+            GLubyte targetOpacity = want.isDot ? static_cast<GLubyte>(std::min(255, static_cast<int>(opacity) + 60)) : opacity;
+            if (!slot.styleApplied || want.isDot != slot.isDot ||
+                std::abs(slot.appliedScale - targetScale) > 0.0005f ||
+                slot.appliedOpacity != targetOpacity) {
                 slot.isDot = want.isDot;
-                lbl->setScale(want.isDot ? (baseScale * 1.45f) : baseScale);
-                lbl->setOpacity(want.isDot ? static_cast<GLubyte>(std::min(255, static_cast<int>(opacity) + 60)) : opacity);
+                slot.styleApplied = true;
+                slot.appliedScale = targetScale;
+                slot.appliedOpacity = targetOpacity;
+                lbl->setScale(targetScale);
+                lbl->setOpacity(targetOpacity);
                 dirtyAnchors[want.anchor] = true;
             }
 

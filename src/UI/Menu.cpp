@@ -1008,10 +1008,10 @@ void Menu::drawStatusWindow() {
     });
 
     static const char* fonts[] = {"Big Font", "Chat Font", "Gold Font"};
-    int fIdx = std::clamp(Config::get().getInt("status.font", 1), 0, 2);
+    int fIdx = std::clamp(Config::get().getInt("status.font", 0), 0, 2);
     std::string fontLabel = fmt::format("Font: {}", fonts[fIdx]);
     Theme::submenuPopup(fontLabel.c_str(), "status_font", [] {
-        int& f = Config::get().refInt("status.font", 1);
+        int& f = Config::get().refInt("status.font", 0);
         for (int i = 0; i < 3; ++i) {
             if (ImGui::RadioButton(fonts[i], f == i)) { f = i; Config::get().markDirty(); }
         }
@@ -1026,8 +1026,8 @@ void Menu::drawStatusWindow() {
     Theme::toggle("Hide Status", "status.hide");
     Theme::toggle("Hide Recording Label", "status.hide_recording_label");
 
-    auto statusItem = [](const char* label, const std::string& key, std::function<void()> extra = nullptr, bool showPrefix = false) {
-        Theme::toggleWithPopup(label, key, "", [key, extra, showPrefix] {
+    auto statusItem = [](const char* label, const std::string& key, std::function<void()> extra = nullptr, bool hasUnits = true) {
+        Theme::toggleWithPopup(label, key, "", [key, extra, hasUnits] {
             static const char* positions[] = {
                 "Top-left", "Top-right", "Bottom-left", "Bottom-right",
                 "Top-centre", "Bottom-centre", "Center-left", "Center-right", "Centre"
@@ -1078,10 +1078,9 @@ void Menu::drawStatusWindow() {
                 }
             });
 
-            if (showPrefix) {
-                Theme::toggle("Show Prefix", key + ".prefix");
+            if (hasUnits) {
+                Theme::toggle("Show Units", key + ".units");
             }
-            Theme::toggle("Show Units", key + ".units");
             if (extra) {
                 extra();
             }
@@ -1093,16 +1092,16 @@ void Menu::drawStatusWindow() {
         if (ImGui::InputText("Message", &msg)) {
             Config::get().markDirty();
         }
-    });
-    statusItem("Testmode", "status.testmode");
+    }, false);
+    statusItem("Testmode", "status.testmode", nullptr, false);
     statusItem("Cheat Indicator", "status.cheat_indicator", [] {
         Theme::toggle("Hide when Legit", "status.cheat_indicator.hide_legit");
-    });
+    }, false);
     statusItem("FPS Counter", "status.fps");
     statusItem("CPS Counter", "status.cps", [] {
         Theme::toggle("Show max", "status.cps.max");
         Theme::toggle("Show total", "status.cps.total");
-    }, false);
+    });
     statusItem("Best Run", "status.best_run", [] {
         Theme::toggle("Accurate Percentage", "status.best_run.accurate");
         Theme::toggle("Only from Current %", "status.best_run.only_current");
@@ -1118,15 +1117,15 @@ void Menu::drawStatusWindow() {
     statusItem("Jumps", "status.jumps");
     statusItem("Percentage", "status.percentage");
     statusItem("Level Time", "status.level_time");
-    statusItem("Session Time", "status.session_time");
+    statusItem("Session Time", "status.session_time", nullptr, false);
     statusItem("Clock", "status.clock", [] {
         Theme::toggle("12-hour", "status.clock.twelve_hour");
-    });
+    }, false);
     statusItem("Frame Counter", "status.frame");
-    statusItem("Position", "status.position");
-    statusItem("Velocity", "status.velocity");
-    statusItem("Dead", "status.dead");
-    statusItem("Replay State", "status.replay_state");
+    statusItem("Position", "status.position", nullptr, false);
+    statusItem("Velocity", "status.velocity", nullptr, false);
+    statusItem("Dead", "status.dead", nullptr, false);
+    statusItem("Replay State", "status.replay_state", nullptr, false);
 }
 
 // ============================================================================

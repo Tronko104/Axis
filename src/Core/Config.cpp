@@ -234,10 +234,12 @@ void Config::applyDefaults() {
     m_strings["status.message.text"] = "Axis";
     m_bools["status.best_run.accurate"] = true;
     m_bools["status.best_run.only_current"] = false;
+    m_bools["status.best_run.units"] = true;
     m_bools["status.clock.twelve_hour"] = false;
     m_bools["status.level_time.units"] = true;
     m_bools["status.attempts.units"] = true;
     m_bools["status.jumps.units"] = true;
+    m_bools["status.frame.units"] = true;
     m_bools["status.show_in_editor"] = true;
     m_bools["status.hide_recording_label"] = false;
 
