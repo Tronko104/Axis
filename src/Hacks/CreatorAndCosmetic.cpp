@@ -463,6 +463,7 @@ class $modify(AxisDefaultSongHook, SongSelectNode) {
 // ============================================================================
 // EditorOptionsLayer: Toolbox Button Bypass
 // ============================================================================
+#ifndef GEODE_IS_WINDOWS
 class $modify(AxisToolboxBypassHook, EditorOptionsLayer) {
     void onButtonRows(CCObject* sender) {
         if (Config::get().getBool("creator.toolbox_button_bypass", false) && sender) {
@@ -486,6 +487,7 @@ class $modify(AxisToolboxBypassHook, EditorOptionsLayer) {
         EditorOptionsLayer::onButtonsPerRow(sender);
     }
 };
+#endif
 
 // ============================================================================
 // DrawGridLayer: Hide Grid
@@ -596,7 +598,7 @@ class $modify(AxisGameObjectHook, GameObject) {
 };
 
 class $modify(AxisTrajectoryEffectObjHook, EffectGameObject) {
-    void triggerObject(GJBaseGameLayer* layer, int uniqueID, gd::vector<int> const* remapKeys) {
+    void triggerObject(GJBaseGameLayer* layer, int uniqueID, std::vector<int> const* remapKeys) {
         if (isTrajectorySimulating()) {
             return;
         }
@@ -726,7 +728,7 @@ class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
                 GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
                 return;
             }
-            gd::vector<GameObject*> filtered;
+            std::vector<GameObject*> filtered;
             filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
             GJBaseGameLayer::collisionCheckObjects(
                 player,
