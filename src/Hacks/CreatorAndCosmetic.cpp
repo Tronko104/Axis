@@ -126,7 +126,7 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
         GLubyte m_savedBgOpacity = 75;
         std::vector<std::pair<CCNode*, bool>> m_savedChildVis;
         CCMenu* m_hideToggleMenu = nullptr;
-        cocos2d::extension::CCScale9Sprite* m_hideBg = nullptr;
+        CCSprite* m_hideBg = nullptr;
         CCSprite* m_eyeOpenSpr = nullptr;
         CCSprite* m_eyeClosedSpr = nullptr;
     };
@@ -146,11 +146,11 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
                     node->setVisible(false);
                 }
             }
-            if (f->m_hideBg) f->m_hideBg->setOpacity(45);
+            if (f->m_hideBg) f->m_hideBg->setOpacity(55);
             if (f->m_eyeOpenSpr) f->m_eyeOpenSpr->setVisible(false);
             if (f->m_eyeClosedSpr) {
                 f->m_eyeClosedSpr->setVisible(true);
-                f->m_eyeClosedSpr->setOpacity(120);
+                f->m_eyeClosedSpr->setOpacity(135);
             }
         } else {
             f->m_pauseHidden = false;
@@ -163,10 +163,10 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
                 }
             }
             f->m_savedChildVis.clear();
-            if (f->m_hideBg) f->m_hideBg->setOpacity(90);
+            if (f->m_hideBg) f->m_hideBg->setOpacity(105);
             if (f->m_eyeOpenSpr) {
                 f->m_eyeOpenSpr->setVisible(true);
-                f->m_eyeOpenSpr->setOpacity(185);
+                f->m_eyeOpenSpr->setOpacity(195);
             }
             if (f->m_eyeClosedSpr) f->m_eyeClosedSpr->setVisible(false);
         }
@@ -202,8 +202,12 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
         if (cfg.getBool("cosmetic.hide_pause_menu", false) || cfg.getBool("interface.hide_pause_menu", false)) {
             auto* f = m_fields.self();
             auto* dir = CCDirector::sharedDirector();
-            float right = dir->getScreenRight();
-            float bottom = dir->getScreenBottom();
+            CCPoint btnPos{dir->getScreenRight() - 72.0f, dir->getScreenTop() - 36.0f};
+            if (auto* optBtn = this->getChildByIDRecursive("options-button"); optBtn && optBtn->getParent()) {
+                auto worldPos = optBtn->getParent()->convertToWorldSpace(optBtn->getPosition());
+                auto localPos = this->convertToNodeSpace(worldPos);
+                btnPos = CCPoint{localPos.x - 36.0f, localPos.y};
+            }
 
             auto* toggleMenu = CCMenu::create();
             toggleMenu->setID("axis-hide-pause-menu"_spr);
@@ -211,15 +215,17 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
             this->addChild(toggleMenu, 999);
             f->m_hideToggleMenu = toggleMenu;
 
+            constexpr float kDia = 24.0f;
             auto* wrap = CCNode::create();
-            wrap->setContentSize({22.0f, 22.0f});
+            wrap->setContentSize({kDia, kDia});
 
-            auto* bg = cocos2d::extension::CCScale9Sprite::create("square02b_001.png");
-            if (bg) {
-                bg->setContentSize({22.0f, 22.0f});
+            if (auto* bg = CCSprite::create("axis_ic_circle_bg.png"_spr)) {
+                auto sz = bg->getContentSize();
+                float maxD = std::max(sz.width, sz.height);
+                if (maxD > 0.01f) bg->setScale(kDia / maxD);
                 bg->setColor({18, 18, 28});
-                bg->setOpacity(90);
-                bg->setPosition({11.0f, 11.0f});
+                bg->setOpacity(105);
+                bg->setPosition({kDia * 0.5f, kDia * 0.5f});
                 wrap->addChild(bg, 0);
                 f->m_hideBg = bg;
             }
@@ -227,10 +233,10 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
             if (auto* openIc = CCSprite::create("axis_ic_eye.png"_spr)) {
                 auto sz = openIc->getContentSize();
                 float maxD = std::max(sz.width, sz.height);
-                if (maxD > 0.01f) openIc->setScale(13.0f / maxD);
+                if (maxD > 0.01f) openIc->setScale(14.0f / maxD);
                 openIc->setColor({235, 238, 250});
-                openIc->setOpacity(185);
-                openIc->setPosition({11.0f, 11.0f});
+                openIc->setOpacity(195);
+                openIc->setPosition({kDia * 0.5f, kDia * 0.5f});
                 wrap->addChild(openIc, 1);
                 f->m_eyeOpenSpr = openIc;
             }
@@ -238,10 +244,10 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
             if (auto* closedIc = CCSprite::create("axis_ic_eye_off.png"_spr)) {
                 auto sz = closedIc->getContentSize();
                 float maxD = std::max(sz.width, sz.height);
-                if (maxD > 0.01f) closedIc->setScale(13.0f / maxD);
+                if (maxD > 0.01f) closedIc->setScale(14.0f / maxD);
                 closedIc->setColor({235, 238, 250});
-                closedIc->setOpacity(120);
-                closedIc->setPosition({11.0f, 11.0f});
+                closedIc->setOpacity(135);
+                closedIc->setPosition({kDia * 0.5f, kDia * 0.5f});
                 closedIc->setVisible(false);
                 wrap->addChild(closedIc, 1);
                 f->m_eyeClosedSpr = closedIc;
@@ -252,7 +258,7 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
             });
             btn->setID("axis-hide-pause-toggle"_spr);
             btn->m_scaleMultiplier = 1.08f;
-            btn->setPosition({right - 22.0f, bottom + 22.0f});
+            btn->setPosition(btnPos);
             toggleMenu->addChild(btn);
         }
     }
