@@ -1,23 +1,54 @@
 # Axis — Geometry Dash Mod Menu
 
-**Axis** is a full-featured **Geometry Dash** mod menu built with [Geode SDK](https://geode-sdk.org/) and `gd-imgui-cocos` (Dear ImGui), designed to replicate the exact layout, styling, color palette (`#e83866` header/accent on `#2a2a2a` panels), popups (`◢`), and feature set of **Mega Hack v9** in English (`en-GB`).
+**Axis** is a comprehensive **Mega Hack / Eclipse** style mod menu for **Geometry Dash 2.2081**, built with the [Geode SDK](https://geode-sdk.org/) for **Windows (64-bit)** and **Android (ARM64 & ARMv7)**.
+
+- **Desktop (Windows)**: Full Dear ImGui multi-window interface (`gd-imgui-cocos`) toggled with `Tab` (customisable in Geode settings).
+- **Mobile (Android)**: Native Cocos2d mobile interface opened via a draggable floating **Axis** button.
 
 ---
 
-## Features & 15-Window Layout
+## Key Features
 
-| Column | Windows | Highlights |
-| :--- | :--- | :--- |
-| **1** | **Axis** + **Screenshot** | Search + Auto-Select, Auto-Update, `Language: en-GB`, Theme customiser, Rulesets, Alt/Icon Hotkeys, `Interface Scale 1.2x`, `Animations 250ms`, Sort Interface, Screenshot (`Mode: Save & copy`) |
-| **2** | **Bypass** + **Speedhack** | Anti-Kick, Challenge Level, Keymaster, Main Levels, Music Customiser, Slider Limit, Text Length, Treasure Room, Unlock Icons, Unlock Shops, Unlock Vaults, `Speed 0.5x` + `Speedhack Audio` |
-| **3** | **Creator** | Copy Hack, Custom Object Bypass/Limit, Default Song Bypass, Editor Extension, Free Scroll, Hide Grid/Preview Line/Trigger Lines/UI, Level Edit, No C Mark, Scale Snap, Slider Limit, Smooth Trail, Toolbox Button, Trigger Orb Scale, Verify Hack |
-| **4** | **Cosmetic** | 32 visual modifiers including Coins Practice, Force Don't Enter/Fade, Hide Endscreen, Inversed Trail, No Background Flash/Camera Move/Camera Shake/Death Effect/Dash Fire/Ghost Trail/Glow/Lightning/Mirror Portal/New Best/Orb Pulse/Orb Ring/Particles/Player Rotation/Portal Lightning/Pulse/Respawn Blink/Robot Fire/Shaders/Spider Dash/Trail, Opaque Checkpoints, Practice Music, Solid Trail, Solid Wave Trail, Trail Cutting, `Wave Trail Size 1.0x` |
-| **5** | **Level** | 33 gameplay & practice utilities including 0% Practice Complete, All Modes Platformer, Auto Clicker, Auto Kill, Auto Pickup Coins, Confirm Exit/Practice/Restart, Force Ice/Platformer, Frame Stepper, Freeze Player, Hitbox Multiplier, Instant Complete, Instant Triggers, Jump Hack, Noclip, Noclip Limits, No Collision, Pause During Complete, Practice Bug Fix, Random Seed, Replay Last Checkpoint, `Respawn Time 1.0s`, Shipcopter, Show Hitboxes / on Death / Trail, Show Layout, Show Trajectory, Show Triggers, Smart StartPos, StartPos Switcher |
-| **6** | **Status** | `Opacity 0.80`, `Scale 0.50`, Font picker, and 19 customizable on-screen HUD labels with 6 anchor positions |
-| **7** | **Universal** | 21 global enhancements including Allow Low Volume, Always Show Coins, Auto Deafen, Auto Safe Mode, Custom Background (with inline color picker), Discord Rich Presence, Fast Alt-Tab, Fast Chest Open, Force Visibility, Free Window Resize, High FPS Rotation Fix, Immortal Icons, Lock Cursor, Mute Background Audio, No Shade Effect, No Transition, `Pitch Shifter 1.00x`, Safe Mode, Short Numbers, TransparentBG, Transparent Lists |
-| **8** | **Cheat Safety** + **Interface** | `Ruleset: Axis`, Auto Safe Mode, Safe Mode, Safe Mode Popup; Hide Attempt, Hide Pause Button, Hide Pause Menu, Hide Playtest Text, Hide Practice Buttons, Menu Gameplay |
-| **9** | **Display** + **Keybinds** | `240 FPS` + `Unlock FPS`, `360 Hz` TPS Bypass, Vertical Sync, No Lag Spike, `Fullscreen` + `Fullscreen Mode`, `Resolution: 1920x1080`; Choose Keybind, Choose Hack to Set, View Keybinds, Remove Keybinds, `Disable in Editor` |
-| **10** | **Utility** + **Replay** | P1/P2 Click/Left/Right keybinds, Uncomplete Level, Restart Level, Practice Mode, Settings, Resources/AppData, Toggle DevTools, Crash Game; Record/Play macro engine, Filename dropdown, `Auto-save` / Save, Clear & New / Delete, Gameplay Options, Convert (`.json`, `.gdr`), Open Folder |
+- **Macro Bot & Replay**: Record, play back, and auto-save macros with **Continue** mode, **Click Between Frames (CBF)** support, and `.json` / `.gdr` format conversion.
+- **Status HUD**: 19 live on-screen status labels (`FPS Counter`, `CPS Counter`, `Best Run`, `Noclip Accuracy`, `Noclip Deaths`, `Attempts`, `Percentage`, `Level Time`, `Replay State`, and more) with customisable opacity, scale, fonts, and draggable/anchored positioning.
+- **Level & Gameplay**: Noclip, Noclip Limits, Show Hitboxes (with On-Death & persistent Hitbox Trail), **StartPos Switcher**, **All Modes Platformer**, **Show Layout**, Force Platformer, Frame Stepper, Auto Clicker, Shipcopter, Smart StartPos, and Instant Complete.
+- **Speedhack & Display**: Smooth Speedhack with audio pitch sync, FPS Unlocker, TPS Bypass, Vertical Sync, No Lag Spike, and Borderless/Exclusive Fullscreen & resolution controls.
+- **Cheat Safety**: Safe Mode, Auto Safe Mode, Safe Mode Popup, and Ruleset presets (`Axis`, `Demon List`, `Leaderboards`, `None`).
+- **Cosmetic, Bypass & Creator**: 30+ cosmetic toggles (No Particles, Solid Wave Trail, No Glow, Practice Music, etc.), Icon/Vault/Shop/Main Level/Music/Slider bypasses, and Creator tools (Copy Hack, Verify Hack, Editor Extension, Free Scroll, Hide Grid/UI, Level Edit).
+- **Keybinds & Customisation**: Built-in keybind manager, search bar, theme colour customiser, and interface scaling.
+
+---
+
+## Installation
+
+1. Install [Geode](https://geode-sdk.org/) for **Geometry Dash 2.2081** (Windows or Android).
+2. Download `axis.geode` from the [Releases](https://github.com/Tronko104/Axis/releases) page (or grab `bin/axis.geode` from this repository).
+3. Install the `.geode` file:
+   - **Windows**: Place `axis.geode` in `<Geometry Dash>/geode/mods/` or open it directly with Geode.
+   - **Android**: Open Geode Launcher → **Mods** → **Install from File** and select `axis.geode`.
+4. Launch Geometry Dash and press `Tab` (Windows) or tap the floating **Axis** button (Android).
+
+---
+
+## Categories Overview
+
+| Category | Highlights |
+| :--- | :--- |
+| **Axis** | Search, Auto-Select, Language (`en-GB`), Theme Customiser, Rulesets, Alt/Icon Hotkeys, Interface Scale, Animations |
+| **Screenshot** | Instant viewport capture (`Save & copy`, `Copy to clipboard`, `Save to file`) |
+| **Bypass** | Anti-Kick, Challenge Level, Keymaster, Main Levels, Music Customiser, Slider Limit, Text Length, Treasure Room, Unlock Icons/Shops/Vaults |
+| **Speedhack** | Speed multiplier + Speedhack Audio pitch sync |
+| **Creator** | Copy Hack, Custom Object Bypass/Limit, Default Song Bypass, Editor Extension, Free Scroll, Hide Grid/Preview/Trigger Lines/UI, Level Edit, No C Mark, Scale Snap, Verify Hack |
+| **Cosmetic** | Coins Practice, Force Don't Enter/Fade, Hide Endscreen, No Camera Move/Shake, No Death Effect, No Glow, No Particles, No Pulse, No Shaders, Practice Music, Solid Wave Trail, Wave Trail Size |
+| **Level** | 0% Practice Complete, All Modes Platformer, Auto Clicker, Auto Kill, Auto Pickup Coins, Force Ice/Platformer, Frame Stepper, Hitbox Multiplier, Instant Complete, Noclip, Show Hitboxes / on Death / Trail, Show Layout, Show Trajectory, Show Triggers, Smart StartPos, StartPos Switcher |
+| **Status** | Opacity, Scale, Font picker, and 19 live draggable/anchored HUD labels |
+| **Universal** | Allow Low Volume, Always Show Coins, Auto Deafen, Custom Background, Discord Rich Presence, Fast Alt-Tab, High FPS Rotation Fix, Pitch Shifter, TransparentBG/Lists |
+| **Cheat Safety** | Rulesets (`Axis`, `Demon List`, `Leaderboards`, `None`), Auto Safe Mode, Safe Mode, Safe Mode Popup |
+| **Interface** | Hide Attempt, Hide Pause Button, Hide Pause Menu, Hide Playtest Text, Hide Practice Buttons, Menu Gameplay |
+| **Display** | Unlock FPS, TPS Bypass, Vertical Sync, No Lag Spike, Fullscreen Mode, Resolution selector |
+| **Keybinds** | Choose Keybind, Choose Hack to Set, View/Remove Keybinds, Disable in Editor |
+| **Utility** | P1/P2 Click/Left/Right custom bindings, Uncomplete/Restart Level, Practice Mode, Resources/AppData folders, DevTools |
+| **Replay** | Macro Bot (Record/Play, Continue, CBF), Filename selector, Auto-save/Save, Gameplay Options, Convert (`.json`, `.gdr`) |
 
 ---
 
@@ -29,8 +60,11 @@ Axis/
 ├── mod.json
 ├── about.md
 ├── logo.png
+├── bin/
+│   └── axis.geode          # Prebuilt multi-platform package (Win64, Android64, Android32)
 ├── resources/
 │   ├── fonts/Poppins.ttf
+│   ├── icons/
 │   └── langs/en-GB.json
 └── src/
     ├── main.cpp
@@ -39,13 +73,15 @@ Axis/
     │   ├── KeybindManager.hpp / KeybindManager.cpp
     │   └── Localisation.hpp / Localisation.cpp
     ├── UI/
-    │   ├── Theme.hpp / Theme.cpp
-    │   └── Menu.hpp / Menu.cpp
+    │   ├── Menu.hpp / Menu.cpp
+    │   ├── MobileUI.hpp / MobileUI.cpp
+    │   └── Theme.hpp / Theme.cpp
     └── Hacks/
         ├── Hacks.hpp
         ├── BypassAndUniversal.cpp
         ├── CreatorAndCosmetic.cpp
         ├── LevelAndReplay.cpp
+        ├── LayoutModeData.hpp
         └── StatusHUD.cpp
 ```
 
@@ -53,10 +89,10 @@ Axis/
 
 ## Building
 
-### With Geode CLI (Local)
+### Local (Geode CLI)
 ```bash
 geode build
 ```
 
-### With GitHub Actions
-Pushing to `main` automatically builds `.geode` packages via `.github/workflows/build.yml` (`geode-sdk/build-geode-mod@main`).
+### GitHub Actions
+Pushing to `main` triggers `.github/workflows/build.yml` (`geode-sdk/build-geode-mod@main`) to build `.geode` packages.
