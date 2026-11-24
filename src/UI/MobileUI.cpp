@@ -146,6 +146,7 @@ static std::string getHackDescription(std::string const& key, std::string const&
         {"cosmetic.accurate_percentage", "COSMETIC/ACCURATE_PERCENTAGE/HACK_ACCURATE_PERCENTAGE"},
         {"cosmetic.accurate_percentage.better_calc", "COSMETIC/ACCURATE_PERCENTAGE/DROPDOWN/BETTER_CALCULATION"},
         {"cosmetic.hide_pause_button", "COSMETIC/HACK_HIDE_PAUSE_BUTTON"},
+        {"cosmetic.hide_pause_menu", "COSMETIC/HACK_HIDE_PAUSE_MENU"},
         {"cosmetic.hide_player", "COSMETIC/HACK_HIDE_PLAYER"},
         {"cosmetic.no_camera_zoom", "COSMETIC/HACK_NO_CAMERA_ZOOM"},
         {"cosmetic.no_dash_fire", "COSMETIC/HACK_NO_DASH_FIRE"},
@@ -195,6 +196,8 @@ static std::string getHackDescription(std::string const& key, std::string const&
         {"level.auto_kill", "LEVEL/AUTO_KILL/HACK_AUTO_KILL"},
         {"level.auto_pickup_coins", "LEVEL/AUTO_PICKUP_COINS/HACK_AUTO_PICKUP_COINS"},
         {"level.auto_song_download", "LEVEL/HACK_AUTO_SONG_DOWNLOAD"},
+        {"level.cbf", "LEVEL/CBF/HACK_CBF"},
+        {"level.cbf.click_on_steps", "LEVEL/CBF/DROPDOWN/CLICK_ON_STEPS"},
         {"level.checkpoint_limit_bypass", "LEVEL/HACK_CHECKPOINT_LIMIT_BYPASS"},
         {"level.collect_coins_practice", "LEVEL/HACK_COLLECT_COINS_IN_PRACTICE"},
         {"level.confirm_exit", "LEVEL/HACK_CONFIRM_EXIT"},
@@ -338,7 +341,7 @@ public:
 
 protected:
     bool initInfo(std::string const& title, std::string const& description) {
-        if (!Popup::init(292.0f, 148.0f)) return false;
+        if (!Popup::init(320.0f, 166.0f)) return false;
         m_bgSprite->setVisible(false);
 
         auto acc = getAccentColor();
@@ -358,7 +361,7 @@ protected:
 
         auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
         titleLbl->setAnchorPoint({0.0f, 0.5f});
-        titleLbl->limitLabelWidth(212.0f, 0.44f, 0.2f);
+        titleLbl->limitLabelWidth(240.0f, 0.44f, 0.2f);
         titleLbl->setColor(acc);
         m_mainLayer->addChildAtPosition(titleLbl, Anchor::TopLeft, {32.0f, -18.0f});
 
@@ -368,15 +371,26 @@ protected:
         }
 
         auto* boxBg = NineSlice::create("square02b_001.png");
-        boxBg->setContentSize({266.0f, 68.0f});
+        boxBg->setContentSize({292.0f, 84.0f});
         boxBg->setColor(getSubPanelBgColor());
         m_mainLayer->addChildAtPosition(boxBg, Anchor::Center, {0.0f, 4.0f});
 
-        auto* descLbl = CCLabelBMFont::create(description.c_str(), "chatFont.fnt", 335.0f, kCCTextAlignmentCenter);
+        auto* descLbl = CCLabelBMFont::create(description.c_str(), "chatFont.fnt", 390.0f, kCCTextAlignmentCenter);
         if (descLbl) {
-            descLbl->setScale(0.74f);
+            descLbl->setWidth(390.0f);
+            float sc = 0.66f;
+            auto sz = descLbl->getContentSize();
+            constexpr float kMaxW = 268.0f;
+            constexpr float kMaxH = 74.0f;
+            if (sz.width > 1.0f && sz.width * sc > kMaxW) {
+                sc = std::min(sc, kMaxW / sz.width);
+            }
+            if (sz.height > 1.0f && sz.height * sc > kMaxH) {
+                sc = std::min(sc, kMaxH / sz.height);
+            }
+            descLbl->setScale(std::max(0.26f, sc));
             descLbl->setColor({236, 238, 248});
-            m_mainLayer->addChildAtPosition(descLbl, Anchor::Center, {0.0f, 4.0f});
+            boxBg->addChildAtPosition(descLbl, Anchor::Center);
         }
 
         auto* okMenu = CCMenu::create();
@@ -2621,6 +2635,14 @@ static OptionsBuilderFn makeTrailCuttingOptions() {
     };
 }
 
+static OptionsBuilderFn makeCbfOptions() {
+    return [](MobileContentBuilder& b) {
+        b.addToggle("Click on Steps", "level.cbf.click_on_steps", nullptr, [](bool) {
+            hacks::syncCBFSettings();
+        });
+    };
+}
+
 static std::vector<SearchableHack> getAllSearchableHacks() {
     std::vector<SearchableHack> hacks = {
         // Level (working Android gameplay features only)
@@ -2630,6 +2652,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Level", "Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions()},
         {"Level", "Show Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions()},
         {"Level", "No Collision", "level.no_collision", makeNoCollisionOptions()},
+        {"Level", "Click Between Frames", "level.cbf", makeCbfOptions(), [](bool) { hacks::syncCBFSettings(); }},
         {"Level", "StartPos Switcher", "level.startpos_switcher", makeStartPosOptions()},
         {"Level", "Smart StartPos", "level.smart_startpos", makeSmartStartPosOptions()},
         {"Level", "Jump Hack", "level.jump_hack", nullptr},
@@ -2661,7 +2684,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Level", "Confirm Practice", "level.confirm_practice", nullptr},
         {"Level", "Confirm Normal", "level.confirm_normal", nullptr},
 
-        // Cosmetic (working Android visual tweaks only; no Pause Menu softlock)
+        // Cosmetic
         {"Cosmetic", "Accurate Percentage", "cosmetic.accurate_percentage", makeAccuratePctOptions()},
         {"Cosmetic", "Show Total Attempts", "cosmetic.show_total_attempts", nullptr},
         {"Cosmetic", "Solid Wave Trail", "cosmetic.solid_wave_trail", nullptr},
@@ -2696,6 +2719,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Cosmetic", "StartPos Reset Camera", "cosmetic.startpos_reset_camera", nullptr},
         {"Cosmetic", "Stop Triggers on Death", "cosmetic.stop_triggers_on_death", nullptr},
         {"Cosmetic", "Hide Pause Button", "cosmetic.hide_pause_button", nullptr},
+        {"Cosmetic", "Hide Pause Menu", "cosmetic.hide_pause_menu", nullptr},
 
         // Speed / TPS
         {"Speed/TPS", "Speedhack", "speedhack.enabled", nullptr},
@@ -2933,6 +2957,13 @@ protected:
             b.addToggle("Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions());
             b.addToggle("Show Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions());
             b.addToggle("No Collision", "level.no_collision", makeNoCollisionOptions());
+            b.addToggle("Click Between Frames", "level.cbf", makeCbfOptions(), [this](bool) {
+                hacks::syncCBFSettings();
+                if (!Config::get().getBool("level.cbf", false)) {
+                    selectTab(s_selectedTabIndex);
+                }
+                updateStatusBadge();
+            });
             b.addToggle("StartPos Switcher", "level.startpos_switcher", makeStartPosOptions());
             b.addToggle("Smart StartPos", "level.smart_startpos", makeSmartStartPosOptions());
             b.addToggle("Jump Hack", "level.jump_hack", nullptr, [this](bool) { updateStatusBadge(); });
@@ -3010,6 +3041,7 @@ protected:
             b.addToggle("StartPos Reset Camera", "cosmetic.startpos_reset_camera");
             b.addToggle("Stop Triggers on Death", "cosmetic.stop_triggers_on_death");
             b.addToggle("Hide Pause Button", "cosmetic.hide_pause_button");
+            b.addToggle("Hide Pause Menu", "cosmetic.hide_pause_menu");
         }});
 
         // 3. Speed / TPS (Speedhack + Physics TPS, no desktop-only FPS unlocker on mobile)

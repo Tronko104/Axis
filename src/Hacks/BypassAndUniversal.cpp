@@ -48,7 +48,6 @@ float s_lastAppliedAudioPitch = 1.0f;
 bool s_lastPitchShiftOn = false;
 float s_lastPitchSemitones = 0.0f;
 FMOD::DSP* s_pitchDsp = nullptr;
-bool s_cbfChecked = false;
 Mod* s_cbfMod = nullptr;
 
 double getSteadyMs() {
@@ -58,9 +57,8 @@ double getSteadyMs() {
 } // namespace
 
 void syncCBFSettings() {
-    if (!s_cbfChecked) {
+    if (!s_cbfMod) {
         s_cbfMod = Loader::get()->getLoadedMod("syzzi.click_between_frames");
-        s_cbfChecked = true;
     }
 
     auto& cfg = Config::get();
@@ -76,7 +74,7 @@ void syncCBFSettings() {
             s_cbfMod->setSettingValue<bool>("click-on-steps", wantCos);
         }
     } else if (wantCbf) {
-        showQuickToast("Please install Click Between Frames on Geode!", ToastIcon::Warning, 0.90f);
+        showQuickToast("Install Click Between Frames mod on Geode!", ToastIcon::Warning, 0.90f);
         cfg.setBool("level.cbf", false);
     }
 }

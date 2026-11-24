@@ -138,11 +138,16 @@ void recordFrameTimestamp() {
 
     s_runtime.fpsFrameAccum++;
     double elapsed = now - s_runtime.fpsWindowStart;
-    bool readyInitial = (!s_runtime.fpsHasSample && elapsed >= 0.2 && s_runtime.fpsFrameAccum >= 4);
-    bool readyPeriodic = (elapsed >= 0.5 && s_runtime.fpsFrameAccum >= 4) || (elapsed >= 1.0 && s_runtime.fpsFrameAccum >= 1);
+    bool readyInitial = (!s_runtime.fpsHasSample && elapsed >= 0.25 && s_runtime.fpsFrameAccum >= 4);
+    bool readyPeriodic = (elapsed >= 1.0 && s_runtime.fpsFrameAccum >= 4) || (elapsed >= 1.5 && s_runtime.fpsFrameAccum >= 1);
     if (readyInitial || readyPeriodic) {
         float rawFps = static_cast<float>(static_cast<double>(s_runtime.fpsFrameAccum) / elapsed);
-        s_runtime.measuredFPS = std::clamp(std::round(rawFps), 1.0f, 9999.0f);
+        int targetFps = static_cast<int>(std::clamp(std::round(rawFps), 1.0f, 9999.0f));
+        int prevFps = static_cast<int>(std::round(s_runtime.measuredFPS));
+        int tolerance = std::max(1, prevFps / 45);
+        if (!s_runtime.fpsHasSample || std::abs(targetFps - prevFps) > tolerance) {
+            s_runtime.measuredFPS = static_cast<float>(targetFps);
+        }
         s_runtime.fpsHasSample = true;
         s_runtime.fpsWindowStart = now;
         s_runtime.fpsFrameAccum = 0;
