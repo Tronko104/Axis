@@ -548,39 +548,57 @@ public:
         m_timeSinceAction = 0.0f;
     }
 
-    void setAllHidden() {
-        this->setVisible(false);
-        if (m_prevBtn) m_prevBtn->setVisible(false);
-        if (m_nextBtn) m_nextBtn->setVisible(false);
-        if (m_label) m_label->setVisible(false);
+    void setSwitcherActive(bool visible, bool buttonsVisible) {
+        if (visible && m_wasHidden) {
+            m_timeSinceAction = 0.0f;
+        }
+        m_wasHidden = !visible;
+
+        this->setVisible(visible);
+        this->setEnabled(visible && buttonsVisible);
+
+        if (m_prevBtn) {
+            if (!visible || !buttonsVisible) {
+                m_prevBtn->unselected();
+            }
+            m_prevBtn->setVisible(visible && buttonsVisible);
+            m_prevBtn->setEnabled(visible && buttonsVisible);
+        }
+        if (m_nextBtn) {
+            if (!visible || !buttonsVisible) {
+                m_nextBtn->unselected();
+            }
+            m_nextBtn->setVisible(visible && buttonsVisible);
+            m_nextBtn->setEnabled(visible && buttonsVisible);
+        }
+        if (m_label) {
+            m_label->setVisible(visible);
+        }
     }
 
-    void onTick(float dt) {
+    void syncState(float dt) {
         auto& cfg = Config::get();
         bool enabled = cfg.getBool("level.startpos_switcher", false) && !s_startPositions.empty();
         bool hideUi = cfg.getBool("level.startpos_switcher.hide_ui", false);
         bool classicUi = cfg.getBool("level.startpos_switcher.classic_ui", true);
 
         if (!enabled || hideUi) {
-            setAllHidden();
+            setSwitcherActive(false, false);
             return;
         }
         if (m_playLayer) {
             if (!cfg.getBool("level.startpos_switcher.allow_rated", false) &&
                 m_playLayer->m_level && m_playLayer->m_level->m_stars.value() > 0) {
-                setAllHidden();
+                setSwitcherActive(false, false);
                 return;
             }
             if (cfg.getBool("level.startpos_switcher.disable_practice", true) && m_playLayer->m_isPracticeMode) {
-                setAllHidden();
+                setSwitcherActive(false, false);
                 return;
             }
         }
 
-        this->setVisible(true);
-        if (m_label) m_label->setVisible(true);
-        if (m_prevBtn) m_prevBtn->setVisible(classicUi);
-        if (m_nextBtn) m_nextBtn->setVisible(classicUi);
+        setSwitcherActive(true, classicUi);
 
         float scale = std::clamp(cfg.getFloat("level.startpos_switcher.ui_scale", 1.0f), 0.25f, 3.0f) * 0.65f;
         this->setScale(scale);
@@ -605,6 +623,10 @@ public:
         if (m_nextBtn) m_nextBtn->setOpacity(op);
     }
 
+    void onTick(float dt) {
+        syncState(dt);
+    }
+
 private:
     PlayLayer* m_playLayer = nullptr;
     CCMenuItemSpriteExtra* m_prevBtn = nullptr;
@@ -612,6 +634,7 @@ private:
     CCLabelBMFont* m_label = nullptr;
     std::string m_labelText;
     float m_timeSinceAction = 0.0f;
+    bool m_wasHidden = false;
 };
 
 // ============================================================================
@@ -1004,6 +1027,54 @@ static void drawHitboxRectRaw(
         ~SkipGuard() { s_skipDrawHook = prev; }
     } guard;
     node->drawPolygon(verts.data(), 4, fillColor, borderWidth, borderColor, cocos2d::BorderAlignment::Outside);
+}
+
+static void renderHitboxTrailNode(
+    cocos2d::CCDrawNode*& trailNode,
+    cocos2d::CCDrawNode* refDebugNode,
+    bool drawTrail,
+    axis::core::FastConfig const& fast
+) {
+    if (!drawTrail || (s_playerTrail1.empty() && s_playerTrail2.empty())) {
+        if (trailNode) {
+            trailNode->clear();
+            trailNode->setVisible(false);
+        }
+        return;
+    }
+
+    if (!trailNode && refDebugNode && refDebugNode->getParent()) {
+        if (auto* node = cocos2d::CCDrawNode::create()) {
+            node->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
+            node->m_bUseArea = false;
+            node->setID("axis-hitbox-trail-node");
+            refDebugNode->getParent()->addChild(node, 1402);
+            trailNode = node;
+        }
+    }
+    if (!trailNode) return;
+
+    trailNode->clear();
+    trailNode->setVisible(true);
+
+    float opMult = std::clamp(fast.showHitboxesOpacity, 0.0f, 100.0f) / 100.0f;
+    float stroke = std::max(0.15f, fast.showHitboxesStroke * 0.25f);
+    float fillA = fast.showHitboxesFill ? (0.25f * opMult) : 0.0f;
+    float trailOp = std::clamp(fast.showHitboxesTrailOpacity, 0.0f, 100.0f) / 100.0f;
+    bool hiHalf = fast.showHitboxesTrailHighlightHalf;
+
+    auto drawDeque = [&](std::deque<HitboxTrailSample> const& q) {
+        for (auto const& s : q) {
+            cocos2d::ccColor4F outerCol = (hiHalf && s.halfTick)
+                ? cocos2d::ccColor4F{1.0f, 0.85f, 0.0f, trailOp}
+                : cocos2d::ccColor4F{1.0f, 0.15f, 0.15f, trailOp};
+            cocos2d::ccColor4F innerCol = {0.15f, 1.0f, 0.25f, trailOp};
+            drawHitboxRectRaw(trailNode, s.outer, {outerCol.r, outerCol.g, outerCol.b, fillA * trailOp}, stroke, outerCol);
+            drawHitboxRectRaw(trailNode, s.inner, {innerCol.r, innerCol.g, innerCol.b, fillA * trailOp}, stroke, innerCol);
+        }
+    };
+    drawDeque(s_playerTrail1);
+    drawDeque(s_playerTrail2);
 }
 
 class $modify(AxisDrawNodeHook, cocos2d::CCDrawNode) {
@@ -1555,29 +1626,35 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         }
 
         // Hitbox Trail recording (PlayLayer + LevelEditorLayer playtest)
-        bool aliveInLevel = (pl && !s_runtime.isDead && !pl->m_hasCompletedLevel) || editorPlaying;
+        bool alivePlayLayer = pl && !s_runtime.isDead && !pl->m_hasCompletedLevel && (!m_player1 || !m_player1->m_isDead);
+        bool aliveEditor = editorPlaying && !s_runtime.editorDead && (!m_player1 || !m_player1->m_isDead);
         bool recordTrail = fast.showHitboxesTrail || (fast.showHitboxesOnDeath && fast.showHitboxesOnDeathTrail);
-        if (recordTrail && aliveInLevel && m_player1) {
-            int maxDraw = std::clamp(Config::get().getInt("level.show_hitboxes_trail.max_draw", 240), 10, 2400);
+        if (recordTrail && (alivePlayLayer || aliveEditor) && m_player1) {
+            int maxDraw = std::clamp(fast.showHitboxesTrailMaxDraw, 10, 2400);
+            bool uncapped = (ed != nullptr) && fast.showHitboxesTrailUncappedEditor;
             float innerScale1 = (m_player1->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
             s_playerTrail1.push_back({
                 m_player1->getObjectRect(),
                 m_player1->getObjectRect(innerScale1, innerScale1),
                 isHalfTick
             });
-            while (static_cast<int>(s_playerTrail1.size()) > maxDraw) {
-                s_playerTrail1.pop_front();
+            if (!uncapped) {
+                while (static_cast<int>(s_playerTrail1.size()) > maxDraw) {
+                    s_playerTrail1.pop_front();
+                }
             }
 
-            if (m_gameState.m_isDualMode && m_player2) {
+            if (m_gameState.m_isDualMode && m_player2 && !m_player2->m_isDead) {
                 float innerScale2 = (m_player2->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
                 s_playerTrail2.push_back({
                     m_player2->getObjectRect(),
                     m_player2->getObjectRect(innerScale2, innerScale2),
                     isHalfTick
                 });
-                while (static_cast<int>(s_playerTrail2.size()) > maxDraw) {
-                    s_playerTrail2.pop_front();
+                if (!uncapped) {
+                    while (static_cast<int>(s_playerTrail2.size()) > maxDraw) {
+                        s_playerTrail2.pop_front();
+                    }
                 }
             }
         }
@@ -1805,10 +1882,23 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         bool m_wasForcePlatformer = false;
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
         cocos2d::CCLayerColor* m_layoutBgLayer = nullptr;
+        cocos2d::CCDrawNode* m_trailNode = nullptr;
+        AxisStartPosSwitcherNode* m_startPosSwitcher = nullptr;
         float m_noclipTintAlpha = 0.0f;
         std::unordered_set<GameObject*> m_unhiddenLayoutObjects;
         std::unordered_set<GameObject*> m_invisibleLayoutObjects;
     };
+
+    void syncStartPosSwitcher(float dt = 0.0f) {
+        if (!m_fields->m_startPosSwitcher && m_uiLayer) {
+            m_fields->m_startPosSwitcher = static_cast<AxisStartPosSwitcherNode*>(
+                m_uiLayer->getChildByID("axis-startpos-switcher")
+            );
+        }
+        if (m_fields->m_startPosSwitcher) {
+            m_fields->m_startPosSwitcher->syncState(dt);
+        }
+    }
 
     void applyForcePlatformer(bool active) {
         bool levelPlat = (m_levelSettings && m_levelSettings->m_platformerMode);
@@ -2057,6 +2147,17 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         PlayLayer::updateInvisibleBlock(object, rightFadeBound, leftFadeBound, rightFadeWidth, leftFadeWidth, lbgColor);
     }
 
+    void updatePlayHitboxTrail() {
+        auto const& fast = Config::get().fast();
+        bool robtopHitboxes = m_isPracticeMode && GameManager::sharedState()->getGameVariable("0166");
+        bool deathHitboxesActive = fast.showHitboxesOnDeath &&
+            (s_runtime.isDead || (fast.showHitboxesOnDeathNoclip && s_runtime.noclipCollidingNow));
+        bool showHitboxes = fast.showHitboxes || deathHitboxesActive;
+        bool drawTrail = (fast.showHitboxesTrail && (!fast.showHitboxesTrailRequireHB || showHitboxes || robtopHitboxes)) ||
+                         (deathHitboxesActive && fast.showHitboxesOnDeathTrail);
+        renderHitboxTrailNode(m_fields->m_trailNode, m_debugDrawNode, drawTrail, fast);
+    }
+
     void updateVisibility(float dt) {
         PlayLayer::updateVisibility(dt);
         bool active = Config::get().fast().showLayout;
@@ -2064,6 +2165,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             applyShowLayout(active);
             m_fields->m_wasShowLayout = active;
         }
+        updatePlayHitboxTrail();
     }
 
     bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
@@ -2232,6 +2334,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             if (auto* switcher = AxisStartPosSwitcherNode::create(this)) {
                 switcher->setID("axis-startpos-switcher");
                 m_uiLayer->addChild(switcher, 1000);
+                m_fields->m_startPosSwitcher = switcher;
             }
         }
 
@@ -2309,6 +2412,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_pendingStartPosSwitch = false;
         s_playerTrail1.clear();
         s_playerTrail2.clear();
+        if (m_fields->m_trailNode) {
+            m_fields->m_trailNode->clear();
+            m_fields->m_trailNode = nullptr;
+        }
+        m_fields->m_startPosSwitcher = nullptr;
         s_cbfStepInputs.clear();
         s_cbfMidStep = false;
         s_cbfP1Split = false;
@@ -2438,6 +2546,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         PlayLayer::pauseGame(p0);
     }
 
+    void togglePracticeMode(bool practiceMode) {
+        PlayLayer::togglePracticeMode(practiceMode);
+        syncStartPosSwitcher(0.0f);
+    }
+
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
 
@@ -2448,6 +2561,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             cfg.markAttemptCheated();
         }
         s_runtime.trippedSafeMode = isSafeModeEnforced();
+
+        syncStartPosSwitcher(dt);
 
         if (fast.forcePlatformer != m_fields->m_wasForcePlatformer) {
             applyForcePlatformer(fast.forcePlatformer);
@@ -2530,17 +2645,12 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             (s_runtime.isDead || (fast.showHitboxesOnDeathNoclip && s_runtime.noclipCollidingNow));
         bool showHitboxes = fast.showHitboxes || deathHitboxesActive;
         bool robtopHitboxes = m_isPracticeMode && GameManager::sharedState()->getGameVariable("0166");
-        bool requireHB = cfg.getBool("level.show_hitboxes_trail.require_hitboxes", false);
-        bool drawTrail = (fast.showHitboxesTrail && (!requireHB || showHitboxes)) ||
-                         (deathHitboxesActive && fast.showHitboxesOnDeathTrail);
 
         if (m_debugDrawNode) {
-            if (showHitboxes || drawTrail) {
+            if (showHitboxes) {
                 m_debugDrawNode->setVisible(true);
-                if (showHitboxes && !robtopHitboxes) {
+                if (!robtopHitboxes) {
                     this->updateDebugDraw();
-                } else if (!showHitboxes) {
-                    m_debugDrawNode->clear();
                 }
 
                 float opMult = std::clamp(fast.showHitboxesOpacity, 0.0f, 100.0f) / 100.0f;
@@ -2548,42 +2658,24 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 float fillA = fast.showHitboxesFill ? (0.25f * opMult) : 0.0f;
 
                 // Draw player outer & inner hitboxes when Show Hitboxes is active
-                if (showHitboxes) {
-                    auto drawPlayerBoxes = [&](PlayerObject* p) {
-                        if (!p) return;
-                        if (fast.showHitboxesPlayer) {
-                            drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(), {1.0f, 0.0f, 0.0f, fillA}, stroke, {1.0f, 0.0f, 0.0f, opMult});
-                        }
-                        if (fast.showHitboxesPlayerCol) {
-                            float innerS = (p->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
-                            drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(innerS, innerS), {0.0f, 1.0f, 0.0f, fillA}, stroke, {0.0f, 1.0f, 0.0f, opMult});
-                        }
-                    };
-                    drawPlayerBoxes(m_player1);
-                    if (m_gameState.m_isDualMode) drawPlayerBoxes(m_player2);
-                }
-
-                // Draw Hitbox Trail
-                if (drawTrail) {
-                    float trailOp = std::clamp(cfg.getFloat("level.show_hitboxes_trail.opacity", 50.0f), 0.0f, 100.0f) / 100.0f;
-                    bool hiHalf = cfg.getBool("level.show_hitboxes_trail.highlight_halfticks", false);
-                    auto drawTrailDeque = [&](std::deque<HitboxTrailSample> const& q) {
-                        for (auto const& s : q) {
-                            cocos2d::ccColor4F outerCol = (hiHalf && s.halfTick)
-                                ? cocos2d::ccColor4F{1.0f, 0.85f, 0.0f, trailOp}
-                                : cocos2d::ccColor4F{1.0f, 0.15f, 0.15f, trailOp};
-                            cocos2d::ccColor4F innerCol = {0.15f, 1.0f, 0.25f, trailOp};
-                            drawHitboxRectRaw(m_debugDrawNode, s.outer, {outerCol.r, outerCol.g, outerCol.b, fillA * trailOp}, stroke, outerCol);
-                            drawHitboxRectRaw(m_debugDrawNode, s.inner, {innerCol.r, innerCol.g, innerCol.b, fillA * trailOp}, stroke, innerCol);
-                        }
-                    };
-                    drawTrailDeque(s_playerTrail1);
-                    drawTrailDeque(s_playerTrail2);
-                }
+                auto drawPlayerBoxes = [&](PlayerObject* p) {
+                    if (!p) return;
+                    if (fast.showHitboxesPlayer) {
+                        drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(), {1.0f, 0.0f, 0.0f, fillA}, stroke, {1.0f, 0.0f, 0.0f, opMult});
+                    }
+                    if (fast.showHitboxesPlayerCol) {
+                        float innerS = (p->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
+                        drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(innerS, innerS), {0.0f, 1.0f, 0.0f, fillA}, stroke, {0.0f, 1.0f, 0.0f, opMult});
+                    }
+                };
+                drawPlayerBoxes(m_player1);
+                if (m_gameState.m_isDualMode) drawPlayerBoxes(m_player2);
             } else if (!robtopHitboxes) {
                 m_debugDrawNode->setVisible(false);
             }
         }
+
+        updatePlayHitboxTrail();
 
         // Interface: Hide Attempt Label
         if (cfg.getBool("interface.hide_attempt", false) && m_attemptLabel) {
@@ -2657,6 +2749,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         m_fields->m_instantCompleteDone = false;
         s_playerTrail1.clear();
         s_playerTrail2.clear();
+        if (m_fields->m_trailNode) {
+            m_fields->m_trailNode->clear();
+            m_fields->m_trailNode->setVisible(false);
+        }
         s_cbfStepInputs.clear();
         s_cbfMidStep = false;
         s_cbfP1Split = false;
@@ -2757,11 +2853,35 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 // ============================================================================
 class $modify(AxisEditorLayerHook, LevelEditorLayer) {
     struct Fields {
-        PlaybackMode m_lastPlayback = PlaybackMode::Not;
         bool m_axisDebugActive = false;
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
+        cocos2d::CCDrawNode* m_trailNode = nullptr;
         float m_noclipTintAlpha = 0.0f;
     };
+
+    bool init(GJGameLevel* level, bool noUI) {
+        s_playerTrail1.clear();
+        s_playerTrail2.clear();
+        s_runtime.editorDead = false;
+        s_runtime.wouldDieThisTick = false;
+        s_runtime.wasCollidingLastTick = false;
+        s_runtime.noclipCollidingNow = false;
+        return LevelEditorLayer::init(level, noUI);
+    }
+
+    void onPlaytest() {
+        s_playerTrail1.clear();
+        s_playerTrail2.clear();
+        s_runtime.editorDead = false;
+        s_runtime.wouldDieThisTick = false;
+        s_runtime.wasCollidingLastTick = false;
+        s_runtime.noclipCollidingNow = false;
+        if (m_fields->m_trailNode) {
+            m_fields->m_trailNode->clear();
+            m_fields->m_trailNode->setVisible(false);
+        }
+        LevelEditorLayer::onPlaytest();
+    }
 
     void playerTookDamage(PlayerObject* player) {
         auto& cfg = Config::get();
@@ -2781,23 +2901,69 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             return;
         }
         LevelEditorLayer::playerTookDamage(player);
+        if ((m_player1 && m_player1->m_isDead) || (m_player2 && m_player2->m_isDead) ||
+            this->m_playbackMode != PlaybackMode::Playing) {
+            s_runtime.editorDead = true;
+        }
+    }
+
+    void updateEditorHitboxesAndTrail() {
+        auto const& fast = Config::get().fast();
+        bool isPlaying = (this->m_playbackMode == PlaybackMode::Playing);
+        bool editorRobtopHitboxes = GameManager::sharedState()->getGameVariable("0045");
+        bool deathHitboxesActive = fast.showHitboxesOnDeath &&
+            (s_runtime.editorDead || (isPlaying && fast.showHitboxesOnDeathNoclip && s_runtime.noclipCollidingNow));
+        bool showHitboxes = fast.showHitboxes || deathHitboxesActive;
+        bool drawTrail = (fast.showHitboxesTrail &&
+            (fast.showHitboxesTrailAlwaysEditor || !fast.showHitboxesTrailRequireHB || showHitboxes || editorRobtopHitboxes)) ||
+            (deathHitboxesActive && fast.showHitboxesOnDeathTrail);
+
+        if (m_debugDrawNode) {
+            if (showHitboxes) {
+                m_fields->m_axisDebugActive = true;
+                m_debugDrawNode->setVisible(true);
+                s_slopeHitboxFix = true;
+                this->updateDebugDraw();
+                s_slopeHitboxFix = false;
+
+                if (isPlaying || s_runtime.editorDead) {
+                    float opMult = std::clamp(fast.showHitboxesOpacity, 0.0f, 100.0f) / 100.0f;
+                    float stroke = std::max(0.15f, fast.showHitboxesStroke * 0.25f);
+                    float fillA = fast.showHitboxesFill ? (0.25f * opMult) : 0.0f;
+                    auto drawPlayerBoxes = [&](PlayerObject* p) {
+                        if (!p) return;
+                        if (fast.showHitboxesPlayer) {
+                            drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(), {1.0f, 0.0f, 0.0f, fillA}, stroke, {1.0f, 0.0f, 0.0f, opMult});
+                        }
+                        if (fast.showHitboxesPlayerCol) {
+                            float innerS = (p->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
+                            drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(innerS, innerS), {0.0f, 1.0f, 0.0f, fillA}, stroke, {0.0f, 1.0f, 0.0f, opMult});
+                        }
+                    };
+                    drawPlayerBoxes(m_player1);
+                    if (m_gameState.m_isDualMode) drawPlayerBoxes(m_player2);
+                }
+            } else if (m_fields->m_axisDebugActive) {
+                m_fields->m_axisDebugActive = false;
+                if (!editorRobtopHitboxes) {
+                    m_debugDrawNode->setVisible(false);
+                }
+            }
+        }
+
+        renderHitboxTrailNode(m_fields->m_trailNode, m_debugDrawNode, drawTrail, fast);
+    }
+
+    void updateVisibility(float dt) {
+        LevelEditorLayer::updateVisibility(dt);
+        updateEditorHitboxesAndTrail();
     }
 
     void postUpdate(float dt) {
         LevelEditorLayer::postUpdate(dt);
 
-        auto& cfg = Config::get();
-        auto const& fast = cfg.fast();
+        auto const& fast = Config::get().fast();
         bool isPlaying = (this->m_playbackMode == PlaybackMode::Playing);
-
-        if (isPlaying && m_fields->m_lastPlayback != PlaybackMode::Playing) {
-            s_playerTrail1.clear();
-            s_playerTrail2.clear();
-            s_runtime.wouldDieThisTick = false;
-            s_runtime.wasCollidingLastTick = false;
-            s_runtime.noclipCollidingNow = false;
-        }
-        m_fields->m_lastPlayback = this->m_playbackMode;
 
         // Noclip Tint during editor playtest
         if (isPlaying && fast.noclip && fast.noclipTint && m_uiLayer) {
@@ -2822,68 +2988,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             m_fields->m_noclipTintAlpha = 0.0f;
         }
 
-        bool deathHitboxesActive = isPlaying && fast.showHitboxesOnDeath &&
-            fast.showHitboxesOnDeathNoclip && s_runtime.noclipCollidingNow;
-        bool showHitboxes = fast.showHitboxes || deathHitboxesActive;
-        bool requireHB = cfg.getBool("level.show_hitboxes_trail.require_hitboxes", false);
-        bool drawTrail = isPlaying &&
-            ((fast.showHitboxesTrail && (!requireHB || showHitboxes)) ||
-             (deathHitboxesActive && fast.showHitboxesOnDeathTrail));
-
-        if (m_debugDrawNode) {
-            if (showHitboxes || drawTrail) {
-                m_fields->m_axisDebugActive = true;
-                m_debugDrawNode->setVisible(true);
-                if (showHitboxes) {
-                    s_slopeHitboxFix = true;
-                    this->updateDebugDraw();
-                    s_slopeHitboxFix = false;
-                } else {
-                    m_debugDrawNode->clear();
-                }
-
-                float opMult = std::clamp(fast.showHitboxesOpacity, 0.0f, 100.0f) / 100.0f;
-                float stroke = std::max(0.15f, fast.showHitboxesStroke * 0.25f);
-                float fillA = fast.showHitboxesFill ? (0.25f * opMult) : 0.0f;
-
-                if (showHitboxes && isPlaying) {
-                    auto drawPlayerBoxes = [&](PlayerObject* p) {
-                        if (!p) return;
-                        if (fast.showHitboxesPlayer) {
-                            drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(), {1.0f, 0.0f, 0.0f, fillA}, stroke, {1.0f, 0.0f, 0.0f, opMult});
-                        }
-                        if (fast.showHitboxesPlayerCol) {
-                            float innerS = (p->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
-                            drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(innerS, innerS), {0.0f, 1.0f, 0.0f, fillA}, stroke, {0.0f, 1.0f, 0.0f, opMult});
-                        }
-                    };
-                    drawPlayerBoxes(m_player1);
-                    if (m_gameState.m_isDualMode) drawPlayerBoxes(m_player2);
-                }
-
-                if (drawTrail) {
-                    float trailOp = std::clamp(cfg.getFloat("level.show_hitboxes_trail.opacity", 50.0f), 0.0f, 100.0f) / 100.0f;
-                    bool hiHalf = cfg.getBool("level.show_hitboxes_trail.highlight_halfticks", false);
-                    auto drawTrailDeque = [&](std::deque<HitboxTrailSample> const& q) {
-                        for (auto const& s : q) {
-                            cocos2d::ccColor4F outerCol = (hiHalf && s.halfTick)
-                                ? cocos2d::ccColor4F{1.0f, 0.85f, 0.0f, trailOp}
-                                : cocos2d::ccColor4F{1.0f, 0.15f, 0.15f, trailOp};
-                            cocos2d::ccColor4F innerCol = {0.15f, 1.0f, 0.25f, trailOp};
-                            drawHitboxRectRaw(m_debugDrawNode, s.outer, {outerCol.r, outerCol.g, outerCol.b, fillA * trailOp}, stroke, outerCol);
-                            drawHitboxRectRaw(m_debugDrawNode, s.inner, {innerCol.r, innerCol.g, innerCol.b, fillA * trailOp}, stroke, innerCol);
-                        }
-                    };
-                    drawTrailDeque(s_playerTrail1);
-                    drawTrailDeque(s_playerTrail2);
-                }
-            } else if (m_fields->m_axisDebugActive) {
-                m_fields->m_axisDebugActive = false;
-                if (!GameManager::sharedState()->getGameVariable("0045")) {
-                    m_debugDrawNode->setVisible(false);
-                }
-            }
-        }
+        updateEditorHitboxesAndTrail();
     }
 };
 

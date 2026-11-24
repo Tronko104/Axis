@@ -36,6 +36,7 @@ struct LevelRuntimeState {
     bool isHoldingClick = false;
     double clickFlashUntil = 0.0;
     bool isDead = false;
+    bool editorDead = false;
     bool trippedSafeMode = false;
 
     std::deque<double> clickTimestamps;

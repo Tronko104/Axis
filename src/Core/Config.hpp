@@ -64,6 +64,12 @@ struct FastConfig {
     bool showHitboxesOnDeathNoclip = true;
     bool showHitboxesOnDeathTrail = false;
     bool showHitboxesTrail = false;
+    bool showHitboxesTrailAlwaysEditor = true;
+    bool showHitboxesTrailRequireHB = true;
+    bool showHitboxesTrailUncappedEditor = false;
+    bool showHitboxesTrailHighlightHalf = false;
+    float showHitboxesTrailOpacity = 75.0f;
+    int showHitboxesTrailMaxDraw = 240;
     bool showHitboxesFill = false;
     float showHitboxesOpacity = 100.0f;
     float showHitboxesStroke = 1.5f;

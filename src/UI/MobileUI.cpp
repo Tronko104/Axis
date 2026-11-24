@@ -265,7 +265,9 @@ static std::string getHackDescription(std::string const& key, std::string const&
         {"level.show_hitboxes_on_death.noclip", "Also shows hitboxes when colliding with a hazard while Noclip is active."},
         {"level.show_hitboxes_on_death.death_obj", "Highlights the specific object that killed the player on death."},
         {"level.show_hitboxes_on_death.trail", "Records and draws the player hitbox trail whenever hitboxes appear on death."},
+        {"level.show_hitboxes_trail.always_in_editor", "Always shows the Hitbox Trail in the editor (even after death), regardless of Show Hitboxes."},
         {"level.show_hitboxes_trail.require_hitboxes", "Only draws the hitbox trail when Show Hitboxes (or On Death) is active."},
+        {"level.show_hitboxes_trail.uncapped_editor", "Keeps the full Hitbox Trail length in the editor instead of trimming old frames."},
         {"level.show_hitboxes_trail.highlight_halfticks", "Highlights intermediate half-tick physics steps in gold along the trail."},
         {"level.show_layout.bg", "Replaces the level background with a solid flat color for better visibility."},
         {"level.show_layout.ground", "Replaces the ground texture with a flat layout color."},
@@ -2551,7 +2553,9 @@ static OptionsBuilderFn makeShowHitboxesOnDeathOptions() {
 
 static OptionsBuilderFn makeShowHitboxesTrailOptions() {
     return [](MobileContentBuilder& b) {
+        b.addToggle("Always in Editor", "level.show_hitboxes_trail.always_in_editor");
         b.addToggle("Require Hitboxes", "level.show_hitboxes_trail.require_hitboxes");
+        b.addToggle("Uncapped Editor", "level.show_hitboxes_trail.uncapped_editor");
         b.addToggle("Highlight Half-Ticks", "level.show_hitboxes_trail.highlight_halfticks");
         b.addIntSlider("Trail Length", "level.show_hitboxes_trail.max_draw", 10, 1200, "");
         b.addFloatSlider("Trail Opacity", "level.show_hitboxes_trail.opacity", 5.0f, 100.0f, 0, "%");

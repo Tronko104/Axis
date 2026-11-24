@@ -173,6 +173,7 @@ void Config::applyDefaults() {
 
     m_ints["level.show_hitboxes_trail.max_draw"] = 240;
     m_floats["level.show_hitboxes_trail.opacity"] = 75.0f;
+    m_bools["level.show_hitboxes_trail.always_in_editor"] = true;
     m_bools["level.show_hitboxes_trail.require_hitboxes"] = true;
     m_bools["level.show_hitboxes_trail.uncapped_editor"] = false;
     m_bools["level.show_hitboxes_trail.highlight_halfticks"] = false;
@@ -347,6 +348,12 @@ void Config::syncFastCache() {
     f.showHitboxesOnDeathNoclip = getBool("level.show_hitboxes_on_death.noclip", true);
     f.showHitboxesOnDeathTrail = getBool("level.show_hitboxes_on_death.trail", false);
     f.showHitboxesTrail = getBool("level.show_hitboxes_trail", false);
+    f.showHitboxesTrailAlwaysEditor = getBool("level.show_hitboxes_trail.always_in_editor", true);
+    f.showHitboxesTrailRequireHB = getBool("level.show_hitboxes_trail.require_hitboxes", true);
+    f.showHitboxesTrailUncappedEditor = getBool("level.show_hitboxes_trail.uncapped_editor", false);
+    f.showHitboxesTrailHighlightHalf = getBool("level.show_hitboxes_trail.highlight_halfticks", false);
+    f.showHitboxesTrailOpacity = getFloat("level.show_hitboxes_trail.opacity", 75.0f);
+    f.showHitboxesTrailMaxDraw = getInt("level.show_hitboxes_trail.max_draw", 240);
     f.showHitboxesFill = getBool("level.show_hitboxes.fill", false);
     f.showHitboxesOpacity = getFloat("level.show_hitboxes.opacity", 100.0f);
     f.showHitboxesStroke = getFloat("level.show_hitboxes.stroke", 1.5f);
@@ -539,6 +546,11 @@ void Config::load() {
     if (ver < 8) {
         m_ints["config.version"] = 8;
         m_bools["level.startpos_switcher.disable_practice"] = true;
+        save();
+    }
+    if (ver < 9) {
+        m_ints["config.version"] = 9;
+        m_bools["level.show_hitboxes_trail.always_in_editor"] = true;
         save();
     }
 

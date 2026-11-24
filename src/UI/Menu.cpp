@@ -950,6 +950,7 @@ void Menu::drawLevelWindow() {
     Theme::toggleWithPopup("Show Hitboxes Trail", "level.show_hitboxes_trail", "LEVEL/SHOW_HITBOXES_TRAIL/HACK_SHOW_HITBOXES_TRAIL", [] {
         Theme::spinnerInt("##sht_len", "Draw Length", " frames", "level.show_hitboxes_trail.max_draw", 10, 10, 2400);
         Theme::spinnerFloat("##sht_op", "Trail Opacity", "%", "level.show_hitboxes_trail.opacity", 1.0f, 0.0f, 100.0f, "%.0f");
+        Theme::toggle("Always Show in Editor", "level.show_hitboxes_trail.always_in_editor");
         Theme::toggle("Require Show Hitboxes", "level.show_hitboxes_trail.require_hitboxes");
         Theme::toggle("Uncapped Editor Length", "level.show_hitboxes_trail.uncapped_editor");
         Theme::toggle("Highlight Half-ticks", "level.show_hitboxes_trail.highlight_halfticks");
