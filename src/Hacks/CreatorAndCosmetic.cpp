@@ -202,12 +202,7 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
         if (cfg.getBool("cosmetic.hide_pause_menu", false) || cfg.getBool("interface.hide_pause_menu", false)) {
             auto* f = m_fields.self();
             auto* dir = CCDirector::sharedDirector();
-            CCPoint btnPos{dir->getScreenRight() - 72.0f, dir->getScreenTop() - 36.0f};
-            if (auto* optBtn = this->getChildByIDRecursive("options-button"); optBtn && optBtn->getParent()) {
-                auto worldPos = optBtn->getParent()->convertToWorldSpace(optBtn->getPosition());
-                auto localPos = this->convertToNodeSpace(worldPos);
-                btnPos = CCPoint{localPos.x - 36.0f, localPos.y};
-            }
+            CCPoint btnPos{dir->getScreenRight() - 36.0f, dir->getScreenTop() - 36.0f};
 
             auto* toggleMenu = CCMenu::create();
             toggleMenu->setID("axis-hide-pause-menu"_spr);
@@ -215,7 +210,7 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
             this->addChild(toggleMenu, 999);
             f->m_hideToggleMenu = toggleMenu;
 
-            constexpr float kDia = 24.0f;
+            constexpr float kDia = 28.0f;
             auto* wrap = CCNode::create();
             wrap->setContentSize({kDia, kDia});
 
@@ -223,8 +218,8 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
                 auto sz = bg->getContentSize();
                 float maxD = std::max(sz.width, sz.height);
                 if (maxD > 0.01f) bg->setScale(kDia / maxD);
-                bg->setColor({18, 18, 28});
-                bg->setOpacity(105);
+                bg->setColor({28, 30, 44});
+                bg->setOpacity(190);
                 bg->setPosition({kDia * 0.5f, kDia * 0.5f});
                 wrap->addChild(bg, 0);
                 f->m_hideBg = bg;

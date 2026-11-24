@@ -2903,7 +2903,7 @@ protected:
         if (!m_statusBadgeLbl || !m_statusBadgeBg) return;
         auto& cfg = Config::get();
         bool cheating = cfg.isFlaggedCheatActive();
-        bool safe = cfg.isSafeModeActive() || cfg.hasAttemptCheated();
+        bool safe = cfg.isSafeModeActive();
         if (cheating) {
             m_statusBadgeLbl->setString("Cheating");
             m_statusBadgeBg->setColor({180, 50, 75});
