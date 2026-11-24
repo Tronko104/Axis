@@ -83,9 +83,10 @@ void Menu::init() {
             auto& io = ImGui::GetIO();
             io.IniFilename = nullptr;
             std::error_code ec;
-            auto fontPath = Mod::get()->getResourcesDir() / "Poppins.ttf";
+            auto resDir = std::filesystem::path(Mod::get()->getResourcesDir().native());
+            auto fontPath = resDir / "Poppins.ttf";
             if (!std::filesystem::exists(fontPath, ec)) {
-                fontPath = Mod::get()->getResourcesDir() / "fonts" / "Poppins.ttf";
+                fontPath = resDir / "fonts" / "Poppins.ttf";
             }
             if (std::filesystem::exists(fontPath, ec)) {
                 m_sizedFonts.clear();

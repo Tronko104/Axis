@@ -22,7 +22,7 @@ void Localisation::init() {
 }
 
 bool Localisation::loadLanguage(const std::string& langCode) {
-    auto resDir = Mod::get()->getResourcesDir();
+    auto resDir = std::filesystem::path(Mod::get()->getResourcesDir().native());
     std::error_code ec;
     auto path = resDir / (langCode + ".json");
     if (!std::filesystem::exists(path, ec)) {

@@ -338,7 +338,7 @@ void takeScreenshot() {
     rt->end();
 
     int mode = Config::get().getInt("screenshot.mode", 0); // 0=Save & copy, 1=Copy, 2=Save
-    auto screenshotsDir = Mod::get()->getSaveDir() / "screenshots";
+    auto screenshotsDir = std::filesystem::path(Mod::get()->getSaveDir().native()) / "screenshots";
     std::error_code ec;
     std::filesystem::create_directories(screenshotsDir, ec);
 
@@ -446,10 +446,10 @@ static void applyStartPosImmediate(PlayLayer* pl, int index) {
     else if (index < -1) index = count - 1;
 
     s_currentStartPosIndex = index;
-    pl->m_currentCheckpoint = nullptr;
+    pl->removeAllCheckpoints();
 
     StartPosObject* sp = (index >= 0) ? s_startPositions[index] : nullptr;
-    pl->setStartPosObject(sp);
+    pl->setActiveStartPosObject(sp);
     pl->m_isTestMode = (index >= 0);
 
     if (pl->m_isPracticeMode) {
@@ -641,7 +641,7 @@ private:
 // Replay Actions (atomic write, full JSON/GDR load, filename sanitization)
 // ============================================================================
 static std::filesystem::path getReplaysDir() {
-    auto dir = Mod::get()->getSaveDir() / "replays";
+    auto dir = std::filesystem::path(Mod::get()->getSaveDir().native()) / "replays";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir;
@@ -915,7 +915,7 @@ void continueSavedReplay() {
 }
 
 void openReplaysFolder() {
-    geode::utils::file::openFolder(getReplaysDir());
+    geode::utils::file::openFolder(getReplaysDir().string());
 }
 
 bool isCbfActive() {
@@ -1197,8 +1197,8 @@ static void applyTrajectorySpecialCollision(GJBaseGameLayer* bgl, PlayerObject* 
 void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr) {
     auto* bgl = static_cast<GJBaseGameLayer*>(bglPtr);
     auto* player = static_cast<PlayerObject*>(playerPtr);
-    auto* src = static_cast<gd::vector<GameObject*>*>(srcVecPtr);
-    auto* out = static_cast<gd::vector<GameObject*>*>(outVecPtr);
+    auto* src = static_cast<std::vector<GameObject*>*>(srcVecPtr);
+    auto* out = static_cast<std::vector<GameObject*>*>(outVecPtr);
     if (!bgl || !player || !src || !out) return;
 
     int count = std::clamp(objectCount, 0, static_cast<int>(src->size()));
@@ -1705,9 +1705,6 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
                 if (s_cbfP1Split && d > 0.0f) cbfAdvancePlayer(pl, this, d, dt);
                 if (s_cbfP2Split && p2 && d > 0.0f) cbfAdvancePlayer(pl, p2, d, dt);
                 s_runtime.isReplayingInput = true;
-#ifdef GEODE_IS_MOBILE
-                pl->m_allowedButtons.clear();
-#endif
                 if (s.button == 1) {
                     if (s.down) recordClickDown();
                     else recordClickUp();
@@ -1965,9 +1962,6 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                             if (ev.down) recordClickDown();
                             else recordClickUp();
                         }
-#ifdef GEODE_IS_MOBILE
-                        m_allowedButtons.clear();
-#endif
                         GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
                     }
                     s_runtime.replayPlaybackCursor++;
@@ -2675,7 +2669,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
     }
 
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
         s_runtime.noclipDeaths = 0;
         s_runtime.noclipFrames = 0;
         s_runtime.totalFrames = 0;
@@ -2728,7 +2722,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             Config::get().markAttemptCheated();
         }
 
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) {
+        if (!PlayLayer::init(level, dontCreateObjects)) {
             return false;
         }
 
@@ -3612,7 +3606,7 @@ class $modify(AxisEndLevelLayerHook, EndLevelLayer) {
 
     void onReplay(CCObject* sender) {
         if (Config::get().getBool("level.replay_last_checkpoint", false) &&
-            m_playLayer && m_playLayer->m_isPracticeMode && m_playLayer->m_currentCheckpoint) {
+            m_playLayer && m_playLayer->m_isPracticeMode && m_playLayer->getLastCheckpoint()) {
             this->onRestartCheckpoint(sender);
             return;
         }
@@ -3636,7 +3630,7 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
         GameObject::customSetup();
     }
 
-    void addGlow(gd::string frame) {
+    void addGlow(std::string frame) {
         GameObject::addGlow(std::move(frame));
         if (!PlayLayer::get() || !Config::get().fast().showLayout) return;
         this->m_isHide = isLayoutDecoration(this);
