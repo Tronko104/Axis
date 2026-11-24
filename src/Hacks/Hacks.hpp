@@ -34,12 +34,17 @@ struct LevelRuntimeState {
     int totalClicks = 0;
     int maxCPS = 0;
     bool isHoldingClick = false;
+    double clickFlashUntil = 0.0;
     bool isDead = false;
     bool trippedSafeMode = false;
 
     std::deque<double> clickTimestamps;
     std::deque<double> frameTimestamps;
     double sessionStartTime = 0.0;
+    double fpsWindowStart = 0.0;
+    double fpsLastSample = 0.0;
+    int fpsFrameAccum = 0;
+    bool fpsHasSample = false;
     float measuredFPS = 60.0f;
 
     bool stepNextFrame = false;
@@ -66,6 +71,7 @@ void showQuickToast(const std::string& message, ToastIcon icon = ToastIcon::Info
 LevelRuntimeState& getRuntimeState();
 void recordClickDown();
 void recordClickUp();
+bool isClickHighlightActive();
 int getCurrentCPS();
 void recordFrameTimestamp();
 float getMeasuredFPS();

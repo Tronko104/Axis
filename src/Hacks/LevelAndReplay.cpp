@@ -117,16 +117,35 @@ static double getSteadySeconds() {
 
 void recordFrameTimestamp() {
     double now = getSteadySeconds();
-    auto& ts = s_runtime.frameTimestamps;
-    ts.push_back(now);
-    while (!ts.empty() && (now - ts.front()) > 0.5) {
-        ts.pop_front();
+    if (s_runtime.fpsWindowStart <= 0.0) {
+        s_runtime.fpsWindowStart = now;
+        s_runtime.fpsLastSample = now;
+        s_runtime.fpsFrameAccum = 0;
+        return;
     }
-    if (ts.size() >= 2) {
-        double span = ts.back() - ts.front();
-        if (span > 0.05) {
-            s_runtime.measuredFPS = static_cast<float>(static_cast<double>(ts.size() - 1) / span);
-        }
+
+    double frameDelta = now - s_runtime.fpsLastSample;
+    s_runtime.fpsLastSample = now;
+
+    if (frameDelta < 0.0002) {
+        return;
+    }
+    if ((frameDelta > 0.35 && s_runtime.fpsFrameAccum == 0) || frameDelta > 1.0) {
+        s_runtime.fpsWindowStart = now;
+        s_runtime.fpsFrameAccum = 0;
+        return;
+    }
+
+    s_runtime.fpsFrameAccum++;
+    double elapsed = now - s_runtime.fpsWindowStart;
+    bool readyInitial = (!s_runtime.fpsHasSample && elapsed >= 0.2 && s_runtime.fpsFrameAccum >= 4);
+    bool readyPeriodic = (elapsed >= 0.5 && s_runtime.fpsFrameAccum >= 4) || (elapsed >= 1.0 && s_runtime.fpsFrameAccum >= 1);
+    if (readyInitial || readyPeriodic) {
+        float rawFps = static_cast<float>(static_cast<double>(s_runtime.fpsFrameAccum) / elapsed);
+        s_runtime.measuredFPS = std::clamp(std::round(rawFps), 1.0f, 9999.0f);
+        s_runtime.fpsHasSample = true;
+        s_runtime.fpsWindowStart = now;
+        s_runtime.fpsFrameAccum = 0;
     }
 }
 
@@ -138,6 +157,7 @@ void recordClickDown() {
     s_runtime.totalClicks++;
     s_runtime.isHoldingClick = true;
     double now = getSteadySeconds();
+    s_runtime.clickFlashUntil = now + 0.065;
     s_runtime.clickTimestamps.push_back(now);
     int cur = getCurrentCPS();
     if (cur > s_runtime.maxCPS) {
@@ -147,6 +167,11 @@ void recordClickDown() {
 
 void recordClickUp() {
     s_runtime.isHoldingClick = false;
+}
+
+bool isClickHighlightActive() {
+    if (s_runtime.isHoldingClick) return true;
+    return getSteadySeconds() < s_runtime.clickFlashUntil;
 }
 
 int getCurrentCPS() {
@@ -1098,6 +1123,10 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
 #ifdef GEODE_IS_MOBILE
                 pl->m_allowedButtons.clear();
 #endif
+                if (s.button == 1) {
+                    if (s.down) recordClickDown();
+                    else recordClickUp();
+                }
                 pl->handleButton(s.down, s.button, s.isPlayer1);
                 s_runtime.isReplayingInput = false;
                 prev = s.alpha;
@@ -1270,9 +1299,9 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         bool isRecordingNow = livePlay && (replayState == 1);
         bool isPlayingNow = livePlay && (replayState == 2) && !s_runtime.replayEvents.empty();
 
-        // Capture queued inputs (and CBF sub-step timing only when CBF is active) before queue drains
-        if (isRecordingNow) {
-            bool cbfOn = isCbfActive();
+        // Capture live queued inputs for CPS (all live modes unless blocked by Ignore Inputs) and recording
+        if (livePlay && !(isPlayingNow && fast.replayBlockInputs)) {
+            bool cbfOn = isRecordingNow && isCbfActive();
             double denom = std::max(static_cast<double>(dt), 1e-6);
             for (auto const& cmd : m_queuedButtons) {
                 if (!clearInputQueue && cmd.m_timestamp >= m_timestamp + dt) {
@@ -1292,14 +1321,16 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
 
         // Mobile ARM fallback: if GD inlined handleButton inside processQueuedButtons,
-        // m_captureQueued entries weren't consumed by handleButton hook -> record them here!
-        if (isRecordingNow && !m_fields->m_captureQueued.empty()) {
+        // m_captureQueued entries weren't consumed by handleButton hook -> track CPS (and record if Rec) here!
+        if (livePlay && !m_fields->m_captureQueued.empty()) {
             for (auto const& meta : m_fields->m_captureQueued) {
                 if (meta.button == 1) {
                     if (meta.down) recordClickDown();
                     else recordClickUp();
                 }
-                recordEventTransition(meta.down, meta.button, !meta.player2, meta.stepOffset);
+                if (isRecordingNow) {
+                    recordEventTransition(meta.down, meta.button, !meta.player2, meta.stepOffset);
+                }
             }
         }
 
@@ -1341,6 +1372,10 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                     if (cbfOn && ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
                         s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2});
                     } else {
+                        if (ev.button == 1) {
+                            if (ev.down) recordClickDown();
+                            else recordClickUp();
+                        }
 #ifdef GEODE_IS_MOBILE
                         m_allowedButtons.clear();
 #endif
@@ -1379,24 +1414,25 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             return;
         }
 
+        double off = 0.0;
+        if (!s_runtime.isReplayingInput && !matchedQueuedMacro && !m_fields->m_captureQueued.empty()) {
+            bool p2 = !isPlayer1;
+            auto it = std::find_if(m_fields->m_captureQueued.begin(), m_fields->m_captureQueued.end(),
+                [button, down, p2](QueuedBtnMeta const& m) {
+                    return m.button == button && m.down == down && m.player2 == p2;
+                });
+            if (it != m_fields->m_captureQueued.end()) {
+                off = it->stepOffset;
+                m_fields->m_captureQueued.erase(it);
+            }
+        }
+
         if (button == 1 && !matchedQueuedMacro && !s_runtime.isReplayingInput) {
             if (down) recordClickDown();
             else recordClickUp();
         }
 
         if (fast.replayState == 1 && !s_runtime.isReplayingInput) { // Record
-            double off = 0.0;
-            bool p2 = !isPlayer1;
-            if (!m_fields->m_captureQueued.empty()) {
-                auto it = std::find_if(m_fields->m_captureQueued.begin(), m_fields->m_captureQueued.end(),
-                    [button, down, p2](QueuedBtnMeta const& m) {
-                        return m.button == button && m.down == down && m.player2 == p2;
-                    });
-                if (it != m_fields->m_captureQueued.end()) {
-                    off = it->stepOffset;
-                    m_fields->m_captureQueued.erase(it);
-                }
-            }
             recordEventTransition(down, button, isPlayer1, off);
         }
 
@@ -2198,6 +2234,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.wasCollidingLastTick = false;
         s_runtime.noclipCollidingNow = false;
         s_runtime.isDead = false;
+        s_runtime.isHoldingClick = false;
         s_runtime.replayPlaybackCursor = 0;
         s_runtime.trippedSafeMode = isSafeModeEnforced();
 
