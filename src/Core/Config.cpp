@@ -238,6 +238,8 @@ void Config::applyDefaults() {
     m_bools["status.level_time.units"] = true;
     m_bools["status.attempts.units"] = true;
     m_bools["status.jumps.units"] = true;
+    m_bools["status.show_in_editor"] = true;
+    m_bools["status.hide_recording_label"] = false;
 
     // Universal defaults matching screenshot
     m_colors["universal.custom_bg.color"] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -507,6 +509,19 @@ void Config::load() {
     if (ver < 5) {
         m_ints["config.version"] = 5;
         m_bools["home.floating_button.show_in_level"] = false;
+        save();
+    }
+    if (ver < 6) {
+        m_ints["config.version"] = 6;
+        m_bools["replay.block_inputs"] = true;
+        m_bools["replay.auto_save"] = true;
+        for (auto it = m_bools.begin(); it != m_bools.end(); ) {
+            if (it->first.starts_with("status.") && it->first.ends_with(".custom_pos")) {
+                it = m_bools.erase(it);
+            } else {
+                ++it;
+            }
+        }
         save();
     }
 

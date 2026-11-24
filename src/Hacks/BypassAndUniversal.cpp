@@ -76,7 +76,7 @@ void syncCBFSettings() {
             s_cbfMod->setSettingValue<bool>("click-on-steps", wantCos);
         }
     } else if (wantCbf) {
-        Notification::create("Please install Click Between Frames on Geode!", NotificationIcon::Warning, 2.0f)->show();
+        showQuickToast("Please install Click Between Frames on Geode!", ToastIcon::Warning, 0.90f);
         cfg.setBool("level.cbf", false);
     }
 }

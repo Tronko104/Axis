@@ -1,5 +1,6 @@
 #include "KeybindManager.hpp"
 #include "Config.hpp"
+#include "../Hacks/Hacks.hpp"
 #include <filesystem>
 #include <fstream>
 #include <matjson.hpp>
@@ -137,22 +138,22 @@ bool KeybindManager::handleHackClick(const std::string& hackId, const std::strin
     if (m_bindMode == BindMode::SetHack) {
         if (m_pendingKey != cocos2d::KEY_None) {
             setKeybind(hackId, displayName, m_pendingKey);
-            Notification::create(
+            axis::hacks::showQuickToast(
                 fmt::format("Bound '{}' to {}", displayName, keyToString(m_pendingKey)),
-                NotificationIcon::Success,
-                1.2f
-            )->show();
+                axis::hacks::ToastIcon::Success,
+                0.75f
+            );
         }
         m_bindMode = BindMode::None;
         return true;
     }
     if (m_bindMode == BindMode::RemoveHack) {
         removeKeybind(hackId);
-        Notification::create(
+        axis::hacks::showQuickToast(
             fmt::format("Removed keybind from '{}'", displayName),
-            NotificationIcon::Info,
-            1.2f
-        )->show();
+            axis::hacks::ToastIcon::Info,
+            0.75f
+        );
         m_bindMode = BindMode::None;
         return true;
     }

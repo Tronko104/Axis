@@ -155,6 +155,27 @@ int getCurrentCPS() {
     return static_cast<int>(ts.size());
 }
 
+void showQuickToast(const std::string& message, ToastIcon icon, float duration) {
+    static geode::WeakRef<geode::Notification> s_activeToast;
+    if (auto prev = s_activeToast.lock()) {
+        prev->cancel();
+    }
+    NotificationIcon nIcon = NotificationIcon::Info;
+    switch (icon) {
+        case ToastIcon::None:    nIcon = NotificationIcon::None; break;
+        case ToastIcon::Loading: nIcon = NotificationIcon::Loading; break;
+        case ToastIcon::Success: nIcon = NotificationIcon::Success; break;
+        case ToastIcon::Warning: nIcon = NotificationIcon::Warning; break;
+        case ToastIcon::Error:   nIcon = NotificationIcon::Error; break;
+        case ToastIcon::Info:    nIcon = NotificationIcon::Info; break;
+    }
+    float clamped = std::clamp(duration, 0.35f, 0.90f);
+    if (auto* toast = Notification::create(message, nIcon, clamped)) {
+        s_activeToast = toast;
+        toast->show();
+    }
+}
+
 // ============================================================================
 // Screenshot Helper (Real Windows DIB Bitmap Clipboard + Mobile File Save)
 // ============================================================================
@@ -272,7 +293,7 @@ void takeScreenshot() {
     std::string msg = copiedBitmap
         ? fmt::format("Screenshot copied{}", savedFile ? fmt::format(" ({})", filename) : "")
         : fmt::format("Screenshot saved ({})", filename);
-    Notification::create(msg, NotificationIcon::Success, 1.5f)->show();
+    showQuickToast(msg, ToastIcon::Success, 0.85f);
 }
 
 // ============================================================================
@@ -281,7 +302,7 @@ void takeScreenshot() {
 void uncompleteCurrentLevel() {
     auto* pl = PlayLayer::get();
     if (!pl || !pl->m_level) {
-        Notification::create("Open a level first to uncomplete it", NotificationIcon::Warning, 1.5f)->show();
+        showQuickToast("Open a level first to uncomplete it", ToastIcon::Warning, 0.8f);
         return;
     }
     auto* lvl = pl->m_level;
@@ -291,7 +312,7 @@ void uncompleteCurrentLevel() {
     lvl->m_orbCompletion = 0;
     lvl->m_bestTime = 0;
     lvl->m_bestPoints = 0;
-    Notification::create("Level progress reset to 0%", NotificationIcon::Success, 1.5f)->show();
+    showQuickToast("Level progress reset to 0%", ToastIcon::Success, 0.8f);
 }
 
 void restartCurrentLevel() {
@@ -325,9 +346,9 @@ void openAppDataFolder() {
 
 void toggleDevTools() {
     if (Loader::get()->getLoadedMod("geode.devtools")) {
-        Notification::create("Geode DevTools is loaded (press F11)", NotificationIcon::Info, 1.5f)->show();
+        showQuickToast("Geode DevTools is loaded (press F11)", ToastIcon::Info, 0.8f);
     } else {
-        Notification::create("Geode DevTools mod not installed", NotificationIcon::Warning, 1.5f)->show();
+        showQuickToast("Geode DevTools mod not installed", ToastIcon::Warning, 0.8f);
     }
 }
 
@@ -378,11 +399,7 @@ void switchStartPosToIndex(int index) {
         !s_runtime.isDead && pl->m_started && pl->getCurrentPercent() > 1.0f) {
         s_pendingStartPosSwitch = true;
         s_pendingStartPosIndex = index;
-        Notification::create(
-            fmt::format("Queued StartPos {}/{}", index + 1, count),
-            NotificationIcon::Info,
-            0.9f
-        )->show();
+        showQuickToast(fmt::format("Queued StartPos {}/{}", index + 1, count), ToastIcon::Info, 0.7f);
         return;
     }
 
@@ -584,7 +601,7 @@ bool loadReplay(const std::string& filename) {
 
     auto parsed = matjson::parse(content);
     if (!parsed.isOk()) {
-        Notification::create(fmt::format("Failed to parse replay '{}'", filename), NotificationIcon::Error, 1.5f)->show();
+        showQuickToast(fmt::format("Failed to parse '{}'", filename), ToastIcon::Error, 0.85f);
         return false;
     }
     auto const& root = parsed.unwrap();
@@ -624,12 +641,13 @@ bool loadReplay(const std::string& filename) {
     s_runtime.replayEvents = std::move(loaded);
     s_runtime.replayPlaybackCursor = 0;
     s_runtime.replayDirty = false;
+    s_runtime.continueAfterPlayback = false;
 
-    Notification::create(
-        fmt::format("Loaded replay '{}' ({} inputs)", clean, s_runtime.replayEvents.size()),
-        NotificationIcon::Success,
-        1.4f
-    )->show();
+    showQuickToast(
+        fmt::format("Loaded '{}' ({} inputs)", clean, s_runtime.replayEvents.size()),
+        ToastIcon::Success,
+        0.75f
+    );
     return true;
 }
 
@@ -678,7 +696,7 @@ void saveCurrentReplay(bool notify) {
     if (writeTextAtomic(path, root.dump(2))) {
         s_runtime.replayDirty = false;
         if (notify) {
-            Notification::create(fmt::format("Saved replay '{}'", fname), NotificationIcon::Success, 1.5f)->show();
+            showQuickToast(fmt::format("Saved '{}'", fname), ToastIcon::Success, 0.75f);
         }
     }
 }
@@ -687,8 +705,9 @@ void clearCurrentReplay() {
     s_runtime.replayEvents.clear();
     s_runtime.replayPlaybackCursor = 0;
     s_runtime.replayDirty = false;
+    s_runtime.continueAfterPlayback = false;
     s_checkpointFrames.clear();
-    Notification::create("Cleared current replay buffer", NotificationIcon::Info, 1.2f)->show();
+    showQuickToast("Cleared replay buffer", ToastIcon::Info, 0.65f);
 }
 
 void deleteCurrentReplay() {
@@ -698,7 +717,7 @@ void deleteCurrentReplay() {
     bool removed = std::filesystem::remove(getReplaysDir() / (fname + ".json"), ec);
     removed = std::filesystem::remove(getReplaysDir() / (fname + ".gdr"), ec) || removed;
     if (removed) {
-        Notification::create(fmt::format("Deleted replay '{}'", fname), NotificationIcon::Info, 1.2f)->show();
+        showQuickToast(fmt::format("Deleted '{}'", fname), ToastIcon::Info, 0.70f);
     }
 }
 
@@ -733,7 +752,42 @@ void convertCurrentReplay(bool toJson) {
     gdr["inputs"] = std::move(inputs);
 
     if (writeTextAtomic(outPath, gdr.dump(2))) {
-        Notification::create(fmt::format("Converted to {}{}", fname, ext), NotificationIcon::Success, 1.5f)->show();
+        showQuickToast(fmt::format("Exported {}{}", fname, ext), ToastIcon::Success, 0.80f);
+    }
+}
+
+void continueSavedReplay() {
+    if (s_runtime.replayEvents.empty()) {
+        std::string fn = Config::get().getString("replay.filename", "");
+        if (!fn.empty()) loadReplay(fn);
+    }
+    if (s_runtime.replayEvents.empty()) {
+        showQuickToast("Load or record a macro first", ToastIcon::Warning, 0.80f);
+        return;
+    }
+
+    auto* pl = PlayLayer::get();
+    if (pl && pl->m_started && !pl->m_hasCompletedLevel && s_runtime.totalFrames > 0) {
+        int curFrame = s_runtime.totalFrames;
+        auto& evs = s_runtime.replayEvents;
+        evs.erase(
+            std::remove_if(evs.begin(), evs.end(), [curFrame](ReplayInputEvent const& e) {
+                return e.frame > curFrame;
+            }),
+            evs.end()
+        );
+        s_runtime.replayPlaybackCursor = evs.size();
+        s_runtime.continueAfterPlayback = false;
+        s_runtime.replayDirty = true;
+        Config::get().setInt("replay.state", 1);
+        Config::get().markDirty();
+        showQuickToast(fmt::format("Recording from frame {}", curFrame), ToastIcon::Success, 0.80f);
+    } else {
+        s_runtime.replayPlaybackCursor = 0;
+        s_runtime.continueAfterPlayback = true;
+        Config::get().setInt("replay.state", 2);
+        Config::get().markDirty();
+        showQuickToast("Continue armed: plays macro then records", ToastIcon::Info, 0.85f);
     }
 }
 
@@ -1025,17 +1079,44 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
     struct Fields {
         int m_lastPhysicsStep = -1;
+        int m_lastFrameSeen = 0;
+        bool m_hasRecordedBtn[2][4]{};
+        bool m_lastRecordedDown[2][4]{};
         std::deque<QueuedBtnMeta> m_captureQueued;
         std::deque<QueuedBtnMeta> m_playbackQueued;
     };
 
+    void checkContinueTransition() {
+        auto& cfg = Config::get();
+        if (cfg.fast().replayState == 2 &&
+            s_runtime.continueAfterPlayback &&
+            !s_runtime.replayEvents.empty() &&
+            s_runtime.replayPlaybackCursor >= s_runtime.replayEvents.size()) {
+            s_runtime.continueAfterPlayback = false;
+            s_runtime.replayDirty = true;
+            cfg.setInt("replay.state", 1);
+            cfg.markDirty();
+            showQuickToast("Continuing macro recording...", ToastIcon::Info, 0.80f);
+        }
+    }
+
     void recordEventTransition(bool down, int button, bool isPlayer1, double stepOffset) {
-        PlayerObject* p = isPlayer1 ? m_player1 : m_player2;
-        if (button >= 1 && button <= 3 && p) {
-            bool wasHeld = p->m_holdingButtons[button];
-            if (down == wasHeld) return; // ignore redundant duplicate state
+        if (s_runtime.totalFrames < m_fields->m_lastFrameSeen) {
+            std::memset(m_fields->m_hasRecordedBtn, 0, sizeof(m_fields->m_hasRecordedBtn));
+            std::memset(m_fields->m_lastRecordedDown, 0, sizeof(m_fields->m_lastRecordedDown));
+        }
+        m_fields->m_lastFrameSeen = s_runtime.totalFrames;
+
+        int pIdx = isPlayer1 ? 0 : 1;
+        if (button >= 1 && button <= 3) {
+            if (m_fields->m_hasRecordedBtn[pIdx][button] && m_fields->m_lastRecordedDown[pIdx][button] == down) {
+                return;
+            }
+            m_fields->m_hasRecordedBtn[pIdx][button] = true;
+            m_fields->m_lastRecordedDown[pIdx][button] = down;
         }
 
+        PlayerObject* p = isPlayer1 ? m_player1 : m_player2;
         ReplayInputEvent ev;
         ev.frame = s_runtime.totalFrames;
         ev.button = button;
@@ -1060,8 +1141,15 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         m_fields->m_captureQueued.clear();
         m_fields->m_playbackQueued.clear();
 
-        // Capture exact CBF / Click-Between-Steps sub-step timing offsets before queue drains
-        if (livePlay && fast.replayState == 1) {
+        if (livePlay) {
+            checkContinueTransition();
+        }
+
+        bool isRecordingNow = livePlay && (Config::get().fast().replayState == 1);
+        bool isPlayingNow = livePlay && (Config::get().fast().replayState == 2);
+
+        // Capture queued inputs (and CBF sub-step timing) before queue drains
+        if (isRecordingNow) {
             double denom = std::max(static_cast<double>(dt), 1e-6);
             for (auto const& cmd : m_queuedButtons) {
                 int btn = static_cast<int>(cmd.m_button);
@@ -1070,8 +1158,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             }
         }
 
-        // Playback: strip live user commands if Block Inputs is enabled & inject CBF sub-step macro commands
-        if (livePlay && fast.replayState == 2 && !s_runtime.replayEvents.empty()) {
+        // Playback: strip live user commands if Ignore Inputs is enabled & inject CBF sub-step macro commands
+        if (isPlayingNow && !s_runtime.replayEvents.empty()) {
             if (fast.replayBlockInputs) {
                 m_queuedButtons.clear();
             }
@@ -1094,6 +1182,9 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                 }
 
                 if (ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
+#ifdef GEODE_IS_MOBILE
+                    m_allowedButtons.clear();
+#endif
                     PlayerButtonCommand cmd{};
                     cmd.m_button = static_cast<PlayerButton>(ev.button);
                     cmd.m_isPush = ev.down;
@@ -1107,13 +1198,29 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                         ReplayGuard() { s_runtime.isReplayingInput = true; }
                         ~ReplayGuard() { s_runtime.isReplayingInput = false; }
                     } guard;
+#ifdef GEODE_IS_MOBILE
+                    m_allowedButtons.clear();
+#endif
                     GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
                     s_runtime.replayPlaybackCursor++;
                 }
             }
+            checkContinueTransition();
         }
 
         GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
+
+        // Mobile ARM fallback: if GD inlined handleButton inside processQueuedButtons,
+        // m_captureQueued entries weren't consumed by handleButton hook -> record them here!
+        if (isRecordingNow && !m_fields->m_captureQueued.empty()) {
+            for (auto const& meta : m_fields->m_captureQueued) {
+                if (meta.button == 1) {
+                    if (meta.down) recordClickDown();
+                    else recordClickUp();
+                }
+                recordEventTransition(meta.down, meta.button, !meta.player2, meta.stepOffset);
+            }
+        }
 
         m_fields->m_captureQueued.clear();
         m_fields->m_playbackQueued.clear();
@@ -1136,7 +1243,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             }
         }
 
-        // Block live user inputs during Replay playback
+        // Block live user inputs during Replay playback (before CPS tracking and before GD handles click!)
         if (fast.replayState == 2 && fast.replayBlockInputs && !s_runtime.isReplayingInput && !matchedQueuedMacro) {
             return;
         }
@@ -1216,9 +1323,13 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                     if (!m_levelSettings || (!m_levelSettings->m_twoPlayerMode && !m_gameState.m_isDualMode)) {
                         p2 = false;
                     }
+#ifdef GEODE_IS_MOBILE
+                    m_allowedButtons.clear();
+#endif
                     GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
                     s_runtime.replayPlaybackCursor++;
                 }
+                checkContinueTransition();
             }
         }
 
@@ -1384,6 +1495,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         int m_savedAttempts = 0;
         bool m_hasRespawnedWithCheckpoint = false;
         bool m_instantCompleteDone = false;
+        bool m_completedRun = false;
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
         float m_noclipTintAlpha = 0.0f;
     };
@@ -1515,6 +1627,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
         m_fields->m_hasRespawnedWithCheckpoint = false;
         m_fields->m_instantCompleteDone = false;
+        m_fields->m_completedRun = false;
 
         if (Config::get().isFlaggedCheatActive()) {
             Config::get().markAttemptCheated();
@@ -1647,7 +1760,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
     void onQuit() {
         auto const& cfg = Config::get();
-        if (cfg.fast().replayState == 1 && cfg.getBool("replay.auto_save", true) && !s_runtime.replayEvents.empty()) {
+        if (cfg.fast().replayState == 1 && !s_runtime.replayEvents.empty()) {
             saveCurrentReplay(false);
         }
         s_startPositions.clear();
@@ -1755,7 +1868,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 if (!p) return;
                 for (int btn = 1; btn <= 3; ++btn) {
                     if (btn > 1 && (!m_levelSettings || !m_levelSettings->m_platformerMode)) continue;
-                    if (p->m_holdingButtons[btn]) {
+                    auto it = p->m_holdingButtons.find(btn);
+                    if (it != p->m_holdingButtons.end() && it->second) {
                         this->handleButton(false, btn, isP1);
                     }
                 }
@@ -1763,6 +1877,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             releaseForPlayer(m_player1, true);
             if (m_levelSettings && (m_levelSettings->m_twoPlayerMode || m_gameState.m_isDualMode)) {
                 releaseForPlayer(m_player2, false);
+            }
+            if (!s_runtime.replayEvents.empty()) {
+                saveCurrentReplay(false);
             }
         }
 
@@ -1935,14 +2052,23 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             return;
         }
 
-        // Silent auto-save replay if recording (no toast notification spam on reset/death!)
-        if (cfg.fast().replayState == 1 && cfg.getBool("replay.auto_save", true) && !s_runtime.replayEvents.empty()) {
-            saveCurrentReplay(false);
-        }
-        if (cfg.fast().replayState == 1 && (!m_checkpointArray || m_checkpointArray->count() == 0)) {
-            s_runtime.replayEvents.clear();
-            s_runtime.replayDirty = false;
-            s_checkpointFrames.clear();
+        if (s_runtime.continueAfterPlayback) {
+            // Re-arm playback of the loaded portion on restart so user resumes recording when it finishes
+            s_runtime.replayPlaybackCursor = 0;
+            cfg.setInt("replay.state", 2);
+            cfg.markDirty();
+        } else if (m_fields->m_completedRun) {
+            m_fields->m_completedRun = false;
+        } else {
+            // Silent auto-save before resetting a recording run from 0%
+            if (cfg.fast().replayState == 1 && !s_runtime.replayEvents.empty()) {
+                saveCurrentReplay(false);
+            }
+            if (cfg.fast().replayState == 1 && (!m_checkpointArray || m_checkpointArray->count() == 0)) {
+                s_runtime.replayEvents.clear();
+                s_runtime.replayDirty = false;
+                s_checkpointFrames.clear();
+            }
         }
 
         // Smart StartPos refresh
@@ -2012,9 +2138,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     void levelComplete() {
         auto& cfg = Config::get();
 
-        if (cfg.fast().replayState == 1 && cfg.getBool("replay.auto_save", true) && !s_runtime.replayEvents.empty()) {
+        m_fields->m_completedRun = true;
+        if (cfg.fast().replayState == 1 && !s_runtime.replayEvents.empty()) {
             saveCurrentReplay(false);
+            // Stop recording automatically upon completing the level so inputs remain intact
+            cfg.setInt("replay.state", 0);
+            cfg.markDirty();
         }
+        s_runtime.continueAfterPlayback = false;
 
         // Accurate 0% Practice Complete (only if never respawned from a checkpoint!)
         if ((cfg.getBool("level.0_practice_complete", false) || cfg.getBool("level.zero_practice_complete", false)) &&
@@ -2036,7 +2167,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             m_isTestMode = wasTestMode;
 
             if (cfg.getBool("cheat_safety.safe_mode_popup", false)) {
-                Notification::create("Safe Mode active: level progress was not saved", NotificationIcon::Info, 2.0f)->show();
+                showQuickToast("Safe Mode active: level progress not saved", ToastIcon::Info, 0.85f);
             }
             return;
         }

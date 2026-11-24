@@ -1023,32 +1023,61 @@ void Menu::drawStatusWindow() {
     ImGui::SameLine(0.0f, 2.0f);
     Theme::spinnerFloat("##st_opac", "Opacity", "x", "status.opacity", 0.05f, 0.05f, 1.0f, "%.2f", halfW);
 
-    Theme::splitButtons(
-        "Move Labels", [] {
-            Menu::get().toggle();
-            Loader::get()->queueInMainThread([] {
-                MobileUI::get().openLabelLayoutEditor();
-            });
-        }, "",
-        "Reset Layout", [] { MobileUI::get().resetLabelLayout(); }, ""
-    );
     Theme::toggle("Hide Status", "status.hide");
     Theme::toggle("Hide Recording Label", "status.hide_recording_label");
 
     auto statusItem = [](const char* label, const std::string& key, std::function<void()> extra = nullptr, bool showPrefix = false) {
         Theme::toggleWithPopup(label, key, "", [key, extra, showPrefix] {
-            static const char* positions[] = {"Top-left", "Top-right", "Bottom-left", "Bottom-right", "Top-centre", "Bottom-centre"};
+            static const char* positions[] = {
+                "Top-left", "Top-right", "Bottom-left", "Bottom-right",
+                "Top-centre", "Bottom-centre", "Center-left", "Center-right", "Centre"
+            };
+            static constexpr int kGridPos[9] = {0, 4, 1, 6, 8, 7, 2, 5, 3};
+            static const char* kShort[9] = {"TL", "TC", "TR", "CL", "C", "CR", "BL", "BC", "BR"};
             int& pos = Config::get().refInt(key + ".pos", 0);
-            if (pos < 0 || pos > 5) pos = 0;
-            std::string posLabel = fmt::format("Set Position: {}", positions[pos]);
-            Theme::submenuPopup(posLabel.c_str(), fmt::format("pos_{}", key).c_str(), [&pos] {
-                for (int i = 0; i < 6; ++i) {
-                    if (ImGui::Selectable(positions[i], pos == i)) {
-                        pos = i;
+            if (pos < 0 || pos > 8) pos = 0;
+
+            ImGui::TextDisabled("Position: %s", positions[pos]);
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    int idx = r * 3 + c;
+                    int target = kGridPos[idx];
+                    bool active = (pos == target);
+                    if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
+                    if (ImGui::Button(fmt::format("{}##{}_{}", kShort[idx], key, target).c_str(), ImVec2(42.0f, 0.0f))) {
+                        pos = target;
+                        Config::get().markDirty();
+                    }
+                    if (active) ImGui::PopStyleColor();
+                    if (c < 2) ImGui::SameLine(0.0f, 3.0f);
+                }
+            }
+
+            int& ord = Config::get().refInt(key + ".order", 0);
+            if (ImGui::Button(fmt::format("Up##ord_up_{}", key).c_str(), ImVec2(46.0f, 0.0f))) {
+                ord = std::clamp(ord - 1, -50, 50);
+                Config::get().markDirty();
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::Text("#%d", ord);
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button(fmt::format("Down##ord_dn_{}", key).c_str(), ImVec2(46.0f, 0.0f))) {
+                ord = std::clamp(ord + 1, -50, 50);
+                Config::get().markDirty();
+            }
+
+            static const char* aligns[] = {"Auto", "Left", "Center", "Right"};
+            int& alignMode = Config::get().refInt(key + ".align", 0);
+            if (alignMode < 0 || alignMode > 3) alignMode = 0;
+            Theme::submenuPopup(fmt::format("Text Align: {}", aligns[alignMode]).c_str(), fmt::format("aln_{}", key).c_str(), [&alignMode] {
+                for (int i = 0; i < 4; ++i) {
+                    if (ImGui::Selectable(aligns[i], alignMode == i)) {
+                        alignMode = i;
                         Config::get().markDirty();
                     }
                 }
             });
+
             if (showPrefix) {
                 Theme::toggle("Show Prefix", key + ".prefix");
             }

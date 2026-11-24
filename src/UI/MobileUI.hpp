@@ -22,10 +22,6 @@ public:
     // Opens the dedicated Macro Studio popup (triggered from PauseLayer right menu).
     void openXdBotPopup();
 
-    // Opens the interactive HUD drag-and-drop label layout editor (and reset helper).
-    void openLabelLayoutEditor();
-    void resetLabelLayout();
-
     // Refresh floating button visuals (color, scale, opacity, visibility) after config changes.
     void refreshFloatingButton();
 };

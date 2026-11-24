@@ -60,26 +60,30 @@ static void replaceAllInPlace(std::string& str, std::string_view from, std::stri
     }
 }
 
-// Replicates QOLMod LabelContainerLayer::sortNodeChildren
+// Replicates Eclipse LabelContainer sorted vertical stacking
 static void sortAnchorChildren(CCNode* anchorNode, CCPoint anchorPt) {
     if (!anchorNode) return;
     auto* children = anchorNode->getChildren();
     if (!children) return;
 
+    std::vector<CCNode*> ordered;
+    ordered.reserve(children->count());
     float totalHeight = 0.0f;
     for (unsigned int i = 0; i < children->count(); ++i) {
         auto* n = static_cast<CCNode*>(children->objectAtIndex(i));
         if (!n || !n->isVisible()) continue;
+        ordered.push_back(n);
         totalHeight += n->boundingBox().size.height;
     }
+
+    std::stable_sort(ordered.begin(), ordered.end(), [](CCNode* a, CCNode* b) {
+        return a->getTag() < b->getTag();
+    });
 
     float y = 0.0f;
     float modX = (anchorPt.x <= 0.01f) ? 0.5f : (anchorPt.x >= 0.99f ? -0.5f : 0.0f);
 
-    for (unsigned int i = 0; i < children->count(); ++i) {
-        auto* n = static_cast<CCNode*>(children->objectAtIndex(i));
-        if (!n || !n->isVisible()) continue;
-
+    for (auto* n : ordered) {
         auto bb = n->boundingBox();
         float h = bb.size.height;
         n->setPositionX(bb.size.width * modX);
@@ -125,9 +129,8 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
     struct SlotState {
         CCLabelBMFont* label = nullptr;
         int anchorIdx = -1;
-        bool customPos = false;
-        float customX = -1.0f;
-        float customY = -1.0f;
+        int order = -999;
+        int alignMode = -1;
         bool visible = false;
         std::string text;
         ccColor3B color{255, 255, 255};
@@ -136,9 +139,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
     struct Fields {
         CCNode* m_hudContainer = nullptr;
-        CCNode* m_freeLayer = nullptr;
         CCLabelBMFont* m_recordingLabel = nullptr;
-        CCSize m_containerSize{100.0f, 100.0f};
         std::array<CCNode*, 9> m_anchors{};
         std::array<SlotState, kSlotCount> m_slots{};
         float m_normScale = 0.44f;
@@ -158,20 +159,18 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         if (m_fields->m_hudContainer) {
             m_fields->m_hudContainer->removeFromParent();
             m_fields->m_hudContainer = nullptr;
-            m_fields->m_freeLayer = nullptr;
         }
 
         m_fields->m_lastFontIdx = fontIdx;
         m_fields->m_hasAppliedStyle = false;
 
-        // Safe-zone inset matching QOLMod LabelManager (4px margin around edges)
+        // Safe-zone inset matching Eclipse / QOLMod (4px margin around edges)
         constexpr float kSafeMargin = 4.0f;
         auto winSize = CCDirector::sharedDirector()->getWinSize();
         CCSize containerSize{
             std::max(100.0f, winSize.width - kSafeMargin * 2.0f),
             std::max(100.0f, winSize.height - kSafeMargin * 2.0f)
         };
-        m_fields->m_containerSize = containerSize;
 
         auto* container = CCNode::create();
         container->setID("axis-status-hud"_spr);
@@ -188,13 +187,6 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             container->addChild(anchorNode);
             m_fields->m_anchors[a] = anchorNode;
         }
-
-        auto* freeLayer = CCNode::create();
-        freeLayer->setID("axis-status-hud-free"_spr);
-        freeLayer->setContentSize(containerSize);
-        freeLayer->setPosition({0.0f, 0.0f});
-        container->addChild(freeLayer, 2);
-        m_fields->m_freeLayer = freeLayer;
 
         if (!m_fields->m_recordingLabel) {
             if (auto* recLbl = CCLabelBMFont::create("Recording", "chatFont.fnt")) {
@@ -528,69 +520,54 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             if (!lbl) continue;
 
             std::string const key = kSlotKeys[s];
-            bool useCustom = cfg.getBool(key + ".custom_pos", false) && m_fields->m_freeLayer != nullptr;
-            float customX = useCustom ? std::clamp(cfg.getFloat(key + ".x", 0.5f), 0.0f, 1.0f) : -1.0f;
-            float customY = useCustom ? std::clamp(cfg.getFloat(key + ".y", 0.5f), 0.0f, 1.0f) : -1.0f;
+            int wantOrder = cfg.getInt(key + ".order", s);
+            int wantAlign = std::clamp(cfg.getInt(key + ".align", 0), 0, 3); // 0=Auto, 1=Left, 2=Center, 3=Right
 
             if (want.active != slot.visible) {
                 slot.visible = want.active;
                 lbl->setVisible(want.active);
-                if (!slot.customPos && slot.anchorIdx >= 0 && slot.anchorIdx < 9) {
+                if (slot.anchorIdx >= 0 && slot.anchorIdx < 9) {
                     dirtyAnchors[slot.anchorIdx] = true;
                 }
-                if (!useCustom) {
-                    dirtyAnchors[want.anchor] = true;
-                }
+                dirtyAnchors[want.anchor] = true;
             }
 
             if (!want.active) continue;
 
-            if (useCustom) {
-                if (!slot.customPos || lbl->getParent() != m_fields->m_freeLayer) {
-                    if (!slot.customPos && slot.anchorIdx >= 0 && slot.anchorIdx < 9) {
-                        dirtyAnchors[slot.anchorIdx] = true;
-                    }
-                    lbl->retain();
-                    lbl->removeFromParentAndCleanup(false);
-                    m_fields->m_freeLayer->addChild(lbl);
-                    lbl->release();
-                    lbl->setAlignment(kCCTextAlignmentCenter);
-                    slot.customPos = true;
-                    slot.anchorIdx = -1;
+            if (wantOrder != slot.order) {
+                slot.order = wantOrder;
+                lbl->setTag(wantOrder * kSlotCount + s);
+                dirtyAnchors[want.anchor] = true;
+            }
+
+            bool anchorChanged = (want.anchor != slot.anchorIdx || lbl->getParent() != m_fields->m_anchors[want.anchor]);
+            if (anchorChanged) {
+                if (slot.anchorIdx >= 0 && slot.anchorIdx < 9) {
+                    dirtyAnchors[slot.anchorIdx] = true;
                 }
-                if (std::abs(customX - slot.customX) > 0.0002f ||
-                    std::abs(customY - slot.customY) > 0.0002f ||
-                    styleChanged) {
-                    slot.customX = customX;
-                    slot.customY = customY;
-                    lbl->setPosition({
-                        m_fields->m_containerSize.width * customX,
-                        m_fields->m_containerSize.height * customY
-                    });
-                }
-            } else {
-                if (slot.customPos || want.anchor != slot.anchorIdx || lbl->getParent() != m_fields->m_anchors[want.anchor]) {
-                    if (!slot.customPos && slot.anchorIdx >= 0 && slot.anchorIdx < 9) {
-                        dirtyAnchors[slot.anchorIdx] = true;
-                    }
-                    lbl->retain();
-                    lbl->removeFromParentAndCleanup(false);
-                    m_fields->m_anchors[want.anchor]->addChild(lbl);
-                    lbl->release();
-                    lbl->setAlignment(static_cast<CCTextAlignment>(getAlignmentForAnchor(getAnchorPointForIndex(want.anchor))));
-                    slot.customPos = false;
-                    slot.customX = -1.0f;
-                    slot.customY = -1.0f;
-                    slot.anchorIdx = want.anchor;
-                    dirtyAnchors[want.anchor] = true;
-                }
+                lbl->retain();
+                lbl->removeFromParentAndCleanup(false);
+                m_fields->m_anchors[want.anchor]->addChild(lbl);
+                lbl->release();
+                slot.anchorIdx = want.anchor;
+                dirtyAnchors[want.anchor] = true;
+            }
+
+            if (anchorChanged || wantAlign != slot.alignMode) {
+                slot.alignMode = wantAlign;
+                CCTextAlignment align = static_cast<CCTextAlignment>(getAlignmentForAnchor(getAnchorPointForIndex(want.anchor)));
+                if (wantAlign == 1) align = kCCTextAlignmentLeft;
+                else if (wantAlign == 2) align = kCCTextAlignmentCenter;
+                else if (wantAlign == 3) align = kCCTextAlignmentRight;
+                lbl->setAlignment(align);
+                dirtyAnchors[want.anchor] = true;
             }
 
             if (styleChanged || want.isDot != slot.isDot) {
                 slot.isDot = want.isDot;
                 lbl->setScale(want.isDot ? (baseScale * 1.45f) : baseScale);
                 lbl->setOpacity(want.isDot ? static_cast<GLubyte>(std::min(255, static_cast<int>(opacity) + 60)) : opacity);
-                if (!useCustom) dirtyAnchors[want.anchor] = true;
+                dirtyAnchors[want.anchor] = true;
             }
 
             if (want.color.r != slot.color.r || want.color.g != slot.color.g || want.color.b != slot.color.b) {
@@ -601,7 +578,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             if (want.text != slot.text) {
                 slot.text = want.text;
                 lbl->setString(want.text.c_str());
-                if (!useCustom) dirtyAnchors[want.anchor] = true;
+                dirtyAnchors[want.anchor] = true;
             }
         }
 

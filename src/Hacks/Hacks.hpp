@@ -49,7 +49,19 @@ struct LevelRuntimeState {
     size_t replayPlaybackCursor = 0;
     bool isReplayingInput = false;
     bool replayDirty = false;
+    bool continueAfterPlayback = false;
 };
+
+enum class ToastIcon {
+    None,
+    Loading,
+    Success,
+    Warning,
+    Error,
+    Info,
+};
+
+void showQuickToast(const std::string& message, ToastIcon icon = ToastIcon::Info, float duration = 0.75f);
 
 LevelRuntimeState& getRuntimeState();
 void recordClickDown();
@@ -81,6 +93,7 @@ void saveCurrentReplay(bool notify = true);
 void clearCurrentReplay();
 void deleteCurrentReplay();
 void convertCurrentReplay(bool toJson);
+void continueSavedReplay();
 void openReplaysFolder();
 bool isCbfActive();
 
