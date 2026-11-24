@@ -141,8 +141,8 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
     };
 
     struct Fields {
-        CCNode* m_hudContainer = nullptr;
-        CCLabelBMFont* m_recordingLabel = nullptr;
+        Ref<CCNode> m_hudContainer = nullptr;
+        Ref<CCLabelBMFont> m_recordingLabel = nullptr;
         std::array<CCNode*, 9> m_anchors{};
         std::array<SlotState, kSlotCount> m_slots{};
         float m_normScale = 0.44f;
@@ -156,12 +156,16 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         if (!m_uiLayer) return;
         int fontIdx = std::clamp(Config::get().getInt("status.font", 0), 0, 2);
 
-        if (m_fields->m_hudContainer && m_fields->m_lastFontIdx == fontIdx) {
+        if (m_fields->m_hudContainer && m_fields->m_hudContainer->getParent() == m_uiLayer && m_fields->m_lastFontIdx == fontIdx) {
             return;
         }
         if (m_fields->m_hudContainer) {
             m_fields->m_hudContainer->removeFromParent();
             m_fields->m_hudContainer = nullptr;
+        }
+        if (m_fields->m_recordingLabel && m_fields->m_recordingLabel->getParent() != m_uiLayer) {
+            m_fields->m_recordingLabel->removeFromParent();
+            m_fields->m_recordingLabel = nullptr;
         }
 
         m_fields->m_lastFontIdx = fontIdx;
@@ -551,6 +555,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
             bool anchorChanged = (want.anchor != slot.anchorIdx || lbl->getParent() != m_fields->m_anchors[want.anchor]);
             if (anchorChanged) {
+                if (!m_fields->m_anchors[want.anchor]) continue;
                 if (slot.anchorIdx >= 0 && slot.anchorIdx < 9) {
                     dirtyAnchors[slot.anchorIdx] = true;
                 }

@@ -727,7 +727,7 @@ class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
                 return;
             }
             gd::vector<GameObject*> filtered;
-            filterTrajectoryCollisionObjects(this, player, sectionObjects, &filtered);
+            filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
             GJBaseGameLayer::collisionCheckObjects(
                 player,
                 &filtered,
@@ -740,7 +740,7 @@ class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
         auto const& fast = Config::get().fast();
 
         if (m_isPracticeMode && fast.collectCoinsPractice && sectionObjects && player) {
-            int count = std::min(objectCount, static_cast<int>(sectionObjects->size()));
+            int count = std::clamp(objectCount, 0, static_cast<int>(sectionObjects->size()));
             auto playerRect = player->getObjectRect();
             for (int i = 0; i < count; ++i) {
                 auto* obj = sectionObjects->at(i);
@@ -757,7 +757,7 @@ class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
         GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
 
         if (m_isPlatformer && fast.allModesPlatformer && sectionObjects && player) {
-            int count = std::min(objectCount, static_cast<int>(sectionObjects->size()));
+            int count = std::clamp(objectCount, 0, static_cast<int>(sectionObjects->size()));
             auto playerRect = player->getObjectRect();
             for (int i = 0; i < count; ++i) {
                 auto* obj = sectionObjects->at(i);

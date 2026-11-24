@@ -112,6 +112,6 @@ void applyThreadPriority();
 
 // Show Trajectory simulation guards & object filter bridge
 bool isTrajectorySimulating();
-void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, void* outVecPtr);
+void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr);
 
 } // namespace axis::hacks

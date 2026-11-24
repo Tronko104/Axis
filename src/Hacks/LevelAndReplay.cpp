@@ -1095,10 +1095,17 @@ bool isTrajectorySimulating() {
 }
 
 static void applyTrajectorySpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player, GameObject* obj) {
-    if (!bgl || !player || !obj || obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp) return;
+    if (!bgl || !player || !obj ||
+        reinterpret_cast<std::uintptr_t>(player) < 0x10000 ||
+        reinterpret_cast<std::uintptr_t>(obj) < 0x10000 ||
+        obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp) {
+        return;
+    }
 
     bool intersects = false;
-    if (obj->m_orientedBox && obj->m_shouldUseOuterOb && player->m_orientedBox) {
+    if (obj->m_orientedBox && obj->m_shouldUseOuterOb && player->m_orientedBox &&
+        reinterpret_cast<std::uintptr_t>(obj->m_orientedBox) >= 0x10000 &&
+        reinterpret_cast<std::uintptr_t>(player->m_orientedBox) >= 0x10000) {
         intersects = obj->m_orientedBox->overlaps(player->m_orientedBox);
     } else {
         intersects = player->getObjectRect().intersectsRect(obj->getObjectRect());
@@ -1187,16 +1194,18 @@ static void applyTrajectorySpecialCollision(GJBaseGameLayer* bgl, PlayerObject* 
     }
 }
 
-void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, void* outVecPtr) {
+void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr) {
     auto* bgl = static_cast<GJBaseGameLayer*>(bglPtr);
     auto* player = static_cast<PlayerObject*>(playerPtr);
     auto* src = static_cast<gd::vector<GameObject*>*>(srcVecPtr);
     auto* out = static_cast<gd::vector<GameObject*>*>(outVecPtr);
     if (!bgl || !player || !src || !out) return;
 
-    out->reserve(src->size());
-    for (auto* obj : *src) {
-        if (!obj) continue;
+    int count = std::clamp(objectCount, 0, static_cast<int>(src->size()));
+    out->reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        auto* obj = (*src)[i];
+        if (!obj || reinterpret_cast<std::uintptr_t>(obj) < 0x10000) continue;
         if (obj->m_objectType == GameObjectType::Solid ||
             obj->m_objectType == GameObjectType::Hazard ||
             obj->m_objectType == GameObjectType::AnimatedHazard ||
@@ -1412,6 +1421,9 @@ static void renderTrajectoryVisuals(
         return;
     }
 
+    if (trajNode && !trajNode->getParent()) {
+        trajNode = nullptr;
+    }
     if (!trajNode && bgl->m_debugDrawNode && bgl->m_debugDrawNode->getParent()) {
         if (auto* node = cocos2d::CCDrawNode::create()) {
             node->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
@@ -1424,6 +1436,9 @@ static void renderTrajectoryVisuals(
     if (!trajNode) return;
 
     auto ensureSimPlayer = [&](PlayerObject*& slot) {
+        if (slot && !slot->getParent()) {
+            slot = nullptr;
+        }
         if (!slot && bgl->m_objectLayer) {
             slot = PlayerObject::create(1, 1, bgl, bgl->m_objectLayer, !bgl->m_isEditor);
             if (slot) {
