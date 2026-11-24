@@ -62,6 +62,7 @@ struct FastConfig {
     bool showHitboxes = false;
     bool showHitboxesOnDeath = false;
     bool showHitboxesOnDeathNoclip = true;
+    bool showHitboxesOnDeathTrail = false;
     bool showHitboxesTrail = false;
     bool showHitboxesFill = false;
     float showHitboxesOpacity = 100.0f;

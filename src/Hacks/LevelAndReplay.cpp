@@ -1430,7 +1430,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
         // Hitbox Trail recording (PlayLayer + LevelEditorLayer playtest)
         bool aliveInLevel = (pl && !s_runtime.isDead && !pl->m_hasCompletedLevel) || editorPlaying;
-        if (fast.showHitboxesTrail && aliveInLevel && m_player1) {
+        bool recordTrail = fast.showHitboxesTrail || (fast.showHitboxesOnDeath && fast.showHitboxesOnDeathTrail);
+        if (recordTrail && aliveInLevel && m_player1) {
             int maxDraw = std::clamp(Config::get().getInt("level.show_hitboxes_trail.max_draw", 240), 10, 2400);
             float innerScale1 = (m_player1->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
             s_playerTrail1.push_back({
@@ -2031,12 +2032,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             }
         }
 
-        // Show Hitboxes / On Death (incl. Noclip) / Hitbox Trail
-        bool showHitboxes = fast.showHitboxes ||
-            (fast.showHitboxesOnDeath && (s_runtime.isDead || (fast.showHitboxesOnDeathNoclip && s_runtime.noclipCollidingNow)));
+        // Show Hitboxes / On Death (incl. Noclip & Allow Hitbox Trail) / Hitbox Trail
+        bool deathHitboxesActive = fast.showHitboxesOnDeath &&
+            (s_runtime.isDead || (fast.showHitboxesOnDeathNoclip && s_runtime.noclipCollidingNow));
+        bool showHitboxes = fast.showHitboxes || deathHitboxesActive;
         bool robtopHitboxes = m_isPracticeMode && GameManager::sharedState()->getGameVariable("0166");
         bool requireHB = cfg.getBool("level.show_hitboxes_trail.require_hitboxes", false);
-        bool drawTrail = fast.showHitboxesTrail && (!requireHB || showHitboxes);
+        bool drawTrail = (fast.showHitboxesTrail && (!requireHB || showHitboxes)) ||
+                         (deathHitboxesActive && fast.showHitboxesOnDeathTrail);
 
         if (m_debugDrawNode) {
             if (showHitboxes || drawTrail) {
@@ -2314,10 +2317,13 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             m_fields->m_noclipTintAlpha = 0.0f;
         }
 
-        bool showHitboxes = fast.showHitboxes ||
-            (isPlaying && fast.showHitboxesOnDeath && fast.showHitboxesOnDeathNoclip && s_runtime.noclipCollidingNow);
+        bool deathHitboxesActive = isPlaying && fast.showHitboxesOnDeath &&
+            fast.showHitboxesOnDeathNoclip && s_runtime.noclipCollidingNow;
+        bool showHitboxes = fast.showHitboxes || deathHitboxesActive;
         bool requireHB = cfg.getBool("level.show_hitboxes_trail.require_hitboxes", false);
-        bool drawTrail = isPlaying && fast.showHitboxesTrail && (!requireHB || showHitboxes);
+        bool drawTrail = isPlaying &&
+            ((fast.showHitboxesTrail && (!requireHB || showHitboxes)) ||
+             (deathHitboxesActive && fast.showHitboxesOnDeathTrail));
 
         if (m_debugDrawNode) {
             if (showHitboxes || drawTrail) {

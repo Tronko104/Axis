@@ -1,6 +1,7 @@
 #include "MobileUI.hpp"
 #include "Menu.hpp"
 #include "../Core/Config.hpp"
+#include "../Core/Localisation.hpp"
 #include "../Hacks/Hacks.hpp"
 
 #include <Geode/Geode.hpp>
@@ -24,10 +25,13 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 using namespace geode::prelude;
 using axis::core::Config;
+using axis::core::Localisation;
 
 namespace axis::ui {
 
@@ -109,6 +113,377 @@ static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSiz
     spr->setColor(color);
     return spr;
 }
+
+static char const* getFloatingLogoSpriteName(int shape = -1) {
+    int idx = (shape >= 0) ? shape : Config::get().getInt("home.floating_button.shape", 0);
+    switch (std::clamp(idx, 0, 5)) {
+        case 0: return "axis_logo_circle.png"_spr;
+        case 1: return "axis_logo_squircle.png"_spr;
+        case 2: return "axis_logo_rounded.png"_spr;
+        case 3: return "axis_logo_square.png"_spr;
+        case 4: return "axis_logo_oval.png"_spr;
+        case 5: return "axis_logo_cookie.png"_spr;
+        default: return "axis_logo_circle.png"_spr;
+    }
+}
+
+static std::string getHackDescription(std::string const& key, std::string const& label) {
+    static const std::unordered_map<std::string_view, std::string_view> kTipKeyMap = {
+        {"bypass.anti_kick", "BYPASS/HACK_ANTI_KICK"},
+        {"bypass.challenge", "BYPASS/HACK_CHALLENGE"},
+        {"bypass.keymaster", "BYPASS/HACK_KEYMASTER"},
+        {"bypass.main_levels", "BYPASS/HACK_MAIN_LEVELS"},
+        {"bypass.music_unlocker", "BYPASS/HACK_MUSIC_UNLOCKER"},
+        {"bypass.slider_limit", "BYPASS/HACK_SLIDER_LIMIT"},
+        {"bypass.text_length", "BYPASS/HACK_TEXT_LENGTH"},
+        {"bypass.treasure_room", "BYPASS/HACK_TREASURE_ROOM"},
+        {"bypass.unlock_icons", "BYPASS/HACK_UNLOCK_ICONS"},
+        {"bypass.unlock_shops", "BYPASS/HACK_UNLOCK_SHOPS"},
+        {"bypass.unlock_vaults", "BYPASS/HACK_UNLOCK_VAULTS"},
+        {"cheat_safety.auto_safe_mode", "CHEAT_SAFETY/HACK_AUTO_SAFE_MODE"},
+        {"cheat_safety.safe_mode", "CHEAT_SAFETY/HACK_SAFE_MODE"},
+        {"cheat_safety.safe_mode_popup", "CHEAT_SAFETY/HACK_SAFE_MODE_POPUP"},
+        {"cosmetic.accurate_percentage", "COSMETIC/ACCURATE_PERCENTAGE/HACK_ACCURATE_PERCENTAGE"},
+        {"cosmetic.accurate_percentage.better_calc", "COSMETIC/ACCURATE_PERCENTAGE/DROPDOWN/BETTER_CALCULATION"},
+        {"cosmetic.hide_pause_button", "COSMETIC/HACK_HIDE_PAUSE_BUTTON"},
+        {"cosmetic.hide_player", "COSMETIC/HACK_HIDE_PLAYER"},
+        {"cosmetic.no_camera_zoom", "COSMETIC/HACK_NO_CAMERA_ZOOM"},
+        {"cosmetic.no_dash_fire", "COSMETIC/HACK_NO_DASH_FIRE"},
+        {"cosmetic.no_death_effect", "COSMETIC/HACK_NO_DEATH_EFFECT"},
+        {"cosmetic.no_ghost_trail", "COSMETIC/HACK_NO_GHOST_TRAIL"},
+        {"cosmetic.no_glow", "COSMETIC/HACK_NO_GLOW"},
+        {"cosmetic.no_mirror", "COSMETIC/HACK_NO_MIRROR"},
+        {"cosmetic.no_new_best_popup", "COSMETIC/HACK_NO_NEW_BEST_POPUP"},
+        {"cosmetic.no_orb_ring", "COSMETIC/HACK_NO_ORB_RING"},
+        {"cosmetic.no_particles", "COSMETIC/NO_PARTICLES/HACK_NO_PARTICLES"},
+        {"cosmetic.no_portal_circle", "COSMETIC/HACK_NO_PORTAL_CIRCLE"},
+        {"cosmetic.no_portal_lightning", "COSMETIC/HACK_NO_PORTAL_LIGHTNING"},
+        {"cosmetic.no_pulse", "COSMETIC/HACK_NO_PULSE"},
+        {"cosmetic.no_respawn_flash", "COSMETIC/HACK_NO_RESPAWN_FLASH"},
+        {"cosmetic.no_robot_fire", "COSMETIC/HACK_NO_ROBOT_FIRE"},
+        {"cosmetic.no_shaders", "COSMETIC/HACK_NO_SHADERS"},
+        {"cosmetic.no_shake", "COSMETIC/HACK_NO_SHAKE"},
+        {"cosmetic.no_spider_dash", "COSMETIC/HACK_NO_SPIDER_DASH"},
+        {"cosmetic.no_swing_fire", "COSMETIC/HACK_NO_SWING_FIRE"},
+        {"cosmetic.no_trail", "COSMETIC/HACK_NO_TRAIL"},
+        {"cosmetic.no_trail_behind_wave", "COSMETIC/HACK_NO_WAVE_TRAIL_BEHIND"},
+        {"cosmetic.no_wave_pulse", "COSMETIC/HACK_NO_WAVE_PULSE"},
+        {"cosmetic.no_wave_trail", "COSMETIC/HACK_NO_WAVE_TRAIL"},
+        {"cosmetic.player_1_on_top", "COSMETIC/HACK_PLAYER_1_ON_TOP"},
+        {"cosmetic.player_on_top", "COSMETIC/HACK_PLAYER_ON_TOP"},
+        {"cosmetic.show_total_attempts", "COSMETIC/HACK_SHOW_TOTAL_ATTEMPTS"},
+        {"cosmetic.solid_wave_trail", "COSMETIC/HACK_SOLID_WAVE_TRAIL"},
+        {"cosmetic.startpos_reset_camera", "COSMETIC/HACK_STARTPOS_RESET_CAMERA"},
+        {"cosmetic.stop_triggers_on_death", "COSMETIC/HACK_STOP_TRIGGERS_ON_DEATH"},
+        {"cosmetic.trail_always_on", "COSMETIC/HACK_TRAIL_ALWAYS_ON"},
+        {"cosmetic.trail_cutting", "COSMETIC/TRAIL_CUTTING/HACK_TRAIL_CUTTING"},
+        {"cosmetic.wave_pulse_size", "COSMETIC/WAVE_PULSE_SIZE/HACK_WAVE_PULSE_SIZE"},
+        {"creator.copy_hack", "CREATOR/HACK_COPY_HACK"},
+        {"creator.custom_object_bypass", "CREATOR/HACK_CUSTOM_OBJECT_BYPASS"},
+        {"creator.default_song_bypass", "CREATOR/HACK_DEFAULT_SONG_BYPASS"},
+        {"creator.free_scroll", "CREATOR/HACK_FREE_SCROLL"},
+        {"creator.hide_ui", "CREATOR/HACK_HIDE_UI"},
+        {"creator.level_edit", "CREATOR/HACK_LEVEL_EDIT"},
+        {"creator.no_c_mark", "CREATOR/HACK_NO_C_MARK"},
+        {"creator.smooth_editor_trail", "CREATOR/HACK_SMOOTH_EDITOR_TRAIL"},
+        {"creator.toolbox_button_bypass", "CREATOR/HACK_TOOLBOX_BUTTON_BYPASS"},
+        {"creator.verify_hack", "CREATOR/HACK_VERIFY_HACK"},
+        {"level.0_practice_complete", "LEVEL/HACK_0_PRACTICE_COMPLETE"},
+        {"level.all_modes_platformer", "LEVEL/HACK_ALL_MODES_PLATFORMER"},
+        {"level.allow_pause_buffering", "LEVEL/HACK_ALLOW_PAUSE_BUFFERING"},
+        {"level.auto_clicker", "LEVEL/AUTO_CLICKER/HACK_AUTO_CLICKER"},
+        {"level.auto_kill", "LEVEL/AUTO_KILL/HACK_AUTO_KILL"},
+        {"level.auto_pickup_coins", "LEVEL/AUTO_PICKUP_COINS/HACK_AUTO_PICKUP_COINS"},
+        {"level.auto_song_download", "LEVEL/HACK_AUTO_SONG_DOWNLOAD"},
+        {"level.checkpoint_limit_bypass", "LEVEL/HACK_CHECKPOINT_LIMIT_BYPASS"},
+        {"level.collect_coins_practice", "LEVEL/HACK_COLLECT_COINS_IN_PRACTICE"},
+        {"level.confirm_exit", "LEVEL/HACK_CONFIRM_EXIT"},
+        {"level.confirm_full_reset", "LEVEL/HACK_CONFIRM_FULL_RESET"},
+        {"level.confirm_normal", "LEVEL/HACK_CONFIRM_NORMAL"},
+        {"level.confirm_practice", "LEVEL/HACK_CONFIRM_PRACTICE"},
+        {"level.confirm_reset", "LEVEL/HACK_CONFIRM_RESET"},
+        {"level.force_ice", "LEVEL/FORCE_ICE/HACK_FORCE_ICE"},
+        {"level.force_platformer", "LEVEL/HACK_FORCE_PLATFORMER"},
+        {"level.frame_stepper", "LEVEL/FRAME_STEPPER/HACK_FRAME_STEPPER"},
+        {"level.hitbox_multiplier", "LEVEL/HITBOX_MULTIPLIER/HACK_HITBOX_MULTIPLIER"},
+        {"level.instant_complete", "LEVEL/HACK_INSTANT_COMPLETE"},
+        {"level.jump_hack", "LEVEL/HACK_JUMP_HACK"},
+        {"level.noclip", "LEVEL/NOCLIP/HACK_NOCLIP"},
+        {"level.noclip_limits", "LEVEL/NOCLIP_LIMITS/HACK_NOCLIP_LIMITS"},
+        {"level.pause_during_complete", "LEVEL/HACK_PAUSE_DURING_COMPLETE"},
+        {"level.practice_music", "LEVEL/HACK_PRACTICE_MUSIC"},
+        {"level.random_seed", "LEVEL/RANDOM_SEED/HACK_RANDOM_SEED"},
+        {"level.random_seed.lock_variance", "LEVEL/RANDOM_SEED/DROPDOWN/HACK_LOCK_VARIANCE"},
+        {"level.replay_last_checkpoint", "LEVEL/HACK_REPLAY_LAST_CHECKPOINT"},
+        {"level.respawn_time", "LEVEL/RESPAWN_TIME/HACK_RESPAWN_TIME"},
+        {"level.shipcopter", "LEVEL/HACK_SHIPCOPTER"},
+        {"level.show_hitboxes", "LEVEL/SHOW_HITBOXES/HACK_SHOW_HITBOXES"},
+        {"level.show_hitboxes_on_death", "LEVEL/SHOW_HITBOXES_ON_DEATH/HACK_SHOW_HITBOXES_ON_DEATH"},
+        {"level.show_hitboxes_trail", "LEVEL/SHOW_HITBOXES_TRAIL/HACK_SHOW_HITBOXES_TRAIL"},
+        {"level.show_layout", "LEVEL/SHOW_LAYOUT/HACK_SHOW_LAYOUT"},
+        {"level.show_triggers", "LEVEL/HACK_SHOW_TRIGGERS"},
+        {"level.smart_startpos", "LEVEL/SMART_STARTPOS/HACK_SMART_STARTPOS"},
+        {"level.startpos_switcher", "LEVEL/STARTPOS_SWITCHER/HACK_STARTPOS_SWITCHER"},
+        {"speedhack.audio", "SPEEDHACK/HACK_SPEEDHACK_AUDIO"},
+        {"speedhack.classic", "SPEEDHACK/HACK_SPEEDHACK_CLASSIC"},
+        {"universal.allow_low_volume", "UNIVERSAL/HACK_ALLOW_LOW_VOLUME"},
+        {"universal.compact_lists", "UNIVERSAL/HACK_COMPACT_LISTS"},
+        {"universal.fast_chests", "UNIVERSAL/HACK_FAST_CHESTS"},
+        {"universal.main_menu_play", "UNIVERSAL/HACK_MAIN_MENU_PLAY"},
+        {"universal.no_music_fade_out", "UNIVERSAL/HACK_NO_AUDIO_FADE_OUT"},
+        {"universal.no_transition", "UNIVERSAL/HACK_NO_TRANSITION"},
+        {"universal.pitch_shifter", "UNIVERSAL/PITCH_SHIFTER/HACK_PITCH_SHIFTER"},
+        {"universal.transparent_lists", "UNIVERSAL/HACK_TRANSPARENT_LISTS"},
+    };
+    if (auto it = kTipKeyMap.find(key); it != kTipKeyMap.end()) {
+        std::string tip = Localisation::get().tip(std::string(it->second));
+        if (!tip.empty()) return tip;
+    }
+
+    static const std::unordered_map<std::string_view, std::string_view> kDirectDescriptions = {
+        {"level.noclip.p1", "Allows Player 1 to pass through hazards without dying."},
+        {"level.noclip.p2", "Allows Player 2 in dual mode to pass through hazards without dying."},
+        {"level.noclip.passable_plat", "Prevents colliding with the underside of passable platforms in Noclip."},
+        {"level.noclip.tint", "Flashes a colored screen tint whenever the player hits a hazard while using Noclip."},
+        {"level.noclip_limits.acc_on", "Automatically kills the player if Noclip accuracy drops below the minimum threshold."},
+        {"level.noclip_limits.deaths_on", "Automatically resets the level if Noclip deaths exceed the configured limit."},
+        {"level.no_collision", "Disables collision for specific object hitbox categories."},
+        {"level.no_collision.hazards", "Disables collision against spikes, saws, and other lethal hazards."},
+        {"level.no_collision.slopes", "Disables collision against slope objects."},
+        {"level.no_collision.solids", "Disables collision against solid blocks and platforms."},
+        {"level.no_collision.specials", "Disables collision against orbs, pads, portals, and triggers."},
+        {"level.show_hitboxes.player", "Draws the outer blue/red player bounding hitbox."},
+        {"level.show_hitboxes.player_col", "Draws the inner green block-collision hitbox inside the player."},
+        {"level.show_hitboxes.fill", "Fills drawn hitboxes with translucent color instead of outlines only."},
+        {"level.show_hitboxes.solids", "Draws hitboxes for solid blocks and platforms."},
+        {"level.show_hitboxes.hazards", "Draws hitboxes for spikes, saws, and lethal hazards."},
+        {"level.show_hitboxes.passable", "Draws hitboxes for orbs, pads, portals, and passable objects."},
+        {"level.show_hitboxes.specials", "Draws hitboxes for triggers, slopes, and special objects."},
+        {"level.show_hitboxes_on_death.noclip", "Also shows hitboxes when colliding with a hazard while Noclip is active."},
+        {"level.show_hitboxes_on_death.death_obj", "Highlights the specific object that killed the player on death."},
+        {"level.show_hitboxes_on_death.trail", "Records and draws the player hitbox trail whenever hitboxes appear on death."},
+        {"level.show_hitboxes_trail.require_hitboxes", "Only draws the hitbox trail when Show Hitboxes (or On Death) is active."},
+        {"level.show_hitboxes_trail.highlight_halfticks", "Highlights intermediate half-tick physics steps in gold along the trail."},
+        {"level.show_layout.bg", "Replaces the level background with a solid flat color for better visibility."},
+        {"level.show_layout.ground", "Replaces the ground texture with a flat layout color."},
+        {"level.show_layout.mg", "Replaces the middle-ground texture with a flat layout color."},
+        {"level.show_layout.obj", "Colors level objects cleanly to inspect the raw layout."},
+        {"level.startpos_switcher.classic_ui", "Shows quick left/right StartPos switcher arrows on screen."},
+        {"level.startpos_switcher.hide_ui", "Hides the on-screen StartPos switcher overlay while keeping switching enabled."},
+        {"level.startpos_switcher.allow_rated", "Allows switching between StartPos objects even inside rated levels."},
+        {"level.startpos_switcher.disable_practice", "Disables StartPos switching while in Practice Mode."},
+        {"level.startpos_switcher.switch_after_death", "Waits until after the player respawns to apply a StartPos change."},
+        {"level.smart_startpos.gamemode", "Automatically restores the correct gamemode at each StartPos."},
+        {"level.smart_startpos.speed", "Automatically restores the correct speed portal state at each StartPos."},
+        {"level.smart_startpos.size", "Automatically restores mini or normal player size at each StartPos."},
+        {"level.smart_startpos.mirror", "Automatically restores mirror screen state at each StartPos."},
+        {"level.auto_pickup_coins.coin_0", "Automatically collects the 1st user coin in the level."},
+        {"level.auto_pickup_coins.coin_1", "Automatically collects the 2nd user coin in the level."},
+        {"level.auto_pickup_coins.coin_2", "Automatically collects the 3rd user coin in the level."},
+        {"level.hitbox_mult.hazards", "Multiplies spike and hazard hitbox size by the chosen scale."},
+        {"level.hitbox_mult.saws", "Multiplies sawblade hitbox size by the chosen scale."},
+        {"level.hitbox_mult.solids", "Multiplies solid block hitbox size by the chosen scale."},
+        {"level.respawn_time.ignore_speedhack", "Keeps respawn delay in real time without scaling it by Speedhack."},
+        {"level.force_ice.disable", "Removes all ice physics instead of forcing icy ground."},
+        {"speedhack.enabled", "Multiplies overall game, audio, and physics speed by the selected multiplier."},
+        {"display.physics_tps", "Overrides the game's fixed physics tick rate (TPS) independently of screen FPS."},
+        {"creator.hide_grid", "Hides the grid lines inside the level editor."},
+        {"interface.hide_endscreen_cheats", "Hides the Axis cheat indicator dot from the level completion endscreen."},
+        {"universal.custom_bg", "Tints all Geometry Dash menu backgrounds with your chosen custom color."},
+        {"home.floating_button", "Shows the draggable floating Axis button to open the mod menu anytime."},
+        {"home.floating_button.show_in_level", "Keeps the floating menu button visible during active gameplay."},
+        {"home.floating_button.show_in_editor", "Keeps the floating menu button visible inside the level editor."},
+        {"home.floating_button.allow_drag", "Lets you drag and reposition the floating menu button anywhere on screen."},
+        {"home.floating_button.smooth_move", "Smoothly interpolates the floating button position while dragging."},
+        {"status.hide", "Hides all Status HUD labels during gameplay without disabling your saved setup."},
+        {"status.hide_recording_label", "Hides the small corner 'Recording' text while recording a macro."},
+        {"status.cheat_indicator", "Displays a colored dot showing if the attempt is Legit, Safe Mode, or Cheating."},
+        {"status.cheat_indicator.hide_legit", "Hides the Cheat Indicator dot whenever you are playing completely legit."},
+        {"status.fps", "Displays the current measured frames per second (FPS) on screen."},
+        {"status.cps", "Displays clicks per second, optionally with session max CPS and total clicks."},
+        {"status.noclip_accuracy", "Displays your percentage of collision-free ticks while playing with Noclip."},
+        {"status.noclip_deaths", "Displays how many fatal collisions would have occurred without Noclip."},
+        {"status.percentage", "Displays your current progress percentage in the level."},
+        {"status.attempts", "Displays the current attempt count for this session."},
+        {"status.best_run", "Displays your best run percentage range (and best run in this session)."},
+        {"status.session_time", "Displays how long you have been playing the current level session."},
+        {"status.clock", "Displays the current device local time (24h or 12h AM/PM)."},
+        {"status.testmode", "Displays a 'Testmode' indicator whenever playing from a StartPos."},
+        {"status.message", "Displays your own custom text message anywhere on the HUD."},
+        {"status.jumps", "Displays total jumps performed in the current attempt."},
+        {"status.level_time", "Displays elapsed time in seconds for the current attempt."},
+        {"status.frame", "Displays the current physics frame counter of the attempt."},
+        {"status.position", "Displays Player 1's live X and Y world coordinates."},
+        {"status.velocity", "Displays Player 1's live vertical velocity (Vel Y)."},
+        {"status.dead", "Displays a red 'Dead' label whenever the player dies."},
+        {"status.replay_state", "Displays current Macro Bot state (Idle, Recording, Playing) and input count."},
+    };
+    if (auto it = kDirectDescriptions.find(key); it != kDirectDescriptions.end()) {
+        return std::string(it->second);
+    }
+    return fmt::format("Toggles {}.", label);
+}
+
+class AxisInfoPopup : public geode::Popup {
+public:
+    static AxisInfoPopup* create(std::string const& title, std::string const& description) {
+        auto* ret = new AxisInfoPopup();
+        if (ret && ret->initInfo(title, description)) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    bool initInfo(std::string const& title, std::string const& description) {
+        if (!Popup::init(292.0f, 148.0f)) return false;
+        m_bgSprite->setVisible(false);
+
+        auto acc = getAccentColor();
+        auto* border = NineSlice::create("square02b_001.png");
+        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
+        border->setColor(acc);
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+
+        auto* bg = NineSlice::create("square02b_001.png");
+        bg->setContentSize(m_size);
+        bg->setColor(getPanelBgColor());
+        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
+
+        if (auto* ic = makeIconSprite("axis_ic_info.png"_spr, 14.0f, acc)) {
+            m_mainLayer->addChildAtPosition(ic, Anchor::TopLeft, {18.0f, -18.0f});
+        }
+
+        auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
+        titleLbl->setAnchorPoint({0.0f, 0.5f});
+        titleLbl->limitLabelWidth(212.0f, 0.44f, 0.2f);
+        titleLbl->setColor(acc);
+        m_mainLayer->addChildAtPosition(titleLbl, Anchor::TopLeft, {32.0f, -18.0f});
+
+        if (m_closeBtn) {
+            m_closeBtn->setPosition({m_size.width - 16.0f, m_size.height - 16.0f});
+            m_closeBtn->setScale(0.65f);
+        }
+
+        auto* boxBg = NineSlice::create("square02b_001.png");
+        boxBg->setContentSize({266.0f, 68.0f});
+        boxBg->setColor(getSubPanelBgColor());
+        m_mainLayer->addChildAtPosition(boxBg, Anchor::Center, {0.0f, 4.0f});
+
+        auto* descLbl = CCLabelBMFont::create(description.c_str(), "chatFont.fnt", 335.0f, kCCTextAlignmentCenter);
+        if (descLbl) {
+            descLbl->setScale(0.74f);
+            descLbl->setColor({236, 238, 248});
+            m_mainLayer->addChildAtPosition(descLbl, Anchor::Center, {0.0f, 4.0f});
+        }
+
+        auto* okMenu = CCMenu::create();
+        okMenu->setContentSize({120.0f, 28.0f});
+        auto* okSpr = NineSlice::create("square02b_001.png");
+        okSpr->setContentSize({96.0f, 24.0f});
+        okSpr->setColor(acc);
+        auto* okLbl = CCLabelBMFont::create("OK", "bigFont.fnt");
+        okLbl->setScale(0.40f);
+        okLbl->setColor({20, 20, 34});
+        okSpr->addChildAtPosition(okLbl, Anchor::Center);
+        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this](auto) {
+            this->onClose(nullptr);
+        });
+        okMenu->addChildAtPosition(okBtn, Anchor::Center);
+        m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 18.0f});
+
+        return true;
+    }
+};
+
+class AxisConfirmPopup : public geode::Popup {
+public:
+    static AxisConfirmPopup* create(
+        std::string const& title,
+        std::string const& message,
+        std::string const& confirmText,
+        std::function<void()> onConfirm
+    ) {
+        auto* ret = new AxisConfirmPopup();
+        if (ret && ret->initConfirm(title, message, confirmText, std::move(onConfirm))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    bool initConfirm(
+        std::string const& title,
+        std::string const& message,
+        std::string const& confirmText,
+        std::function<void()> onConfirm
+    ) {
+        if (!Popup::init(280.0f, 144.0f)) return false;
+        m_bgSprite->setVisible(false);
+
+        auto* border = NineSlice::create("square02b_001.png");
+        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
+        border->setColor({195, 58, 82});
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+
+        auto* bg = NineSlice::create("square02b_001.png");
+        bg->setContentSize(m_size);
+        bg->setColor(getPanelBgColor());
+        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
+
+        auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
+        titleLbl->limitLabelWidth(220.0f, 0.46f, 0.22f);
+        titleLbl->setColor({245, 115, 138});
+        m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -18.0f});
+
+        if (m_closeBtn) {
+            m_closeBtn->setPosition({m_size.width - 16.0f, m_size.height - 16.0f});
+            m_closeBtn->setScale(0.65f);
+        }
+
+        auto* msgLbl = CCLabelBMFont::create(message.c_str(), "chatFont.fnt", 320.0f, kCCTextAlignmentCenter);
+        if (msgLbl) {
+            msgLbl->setScale(0.75f);
+            msgLbl->setColor({236, 238, 248});
+            m_mainLayer->addChildAtPosition(msgLbl, Anchor::Center, {0.0f, 4.0f});
+        }
+
+        auto* btnMenu = CCMenu::create();
+        btnMenu->setContentSize({230.0f, 28.0f});
+        m_mainLayer->addChildAtPosition(btnMenu, Anchor::Bottom, {0.0f, 20.0f});
+
+        auto* cancelSpr = NineSlice::create("square02b_001.png");
+        cancelSpr->setContentSize({96.0f, 25.0f});
+        cancelSpr->setColor(getCardBgColor(false));
+        auto* cancelLbl = CCLabelBMFont::create("Cancel", "bigFont.fnt");
+        cancelLbl->setScale(0.37f);
+        cancelLbl->setColor({235, 238, 250});
+        cancelSpr->addChildAtPosition(cancelLbl, Anchor::Center);
+        auto* cancelBtn = CCMenuItemExt::createSpriteExtra(cancelSpr, [this](auto) {
+            this->onClose(nullptr);
+        });
+        btnMenu->addChildAtPosition(cancelBtn, Anchor::Left, {52.0f, 0.0f});
+
+        auto* okSpr = NineSlice::create("square02b_001.png");
+        okSpr->setContentSize({96.0f, 25.0f});
+        okSpr->setColor({185, 52, 76});
+        auto* okLbl = CCLabelBMFont::create(confirmText.c_str(), "bigFont.fnt");
+        okLbl->setScale(0.37f);
+        okLbl->setColor({255, 255, 255});
+        okSpr->addChildAtPosition(okLbl, Anchor::Center);
+        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this, onConfirm](auto) {
+            if (onConfirm) onConfirm();
+            this->onClose(nullptr);
+        });
+        btnMenu->addChildAtPosition(okBtn, Anchor::Right, {-52.0f, 0.0f});
+
+        return true;
+    }
+};
 
 class AxisMobileMenu;
 class AxisMacroPopup;
@@ -656,17 +1031,27 @@ public:
 
         auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
         lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 78.0f, 0.42f, 0.2f);
+        lbl->limitLabelWidth(m_width - 92.0f, 0.42f, 0.2f);
         menu->addChildAtPosition(lbl, Anchor::Left, {33.0f, 0.0f});
 
         // Wide invisible hit area over label so tapping the text also toggles!
         auto* tapHit = CCNode::create();
-        tapHit->setContentSize({m_width - 70.0f, 28.0f});
+        tapHit->setContentSize({m_width - 84.0f, 28.0f});
         auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapHit, [toggler](auto) {
             if (toggler) toggler->activate();
         });
         tapBtn->m_scaleMultiplier = 1.0f;
-        menu->addChildAtPosition(tapBtn, Anchor::Left, {(m_width - 70.0f) * 0.5f + 26.0f, 0.0f});
+        menu->addChildAtPosition(tapBtn, Anchor::Left, {(m_width - 84.0f) * 0.5f + 26.0f, 0.0f});
+
+        if (auto* infoSpr = makeIconSprite("axis_ic_info.png"_spr, 11.0f, {175, 182, 212})) {
+            infoSpr->setOpacity(195);
+            auto* infoBtn = CCMenuItemExt::createSpriteExtra(infoSpr, [label, toggleKey](auto) {
+                if (auto* pop = AxisInfoPopup::create(label, getHackDescription(toggleKey, label))) {
+                    pop->show();
+                }
+            });
+            menu->addChildAtPosition(infoBtn, Anchor::Right, {-38.0f, 0.0f});
+        }
 
         auto* swatch = ColorChannelSprite::create();
         swatch->setScale(0.60f);
@@ -684,7 +1069,7 @@ public:
             });
             picker->show();
         });
-        menu->addChildAtPosition(colBtn, Anchor::Right, {-18.0f, 0.0f});
+        menu->addChildAtPosition(colBtn, Anchor::Right, {-17.0f, 0.0f});
 
         m_parent->addChild(menu);
     }
@@ -1342,11 +1727,11 @@ CCNode* MobileContentBuilder::makeToggleCard(
     bool isCheating = Config::get().isKeyFlaggedByRuleset(key);
     auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
     lbl->setAnchorPoint({0.0f, 0.5f});
-    float rightReserve = optionsFn ? 44.0f : 24.0f;
-    float textMaxW = std::max(40.0f, colW - 28.0f - rightReserve);
-    lbl->limitLabelWidth(textMaxW, 0.35f, 0.15f);
+    float rightReserve = optionsFn ? 50.0f : 34.5f;
+    float textMaxW = std::max(40.0f, colW - 26.5f - rightReserve);
+    lbl->limitLabelWidth(textMaxW, 0.34f, 0.14f);
     lbl->setColor(isCheating ? ccColor3B{243, 165, 188} : ccColor3B{245, 246, 252});
-    menu->addChildAtPosition(lbl, Anchor::Left, {26.0f, 0.0f});
+    menu->addChildAtPosition(lbl, Anchor::Left, {25.0f, 0.0f});
 
     auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.62f, [key, bg, onChanged](CCMenuItemToggler* sender) {
         bool newVal = !sender->isToggled();
@@ -1361,7 +1746,7 @@ CCNode* MobileContentBuilder::makeToggleCard(
     toggler->toggle(curVal);
     menu->addChildAtPosition(toggler, Anchor::Left, {13.5f, 0.0f});
 
-    // Make the label/card area toggle the hack on tap (stopping before star/gear icons)
+    // Make the label/card area toggle the hack on tap (stopping before ! / star / gear icons)
     float tapW = std::max(40.0f, colW - rightReserve);
     auto* tapZone = CCNode::create();
     tapZone->setContentSize({tapW, 27.0f});
@@ -1371,10 +1756,22 @@ CCNode* MobileContentBuilder::makeToggleCard(
     rowTapBtn->m_scaleMultiplier = 1.0f;
     menu->addChildAtPosition(rowTapBtn, Anchor::Left, {tapW * 0.5f + 1.0f, 0.0f});
 
+    // Info "!" button showing what the hack does
+    if (auto* infoSpr = makeIconSprite("axis_ic_info.png"_spr, 10.5f, {175, 182, 212})) {
+        infoSpr->setOpacity(195);
+        auto* infoBtn = CCMenuItemExt::createSpriteExtra(infoSpr, [label, key](auto) {
+            if (auto* pop = AxisInfoPopup::create(label, getHackDescription(key, label))) {
+                pop->show();
+            }
+        });
+        float infoX = optionsFn ? -42.0f : -26.5f;
+        menu->addChildAtPosition(infoBtn, Anchor::Right, {infoX, 0.0f});
+    }
+
     // Crisp Lucide Star favorite button: gray outline by default, yellow filled when saved
     bool isFav = Config::get().isFavorite(key);
-    auto* starOff = makeIconSprite("axis_ic_star.png"_spr, 11.5f, {135, 140, 165});
-    auto* starOn = makeIconSprite("axis_ic_star_fill.png"_spr, 11.5f, {255, 212, 68});
+    auto* starOff = makeIconSprite("axis_ic_star.png"_spr, 11.0f, {135, 140, 165});
+    auto* starOn = makeIconSprite("axis_ic_star_fill.png"_spr, 11.0f, {255, 212, 68});
     if (starOff && starOn) {
         starOff->setOpacity(115);
         auto onFavCb = m_onFavToggled;
@@ -1385,15 +1782,15 @@ CCNode* MobileContentBuilder::makeToggleCard(
             }
         });
         favToggler->toggle(isFav);
-        float starX = optionsFn ? -31.0f : -12.0f;
+        float starX = optionsFn ? -26.5f : -11.0f;
         menu->addChildAtPosition(favToggler, Anchor::Right, {starX, 0.0f});
     }
 
     if (optionsFn) {
-        CCSprite* gearSpr = makeIconSprite("axis_ic_settings.png"_spr, 12.5f, getAccentColor());
+        CCSprite* gearSpr = makeIconSprite("axis_ic_settings.png"_spr, 12.0f, getAccentColor());
         if (!gearSpr) {
             gearSpr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn02_001.png");
-            if (gearSpr) gearSpr->setScale(0.48f);
+            if (gearSpr) gearSpr->setScale(0.46f);
         }
         if (gearSpr) {
             auto* gearBtn = CCMenuItemExt::createSpriteExtra(gearSpr, [label, optionsFn](auto) {
@@ -1401,7 +1798,7 @@ CCNode* MobileContentBuilder::makeToggleCard(
                     pop->show();
                 }
             });
-            menu->addChildAtPosition(gearBtn, Anchor::Right, {-12.0f, 0.0f});
+            menu->addChildAtPosition(gearBtn, Anchor::Right, {-11.0f, 0.0f});
         }
     }
 
@@ -1928,8 +2325,8 @@ protected:
             menu->addChild(tapBtn, 1);
 
             // ---- Right side: all options for this label ----
-            // 1. Gear (Full options popup) at far right (x = width - 14)
-            CCSprite* gearSpr = makeIconSprite("axis_ic_settings.png"_spr, 12.5f, getAccentColor());
+            // 1. Gear (Full options popup) at far right (x = width - 12)
+            CCSprite* gearSpr = makeIconSprite("axis_ic_settings.png"_spr, 12.0f, getAccentColor());
             if (!gearSpr) {
                 gearSpr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn02_001.png");
                 if (gearSpr) gearSpr->setScale(0.46f);
@@ -1941,30 +2338,42 @@ protected:
                         pop->show();
                     }
                 });
-                gearBtn->setPosition({width - 14.0f, kRowH * 0.5f});
+                gearBtn->setPosition({width - 12.0f, kRowH * 0.5f});
                 menu->addChild(gearBtn, 2);
             }
 
-            // 2. Favorite Star (x = width - 33)
-            auto* starOff = makeIconSprite("axis_ic_star.png"_spr, 11.0f, {135, 140, 165});
-            auto* starOn = makeIconSprite("axis_ic_star_fill.png"_spr, 11.0f, {255, 212, 68});
+            // 2. Favorite Star (x = width - 27)
+            auto* starOff = makeIconSprite("axis_ic_star.png"_spr, 10.5f, {135, 140, 165});
+            auto* starOn = makeIconSprite("axis_ic_star_fill.png"_spr, 10.5f, {255, 212, 68});
             if (starOff && starOn) {
                 starOff->setOpacity(115);
                 auto* favBtn = CCMenuItemExt::createToggler(starOn, starOff, [key, label](CCMenuItemToggler*) {
                     Config::get().toggleFavorite(key, label);
                 });
                 favBtn->toggle(Config::get().isFavorite(key));
-                favBtn->setPosition({width - 33.0f, kRowH * 0.5f});
+                favBtn->setPosition({width - 27.0f, kRowH * 0.5f});
                 menu->addChild(favBtn, 2);
             }
 
-            // 3. Position Pill [TL] (x = width - 58, w = 30) -> 1-tap 3x3 picker
+            // 3. Info "!" badge (x = width - 42)
+            if (auto* infoSpr = makeIconSprite("axis_ic_info.png"_spr, 10.5f, {175, 182, 212})) {
+                infoSpr->setOpacity(200);
+                auto* infoBtn = CCMenuItemExt::createSpriteExtra(infoSpr, [label, key](auto) {
+                    if (auto* pop = AxisInfoPopup::create(label, getHackDescription(key, label))) {
+                        pop->show();
+                    }
+                });
+                infoBtn->setPosition({width - 42.0f, kRowH * 0.5f});
+                menu->addChild(infoBtn, 2);
+            }
+
+            // 4. Position Pill [TL] (x = width - 65, w = 28) -> 1-tap 3x3 picker
             auto* posBg = NineSlice::create("square02b_001.png");
-            posBg->setContentSize({30.0f, 19.0f});
+            posBg->setContentSize({28.0f, 19.0f});
             posBg->setColor({36, 38, 56});
             posBg->setOpacity(220);
             auto* posLbl = CCLabelBMFont::create("TL", "bigFont.fnt");
-            posLbl->setScale(0.28f);
+            posLbl->setScale(0.27f);
             posBg->addChildAtPosition(posLbl, Anchor::Center);
             row.posBg = posBg;
             row.posLbl = posLbl;
@@ -1975,16 +2384,16 @@ protected:
                     pop->show();
                 }
             });
-            posBtn->setPosition({width - 58.0f, kRowH * 0.5f});
+            posBtn->setPosition({width - 65.0f, kRowH * 0.5f});
             menu->addChild(posBtn, 2);
 
-            // 4. Text Align Pill [Auto] (x = width - 96, w = 38) -> 1-tap cycle
+            // 5. Text Align Pill [Auto] (x = width - 99, w = 35) -> 1-tap cycle
             auto* alignBg = NineSlice::create("square02b_001.png");
-            alignBg->setContentSize({38.0f, 19.0f});
+            alignBg->setContentSize({35.0f, 19.0f});
             alignBg->setColor({36, 38, 56});
             alignBg->setOpacity(215);
             auto* alignLbl = CCLabelBMFont::create("Auto", "bigFont.fnt");
-            alignLbl->setScale(0.27f);
+            alignLbl->setScale(0.26f);
             alignLbl->setColor({220, 224, 240});
             alignBg->addChildAtPosition(alignLbl, Anchor::Center);
             row.alignBg = alignBg;
@@ -1995,15 +2404,15 @@ protected:
                 Config::get().markDirty();
                 refreshAllBadges();
             });
-            alignBtn->setPosition({width - 96.0f, kRowH * 0.5f});
+            alignBtn->setPosition({width - 99.0f, kRowH * 0.5f});
             menu->addChild(alignBtn, 2);
 
-            // 5. Quick Label-Specific Pill (x = width - 142, w = 46)
+            // 6. Quick Label-Specific Pill (x = width - 140, w = 42)
             if (row.spec.quick != StatusQuickKind::None) {
                 auto* qBg = NineSlice::create("square02b_001.png");
-                qBg->setContentSize({46.0f, 19.0f});
+                qBg->setContentSize({42.0f, 19.0f});
                 auto* qLbl = CCLabelBMFont::create("", "bigFont.fnt");
-                qLbl->setScale(0.27f);
+                qLbl->setScale(0.26f);
                 qBg->addChildAtPosition(qLbl, Anchor::Center);
                 row.quickBg = qBg;
                 row.quickLbl = qLbl;
@@ -2037,7 +2446,7 @@ protected:
                         }
                     }
                 });
-                qBtn->setPosition({width - 142.0f, kRowH * 0.5f});
+                qBtn->setPosition({width - 140.0f, kRowH * 0.5f});
                 menu->addChild(qBtn, 2);
             }
 
@@ -2098,6 +2507,7 @@ static OptionsBuilderFn makeShowHitboxesOnDeathOptions() {
     return [](MobileContentBuilder& b) {
         b.addToggle("Show with Noclip", "level.show_hitboxes_on_death.noclip");
         b.addToggle("Show Death Object", "level.show_hitboxes_on_death.death_obj");
+        b.addToggle("Allow Hitbox Trail", "level.show_hitboxes_on_death.trail");
     };
 }
 
@@ -2218,33 +2628,33 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Level", "Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions()},
         {"Level", "Noclip Limits", "level.noclip_limits", makeNoclipLimitsOptions()},
         {"Level", "Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions()},
-        {"Level", "Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions()},
+        {"Level", "Show Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions()},
         {"Level", "No Collision", "level.no_collision", makeNoCollisionOptions()},
         {"Level", "StartPos Switcher", "level.startpos_switcher", makeStartPosOptions()},
         {"Level", "Smart StartPos", "level.smart_startpos", makeSmartStartPosOptions()},
         {"Level", "Jump Hack", "level.jump_hack", nullptr},
         {"Level", "Instant Complete", "level.instant_complete", nullptr},
         {"Level", "Practice Music", "level.practice_music", nullptr},
-        {"Level", "0% Practice Win", "level.0_practice_complete", nullptr},
-        {"Level", "Practice Coins", "level.collect_coins_practice", nullptr},
-        {"Level", "No Chk Limit", "level.checkpoint_limit_bypass", nullptr},
-        {"Level", "All Modes Plat", "level.all_modes_platformer", nullptr},
+        {"Level", "0% Practice Complete", "level.0_practice_complete", nullptr},
+        {"Level", "Collect Coins in Practice", "level.collect_coins_practice", nullptr},
+        {"Level", "No Checkpoint Limit", "level.checkpoint_limit_bypass", nullptr},
+        {"Level", "All Modes Platformer", "level.all_modes_platformer", nullptr},
         {"Level", "Force Platformer", "level.force_platformer", nullptr},
-        {"Level", "Auto Song DL", "level.auto_song_download", nullptr},
+        {"Level", "Auto Song Download", "level.auto_song_download", nullptr},
         {"Level", "Auto Pickup Coins", "level.auto_pickup_coins", makeAutoCoinsOptions()},
         {"Level", "Show Layout", "level.show_layout", makeShowLayoutOptions()},
         {"Level", "Show Triggers", "level.show_triggers", nullptr},
-        {"Level", "Hitbox Mult", "level.hitbox_multiplier", makeHitboxMultOptions()},
+        {"Level", "Hitbox Multiplier", "level.hitbox_multiplier", makeHitboxMultOptions()},
         {"Level", "Frame Stepper", "level.frame_stepper", nullptr},
         {"Level", "Auto Clicker", "level.auto_clicker", makeAutoClickerOptions()},
         {"Level", "Auto Kill", "level.auto_kill", makeAutoKillOptions()},
-        {"Level", "Respawn Delay", "level.respawn_time", makeRespawnTimeOptions()},
+        {"Level", "Respawn Time", "level.respawn_time", makeRespawnTimeOptions()},
         {"Level", "Random Seed", "level.random_seed", makeRandomSeedOptions()},
         {"Level", "Force Ice", "level.force_ice", [](MobileContentBuilder& b) { b.addToggle("Disable Ice", "level.force_ice.disable"); }},
         {"Level", "Shipcopter", "level.shipcopter", nullptr},
-        {"Level", "Pause Complete", "level.pause_during_complete", nullptr},
-        {"Level", "Pause Buffering", "level.allow_pause_buffering", nullptr},
-        {"Level", "Replay Checkpoint", "level.replay_last_checkpoint", nullptr},
+        {"Level", "Pause During Complete", "level.pause_during_complete", nullptr},
+        {"Level", "Allow Pause Buffering", "level.allow_pause_buffering", nullptr},
+        {"Level", "Replay Last Checkpoint", "level.replay_last_checkpoint", nullptr},
         {"Level", "Confirm Exit", "level.confirm_exit", nullptr},
         {"Level", "Confirm Reset", "level.confirm_reset", nullptr},
         {"Level", "Confirm Full Reset", "level.confirm_full_reset", nullptr},
@@ -2252,8 +2662,8 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Level", "Confirm Normal", "level.confirm_normal", nullptr},
 
         // Cosmetic (working Android visual tweaks only; no Pause Menu softlock)
-        {"Cosmetic", "Accurate %", "cosmetic.accurate_percentage", makeAccuratePctOptions()},
-        {"Cosmetic", "Total Attempts", "cosmetic.show_total_attempts", nullptr},
+        {"Cosmetic", "Accurate Percentage", "cosmetic.accurate_percentage", makeAccuratePctOptions()},
+        {"Cosmetic", "Show Total Attempts", "cosmetic.show_total_attempts", nullptr},
         {"Cosmetic", "Solid Wave Trail", "cosmetic.solid_wave_trail", nullptr},
         {"Cosmetic", "Wave Pulse Size", "cosmetic.wave_pulse_size", makeWavePulseOptions()},
         {"Cosmetic", "No Wave Pulse", "cosmetic.no_wave_pulse", nullptr},
@@ -2269,28 +2679,28 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Cosmetic", "No Shake", "cosmetic.no_shake", nullptr},
         {"Cosmetic", "No Mirror", "cosmetic.no_mirror", nullptr},
         {"Cosmetic", "No Camera Zoom", "cosmetic.no_camera_zoom", nullptr},
-        {"Cosmetic", "No Death VFX", "cosmetic.no_death_effect", nullptr},
+        {"Cosmetic", "No Death Effect", "cosmetic.no_death_effect", nullptr},
         {"Cosmetic", "No Respawn Flash", "cosmetic.no_respawn_flash", nullptr},
         {"Cosmetic", "No Spider Dash", "cosmetic.no_spider_dash", nullptr},
         {"Cosmetic", "No Ghost Trail", "cosmetic.no_ghost_trail", nullptr},
         {"Cosmetic", "No Orb Ring", "cosmetic.no_orb_ring", nullptr},
         {"Cosmetic", "No Portal Circle", "cosmetic.no_portal_circle", nullptr},
-        {"Cosmetic", "No Lightning", "cosmetic.no_portal_lightning", nullptr},
+        {"Cosmetic", "No Portal Lightning", "cosmetic.no_portal_lightning", nullptr},
         {"Cosmetic", "No Dash Fire", "cosmetic.no_dash_fire", nullptr},
         {"Cosmetic", "No Robot Fire", "cosmetic.no_robot_fire", nullptr},
         {"Cosmetic", "No Swing Fire", "cosmetic.no_swing_fire", nullptr},
-        {"Cosmetic", "No New Best", "cosmetic.no_new_best_popup", nullptr},
+        {"Cosmetic", "No New Best Popup", "cosmetic.no_new_best_popup", nullptr},
         {"Cosmetic", "Hide Player", "cosmetic.hide_player", nullptr},
         {"Cosmetic", "Player on Top", "cosmetic.player_on_top", nullptr},
-        {"Cosmetic", "P1 on Top", "cosmetic.player_1_on_top", nullptr},
-        {"Cosmetic", "StartPos Camera", "cosmetic.startpos_reset_camera", nullptr},
-        {"Cosmetic", "Stop Triggers", "cosmetic.stop_triggers_on_death", nullptr},
-        {"Cosmetic", "Hide Pause Btn", "cosmetic.hide_pause_button", nullptr},
+        {"Cosmetic", "Player 1 on Top", "cosmetic.player_1_on_top", nullptr},
+        {"Cosmetic", "StartPos Reset Camera", "cosmetic.startpos_reset_camera", nullptr},
+        {"Cosmetic", "Stop Triggers on Death", "cosmetic.stop_triggers_on_death", nullptr},
+        {"Cosmetic", "Hide Pause Button", "cosmetic.hide_pause_button", nullptr},
 
         // Speed / TPS
         {"Speed/TPS", "Speedhack", "speedhack.enabled", nullptr},
         {"Speed/TPS", "Speedhack Audio", "speedhack.audio", nullptr},
-        {"Speed/TPS", "Classic Speed", "speedhack.classic", nullptr},
+        {"Speed/TPS", "Classic Mode", "speedhack.classic", nullptr},
         {"Speed/TPS", "Physics TPS", "display.physics_tps", nullptr},
 
         // Bypass
@@ -2310,14 +2720,14 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Creator", "Copy Hack", "creator.copy_hack", nullptr},
         {"Creator", "Verify Hack", "creator.verify_hack", nullptr},
         {"Creator", "Level Edit", "creator.level_edit", nullptr},
-        {"Creator", "No C Mark", "creator.no_c_mark", nullptr},
-        {"Creator", "Custom Obj Bypass", "creator.custom_object_bypass", nullptr},
-        {"Creator", "Song Bypass", "creator.default_song_bypass", nullptr},
+        {"Creator", "No Copy Mark", "creator.no_c_mark", nullptr},
+        {"Creator", "Custom Object Bypass", "creator.custom_object_bypass", nullptr},
+        {"Creator", "Default Song Bypass", "creator.default_song_bypass", nullptr},
         {"Creator", "Free Scroll", "creator.free_scroll", nullptr},
         {"Creator", "Hide Editor UI", "creator.hide_ui", nullptr},
         {"Creator", "Hide Grid", "creator.hide_grid", nullptr},
-        {"Creator", "Smooth Trail", "creator.smooth_editor_trail", nullptr},
-        {"Creator", "Toolbox Bypass", "creator.toolbox_button_bypass", nullptr},
+        {"Creator", "Smooth Editor Trail", "creator.smooth_editor_trail", nullptr},
+        {"Creator", "Toolbox Button Bypass", "creator.toolbox_button_bypass", nullptr},
 
         // Labels + Settings
         {"Labels", "Hide Labels", "status.hide", nullptr},
@@ -2331,7 +2741,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Settings", "Compact Lists", "universal.compact_lists", nullptr},
         {"Settings", "Fast Chests", "universal.fast_chests", nullptr},
         {"Settings", "Main Menu Play", "universal.main_menu_play", nullptr},
-        {"Settings", "No Audio Fade", "universal.no_music_fade_out", nullptr},
+        {"Settings", "No Music Fade Out", "universal.no_music_fade_out", nullptr},
         {"Settings", "No Transition", "universal.no_transition", nullptr},
         {"Settings", "Transparent Lists", "universal.transparent_lists", nullptr},
     };
@@ -2520,93 +2930,93 @@ protected:
             b.addToggle("Noclip", "level.noclip", makeNoclipOptions(), [this](bool) { updateStatusBadge(); });
             b.addToggle("Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions(), [this](bool) { updateStatusBadge(); });
             b.addToggle("Noclip Limits", "level.noclip_limits", makeNoclipLimitsOptions());
-            b.addToggle("Death Hitboxes", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions());
-            b.addToggle("Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions());
+            b.addToggle("Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions());
+            b.addToggle("Show Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions());
             b.addToggle("No Collision", "level.no_collision", makeNoCollisionOptions());
-            b.addToggle("StartPos Switch", "level.startpos_switcher", makeStartPosOptions());
+            b.addToggle("StartPos Switcher", "level.startpos_switcher", makeStartPosOptions());
             b.addToggle("Smart StartPos", "level.smart_startpos", makeSmartStartPosOptions());
             b.addToggle("Jump Hack", "level.jump_hack", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addToggle("Instant Win", "level.instant_complete", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addToggle("Hitbox Mult", "level.hitbox_multiplier", makeHitboxMultOptions(), [this](bool) { updateStatusBadge(); });
+            b.addToggle("Instant Complete", "level.instant_complete", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Hitbox Multiplier", "level.hitbox_multiplier", makeHitboxMultOptions(), [this](bool) { updateStatusBadge(); });
             b.addToggle("Frame Stepper", "level.frame_stepper", nullptr, [this](bool) { updateStatusBadge(); });
             b.addToggle("Auto Clicker", "level.auto_clicker", makeAutoClickerOptions(), [this](bool) { updateStatusBadge(); });
             b.addToggle("Auto Kill", "level.auto_kill", makeAutoKillOptions());
-            b.addToggle("Auto Coins", "level.auto_pickup_coins", makeAutoCoinsOptions());
-            b.addToggle("Auto Song DL", "level.auto_song_download");
+            b.addToggle("Auto Pickup Coins", "level.auto_pickup_coins", makeAutoCoinsOptions());
+            b.addToggle("Auto Song Download", "level.auto_song_download");
 
             b.addHeader("Practice & Utility");
             b.addToggle("Practice Music", "level.practice_music");
-            b.addToggle("0% Practice Win", "level.0_practice_complete");
-            b.addToggle("Practice Coins", "level.collect_coins_practice");
-            b.addToggle("No Chk Limit", "level.checkpoint_limit_bypass");
-            b.addToggle("All Modes Plat", "level.all_modes_platformer");
-            b.addToggle("Force Plat", "level.force_platformer");
+            b.addToggle("0% Practice Complete", "level.0_practice_complete");
+            b.addToggle("Collect Coins in Practice", "level.collect_coins_practice");
+            b.addToggle("No Checkpoint Limit", "level.checkpoint_limit_bypass");
+            b.addToggle("All Modes Platformer", "level.all_modes_platformer");
+            b.addToggle("Force Platformer", "level.force_platformer");
             b.addToggle("Show Layout", "level.show_layout", makeShowLayoutOptions());
             b.addToggle("Show Triggers", "level.show_triggers");
-            b.addToggle("Respawn Delay", "level.respawn_time", makeRespawnTimeOptions());
+            b.addToggle("Respawn Time", "level.respawn_time", makeRespawnTimeOptions());
             b.addToggle("Random Seed", "level.random_seed", makeRandomSeedOptions());
             b.addToggle("Force Ice", "level.force_ice", [](MobileContentBuilder& sb) {
                 sb.addToggle("Disable Ice", "level.force_ice.disable");
             });
             b.addToggle("Shipcopter", "level.shipcopter");
-            b.addToggle("Pause Complete", "level.pause_during_complete");
-            b.addToggle("Pause Buffer", "level.allow_pause_buffering");
-            b.addToggle("Replay Chk", "level.replay_last_checkpoint");
+            b.addToggle("Pause During Complete", "level.pause_during_complete");
+            b.addToggle("Allow Pause Buffering", "level.allow_pause_buffering");
+            b.addToggle("Replay Last Checkpoint", "level.replay_last_checkpoint");
 
             b.addHeader("Confirm Popups");
             b.addToggle("Confirm Exit", "level.confirm_exit");
             b.addToggle("Confirm Reset", "level.confirm_reset");
-            b.addToggle("Full Reset", "level.confirm_full_reset");
-            b.addToggle("Confirm Prac", "level.confirm_practice");
+            b.addToggle("Confirm Full Reset", "level.confirm_full_reset");
+            b.addToggle("Confirm Practice", "level.confirm_practice");
             b.addToggle("Confirm Normal", "level.confirm_normal");
         }});
 
         // 2. Cosmetic (no Hide Pause Menu softlock, no stubs)
         m_tabs.push_back({"Cosmetic", "axis_ic_palette.png"_spr, [](MobileContentBuilder& b) {
             b.addHeader("Wave & Trails");
-            b.addToggle("Solid Wave", "cosmetic.solid_wave_trail");
-            b.addToggle("Wave Pulse", "cosmetic.wave_pulse_size", makeWavePulseOptions());
+            b.addToggle("Solid Wave Trail", "cosmetic.solid_wave_trail");
+            b.addToggle("Wave Pulse Size", "cosmetic.wave_pulse_size", makeWavePulseOptions());
             b.addToggle("No Wave Pulse", "cosmetic.no_wave_pulse");
             b.addToggle("No Wave Trail", "cosmetic.no_wave_trail");
-            b.addToggle("No Wave Behind", "cosmetic.no_trail_behind_wave");
+            b.addToggle("No Trail Behind Wave", "cosmetic.no_trail_behind_wave");
             b.addToggle("No Trail", "cosmetic.no_trail");
-            b.addToggle("Trail Always", "cosmetic.trail_always_on");
+            b.addToggle("Trail Always On", "cosmetic.trail_always_on");
             b.addToggle("Trail Cutting", "cosmetic.trail_cutting", makeTrailCuttingOptions());
 
             b.addHeader("Effects & HUD");
-            b.addToggle("Accurate %", "cosmetic.accurate_percentage", makeAccuratePctOptions());
-            b.addToggle("Total Attempts", "cosmetic.show_total_attempts");
+            b.addToggle("Accurate Percentage", "cosmetic.accurate_percentage", makeAccuratePctOptions());
+            b.addToggle("Show Total Attempts", "cosmetic.show_total_attempts");
             b.addToggle("No Particles", "cosmetic.no_particles");
             b.addToggle("No Glow", "cosmetic.no_glow");
             b.addToggle("No Shaders", "cosmetic.no_shaders");
             b.addToggle("No Pulse", "cosmetic.no_pulse");
             b.addToggle("No Shake", "cosmetic.no_shake");
             b.addToggle("No Mirror", "cosmetic.no_mirror");
-            b.addToggle("No Cam Zoom", "cosmetic.no_camera_zoom");
-            b.addToggle("No Death VFX", "cosmetic.no_death_effect");
-            b.addToggle("No Respawn", "cosmetic.no_respawn_flash");
-            b.addToggle("No Spider VFX", "cosmetic.no_spider_dash");
+            b.addToggle("No Camera Zoom", "cosmetic.no_camera_zoom");
+            b.addToggle("No Death Effect", "cosmetic.no_death_effect");
+            b.addToggle("No Respawn Flash", "cosmetic.no_respawn_flash");
+            b.addToggle("No Spider Dash", "cosmetic.no_spider_dash");
             b.addToggle("No Ghost Trail", "cosmetic.no_ghost_trail");
             b.addToggle("No Orb Ring", "cosmetic.no_orb_ring");
-            b.addToggle("No Portal Ring", "cosmetic.no_portal_circle");
-            b.addToggle("No Lightning", "cosmetic.no_portal_lightning");
+            b.addToggle("No Portal Circle", "cosmetic.no_portal_circle");
+            b.addToggle("No Portal Lightning", "cosmetic.no_portal_lightning");
             b.addToggle("No Dash Fire", "cosmetic.no_dash_fire");
             b.addToggle("No Robot Fire", "cosmetic.no_robot_fire");
             b.addToggle("No Swing Fire", "cosmetic.no_swing_fire");
-            b.addToggle("No New Best", "cosmetic.no_new_best_popup");
+            b.addToggle("No New Best Popup", "cosmetic.no_new_best_popup");
             b.addToggle("Hide Player", "cosmetic.hide_player");
             b.addToggle("Player on Top", "cosmetic.player_on_top");
-            b.addToggle("P1 on Top", "cosmetic.player_1_on_top");
-            b.addToggle("StartPos Cam", "cosmetic.startpos_reset_camera");
-            b.addToggle("Stop Triggers", "cosmetic.stop_triggers_on_death");
-            b.addToggle("Hide Pause Btn", "cosmetic.hide_pause_button");
+            b.addToggle("Player 1 on Top", "cosmetic.player_1_on_top");
+            b.addToggle("StartPos Reset Camera", "cosmetic.startpos_reset_camera");
+            b.addToggle("Stop Triggers on Death", "cosmetic.stop_triggers_on_death");
+            b.addToggle("Hide Pause Button", "cosmetic.hide_pause_button");
         }});
 
         // 3. Speed / TPS (Speedhack + Physics TPS, no desktop-only FPS unlocker on mobile)
         m_tabs.push_back({"Speed / TPS", "axis_ic_gauge.png"_spr, [this](MobileContentBuilder& b) {
             b.addHeader("Speedhack");
-            b.addToggle("Enable Speed", "speedhack.enabled", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addToggle("Audio Pitch", "speedhack.audio");
+            b.addToggle("Speedhack", "speedhack.enabled", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Speedhack Audio", "speedhack.audio");
             b.addToggle("Classic Mode", "speedhack.classic");
             b.addFloatSlider("Speed Multiplier", "speedhack.speed", 0.05f, 3.0f, 2, "x");
             b.addButtonRow({
@@ -2627,11 +3037,11 @@ protected:
             b.addHeader("Unlocks & Limits");
             b.addToggle("Unlock Icons", "bypass.unlock_icons");
             b.addToggle("Main Levels", "bypass.main_levels");
-            b.addToggle("Music Unlock", "bypass.music_unlocker");
+            b.addToggle("Music Customiser", "bypass.music_unlocker");
             b.addToggle("Slider Limit", "bypass.slider_limit");
             b.addToggle("Text Length", "bypass.text_length");
             b.addToggle("Anti-Kick", "bypass.anti_kick");
-            b.addToggle("Challenge Lvl", "bypass.challenge");
+            b.addToggle("Challenge Level", "bypass.challenge");
             b.addToggle("Keymaster", "bypass.keymaster");
             b.addToggle("Treasure Room", "bypass.treasure_room");
             b.addToggle("Unlock Shops", "bypass.unlock_shops");
@@ -2644,14 +3054,14 @@ protected:
             b.addToggle("Copy Hack", "creator.copy_hack");
             b.addToggle("Verify Hack", "creator.verify_hack");
             b.addToggle("Level Edit", "creator.level_edit");
-            b.addToggle("No C Mark", "creator.no_c_mark");
-            b.addToggle("Custom Objects", "creator.custom_object_bypass");
-            b.addToggle("Song Bypass", "creator.default_song_bypass");
+            b.addToggle("No Copy Mark", "creator.no_c_mark");
+            b.addToggle("Custom Object Bypass", "creator.custom_object_bypass");
+            b.addToggle("Default Song Bypass", "creator.default_song_bypass");
             b.addToggle("Free Scroll", "creator.free_scroll");
             b.addToggle("Hide Editor UI", "creator.hide_ui");
             b.addToggle("Hide Grid", "creator.hide_grid");
-            b.addToggle("Smooth Trail", "creator.smooth_editor_trail");
-            b.addToggle("Toolbox Bypass", "creator.toolbox_button_bypass");
+            b.addToggle("Smooth Editor Trail", "creator.smooth_editor_trail");
+            b.addToggle("Toolbox Button Bypass", "creator.toolbox_button_bypass");
         }});
 
         // 6. Labels (Vertical stacked Eclipse-style list: hold ≡ on far left to drag-reorder, checkbox on left, options on right)
@@ -2675,7 +3085,7 @@ protected:
             b.addToggle("Safe Mode", "cheat_safety.safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
             b.addToggle("Auto Safe Mode", "cheat_safety.auto_safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
             b.addToggle("Safe Mode Popup", "cheat_safety.safe_mode_popup");
-            b.addToggle("Hide End Dot", "interface.hide_endscreen_cheats");
+            b.addToggle("Hide Endscreen Cheats", "interface.hide_endscreen_cheats");
             b.addCycle("Ruleset", "cheat_safety.ruleset", {"Axis", "Demon List", "Leaderboards", "None"}, [this](int) {
                 updateStatusBadge();
             });
@@ -2705,26 +3115,29 @@ protected:
             b.addHeader("Universal & Audio");
             b.addToggle("Fast Chests", "universal.fast_chests");
             b.addToggle("Compact Lists", "universal.compact_lists");
-            b.addToggle("Transp. Lists", "universal.transparent_lists");
+            b.addToggle("Transparent Lists", "universal.transparent_lists");
             b.addToggle("Main Menu Play", "universal.main_menu_play");
-            b.addToggle("No Audio Fade", "universal.no_music_fade_out");
+            b.addToggle("No Music Fade Out", "universal.no_music_fade_out");
             b.addToggle("No Transition", "universal.no_transition");
-            b.addToggle("Allow Low Vol", "universal.allow_low_volume");
+            b.addToggle("Allow Low Volume", "universal.allow_low_volume");
             b.addToggle("Pitch Shifter", "universal.pitch_shifter", [](MobileContentBuilder& sb) {
                 sb.addFloatSlider("Semitones", "universal.pitch_shifter.semitones", -12.0f, 12.0f, 1, "");
             });
-            b.addToggleWithColor("Custom Menu BG", "universal.custom_bg", "universal.custom_bg.color");
+            b.addToggleWithColor("Custom Background", "universal.custom_bg", "universal.custom_bg.color");
 
             b.addHeader("Floating Button");
             b.addToggle("Show Button", "home.floating_button", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
-            b.addToggle("In Gameplay", "home.floating_button.show_in_level", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
-            b.addToggle("In Editor", "home.floating_button.show_in_editor", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
+            b.addToggle("Show in Gameplay", "home.floating_button.show_in_level", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
+            b.addToggle("Show in Editor", "home.floating_button.show_in_editor", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
             b.addToggle("Allow Dragging", "home.floating_button.allow_drag");
             b.addToggle("Smooth Move", "home.floating_button.smooth_move");
+            b.addCycle("Button Shape", "home.floating_button.shape", {
+                "Circle", "Squircle", "Rounded", "Square", "Oval", "M3 Cookie"
+            }, [](int) { MobileUI::get().refreshFloatingButton(); });
             b.addFloatSlider("Button Scale", "home.floating_button.scale", 0.5f, 1.5f, 2, "x", [](float) {
                 MobileUI::get().refreshFloatingButton();
             });
-            b.addFloatSlider("Idle Opacity", "home.floating_button.opacity", 0.15f, 1.0f, 2, "", [](float) {
+            b.addFloatSlider("Button Opacity", "home.floating_button.opacity", 0.10f, 1.0f, 2, "", [](float) {
                 MobileUI::get().refreshFloatingButton();
             });
             b.addButton("Reset Ball Position", [] {
@@ -3247,9 +3660,18 @@ protected:
                     delBg->addChildAtPosition(tIc, Anchor::Center);
                 }
                 auto* delBtn = CCMenuItemExt::createSpriteExtra(delBg, [this, f](auto) {
-                    Config::get().setString("replay.filename", f);
-                    hacks::deleteCurrentReplay();
-                    refreshAll();
+                    if (auto* pop = AxisConfirmPopup::create(
+                        "Delete Macro",
+                        fmt::format("Are you sure you want to delete \"{}\"?", f),
+                        "Delete",
+                        [this, f] {
+                            Config::get().setString("replay.filename", f);
+                            hacks::deleteCurrentReplay();
+                            refreshAll();
+                        }
+                    )) {
+                        pop->show();
+                    }
                 });
                 menu->addChildAtPosition(delBtn, Anchor::Right, {-13.0f, 0.0f});
 
@@ -3548,19 +3970,7 @@ public:
         this->setID("axis-floating-ball"_spr);
         this->setZOrder(10000);
 
-        m_sprite = CCSprite::create("axis_ic_logo.png"_spr);
-        if (m_sprite) {
-            auto sz = m_sprite->getContentSize();
-            float maxDim = std::max(sz.width, sz.height);
-            m_baseScale = (maxDim > 0.01f) ? (40.0f / maxDim) : 1.0f;
-        } else {
-            auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
-            m_sprite = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
-            m_baseScale = 1.0f;
-        }
-        if (!m_sprite) return false;
-        m_sprite->setID("axis-floating-ball-sprite");
-        this->addChild(m_sprite);
+        if (!rebuildSprite()) return false;
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
         float sx = std::clamp(Config::get().getFloat("home.floating_button.x", 32.0f), 18.0f, std::max(24.0f, winSize.width - 18.0f));
@@ -3573,10 +3983,37 @@ public:
         return true;
     }
 
+    bool rebuildSprite() {
+        int wantShape = std::clamp(Config::get().getInt("home.floating_button.shape", 0), 0, 5);
+        if (m_sprite && m_loadedShape == wantShape) return true;
+
+        if (m_sprite) {
+            m_sprite->removeFromParent();
+            m_sprite = nullptr;
+        }
+        m_loadedShape = wantShape;
+
+        m_sprite = CCSprite::create(getFloatingLogoSpriteName(wantShape));
+        if (m_sprite) {
+            auto sz = m_sprite->getContentSize();
+            float maxDim = std::max(sz.width, sz.height);
+            m_baseScale = (maxDim > 0.01f) ? (40.0f / maxDim) : 1.0f;
+        } else {
+            auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
+            m_sprite = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
+            m_baseScale = 1.0f;
+        }
+        if (!m_sprite) return false;
+        m_sprite->setID("axis-floating-ball-sprite");
+        this->addChild(m_sprite);
+        return true;
+    }
+
     void refreshStyle() {
+        rebuildSprite();
         auto& cfg = Config::get();
         m_scale = std::clamp(cfg.getFloat("home.floating_button.scale", 0.85f), 0.5f, 1.5f);
-        m_idleOpacity = std::clamp(cfg.getFloat("home.floating_button.opacity", 0.55f), 0.15f, 1.0f);
+        m_idleOpacity = std::clamp(cfg.getFloat("home.floating_button.opacity", 1.0f), 0.10f, 1.0f);
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
         m_targetPos.x = std::clamp(cfg.getFloat("home.floating_button.x", m_targetPos.x), 18.0f, std::max(24.0f, winSize.width - 18.0f));
@@ -3706,9 +4143,10 @@ private:
     CCSprite* m_sprite = nullptr;
     CCPoint m_targetPos{32.0f, 160.0f};
     CCPoint m_touchStart{};
+    int m_loadedShape = -1;
     float m_baseScale = 1.0f;
     float m_scale = 0.85f;
-    float m_idleOpacity = 0.55f;
+    float m_idleOpacity = 1.0f;
     bool m_isTouching = false;
     bool m_isDragging = false;
 };
@@ -3869,7 +4307,7 @@ class $modify(AxisMacroPauseHook, PauseLayer) {
         // (Fixes duplicate Axis menu button appearing on PauseLayer!)
         if (!Config::get().getBool("home.floating_button", true)) {
             if (auto* leftMenu = this->getChildByID("left-button-menu")) {
-                CCSprite* spr = makeIconSprite("axis_ic_logo.png"_spr, 32.0f);
+                CCSprite* spr = makeIconSprite(getFloatingLogoSpriteName(), 32.0f);
                 if (!spr) {
                     auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
                     spr = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Small);

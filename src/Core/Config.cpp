@@ -58,8 +58,9 @@ void Config::applyDefaults() {
     m_bools["home.floating_button.show_in_editor"] = true;
     m_bools["home.floating_button.allow_drag"] = true;
     m_bools["home.floating_button.smooth_move"] = true;
+    m_ints["home.floating_button.shape"] = 0; // 0=Circle, 1=Squircle, 2=Rounded, 3=Square, 4=Oval, 5=M3 Cookie
     m_floats["home.floating_button.scale"] = 0.85f;
-    m_floats["home.floating_button.opacity"] = 0.55f;
+    m_floats["home.floating_button.opacity"] = 1.0f;
 
     // Screenshot defaults
     m_ints["screenshot.mode"] = 0;       // Mode: Save & copy
@@ -168,6 +169,7 @@ void Config::applyDefaults() {
 
     m_bools["level.show_hitboxes_on_death.noclip"] = true;
     m_bools["level.show_hitboxes_on_death.death_obj"] = true;
+    m_bools["level.show_hitboxes_on_death.trail"] = false;
 
     m_ints["level.show_hitboxes_trail.max_draw"] = 240;
     m_floats["level.show_hitboxes_trail.opacity"] = 75.0f;
@@ -343,6 +345,7 @@ void Config::syncFastCache() {
     f.showHitboxes = getBool("level.show_hitboxes", false);
     f.showHitboxesOnDeath = getBool("level.show_hitboxes_on_death", false);
     f.showHitboxesOnDeathNoclip = getBool("level.show_hitboxes_on_death.noclip", true);
+    f.showHitboxesOnDeathTrail = getBool("level.show_hitboxes_on_death.trail", false);
     f.showHitboxesTrail = getBool("level.show_hitboxes_trail", false);
     f.showHitboxesFill = getBool("level.show_hitboxes.fill", false);
     f.showHitboxesOpacity = getFloat("level.show_hitboxes.opacity", 100.0f);
@@ -524,6 +527,13 @@ void Config::load() {
                 ++it;
             }
         }
+        save();
+    }
+    if (ver < 7) {
+        m_ints["config.version"] = 7;
+        m_ints["home.floating_button.shape"] = 0;
+        m_floats["home.floating_button.opacity"] = 1.0f;
+        m_bools["level.show_hitboxes_on_death.trail"] = false;
         save();
     }
 

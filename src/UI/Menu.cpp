@@ -734,7 +734,7 @@ void Menu::drawCreatorWindow() {
         Theme::actionButton("Clear Oldest");
         Theme::spinnerFloat("##trails_op", "Transparency", "", "creator.multiple_trails.opacity", 0.05f, 0.0f, 1.0f, "%.2f");
     });
-    Theme::toggle("No C Mark", "creator.no_c_mark", "CREATOR/HACK_NO_C_MARK");
+    Theme::toggle("No Copy Mark", "creator.no_c_mark", "CREATOR/HACK_NO_C_MARK");
     Theme::toggle("Place Over", "creator.place_over", "CREATOR/HACK_PLACE_OVER");
     Theme::toggle("Smooth Editor Trail", "creator.smooth_editor_trail", "CREATOR/HACK_SMOOTH_EDITOR_TRAIL");
     Theme::toggle("Toolbox Button Bypass", "creator.toolbox_button_bypass", "CREATOR/HACK_TOOLBOX_BUTTON_BYPASS");
@@ -945,6 +945,7 @@ void Menu::drawLevelWindow() {
     Theme::toggleWithPopup("Show Hitboxes on Death", "level.show_hitboxes_on_death", "LEVEL/SHOW_HITBOXES_ON_DEATH/HACK_SHOW_HITBOXES_ON_DEATH", [] {
         Theme::toggle("Show with Noclip", "level.show_hitboxes_on_death.noclip");
         Theme::toggle("Show Death Object", "level.show_hitboxes_on_death.death_obj");
+        Theme::toggle("Allow Hitbox Trail", "level.show_hitboxes_on_death.trail");
     });
     Theme::toggleWithPopup("Show Hitboxes Trail", "level.show_hitboxes_trail", "LEVEL/SHOW_HITBOXES_TRAIL/HACK_SHOW_HITBOXES_TRAIL", [] {
         Theme::spinnerInt("##sht_len", "Draw Length", " frames", "level.show_hitboxes_trail.max_draw", 10, 10, 2400);
