@@ -224,6 +224,7 @@ static std::string getHackDescription(std::string const& key, std::string const&
         {"level.show_hitboxes_on_death", "LEVEL/SHOW_HITBOXES_ON_DEATH/HACK_SHOW_HITBOXES_ON_DEATH"},
         {"level.show_hitboxes_trail", "LEVEL/SHOW_HITBOXES_TRAIL/HACK_SHOW_HITBOXES_TRAIL"},
         {"level.show_layout", "LEVEL/SHOW_LAYOUT/HACK_SHOW_LAYOUT"},
+        {"level.show_trajectory", "LEVEL/SHOW_TRAJECTORY/HACK_SHOW_TRAJECTORY"},
         {"level.show_triggers", "LEVEL/HACK_SHOW_TRIGGERS"},
         {"level.smart_startpos", "LEVEL/SMART_STARTPOS/HACK_SMART_STARTPOS"},
         {"level.startpos_switcher", "LEVEL/STARTPOS_SWITCHER/HACK_STARTPOS_SWITCHER"},
@@ -246,6 +247,7 @@ static std::string getHackDescription(std::string const& key, std::string const&
     static const std::unordered_map<std::string_view, std::string_view> kDirectDescriptions = {
         {"level.noclip.p1", "Allows Player 1 to pass through hazards without dying."},
         {"level.noclip.p2", "Allows Player 2 in dual mode to pass through hazards without dying."},
+        {"level.noclip.complete_on_0_deaths", "Legitimately completes the level if you finish an attempt with 0 Noclip deaths."},
         {"level.noclip.passable_plat", "Prevents colliding with the underside of passable platforms in Noclip."},
         {"level.noclip.tint", "Flashes a colored screen tint whenever the player hits a hazard while using Noclip."},
         {"level.noclip_limits.acc_on", "Automatically kills the player if Noclip accuracy drops below the minimum threshold."},
@@ -273,6 +275,11 @@ static std::string getHackDescription(std::string const& key, std::string const&
         {"level.show_layout.ground", "Replaces the ground texture with a flat layout color."},
         {"level.show_layout.mg", "Replaces the middle-ground texture with a flat layout color."},
         {"level.show_layout.obj", "Colors level objects cleanly to inspect the raw layout."},
+        {"level.show_trajectory.p1", "Simulates Hold and Release physics paths for Player 1."},
+        {"level.show_trajectory.p2", "Simulates Hold and Release physics paths for Player 2 in Dual mode."},
+        {"level.show_trajectory.hitbox", "Draws the predicted hitbox at the end or lethal impact of each trajectory."},
+        {"level.show_trajectory.iterations", "Number of 240Hz physics steps to simulate ahead."},
+        {"level.show_trajectory.thickness", "Line thickness multiplier for drawn trajectory paths."},
         {"level.startpos_switcher.classic_ui", "Shows quick left/right StartPos switcher arrows on screen."},
         {"level.startpos_switcher.hide_ui", "Hides the on-screen StartPos switcher overlay while keeping switching enabled."},
         {"level.startpos_switcher.allow_rated", "Allows switching between StartPos objects even inside rated levels."},
@@ -2506,6 +2513,7 @@ static OptionsBuilderFn makeNoclipOptions() {
     return [](MobileContentBuilder& b) {
         b.addToggle("Player 1", "level.noclip.p1");
         b.addToggle("Player 2", "level.noclip.p2");
+        b.addToggle("Complete on 0 Deaths", "level.noclip.complete_on_0_deaths");
         b.addToggle("Passable Plat", "level.noclip.passable_plat");
         b.addToggleWithColor("Noclip Tint", "level.noclip.tint", "level.noclip.tint_color");
     };
@@ -2568,6 +2576,18 @@ static OptionsBuilderFn makeShowLayoutOptions() {
         b.addToggleWithColor("Ground", "level.show_layout.ground", "level.show_layout.ground_color");
         b.addToggleWithColor("Middle Ground", "level.show_layout.mg", "level.show_layout.mg_color");
         b.addToggleWithColor("Objects", "level.show_layout.obj", "level.show_layout.obj_color");
+    };
+}
+
+static OptionsBuilderFn makeShowTrajectoryOptions() {
+    return [](MobileContentBuilder& b) {
+        b.addIntSlider("Iterations", "level.show_trajectory.iterations", 10, 1200, "");
+        b.addFloatSlider("Thickness", "level.show_trajectory.thickness", 0.5f, 5.0f, 1, "x");
+        b.addToggle("Player 1", "level.show_trajectory.p1");
+        b.addToggle("Player 2", "level.show_trajectory.p2");
+        b.addToggle("End Hitbox", "level.show_trajectory.hitbox");
+        b.addColor("Hold Color", "level.show_trajectory.hold_color");
+        b.addColor("Release Color", "level.show_trajectory.release_color");
     };
 }
 
@@ -2694,6 +2714,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Level", "Auto Song Download", "level.auto_song_download", nullptr},
         {"Level", "Auto Pickup Coins", "level.auto_pickup_coins", makeAutoCoinsOptions()},
         {"Level", "Show Layout", "level.show_layout", makeShowLayoutOptions()},
+        {"Level", "Show Trajectory", "level.show_trajectory", makeShowTrajectoryOptions()},
         {"Level", "Show Triggers", "level.show_triggers", nullptr},
         {"Level", "Hitbox Multiplier", "level.hitbox_multiplier", makeHitboxMultOptions()},
         {"Level", "Frame Stepper", "level.frame_stepper", nullptr},
@@ -3011,6 +3032,7 @@ protected:
             b.addToggle("All Modes Platformer", "level.all_modes_platformer");
             b.addToggle("Force Platformer", "level.force_platformer");
             b.addToggle("Show Layout", "level.show_layout", makeShowLayoutOptions());
+            b.addToggle("Show Trajectory", "level.show_trajectory", makeShowTrajectoryOptions(), [this](bool) { updateStatusBadge(); });
             b.addToggle("Show Triggers", "level.show_triggers");
             b.addToggle("Respawn Time", "level.respawn_time", makeRespawnTimeOptions());
             b.addToggle("Random Seed", "level.random_seed", makeRandomSeedOptions());

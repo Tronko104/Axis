@@ -1077,6 +1077,418 @@ static void renderHitboxTrailNode(
     drawDeque(s_playerTrail2);
 }
 
+// ============================================================================
+// Show Trajectory (QOLMod-inspired, bug-fixed & CBF-compatible)
+// ============================================================================
+static bool s_trajectorySimulating = false;
+static bool s_trajectoryDead = false;
+static PlayerObject* s_simPlayerPtr1 = nullptr;
+static PlayerObject* s_simPlayerPtr2 = nullptr;
+static std::unordered_set<GameObject*> s_simTouchedObjects;
+
+static bool isTrajectorySimPlayer(PlayerObject* p) {
+    return p && (p == s_simPlayerPtr1 || p == s_simPlayerPtr2);
+}
+
+bool isTrajectorySimulating() {
+    return s_trajectorySimulating;
+}
+
+static void applyTrajectorySpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player, GameObject* obj) {
+    if (!bgl || !player || !obj || obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp) return;
+
+    bool intersects = false;
+    if (obj->m_orientedBox && obj->m_shouldUseOuterOb && player->m_orientedBox) {
+        intersects = obj->m_orientedBox->overlaps(player->m_orientedBox);
+    } else {
+        intersects = player->getObjectRect().intersectsRect(obj->getObjectRect());
+    }
+    if (!intersects) return;
+
+    if (obj->m_objectID == 1829) { // S-block
+        player->stopDashing();
+        return;
+    }
+
+    // Speed portals (not all are distinct GameObjectType enums)
+    switch (obj->m_objectID) {
+        case 200:  player->m_playerSpeed = 0.7f; return;
+        case 201:  player->m_playerSpeed = 0.9f; return;
+        case 202:  player->m_playerSpeed = 1.1f; return;
+        case 203:  player->m_playerSpeed = 1.3f; return;
+        case 1334: player->m_playerSpeed = 1.6f; return;
+        default: break;
+    }
+
+    // Trigger portals and pads once per overlap so trajectory does not double-activate
+    if (!s_simTouchedObjects.insert(obj).second) {
+        return;
+    }
+
+    switch (obj->m_objectType) {
+        case GameObjectType::CubePortal:
+            player->toggleFlyMode(false, false);
+            player->toggleRollMode(false, false);
+            player->toggleBirdMode(false, false);
+            player->toggleDartMode(false, false);
+            player->toggleRobotMode(false, false);
+            player->toggleSpiderMode(false, false);
+            player->toggleSwingMode(false, false);
+            break;
+        case GameObjectType::ShipPortal:
+            player->toggleFlyMode(true, true);
+            break;
+        case GameObjectType::BallPortal:
+            player->toggleRollMode(true, true);
+            break;
+        case GameObjectType::UfoPortal:
+            player->toggleBirdMode(true, true);
+            break;
+        case GameObjectType::WavePortal:
+            player->toggleDartMode(true, true);
+            break;
+        case GameObjectType::RobotPortal:
+            player->toggleRobotMode(true, true);
+            break;
+        case GameObjectType::SpiderPortal:
+            player->toggleSpiderMode(true, true);
+            break;
+        case GameObjectType::SwingPortal:
+            player->toggleSwingMode(true, true);
+            break;
+        case GameObjectType::RegularSizePortal:
+            player->togglePlayerScale(false, true);
+            break;
+        case GameObjectType::MiniSizePortal:
+            player->togglePlayerScale(true, true);
+            break;
+        case GameObjectType::NormalGravityPortal:
+            player->flipGravity(false, true);
+            break;
+        case GameObjectType::InverseGravityPortal:
+            player->flipGravity(true, true);
+            break;
+        case GameObjectType::GravityTogglePortal:
+            player->flipGravity(!player->m_isUpsideDown, true);
+            break;
+        case GameObjectType::YellowJumpPad:
+        case GameObjectType::PinkJumpPad:
+        case GameObjectType::RedJumpPad:
+        case GameObjectType::SpiderPad: {
+            if (auto* eff = typeinfo_cast<EffectGameObject*>(obj); eff && eff->m_isReverse) {
+                player->reversePlayer(eff);
+            }
+            float bumpMod = (player->m_isShip || player->m_isBird || player->m_isSwing) ? 0.8f : 1.0f;
+            player->bumpPlayer(bumpMod, static_cast<int>(obj->m_objectType), true, nullptr);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, void* outVecPtr) {
+    auto* bgl = static_cast<GJBaseGameLayer*>(bglPtr);
+    auto* player = static_cast<PlayerObject*>(playerPtr);
+    auto* src = static_cast<gd::vector<GameObject*>*>(srcVecPtr);
+    auto* out = static_cast<gd::vector<GameObject*>*>(outVecPtr);
+    if (!bgl || !player || !src || !out) return;
+
+    out->reserve(src->size());
+    for (auto* obj : *src) {
+        if (!obj) continue;
+        if (obj->m_objectType == GameObjectType::Solid ||
+            obj->m_objectType == GameObjectType::Hazard ||
+            obj->m_objectType == GameObjectType::AnimatedHazard ||
+            obj->m_objectType == GameObjectType::Slope) {
+            out->push_back(obj);
+        } else {
+            applyTrajectorySpecialCollision(bgl, player, obj);
+        }
+    }
+}
+
+static void hideSimPlayerEffects(PlayerObject* p) {
+    if (!p) return;
+    p->setVisible(false);
+    if (p->m_regularTrail) p->m_regularTrail->setVisible(false);
+    if (p->m_waveTrail) p->m_waveTrail->setVisible(false);
+    if (p->m_dashFireSprite) p->m_dashFireSprite->setVisible(false);
+    auto hideParticle = [](cocos2d::CCParticleSystemQuad* ps) {
+        if (ps) {
+            ps->setVisible(false);
+            ps->stopSystem();
+        }
+    };
+    hideParticle(p->m_playerGroundParticles);
+    hideParticle(p->m_trailingParticles);
+    hideParticle(p->m_shipClickParticles);
+    hideParticle(p->m_vehicleGroundParticles);
+    hideParticle(p->m_ufoClickParticles);
+    hideParticle(p->m_robotBurstParticles);
+    hideParticle(p->m_dashParticles);
+    hideParticle(p->m_swingBurstParticles1);
+    hideParticle(p->m_swingBurstParticles2);
+}
+
+static void copyTrajectoryPlayerState(PlayerObject* dst, PlayerObject* src) {
+    if (!dst || !src) return;
+    dst->copyAttributes(src);
+
+    dst->setPosition(src->getPosition());
+    dst->setRotation(src->getRotation());
+    dst->setRotationX(src->getRotationX());
+    dst->setRotationY(src->getRotationY());
+    dst->setScaleX(src->getScaleX());
+    dst->setScaleY(src->getScaleY());
+
+    dst->m_position = src->m_position;
+    dst->m_yVelocity = src->m_yVelocity;
+    dst->m_yVelocityBeforeSlope = src->m_yVelocityBeforeSlope;
+    dst->m_yStart = src->m_yStart;
+    dst->m_gravity = src->m_gravity;
+    dst->m_gravityMod = src->m_gravityMod;
+    dst->m_playerSpeed = src->m_playerSpeed;
+    dst->m_speedMultiplier = src->m_speedMultiplier;
+    dst->m_vehicleSize = src->m_vehicleSize;
+
+    dst->m_isShip = src->m_isShip;
+    dst->m_isBird = src->m_isBird;
+    dst->m_isBall = src->m_isBall;
+    dst->m_isDart = src->m_isDart;
+    dst->m_isRobot = src->m_isRobot;
+    dst->m_isSpider = src->m_isSpider;
+    dst->m_isSwing = src->m_isSwing;
+    dst->m_isUpsideDown = src->m_isUpsideDown;
+
+    dst->m_isOnGround = src->m_isOnGround;
+    dst->m_isOnGround2 = src->m_isOnGround2;
+    dst->m_isOnGround3 = src->m_isOnGround3;
+    dst->m_isOnGround4 = src->m_isOnGround4;
+
+    dst->m_isOnSlope = src->m_isOnSlope;
+    dst->m_wasOnSlope = src->m_wasOnSlope;
+    dst->m_currentSlope = src->m_currentSlope;
+    dst->m_currentSlope2 = src->m_currentSlope2;
+    dst->m_currentPotentialSlope = src->m_currentPotentialSlope;
+    dst->m_slopeAngle = src->m_slopeAngle;
+    dst->m_slopeAngleRadians = src->m_slopeAngleRadians;
+    dst->m_slopeVelocity = src->m_slopeVelocity;
+    dst->m_currentSlopeYVelocity = src->m_currentSlopeYVelocity;
+
+    dst->m_isDashing = src->m_isDashing;
+    dst->m_dashX = src->m_dashX;
+    dst->m_dashY = src->m_dashY;
+    dst->m_dashAngle = src->m_dashAngle;
+    dst->m_dashStartTime = src->m_dashStartTime;
+    dst->m_dashRing = src->m_dashRing;
+
+    dst->m_isGoingLeft = src->m_isGoingLeft;
+    dst->m_isSideways = src->m_isSideways;
+    dst->m_isPlatformer = src->m_isPlatformer;
+    dst->m_platformerXVelocity = src->m_platformerXVelocity;
+    dst->m_holdingLeft = src->m_holdingLeft;
+    dst->m_holdingRight = src->m_holdingRight;
+    dst->m_holdingButtons = src->m_holdingButtons;
+    dst->m_jumpBuffered = src->m_jumpBuffered;
+    dst->m_wasJumpBuffered = src->m_wasJumpBuffered;
+    dst->m_wasRobotJump = src->m_wasRobotJump;
+    dst->m_stateNoAutoJump = src->m_stateNoAutoJump;
+    dst->m_rotationSpeed = src->m_rotationSpeed;
+    dst->m_rotateSpeed = src->m_rotateSpeed;
+    dst->m_isRotating = src->m_isRotating;
+
+    dst->m_isDead = false;
+    dst->m_maybeIsColliding = false;
+    dst->m_isObjectRectDirty = true;
+}
+
+static void simulateTrajectoryBranch(
+    GJBaseGameLayer* bgl,
+    PlayerObject* realPlayer,
+    PlayerObject* simPlayer,
+    cocos2d::CCDrawNode* drawNode,
+    bool held,
+    float stepDt,
+    int iterations,
+    float thickness,
+    cocos2d::ccColor4F const& lineCol,
+    bool drawEndHitbox
+) {
+    if (!bgl || !realPlayer || !simPlayer || !drawNode || realPlayer->m_isDead) return;
+
+    s_simTouchedObjects.clear();
+    s_trajectoryDead = false;
+
+    copyTrajectoryPlayerState(simPlayer, realPlayer);
+
+    if (bgl->m_isEditor && bgl->m_playbackMode != PlaybackMode::Playing && bgl->m_levelSettings) {
+        int sm = bgl->m_levelSettings->m_startMode;
+        simPlayer->m_isShip = (sm == 1);
+        simPlayer->m_isBall = (sm == 2);
+        simPlayer->m_isBird = (sm == 3);
+        simPlayer->m_isDart = (sm == 4);
+        simPlayer->m_isRobot = (sm == 5);
+        simPlayer->m_isSpider = (sm == 6);
+        simPlayer->m_isSwing = (sm == 7);
+    }
+
+    // Preserve exact hold/dash/robot state when branch matches current live input (critical for CBF!)
+    auto btnIt = realPlayer->m_holdingButtons.find(static_cast<int>(PlayerButton::Jump));
+    bool currentlyHeld = (btnIt != realPlayer->m_holdingButtons.end() && btnIt->second);
+    if (held && !currentlyHeld) {
+        simPlayer->pushButton(PlayerButton::Jump);
+    } else if (!held && currentlyHeld) {
+        simPlayer->releaseButton(PlayerButton::Jump);
+    }
+
+    hideSimPlayerEffects(simPlayer);
+
+    cocos2d::CCPoint prevPos = simPlayer->getPosition();
+    for (int i = 0; i < iterations; ++i) {
+        if (simPlayer->m_collisionLogTop) simPlayer->m_collisionLogTop->removeAllObjects();
+        if (simPlayer->m_collisionLogBottom) simPlayer->m_collisionLogBottom->removeAllObjects();
+        if (simPlayer->m_collisionLogLeft) simPlayer->m_collisionLogLeft->removeAllObjects();
+        if (simPlayer->m_collisionLogRight) simPlayer->m_collisionLogRight->removeAllObjects();
+        simPlayer->m_lastCollisionLeft = -1;
+        simPlayer->m_lastCollisionRight = -1;
+        simPlayer->m_lastCollisionBottom = -1;
+        simPlayer->m_lastCollisionTop = -1;
+
+        simPlayer->update(stepDt);
+        bgl->checkCollisions(simPlayer, stepDt, false);
+        simPlayer->updateRotation(stepDt);
+        hideSimPlayerEffects(simPlayer);
+
+        cocos2d::CCPoint nextPos = simPlayer->getPosition();
+        {
+            struct SkipGuard {
+                bool prev;
+                SkipGuard() : prev(s_skipDrawHook) { s_skipDrawHook = true; }
+                ~SkipGuard() { s_skipDrawHook = prev; }
+            } guard;
+            drawNode->drawSegment(prevPos, nextPos, thickness, lineCol);
+        }
+        prevPos = nextPos;
+
+        if (s_trajectoryDead || simPlayer->m_isDead) {
+            if (drawEndHitbox) {
+                float innerS = (simPlayer->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
+                drawHitboxRectRaw(drawNode, simPlayer->getObjectRect(), {lineCol.r, lineCol.g, lineCol.b, 0.18f}, std::max(0.35f, thickness * 0.5f), lineCol);
+                drawHitboxRectRaw(drawNode, simPlayer->getObjectRect(innerS, innerS), {0.15f, 1.0f, 0.25f, 0.18f}, std::max(0.35f, thickness * 0.5f), {0.15f, 1.0f, 0.25f, 0.95f});
+            }
+            break;
+        }
+    }
+
+    if (drawEndHitbox && !s_trajectoryDead && !simPlayer->m_isDead) {
+        float innerS = (simPlayer->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
+        drawHitboxRectRaw(drawNode, simPlayer->getObjectRect(), {lineCol.r, lineCol.g, lineCol.b, 0.10f}, std::max(0.30f, thickness * 0.45f), {lineCol.r, lineCol.g, lineCol.b, 0.70f});
+        drawHitboxRectRaw(drawNode, simPlayer->getObjectRect(innerS, innerS), {0.15f, 1.0f, 0.25f, 0.10f}, std::max(0.30f, thickness * 0.45f), {0.15f, 1.0f, 0.25f, 0.70f});
+    }
+}
+
+static void renderTrajectoryVisuals(
+    GJBaseGameLayer* bgl,
+    cocos2d::CCDrawNode*& trajNode,
+    PlayerObject*& simP1,
+    PlayerObject*& simP2,
+    bool active
+) {
+    if (!bgl || !active) {
+        if (trajNode) {
+            trajNode->clear();
+            trajNode->setVisible(false);
+        }
+        return;
+    }
+
+    auto const& fast = Config::get().fast();
+    if (!fast.showTrajectory || (!fast.showTrajectoryP1 && !fast.showTrajectoryP2)) {
+        if (trajNode) {
+            trajNode->clear();
+            trajNode->setVisible(false);
+        }
+        return;
+    }
+
+    if (!trajNode && bgl->m_debugDrawNode && bgl->m_debugDrawNode->getParent()) {
+        if (auto* node = cocos2d::CCDrawNode::create()) {
+            node->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
+            node->m_bUseArea = false;
+            node->setID("axis-trajectory-draw-node");
+            bgl->m_debugDrawNode->getParent()->addChild(node, 1403);
+            trajNode = node;
+        }
+    }
+    if (!trajNode) return;
+
+    auto ensureSimPlayer = [&](PlayerObject*& slot) {
+        if (!slot && bgl->m_objectLayer) {
+            slot = PlayerObject::create(1, 1, bgl, bgl->m_objectLayer, !bgl->m_isEditor);
+            if (slot) {
+                slot->setID("axis-trajectory-sim-player");
+                hideSimPlayerEffects(slot);
+                bgl->m_objectLayer->addChild(slot);
+            }
+        }
+    };
+    if (fast.showTrajectoryP1) ensureSimPlayer(simP1);
+    if (fast.showTrajectoryP2 && bgl->m_gameState.m_isDualMode) ensureSimPlayer(simP2);
+
+    trajNode->clear();
+    trajNode->setVisible(true);
+
+    double tps = fast.physicsTpsEnabled ? static_cast<double>(std::max(60, fast.physicsTps)) : 240.0;
+    float timeWarp = std::min(std::max(bgl->m_gameState.m_timeWarp, 0.05f), 1.0f);
+    float stepDt = static_cast<float>((60.0 / tps) * timeWarp);
+
+    int iterations = std::clamp(fast.showTrajectoryIterations, 10, 1200);
+    float thickness = std::max(0.35f, fast.showTrajectoryThickness * 0.65f);
+    cocos2d::ccColor4F holdCol = {
+        std::clamp(fast.showTrajectoryHoldColor[0], 0.0f, 1.0f),
+        std::clamp(fast.showTrajectoryHoldColor[1], 0.0f, 1.0f),
+        std::clamp(fast.showTrajectoryHoldColor[2], 0.0f, 1.0f),
+        0.95f
+    };
+    cocos2d::ccColor4F relCol = {
+        std::clamp(fast.showTrajectoryReleaseColor[0], 0.0f, 1.0f),
+        std::clamp(fast.showTrajectoryReleaseColor[1], 0.0f, 1.0f),
+        std::clamp(fast.showTrajectoryReleaseColor[2], 0.0f, 1.0f),
+        0.85f
+    };
+
+    s_simPlayerPtr1 = simP1;
+    s_simPlayerPtr2 = simP2;
+    s_trajectorySimulating = true;
+
+    auto runPair = [&](PlayerObject* realP, PlayerObject* simP) {
+        if (!realP || !simP || realP->m_isDead) return;
+        auto it = realP->m_holdingButtons.find(static_cast<int>(PlayerButton::Jump));
+        bool currentlyHeld = (it != realP->m_holdingButtons.end() && it->second);
+        // Draw inactive branch first, active branch second so current path renders crisp on top
+        simulateTrajectoryBranch(
+            bgl, realP, simP, trajNode, !currentlyHeld, stepDt, iterations,
+            thickness * 0.85f, currentlyHeld ? relCol : holdCol, fast.showTrajectoryHitbox
+        );
+        simulateTrajectoryBranch(
+            bgl, realP, simP, trajNode, currentlyHeld, stepDt, iterations,
+            thickness * 1.15f, currentlyHeld ? holdCol : relCol, fast.showTrajectoryHitbox
+        );
+    };
+
+    if (fast.showTrajectoryP1) {
+        runPair(bgl->m_player1, simP1);
+    }
+    if (fast.showTrajectoryP2 && bgl->m_gameState.m_isDualMode && bgl->m_player2) {
+        runPair(bgl->m_player2, simP2);
+    }
+
+    s_trajectorySimulating = false;
+    s_trajectoryDead = false;
+    s_simTouchedObjects.clear();
+}
+
 class $modify(AxisDrawNodeHook, cocos2d::CCDrawNode) {
     bool drawPolygon(
         cocos2d::CCPoint* verts,
@@ -1181,27 +1593,30 @@ static void cbfAdvancePlayer(PlayLayer* pl, PlayerObject* p, float d, float step
 
 class $modify(AxisPlayerObjectHook, PlayerObject) {
     void playDeathEffect() {
-        if (Config::get().getBool("cosmetic.no_death_effect", false)) {
+        if (s_trajectorySimulating || Config::get().getBool("cosmetic.no_death_effect", false)) {
             return;
         }
         PlayerObject::playDeathEffect();
     }
 
     void playSpawnEffect() {
-        if (Config::get().getBool("cosmetic.no_respawn_flash", false)) {
+        if (s_trajectorySimulating || Config::get().getBool("cosmetic.no_respawn_flash", false)) {
             return;
         }
         PlayerObject::playSpawnEffect();
     }
 
     void playSpiderDashEffect(CCPoint from, CCPoint to) {
-        if (Config::get().getBool("cosmetic.no_spider_dash", false)) {
+        if (s_trajectorySimulating || Config::get().getBool("cosmetic.no_spider_dash", false)) {
             return;
         }
         PlayerObject::playSpiderDashEffect(from, to);
     }
 
     void toggleGhostEffect(GhostType type) {
+        if (s_trajectorySimulating) {
+            return;
+        }
         if (Config::get().getBool("cosmetic.no_ghost_trail", false)) {
             type = GhostType::Disabled;
         }
@@ -1209,19 +1624,31 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void incrementJumps() {
-        if (isSafeModeEnforced()) {
+        if (s_trajectorySimulating || isSafeModeEnforced()) {
             return;
         }
         PlayerObject::incrementJumps();
     }
 
     void playerDestroyed(bool noEffects) {
+        if (s_trajectorySimulating && isTrajectorySimPlayer(this)) {
+            this->m_isDead = true;
+            s_trajectoryDead = true;
+            return;
+        }
         if (auto* pl = PlayLayer::get()) {
             if (this == pl->m_player1 || this == pl->m_player2) {
                 s_runtime.isDead = true;
             }
         }
         PlayerObject::playerDestroyed(noEffects);
+    }
+
+    void stopDashing() {
+        PlayerObject::stopDashing();
+        if (s_trajectorySimulating && isTrajectorySimPlayer(this) && m_dashFireSprite) {
+            m_dashFireSprite->setVisible(false);
+        }
     }
 
     void update(float dt) {
@@ -1235,6 +1662,14 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         }
         if (fast.forcePlatformer && !m_isPlatformer) {
             this->togglePlatformerMode(true);
+        }
+
+        if (s_trajectorySimulating) {
+            PlayerObject::update(dt);
+            if (isTrajectorySimPlayer(this)) {
+                hideSimPlayerEffects(this);
+            }
+            return;
         }
 
         auto* pl = PlayLayer::get();
@@ -1304,6 +1739,10 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void updateRotation(float t) {
+        if (s_trajectorySimulating) {
+            PlayerObject::updateRotation(t);
+            return;
+        }
         auto* pl = PlayLayer::get();
         if (!s_cbfMidStep && pl && this == pl->m_player1 && s_cbfP1Split) {
             PlayerObject::updateRotation(s_cbfRotDelta);
@@ -1319,7 +1758,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     bool pushButton(PlayerButton btn) {
-        if (Config::get().getBool("level.shipcopter", false) && m_isShip) {
+        if (!s_trajectorySimulating && Config::get().getBool("level.shipcopter", false) && m_isShip) {
             this->flipGravity(!m_isUpsideDown, true);
         }
         return PlayerObject::pushButton(btn);
@@ -1527,6 +1966,10 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void handleButton(bool down, int button, bool isPlayer1) {
+        if (s_trajectorySimulating) {
+            GJBaseGameLayer::handleButton(down, button, isPlayer1);
+            return;
+        }
         auto const& fast = Config::get().fast();
 
         // Recognize macro inputs dispatched out of m_queuedButtons (CBF/CBS playback)
@@ -1711,7 +2154,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void shakeCamera(float duration, float strength, float interval) {
-        if (Config::get().getBool("cosmetic.no_shake", false) ||
+        if (s_trajectorySimulating ||
+            Config::get().getBool("cosmetic.no_shake", false) ||
             Config::get().getBool("cosmetic.no_end_shake", false) ||
             Config::get().getBool("cosmetic.no_camera_shake", false)) {
             return;
@@ -1721,7 +2165,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
     void lightningFlash(CCPoint from, CCPoint to, ccColor3B color, float lineWidth, float duration, int displacement, bool flash, float opacity) {
         auto& cfg = Config::get();
-        if (cfg.getBool("cosmetic.no_portal_lightning", false) ||
+        if (s_trajectorySimulating ||
+            cfg.getBool("cosmetic.no_portal_lightning", false) ||
             cfg.getBool("cosmetic.no_bg_flash", false) ||
             cfg.getBool("cosmetic.no_lightning", false)) {
             return;
@@ -1730,10 +2175,50 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void toggleFlipped(bool flip, bool noEffects) {
-        if (Config::get().getBool("cosmetic.no_mirror", false) || Config::get().getBool("cosmetic.no_mirror_portal", false)) {
+        if (s_trajectorySimulating ||
+            Config::get().getBool("cosmetic.no_mirror", false) ||
+            Config::get().getBool("cosmetic.no_mirror_portal", false)) {
             return;
         }
         GJBaseGameLayer::toggleFlipped(flip, noEffects);
+    }
+
+    bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
+        if (s_trajectorySimulating) {
+            return false;
+        }
+        return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
+    }
+
+    void playerTouchedRing(PlayerObject* player, RingObject* object) {
+        if (s_trajectorySimulating) {
+            return;
+        }
+        GJBaseGameLayer::playerTouchedRing(player, object);
+    }
+
+    void activateSFXTrigger(SFXTriggerGameObject* object) {
+        if (s_trajectorySimulating) {
+            return;
+        }
+        GJBaseGameLayer::activateSFXTrigger(object);
+    }
+
+    void activateSongEditTrigger(SongTriggerGameObject* object) {
+        if (s_trajectorySimulating) {
+            return;
+        }
+        GJBaseGameLayer::activateSongEditTrigger(object);
+    }
+
+    void flipGravity(PlayerObject* player, bool flip, bool noEffects) {
+        if (s_trajectorySimulating) {
+            if (isTrajectorySimPlayer(player)) {
+                GJBaseGameLayer::flipGravity(player, flip, true);
+            }
+            return;
+        }
+        GJBaseGameLayer::flipGravity(player, flip, noEffects);
     }
 
     void loadLevelSettings() {
@@ -1883,6 +2368,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
         cocos2d::CCLayerColor* m_layoutBgLayer = nullptr;
         cocos2d::CCDrawNode* m_trailNode = nullptr;
+        cocos2d::CCDrawNode* m_trajDrawNode = nullptr;
+        PlayerObject* m_trajSimPlayer1 = nullptr;
+        PlayerObject* m_trajSimPlayer2 = nullptr;
         AxisStartPosSwitcherNode* m_startPosSwitcher = nullptr;
         float m_noclipTintAlpha = 0.0f;
         std::unordered_set<GameObject*> m_unhiddenLayoutObjects;
@@ -2166,6 +2654,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             m_fields->m_wasShowLayout = active;
         }
         updatePlayHitboxTrail();
+        if (!Config::get().fast().showTrajectory && m_fields->m_trajDrawNode) {
+            m_fields->m_trajDrawNode->clear();
+            m_fields->m_trajDrawNode->setVisible(false);
+        }
     }
 
     bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
@@ -2178,6 +2670,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
         s_runtime.noclipCollidingNow = false;
+        s_runtime.hasNoclipDied = false;
+        s_simPlayerPtr1 = nullptr;
+        s_simPlayerPtr2 = nullptr;
+        s_trajectorySimulating = false;
+        s_trajectoryDead = false;
         s_runtime.currentRunStart = 0.0f;
         s_runtime.bestRunStart = 0.0f;
         s_runtime.bestRunEnd = 0.0f;
@@ -2404,6 +2901,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             saveCurrentReplay(false);
         }
         cfg.resetAttemptCheated();
+        s_runtime.hasNoclipDied = false;
         s_runtime.trippedSafeMode = false;
         m_fields->m_unhiddenLayoutObjects.clear();
         m_fields->m_invisibleLayoutObjects.clear();
@@ -2416,6 +2914,16 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             m_fields->m_trailNode->clear();
             m_fields->m_trailNode = nullptr;
         }
+        if (m_fields->m_trajDrawNode) {
+            m_fields->m_trajDrawNode->clear();
+            m_fields->m_trajDrawNode = nullptr;
+        }
+        m_fields->m_trajSimPlayer1 = nullptr;
+        m_fields->m_trajSimPlayer2 = nullptr;
+        s_simPlayerPtr1 = nullptr;
+        s_simPlayerPtr2 = nullptr;
+        s_trajectorySimulating = false;
+        s_trajectoryDead = false;
         m_fields->m_startPosSwitcher = nullptr;
         s_cbfStepInputs.clear();
         s_cbfMidStep = false;
@@ -2433,6 +2941,12 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
+        if (s_trajectorySimulating && isTrajectorySimPlayer(player)) {
+            if (player) player->m_isDead = true;
+            s_trajectoryDead = true;
+            return;
+        }
+
         // Always allow GD's internal anticheat test spike during PlayLayer::init
         if (object == m_anticheatSpike) {
             PlayLayer::destroyPlayer(player, object);
@@ -2465,6 +2979,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             if (allowNoclip) {
                 s_runtime.wouldDieThisTick = true;
                 s_runtime.noclipCollidingNow = true;
+                s_runtime.hasNoclipDied = true;
+                if (cfg.isFlaggedCheatActive()) {
+                    cfg.markAttemptCheated();
+                }
+                s_runtime.trippedSafeMode = isSafeModeEnforced();
                 return;
             }
         }
@@ -2511,6 +3030,22 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 this->runAction(newSeq);
             }
         }
+    }
+
+    void playEndAnimationToPos(cocos2d::CCPoint position) {
+        if (s_trajectorySimulating) {
+            s_trajectoryDead = true;
+            return;
+        }
+        PlayLayer::playEndAnimationToPos(position);
+    }
+
+    void playPlatformerEndAnimationToPos(cocos2d::CCPoint position, bool instant) {
+        if (s_trajectorySimulating) {
+            s_trajectoryDead = true;
+            return;
+        }
+        PlayLayer::playPlatformerEndAnimationToPos(position, instant);
     }
 
     void pauseGame(bool p0) {
@@ -2676,6 +3211,13 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
 
         updatePlayHitboxTrail();
+        renderTrajectoryVisuals(
+            this,
+            m_fields->m_trajDrawNode,
+            m_fields->m_trajSimPlayer1,
+            m_fields->m_trajSimPlayer2,
+            !m_hasCompletedLevel && !s_runtime.isDead
+        );
 
         // Interface: Hide Attempt Label
         if (cfg.getBool("interface.hide_attempt", false) && m_attemptLabel) {
@@ -2726,6 +3268,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             if (curAtt > 0) m_level->m_attempts = curAtt - 1;
         }
 
+        s_runtime.hasNoclipDied = false;
         cfg.resetAttemptCheated();
         if (cfg.isFlaggedCheatActive()) {
             cfg.markAttemptCheated();
@@ -2752,6 +3295,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (m_fields->m_trailNode) {
             m_fields->m_trailNode->clear();
             m_fields->m_trailNode->setVisible(false);
+        }
+        if (m_fields->m_trajDrawNode) {
+            m_fields->m_trajDrawNode->clear();
         }
         s_cbfStepInputs.clear();
         s_cbfMidStep = false;
@@ -2856,6 +3402,9 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         bool m_axisDebugActive = false;
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
         cocos2d::CCDrawNode* m_trailNode = nullptr;
+        cocos2d::CCDrawNode* m_trajDrawNode = nullptr;
+        PlayerObject* m_trajSimPlayer1 = nullptr;
+        PlayerObject* m_trajSimPlayer2 = nullptr;
         float m_noclipTintAlpha = 0.0f;
     };
 
@@ -2866,6 +3415,10 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
         s_runtime.noclipCollidingNow = false;
+        s_simPlayerPtr1 = nullptr;
+        s_simPlayerPtr2 = nullptr;
+        s_trajectorySimulating = false;
+        s_trajectoryDead = false;
         return LevelEditorLayer::init(level, noUI);
     }
 
@@ -2880,10 +3433,19 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             m_fields->m_trailNode->clear();
             m_fields->m_trailNode->setVisible(false);
         }
+        if (m_fields->m_trajDrawNode) {
+            m_fields->m_trajDrawNode->clear();
+        }
         LevelEditorLayer::onPlaytest();
     }
 
     void playerTookDamage(PlayerObject* player) {
+        if (s_trajectorySimulating && isTrajectorySimPlayer(player)) {
+            if (player) player->m_isDead = true;
+            s_trajectoryDead = true;
+            return;
+        }
+
         auto& cfg = Config::get();
         auto const& fast = cfg.fast();
 
@@ -2952,6 +3514,14 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         }
 
         renderHitboxTrailNode(m_fields->m_trailNode, m_debugDrawNode, drawTrail, fast);
+        bool showTraj = (m_player1 && !m_player1->m_isDead) && (!isPlaying || !s_runtime.editorDead);
+        renderTrajectoryVisuals(
+            this,
+            m_fields->m_trajDrawNode,
+            m_fields->m_trajSimPlayer1,
+            m_fields->m_trajSimPlayer2,
+            showTraj
+        );
     }
 
     void updateVisibility(float dt) {

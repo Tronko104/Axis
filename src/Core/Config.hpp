@@ -50,6 +50,7 @@ struct FastConfig {
     bool noclip = false;
     bool noclipP1 = true;
     bool noclipP2 = true;
+    bool noclipCompleteOn0Deaths = true;
     bool noclipTint = true;
     std::array<float, 4> noclipTintColor = {1.0f, 0.0f, 0.0f, 1.0f};
     bool hitboxMultiplier = false;
@@ -84,6 +85,14 @@ struct FastConfig {
     std::array<float, 4> showHitboxesPassableColor = {0.0f, 1.0f, 1.0f, 1.0f};
     std::array<float, 4> showHitboxesSpecialsColor = {0.0f, 1.0f, 0.0f, 1.0f};
     bool showLayout = false;
+    bool showTrajectory = false;
+    int showTrajectoryIterations = 240;
+    float showTrajectoryThickness = 1.5f;
+    bool showTrajectoryP1 = true;
+    bool showTrajectoryP2 = true;
+    bool showTrajectoryHitbox = true;
+    std::array<float, 4> showTrajectoryHoldColor = {0.0f, 1.0f, 0.25f, 1.0f};
+    std::array<float, 4> showTrajectoryReleaseColor = {1.0f, 0.2f, 0.2f, 1.0f};
     bool showTriggers = false;
     bool jumpHack = false;
     bool frameStepper = false;

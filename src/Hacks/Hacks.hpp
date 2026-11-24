@@ -37,6 +37,7 @@ struct LevelRuntimeState {
     double clickFlashUntil = 0.0;
     bool isDead = false;
     bool editorDead = false;
+    bool hasNoclipDied = false;
     bool trippedSafeMode = false;
 
     std::deque<double> clickTimestamps;
@@ -108,5 +109,9 @@ bool isCbfActive();
 void syncCBFSettings();
 void updateDisplayAndSpeedhack(float dt);
 void applyThreadPriority();
+
+// Show Trajectory simulation guards & object filter bridge
+bool isTrajectorySimulating();
+void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, void* outVecPtr);
 
 } // namespace axis::hacks

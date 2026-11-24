@@ -900,6 +900,7 @@ void Menu::drawLevelWindow() {
     Theme::toggleWithPopup("Noclip", "level.noclip", "LEVEL/NOCLIP/HACK_NOCLIP", [] {
         Theme::toggle("Player 1", "level.noclip.p1");
         Theme::toggle("Player 2", "level.noclip.p2");
+        Theme::toggle("Complete on 0 Deaths", "level.noclip.complete_on_0_deaths");
         Theme::toggleWithColor("Tint", "level.noclip.tint", "level.noclip.tint_color");
         Theme::toggle("Passable Platformer", "level.noclip.passable_plat", "LEVEL/NOCLIP/DROPDOWN/PLATFORMER_WALLS");
     });
@@ -964,6 +965,13 @@ void Menu::drawLevelWindow() {
     Theme::toggleWithPopup("Show Trajectory", "level.show_trajectory", "LEVEL/SHOW_TRAJECTORY/HACK_SHOW_TRAJECTORY", [] {
         Theme::spinnerInt("##st_iter", "Iterations", "", "level.show_trajectory.iterations", 10, 10, 1200);
         Theme::spinnerFloat("##st_th", "Thickness", "x", "level.show_trajectory.thickness", 0.1f, 0.5f, 5.0f, "%.1f");
+        Theme::toggle("Player 1", "level.show_trajectory.p1");
+        Theme::toggle("Player 2", "level.show_trajectory.p2");
+        Theme::toggle("End Hitbox", "level.show_trajectory.hitbox");
+        auto& holdCol = Config::get().refColor("level.show_trajectory.hold_color", {0.0f, 1.0f, 0.25f, 1.0f});
+        if (ImGui::ColorEdit3("Hold Color", holdCol.data())) Config::get().markDirty();
+        auto& relCol = Config::get().refColor("level.show_trajectory.release_color", {1.0f, 0.2f, 0.2f, 1.0f});
+        if (ImGui::ColorEdit3("Release Color", relCol.data())) Config::get().markDirty();
     });
     Theme::toggle("Show Triggers", "level.show_triggers", "LEVEL/HACK_SHOW_TRIGGERS");
     Theme::toggleWithPopup("Smart StartPos", "level.smart_startpos", "LEVEL/SMART_STARTPOS/HACK_SMART_STARTPOS", [] {

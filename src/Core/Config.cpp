@@ -1,4 +1,5 @@
 #include "Config.hpp"
+#include "../Hacks/Hacks.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -128,6 +129,7 @@ void Config::applyDefaults() {
 
     m_bools["level.noclip.p1"] = true;
     m_bools["level.noclip.p2"] = true;
+    m_bools["level.noclip.complete_on_0_deaths"] = true;
     m_bools["level.noclip.tint"] = true;
     m_colors["level.noclip.tint_color"] = {1.0f, 0.0f, 0.0f, 1.0f};
     m_bools["level.noclip.passable_plat"] = false;
@@ -189,6 +191,11 @@ void Config::applyDefaults() {
 
     m_ints["level.show_trajectory.iterations"] = 240;
     m_floats["level.show_trajectory.thickness"] = 1.5f;
+    m_bools["level.show_trajectory.p1"] = true;
+    m_bools["level.show_trajectory.p2"] = true;
+    m_bools["level.show_trajectory.hitbox"] = true;
+    m_colors["level.show_trajectory.hold_color"] = {0.0f, 1.0f, 0.25f, 1.0f};
+    m_colors["level.show_trajectory.release_color"] = {1.0f, 0.2f, 0.2f, 1.0f};
 
     m_bools["level.smart_startpos.gamemode"] = true;
     m_bools["level.smart_startpos.speed"] = true;
@@ -332,6 +339,7 @@ void Config::syncFastCache() {
     f.noclip = getBool("level.noclip", false);
     f.noclipP1 = getBool("level.noclip.p1", true);
     f.noclipP2 = getBool("level.noclip.p2", true);
+    f.noclipCompleteOn0Deaths = getBool("level.noclip.complete_on_0_deaths", true);
     f.noclipTint = getBool("level.noclip.tint", true);
     f.noclipTintColor = getColor("level.noclip.tint_color", {1.0f, 0.0f, 0.0f, 1.0f});
 
@@ -369,6 +377,14 @@ void Config::syncFastCache() {
     f.showHitboxesSpecialsColor = getColor("level.show_hitboxes.specials_color", {0.0f, 1.0f, 0.0f, 1.0f});
 
     f.showLayout = getBool("level.show_layout", false);
+    f.showTrajectory = getBool("level.show_trajectory", false);
+    f.showTrajectoryIterations = std::clamp(getInt("level.show_trajectory.iterations", 240), 10, 1200);
+    f.showTrajectoryThickness = std::clamp(getFloat("level.show_trajectory.thickness", 1.5f), 0.25f, 5.0f);
+    f.showTrajectoryP1 = getBool("level.show_trajectory.p1", true);
+    f.showTrajectoryP2 = getBool("level.show_trajectory.p2", true);
+    f.showTrajectoryHitbox = getBool("level.show_trajectory.hitbox", true);
+    f.showTrajectoryHoldColor = getColor("level.show_trajectory.hold_color", {0.0f, 1.0f, 0.25f, 1.0f});
+    f.showTrajectoryReleaseColor = getColor("level.show_trajectory.release_color", {1.0f, 0.2f, 0.2f, 1.0f});
     f.showTriggers = getBool("level.show_triggers", false);
     f.jumpHack = getBool("level.jump_hack", false);
     f.frameStepper = getBool("level.frame_stepper", false);
@@ -553,6 +569,14 @@ void Config::load() {
         m_bools["level.show_hitboxes_trail.always_in_editor"] = true;
         save();
     }
+    if (ver < 10) {
+        m_ints["config.version"] = 10;
+        m_bools["level.noclip.complete_on_0_deaths"] = true;
+        m_bools["level.show_trajectory.p1"] = true;
+        m_bools["level.show_trajectory.p2"] = true;
+        m_bools["level.show_trajectory.hitbox"] = true;
+        save();
+    }
 
     syncFastCache();
 }
@@ -714,6 +738,16 @@ bool Config::isKeyFlaggedByRuleset(std::string_view key) const {
         return false;
     }
 
+    if (key == "level.0_practice_complete" && ruleset == Ruleset::Axis) {
+        return false;
+    }
+    if (key == "level.noclip") {
+        if (!m_fast.noclip) return false;
+        if (m_fast.noclipCompleteOn0Deaths && !axis::hacks::getRuntimeState().hasNoclipDied) {
+            return false;
+        }
+        return true;
+    }
     if (key == "speedhack.enabled") {
         return m_fast.speedhackEnabled && std::abs(m_fast.speedhackSpeed - 1.0f) > 0.001f;
     }

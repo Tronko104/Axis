@@ -10,6 +10,7 @@
 #include <Geode/modify/EditorOptionsLayer.hpp>
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/modify/EditorUI.hpp>
+#include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/HardStreak.hpp>
@@ -585,12 +586,35 @@ class $modify(AxisGameObjectHook, GameObject) {
             this->m_ignoreEnter = true;
         }
     }
+
+    void playShineEffect() {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        GameObject::playShineEffect();
+    }
+};
+
+class $modify(AxisTrajectoryEffectObjHook, EffectGameObject) {
+    void triggerObject(GJBaseGameLayer* layer, int uniqueID, gd::vector<int> const* remapKeys) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        EffectGameObject::triggerObject(layer, uniqueID, remapKeys);
+    }
 };
 
 // ============================================================================
 // HardStreak: Wave Pulse Size, No Wave Pulse, No Wave Trail, Solid Wave Trail
 // ============================================================================
 class $modify(AxisHardStreakHook, HardStreak) {
+    void addPoint(cocos2d::CCPoint point) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        HardStreak::addPoint(point);
+    }
+
     void updateStroke(float dt) {
         auto const& fast = Config::get().fast();
         if (fast.noWaveTrail) {
@@ -636,9 +660,10 @@ class $modify(AxisCircleWaveHook, CCCircleWave) {
             return false;
         }
         auto& cfg = Config::get();
-        if ((cfg.getBool("cosmetic.no_orb_ring", false) ||
-             cfg.getBool("cosmetic.no_circle_effect", false) ||
-             cfg.getBool("cosmetic.no_portal_circle", false)) && PlayLayer::get()) {
+        if (isTrajectorySimulating() ||
+            ((cfg.getBool("cosmetic.no_orb_ring", false) ||
+              cfg.getBool("cosmetic.no_circle_effect", false) ||
+              cfg.getBool("cosmetic.no_portal_circle", false)) && PlayLayer::get())) {
             this->setVisible(false);
         }
         return true;
@@ -696,6 +721,22 @@ class $modify(AxisUILayerHook, UILayer) {
 // ============================================================================
 class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
     void collisionCheckObjects(PlayerObject* player, gd::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
+        if (isTrajectorySimulating()) {
+            if (!sectionObjects || !player) {
+                GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
+                return;
+            }
+            gd::vector<GameObject*> filtered;
+            filterTrajectoryCollisionObjects(this, player, sectionObjects, &filtered);
+            GJBaseGameLayer::collisionCheckObjects(
+                player,
+                &filtered,
+                static_cast<int>(filtered.size()),
+                dt
+            );
+            return;
+        }
+
         auto const& fast = Config::get().fast();
 
         if (m_isPracticeMode && fast.collectCoinsPractice && sectionObjects && player) {
