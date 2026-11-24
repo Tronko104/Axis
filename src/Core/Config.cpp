@@ -422,7 +422,7 @@ void Config::syncFastCache() {
 }
 
 void Config::load() {
-    auto path = Mod::get()->getSaveDir() / "axis_config.json";
+    auto path = std::filesystem::path(Mod::get()->getSaveDir().native()) / "axis_config.json";
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return;
 
@@ -626,7 +626,7 @@ void Config::save() {
     }
     root["colors"] = std::move(colorsObj);
 
-    auto saveDir = Mod::get()->getSaveDir();
+    auto saveDir = std::filesystem::path(Mod::get()->getSaveDir().native());
     std::error_code ec;
     std::filesystem::create_directories(saveDir, ec);
     auto path = saveDir / "axis_config.json";

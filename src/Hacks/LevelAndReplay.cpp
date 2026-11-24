@@ -338,7 +338,7 @@ void takeScreenshot() {
     rt->end();
 
     int mode = Config::get().getInt("screenshot.mode", 0); // 0=Save & copy, 1=Copy, 2=Save
-    auto screenshotsDir = Mod::get()->getSaveDir() / "screenshots";
+    auto screenshotsDir = std::filesystem::path(Mod::get()->getSaveDir().native()) / "screenshots";
     std::error_code ec;
     std::filesystem::create_directories(screenshotsDir, ec);
 
@@ -641,7 +641,7 @@ private:
 // Replay Actions (atomic write, full JSON/GDR load, filename sanitization)
 // ============================================================================
 static std::filesystem::path getReplaysDir() {
-    auto dir = Mod::get()->getSaveDir() / "replays";
+    auto dir = std::filesystem::path(Mod::get()->getSaveDir().native()) / "replays";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir;
@@ -3636,7 +3636,7 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
         GameObject::customSetup();
     }
 
-    void addGlow(gd::string frame) {
+    void addGlow(std::string frame) {
         GameObject::addGlow(std::move(frame));
         if (!PlayLayer::get() || !Config::get().fast().showLayout) return;
         this->m_isHide = isLayoutDecoration(this);

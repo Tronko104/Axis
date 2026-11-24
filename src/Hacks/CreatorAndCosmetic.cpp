@@ -720,7 +720,7 @@ class $modify(AxisUILayerHook, UILayer) {
 // GJBaseGameLayer: Collect Coins In Practice, All Modes Platformer, No Camera Zoom
 // ============================================================================
 class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
-    void collisionCheckObjects(PlayerObject* player, gd::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
+    void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
         if (isTrajectorySimulating()) {
             if (!sectionObjects || !player) {
                 GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
