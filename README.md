@@ -1,6 +1,6 @@
 # Axis — Geometry Dash Mod Menu
 
-**Axis** is a comprehensive **Mega Hack / Eclipse** style mod menu for **Geometry Dash 2.2081**, built with the [Geode SDK](https://geode-sdk.org/) for **Windows (64-bit)** and **Android (ARM64 & ARMv7)**.
+**Axis** is a comprehensive gameplay, creator, cosmetic, and replay mod menu for **Geometry Dash 2.2081**, built with the [Geode SDK](https://geode-sdk.org/) for **Windows (64-bit)** and **Android (ARM64 & ARMv7)**.
 
 - **Desktop (Windows)**: Full Dear ImGui multi-window interface (`gd-imgui-cocos`) toggled with `Tab` (customisable in Geode settings).
 - **Mobile (Android)**: Native Cocos2d mobile interface opened via a draggable floating **Axis** button.

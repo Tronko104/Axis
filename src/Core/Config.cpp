@@ -33,19 +33,19 @@ void Config::init() {
 void Config::applyDefaults() {
     m_ints["config.version"] = 3;
 
-    // Mega Hack / Home defaults
+    // Home / Axis defaults
     m_strings["home.search"] = "";
     m_bools["home.auto_select"] = false;
     m_bools["home.auto_update"] = false;
     m_strings["home.language"] = "en-GB";
-    m_ints["home.theme"] = 0; // 0 = Mega Hack v9.1.3 Mauve (#cba6f7 / #1e1e2e)
+    m_ints["home.theme"] = 0; // 0 = Axis Mauve (#cba6f7 / #1e1e2e)
     m_colors["home.theme.accent"] = {0.796f, 0.651f, 0.969f, 1.0f};       // #cba6f7
     m_colors["home.theme.title_accent"] = {0.796f, 0.651f, 0.969f, 1.0f}; // #cba6f7
     m_colors["home.theme.background"] = {0.118f, 0.118f, 0.180f, 1.0f};   // #1e1e2e
     m_bools["home.theme.dark_text"] = false;
     m_floats["home.scale"] = 1.0f;       // Interface Scale 1x
     m_bools["home.auto_scale"] = false;
-    m_ints["home.anim_speed"] = 250;     // Animations 250ms (Eclipse / Mega Hack v9.1.3)
+    m_ints["home.anim_speed"] = 250;     // Animations 250ms
     m_bools["home.indicator_dot"] = false;
 #ifdef GEODE_IS_MOBILE
     m_bools["home.floating_button"] = true;
@@ -65,10 +65,10 @@ void Config::applyDefaults() {
     // Screenshot defaults
     m_ints["screenshot.mode"] = 0;       // Mode: Save & copy
 
-    // Speedhack defaults matching Mega Hack v9.1.3 screenshot
+    // Speedhack defaults
     m_floats["speedhack.speed"] = 0.4f;  // Speed 0.4x
     m_bools["speedhack.enabled"] = false;
-    m_bools["speedhack.audio"] = true;   // Speedhack Audio ON in screenshot
+    m_bools["speedhack.audio"] = true;
     m_bools["speedhack.classic"] = false;
 
     // Creator sub-settings defaults
@@ -259,7 +259,7 @@ void Config::applyDefaults() {
     m_bools["cheat_safety.safe_mode"] = false;
     m_bools["cheat_safety.safe_mode_popup"] = false;
 
-    // Display defaults matching Mega Hack v9.1.3 screenshot
+    // Display defaults
     m_ints["display.fps"] = 120;         // 120 FPS
     m_bools["display.unlock_fps"] = true; // Unlock FPS ON in screenshot
     m_ints["display.tps"] = 240;         // 240 Hz
@@ -722,7 +722,7 @@ bool Config::isKeyFlaggedByRuleset(std::string_view key) const {
     }
     if (key == "level.show_hitboxes") {
         if (!m_fast.showHitboxes) return false;
-        // Show Hitboxes is legal in Practice Mode (same rule as Mega Hack / Eclipse)
+        // Show Hitboxes is legal in Practice Mode
         if (auto* pl = PlayLayer::get(); pl && pl->m_isPracticeMode) {
             return false;
         }

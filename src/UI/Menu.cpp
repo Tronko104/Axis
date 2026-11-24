@@ -228,9 +228,9 @@ void Menu::sortInterface() {
 
 void Menu::setupWindows() {
     m_windows.clear();
-    // Exact 9-column Mega Hack v9.1.3 layout matching screenshot
+    // 9-column Axis desktop window layout
     m_windows = {
-        {"Mega Hack",    0, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawAxisWindow(); }},
+        {"Axis",         0, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawAxisWindow(); }},
         {"Keybinds",     0, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawKeybindsWindow(); }},
         {"Bypass",       1, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawBypassWindow(); }},
         {"Favorites",    1, 1, {0, 0}, {0, 0}, {0, 0}, false, true,  [this] { drawFavoritesWindow(); }},
@@ -353,11 +353,11 @@ void Menu::draw() {
         io.FontGlobalScale = std::clamp(effectiveScale, 0.6f, 1.6f);
     }
 
-    // Draw Mega Hack v9.1.3 watermark at bottom-right of screen
+    // Draw Axis watermark at bottom-right of screen
     if (m_watermarkFont && m_animProgress > 0.001f) {
         auto* bgDl = ImGui::GetBackgroundDrawList();
         float wmFontSize = 54.0f * effectiveScale;
-        const char* wmText = "v9.1.3";
+        const char* wmText = "Axis v1.0.0";
         ImVec2 wmSz = m_watermarkFont->CalcTextSizeA(wmFontSize, FLT_MAX, 0.0f, wmText);
         ImVec2 wmPos(
             io.DisplaySize.x - wmSz.x - 12.0f * effectiveScale,
@@ -426,7 +426,7 @@ void Menu::draw() {
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, colAlpha);
         ImGui::PushID(win.title.c_str());
         if (ImGui::Begin(win.title.c_str(), nullptr, flags)) {
-            // Draw Mega Hack v9.1.3 custom header bar (#cba6f7) with '-' collapse icon on left
+            // Draw Axis custom header bar with '-' collapse icon on left
             ImVec2 winPos = ImGui::GetWindowPos();
             float winW = ImGui::GetWindowWidth();
             auto cTitle = Config::get().getColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
@@ -511,7 +511,7 @@ void Menu::draw() {
 }
 
 // ============================================================================
-// 1. Mega Hack (Axis) Window
+// 1. Axis Window
 // ============================================================================
 void Menu::drawAxisWindow() {
     float totalW = ImGui::GetContentRegionAvail().x;
@@ -558,9 +558,9 @@ void Menu::drawAxisWindow() {
     // Row 5: Theme
     Theme::submenuPopup("Theme", "home_theme", [] {
         static const char* presets[] = {
-            "Mega Hack v9 Mauve (Default)",
-            "Mega Hack Pink",
-            "Mega Hack v8 Teal",
+            "Axis Mauve (Default)",
+            "Axis Rose",
+            "Axis Teal",
             "Classic Dark",
             "Crimson",
             "Royal Blue"
@@ -570,17 +570,17 @@ void Menu::drawAxisWindow() {
             if (ImGui::RadioButton(presets[i], curPreset == i)) {
                 Config::get().setInt("home.theme", i);
                 switch (i) {
-                    case 0: // Mega Hack v9.1.3 Mauve (#cba6f7 / #1e1e2e)
+                    case 0: // Axis Mauve (#cba6f7 / #1e1e2e)
                         Config::get().setColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
                         break;
-                    case 1: // Mega Hack Pink (#e83866 / #2a2a2a)
+                    case 1: // Axis Rose (#e83866 / #2a2a2a)
                         Config::get().setColor("home.theme.accent", {0.910f, 0.220f, 0.400f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.165f, 0.165f, 0.165f, 1.0f});
                         break;
-                    case 2: // Mega Hack v8 Teal (#4dbf9c)
+                    case 2: // Axis Teal (#4dbf9c)
                         Config::get().setColor("home.theme.accent", {0.302f, 0.749f, 0.612f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.302f, 0.749f, 0.612f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.161f, 0.161f, 0.161f, 1.0f});
@@ -1233,7 +1233,7 @@ void Menu::drawDisplayWindow() {
     );
     Theme::toggle("Borderless Classic", "display.borderless_classic", "DISPLAY/HACK_BORDERLESS_CLASSIC");
 
-    // Row 7 in Mega Hack v9.1.3: 50/50 split between Fullscreen toggle and Borderless/Exclusive mode selector
+    // Fullscreen toggle + Borderless/Exclusive mode selector (50/50 split)
     float totalW = ImGui::GetContentRegionAvail().x;
     float halfW = (totalW - 2.0f) * 0.5f;
     Theme::toggle("Fullscreen", "display.fullscreen", "DISPLAY/FULLSCREEN/HACK_FULLSCREEN", halfW);

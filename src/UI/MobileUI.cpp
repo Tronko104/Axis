@@ -2853,17 +2853,17 @@ protected:
     void applyThemePreset(int preset) {
         Config::get().setInt("home.theme", preset);
         switch (preset) {
-            case 0: // Mega Hack v9 Mauve
+            case 0: // Axis Mauve (Default)
                 Config::get().setColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
                 Config::get().setColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
                 Config::get().setColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
                 break;
-            case 1: // Mega Hack Pink
+            case 1: // Axis Rose
                 Config::get().setColor("home.theme.accent", {0.910f, 0.220f, 0.400f, 1.0f});
                 Config::get().setColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
                 Config::get().setColor("home.theme.background", {0.165f, 0.165f, 0.165f, 1.0f});
                 break;
-            case 2: // Mega Hack v8 Teal
+            case 2: // Axis Teal
                 Config::get().setColor("home.theme.accent", {0.302f, 0.749f, 0.612f, 1.0f});
                 Config::get().setColor("home.theme.title_accent", {0.302f, 0.749f, 0.612f, 1.0f});
                 Config::get().setColor("home.theme.background", {0.161f, 0.161f, 0.161f, 1.0f});

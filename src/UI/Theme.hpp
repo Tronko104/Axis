@@ -13,7 +13,7 @@ public:
     static bool isSearchMatch(const std::string& label, std::string& outQuery);
     static void drawTooltip(const std::string& tipText);
 
-    // Core Mega Hack v9 / Axis widgets
+    // Core Axis ImGui widgets
     static bool toggle(const char* label, const std::string& configKey, const std::string& tipKey = "", float width = 0.0f);
 
     static bool toggleWithPopup(

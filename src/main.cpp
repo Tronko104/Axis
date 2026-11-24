@@ -65,7 +65,7 @@ class $modify(AxisMenuLayerInit, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
 
-        // On Desktop, initialize the Mega Hack v9.1.3 ImGui menu.
+        // On Desktop, initialize the Axis ImGui menu.
         // On Android/iOS, skip ImGui entirely to avoid touch/VRAM issues and use native Cocos2d MobileUI!
 #ifndef GEODE_IS_MOBILE
         Menu::get().init();

@@ -492,7 +492,7 @@ bool Theme::spinnerFloat(
     float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     float& val = Config::get().refFloat(floatKey, 1.0f);
 
-    // Clean Mega Hack v9 float formatting: 1.0 -> %.0f ("1"), 0.4 -> %.1f ("0.4"), 0.45 -> %.2f ("0.45")
+    // Clean Axis float formatting: 1.0 -> %.0f ("1"), 0.4 -> %.1f ("0.4"), 0.45 -> %.2f ("0.45")
     const char* cleanFmt = "%.2f";
     if (std::abs(val - std::round(val)) < 0.001f) {
         cleanFmt = "%.0f";

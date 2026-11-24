@@ -50,7 +50,7 @@ private:
     void triggerWindowAnimations(bool state, ImVec2 displaySize, float effectiveScale);
     static ImVec2 randomWindowPosition(const ImVec2& screenSize, const ImVec2& windowSize);
 
-    // Window drawers matching the 15 windows in Mega Hack v9.1.3
+    // Window drawers for the 15 Axis desktop panels
     void drawAxisWindow();
     void drawScreenshotWindow();
     void drawBypassWindow();
