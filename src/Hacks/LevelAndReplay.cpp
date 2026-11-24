@@ -1,4 +1,5 @@
 #include "Hacks.hpp"
+#include "LayoutModeData.hpp"
 #include "../Core/Config.hpp"
 
 #include <Geode/Geode.hpp>
@@ -6,6 +7,7 @@
 #include <Geode/modify/EndLevelLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GJGameLevel.hpp>
+#include <Geode/modify/GJGroundLayer.hpp>
 #include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/GameToolbox.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
@@ -103,64 +105,55 @@ static bool isSpeedPortalId(int id) {
     return id == 200 || id == 201 || id == 202 || id == 203 || id == 1334;
 }
 
-static bool isLayoutGameplayObject(GameObject* obj) {
+static bool isLayoutDecoration(GameObject* obj) {
     if (!obj) return false;
-    if (obj->m_objectID == 44 || obj->m_objectID == 31 || isSpeedPortalId(obj->m_objectID)) return true;
-    switch (obj->m_objectType) {
-        case GameObjectType::Solid:
-        case GameObjectType::Hazard:
-        case GameObjectType::AnimatedHazard:
-        case GameObjectType::Slope:
-        case GameObjectType::Breakable:
-        case GameObjectType::InverseGravityPortal:
-        case GameObjectType::NormalGravityPortal:
-        case GameObjectType::ShipPortal:
-        case GameObjectType::CubePortal:
-        case GameObjectType::BallPortal:
-        case GameObjectType::UfoPortal:
-        case GameObjectType::WavePortal:
-        case GameObjectType::RobotPortal:
-        case GameObjectType::SpiderPortal:
-        case GameObjectType::SwingPortal:
-        case GameObjectType::RegularSizePortal:
-        case GameObjectType::MiniSizePortal:
-        case GameObjectType::DualPortal:
-        case GameObjectType::SoloPortal:
-        case GameObjectType::InverseMirrorPortal:
-        case GameObjectType::NormalMirrorPortal:
-        case GameObjectType::TeleportPortal:
-        case GameObjectType::GravityTogglePortal:
-        case GameObjectType::YellowJumpPad:
-        case GameObjectType::PinkJumpPad:
-        case GameObjectType::RedJumpPad:
-        case GameObjectType::GravityPad:
-        case GameObjectType::SpiderPad:
-        case GameObjectType::YellowJumpRing:
-        case GameObjectType::PinkJumpRing:
-        case GameObjectType::RedJumpRing:
-        case GameObjectType::GravityRing:
-        case GameObjectType::GreenRing:
-        case GameObjectType::DropRing:
-        case GameObjectType::CustomRing:
-        case GameObjectType::DashRing:
-        case GameObjectType::GravityDashRing:
-        case GameObjectType::SpiderOrb:
-        case GameObjectType::TeleportOrb:
-        case GameObjectType::SecretCoin:
-        case GameObjectType::UserCoin:
-        case GameObjectType::Collectible:
-            return true;
-        default:
-            return false;
+    int id = obj->m_objectID;
+    // Never hide checkpoints (44), startpos (31), special/coin (38), teleport portals (747, 749), or speed portals
+    if (id == 44 || id == 31 || id == 38 || id == 747 || id == 749 || isSpeedPortalId(id)) {
+        return false;
     }
+    if (obj->m_objectType == GameObjectType::Modifier) {
+        return false;
+    }
+    if (typeinfo_cast<ParticleGameObject*>(obj)) {
+        return true;
+    }
+    if (obj->m_objectType == GameObjectType::Decoration ||
+        obj->m_isDecoration ||
+        obj->m_isDecoration2 ||
+        obj->m_isNoTouch ||
+        kLayoutDecoIDs.contains(id)) {
+        return true;
+    }
+    return false;
 }
 
-static bool isLayoutObjectKept(GameObject* obj) {
-    if (!obj) return false;
-    if (obj->m_objectID == 44 || obj->m_objectID == 31) return true;
-    if (typeinfo_cast<ParticleGameObject*>(obj)) return false;
-    if (obj->m_isDecoration || obj->m_isDecoration2 || obj->m_isNoTouch) return false;
-    return isLayoutGameplayObject(obj);
+static void stripObjectColorForLayout(GameObject* obj) {
+    if (!obj) return;
+    obj->m_hasNoGlow = true;
+    obj->m_activeMainColorID = -1;
+    obj->m_activeDetailColorID = -1;
+    obj->m_detailUsesHSV = false;
+    obj->m_baseUsesHSV = false;
+    obj->m_isDontEnter = true;
+    obj->m_isDontFade = true;
+    obj->m_ignoreEnter = true;
+    obj->m_ignoreFade = true;
+    obj->m_hasParticles = false;
+    if (obj->m_baseColor) {
+        obj->m_baseColor->m_colorID = 0;
+        obj->m_baseColor->m_defaultColorID = 0;
+        obj->m_baseColor->m_opacity = 1.0f;
+        obj->m_baseColor->m_baseOpacity = 1.0f;
+        obj->m_baseColor->m_usesHSV = false;
+    }
+    if (obj->m_detailColor) {
+        obj->m_detailColor->m_colorID = 0;
+        obj->m_detailColor->m_defaultColorID = 0;
+        obj->m_detailColor->m_opacity = 1.0f;
+        obj->m_detailColor->m_baseOpacity = 1.0f;
+        obj->m_detailColor->m_usesHSV = false;
+    }
 }
 
 static cocos2d::ccColor3B toCCColor3B(std::array<float, 4> const& col) {
@@ -1665,6 +1658,106 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         }
         GJBaseGameLayer::toggleFlipped(flip, noEffects);
     }
+
+    void loadLevelSettings() {
+        if (!Config::get().fast().forcePlatformer || !PlayLayer::get() || !m_levelSettings || m_levelSettings->m_platformerMode) {
+            GJBaseGameLayer::loadLevelSettings();
+            return;
+        }
+        m_levelSettings->m_platformerMode = true;
+        int origLength = m_levelSettings->m_level ? m_levelSettings->m_level->m_levelLength : 0;
+        GJBaseGameLayer::loadLevelSettings();
+        if (m_levelSettings->m_level) {
+            m_levelSettings->m_level->m_levelLength = origLength;
+        }
+        m_levelSettings->m_platformerMode = false;
+    }
+
+    void createBackground(int background) {
+        auto& cfg = Config::get();
+        if (!m_isEditor && cfg.fast().showLayout && cfg.getBool("level.show_layout.bg", true)) {
+            background = 13;
+        }
+        GJBaseGameLayer::createBackground(background);
+    }
+
+    void createMiddleground(int middleground) {
+        if (!m_isEditor && Config::get().fast().showLayout) {
+            middleground = 0;
+        }
+        GJBaseGameLayer::createMiddleground(middleground);
+    }
+
+    void updateColor(
+        cocos2d::ccColor3B& color,
+        float fadeTime,
+        int colorID,
+        bool blending,
+        float opacity,
+        cocos2d::ccHSVValue& copyHSV,
+        int colorIDToCopy,
+        bool copyOpacity,
+        EffectGameObject* callerObject,
+        int unk1,
+        int unk2
+    ) {
+        if (!m_isEditor && Config::get().fast().showLayout) {
+            auto& cfg = Config::get();
+            switch (colorID) {
+                case 1000: // BG
+                    if (cfg.getBool("level.show_layout.bg", true)) {
+                        color = toCCColor3B(cfg.getColor("level.show_layout.bg_color", {0.16f, 0.16f, 0.24f, 1.0f}));
+                        opacity = 1.0f;
+                    }
+                    break;
+                case 1001: // G1
+                case 1009: // G2
+                    if (cfg.getBool("level.show_layout.ground", true)) {
+                        color = toCCColor3B(cfg.getColor("level.show_layout.ground_color", {0.10f, 0.10f, 0.16f, 1.0f}));
+                        opacity = 1.0f;
+                    }
+                    break;
+                case 1002: // Line
+                    color = {255, 255, 255};
+                    opacity = 1.0f;
+                    break;
+                case 1013: // MG1
+                case 1014: // MG2
+                    if (cfg.getBool("level.show_layout.mg", true)) {
+                        color = toCCColor3B(cfg.getColor("level.show_layout.mg_color", {0.13f, 0.13f, 0.20f, 1.0f}));
+                        opacity = 1.0f;
+                    }
+                    break;
+                default:
+                    if (cfg.getBool("level.show_layout.obj", true)) {
+                        color = toCCColor3B(cfg.getColor("level.show_layout.obj_color", {1.0f, 1.0f, 1.0f, 1.0f}));
+                        opacity = 1.0f;
+                        blending = false;
+                        colorIDToCopy = 0;
+                        copyOpacity = false;
+                    }
+                    break;
+            }
+        }
+        GJBaseGameLayer::updateColor(
+            color, fadeTime, colorID, blending, opacity,
+            copyHSV, colorIDToCopy, copyOpacity, callerObject, unk1, unk2
+        );
+    }
+};
+
+// ============================================================================
+// GJGroundLayer: Clean flat ground texture when Show Layout is enabled
+// ============================================================================
+class $modify(AxisLayoutGroundHook, GJGroundLayer) {
+    static GJGroundLayer* create(int groundID, int lineType) {
+        auto& cfg = Config::get();
+        if (PlayLayer::get() && cfg.fast().showLayout && cfg.getBool("level.show_layout.ground", true)) {
+            groundID = 1;
+            lineType = 1;
+        }
+        return GJGroundLayer::create(groundID, lineType);
+    }
 };
 
 // ============================================================================
@@ -1794,14 +1887,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
     void applyLayoutToObject(GameObject* obj, bool colorObjs, cocos2d::ccColor3B objCol) {
         if (!obj) return;
-        if (typeinfo_cast<ParticleGameObject*>(obj)) {
-            obj->setVisible(false);
-            if (obj->m_particle) obj->m_particle->setVisible(false);
-            return;
-        }
         if (obj->m_objectType == GameObjectType::Modifier && !isSpeedPortalId(obj->m_objectID)) return;
 
-        if (!isLayoutObjectKept(obj)) {
+        if (isLayoutDecoration(obj)) {
+            obj->m_isHide = true;
             obj->setVisible(false);
             if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
             if (obj->m_particle) obj->m_particle->setVisible(false);
@@ -1821,6 +1910,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             obj->m_isInvisible = false;
         }
 
+        stripObjectColorForLayout(obj);
         obj->m_areaOpacityRelated = 255;
         obj->m_areaOpacityValue = 1.0f;
         obj->m_opacityMod = 1.0f;
@@ -1829,12 +1919,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
         if (colorObjs) {
             obj->setOpacity(255);
-            obj->setObjectColor(objCol);
-            obj->setChildColor(objCol);
-            if (obj->m_colorSprite) {
-                obj->m_colorSprite->setVisible(true);
-                obj->m_colorSprite->setOpacity(255);
-                obj->m_colorSprite->setColor(objCol);
+            if (objCol.r != 255 || objCol.g != 255 || objCol.b != 255) {
+                obj->setObjectColor(objCol);
+                obj->setChildColor(objCol);
+                if (obj->m_colorSprite) {
+                    obj->m_colorSprite->setVisible(true);
+                    obj->m_colorSprite->setOpacity(255);
+                    obj->m_colorSprite->setColor(objCol);
+                }
             }
         }
     }
@@ -1851,38 +1943,17 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             return;
         }
 
+        this->toggleGlitter(false);
+
         if (cfg.getBool("level.show_layout.bg", true)) {
             auto bgCol = toCCColor3B(cfg.getColor("level.show_layout.bg_color", {0.16f, 0.16f, 0.24f, 1.0f}));
-            if (m_background) {
-                if (!m_fields->m_layoutBgLayer) {
-                    if (auto* parent = m_background->getParent()) {
-                        auto winSize = CCDirector::sharedDirector()->getWinSize();
-                        auto* bgLayer = CCLayerColor::create({bgCol.r, bgCol.g, bgCol.b, 255}, winSize.width, winSize.height);
-                        bgLayer->setID("axis-layout-bg");
-                        bgLayer->setPosition({0.0f, 0.0f});
-                        parent->addChild(bgLayer, m_background->getZOrder());
-                        m_fields->m_layoutBgLayer = bgLayer;
-                    }
-                }
-                if (m_fields->m_layoutBgLayer) {
-                    auto winSize = CCDirector::sharedDirector()->getWinSize();
-                    m_fields->m_layoutBgLayer->setContentSize(winSize);
-                    m_fields->m_layoutBgLayer->setColor(bgCol);
-                    m_fields->m_layoutBgLayer->setOpacity(255);
-                    m_fields->m_layoutBgLayer->setVisible(true);
-                    m_background->setVisible(false);
-                } else {
-                    m_background->setVisible(true);
-                    m_background->setOpacity(255);
-                    m_background->setColor(bgCol);
-                }
-            }
-        } else {
             if (m_fields->m_layoutBgLayer) {
                 m_fields->m_layoutBgLayer->setVisible(false);
             }
             if (m_background) {
                 m_background->setVisible(true);
+                m_background->setOpacity(255);
+                m_background->setColor(bgCol);
             }
         }
 
@@ -1951,6 +2022,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         bool colorObjs = cfg.getBool("level.show_layout.obj", true);
         auto objCol = toCCColor3B(cfg.getColor("level.show_layout.obj_color", {1.0f, 1.0f, 1.0f, 1.0f}));
 
+        // Handle live toggle ON after level was already loaded
         if (!m_fields->m_wasShowLayout && m_objects) {
             for (unsigned int i = 0; i < m_objects->count(); ++i) {
                 if (auto* obj = static_cast<GameObject*>(m_objects->objectAtIndex(i))) {
@@ -1959,27 +2031,20 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             }
         }
 
-        int secCount = static_cast<int>(m_sections.size());
-        int minX = std::max(0, m_leftSectionIndex - 2);
-        int maxX = std::min(secCount - 1, m_rightSectionIndex + 2);
-        for (int x = minX; x <= maxX; ++x) {
-            auto* col = m_sections[x];
-            if (!col) continue;
-            int colCount = static_cast<int>(col->size());
-            int minY = std::max(0, m_bottomSectionIndex - 2);
-            int maxY = std::min(colCount - 1, m_topSectionIndex + 2);
-            for (int y = minY; y <= maxY; ++y) {
-                auto* sec = (*col)[y];
-                if (!sec) continue;
-                for (auto* obj : *sec) {
-                    applyLayoutToObject(obj, colorObjs, objCol);
-                }
-            }
-        }
-
+        bool customObjColor = colorObjs && (objCol.r != 255 || objCol.g != 255 || objCol.b != 255);
         int activeCount = std::min(m_activeObjectsCount, static_cast<int>(m_activeObjects.size()));
         for (int i = 0; i < activeCount; ++i) {
-            applyLayoutToObject(m_activeObjects[i], colorObjs, objCol);
+            auto* obj = m_activeObjects[i];
+            if (!obj) continue;
+            if (isLayoutDecoration(obj)) {
+                obj->m_isHide = true;
+                obj->setVisible(false);
+                if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
+            } else if (customObjColor && !(obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp)) {
+                obj->setObjectColor(objCol);
+                obj->setChildColor(objCol);
+                if (obj->m_colorSprite) obj->m_colorSprite->setColor(objCol);
+            }
         }
     }
 
@@ -1987,7 +2052,6 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (Config::get().fast().showLayout && object) {
             object->m_areaOpacityRelated = 255;
             object->setOpacity(255);
-            object->setVisible(true);
             return;
         }
         PlayLayer::updateInvisibleBlock(object, rightFadeBound, leftFadeBound, rightFadeWidth, leftFadeWidth, lbgColor);
@@ -2062,7 +2126,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void addObject(GameObject* obj) {
-        if (obj && Config::get().fast().showTriggers) {
+        auto& cfg = Config::get();
+        auto const& fast = cfg.fast();
+
+        if (obj && fast.showTriggers) {
             bool isTrigger = (obj->m_objectType == GameObjectType::Modifier);
             bool skipId = (obj->m_objectID == 3613 || obj->m_objectID == 3662 || obj->m_objectID == 2063);
             if (isTrigger && !skipId) {
@@ -2071,6 +2138,24 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                     s_lastEditedTrigger = obj;
                     s_originalSectionIndex = obj->m_outerSectionIndex;
                 }
+            }
+        }
+
+        // Show Layout (EclipseMenu / GDH / Scarlet Utils approach):
+        // Filter out visual/alpha/color/pulse/gradient/shader/fade triggers and
+        // strip color channels & Hide flags BEFORE PlayLayer::addObject builds batch nodes!
+        bool layoutIsDeco = false;
+        if (obj && fast.showLayout) {
+            if (kLayoutFilterIDs.contains(obj->m_objectID)) {
+                obj->m_isHide = true;
+                return;
+            }
+            layoutIsDeco = isLayoutDecoration(obj);
+            stripObjectColorForLayout(obj);
+            obj->m_isHide = layoutIsDeco;
+            if (!layoutIsDeco) {
+                obj->m_isInvisible = false;
+                obj->setOpacity(255);
             }
         }
 
@@ -2103,11 +2188,22 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 break;
         }
 
-        if (Config::get().fast().showLayout) {
-            auto& cfg = Config::get();
-            bool colorObjs = cfg.getBool("level.show_layout.obj", true);
-            auto objCol = toCCColor3B(cfg.getColor("level.show_layout.obj_color", {1.0f, 1.0f, 1.0f, 1.0f}));
-            applyLayoutToObject(obj, colorObjs, objCol);
+        if (fast.showLayout) {
+            obj->m_isHide = layoutIsDeco;
+            if (layoutIsDeco) {
+                obj->setVisible(false);
+                if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
+            } else {
+                obj->setOpacity(255);
+                if (cfg.getBool("level.show_layout.obj", true)) {
+                    auto objCol = toCCColor3B(cfg.getColor("level.show_layout.obj_color", {1.0f, 1.0f, 1.0f, 1.0f}));
+                    if (objCol.r != 255 || objCol.g != 255 || objCol.b != 255) {
+                        obj->setObjectColor(objCol);
+                        obj->setChildColor(objCol);
+                        if (obj->m_colorSprite) obj->m_colorSprite->setColor(objCol);
+                    }
+                }
+            }
         }
     }
 
@@ -2572,6 +2668,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             m_fields->m_noclipTintAlpha = 0.0f;
         }
 
+        bool wantPlat = cfg.fast().forcePlatformer || (m_levelSettings && m_levelSettings->m_platformerMode);
+        if (wantPlat != m_isPlatformer) {
+            this->loadLevelSettings();
+        }
+
         PlayLayer::resetLevel();
 
         if (cfg.fast().forcePlatformer || m_fields->m_wasForcePlatformer) {
@@ -2845,14 +2946,16 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
         GameObject::customSetup();
     }
 
+    void addGlow(gd::string frame) {
+        GameObject::addGlow(std::move(frame));
+        if (!PlayLayer::get() || !Config::get().fast().showLayout) return;
+        this->m_isHide = isLayoutDecoration(this);
+    }
+
     void setVisible(bool visible) {
         if (visible && Config::get().fast().showLayout && PlayLayer::get()) {
-            if (typeinfo_cast<ParticleGameObject*>(this)) {
+            if (isLayoutDecoration(this)) {
                 visible = false;
-            } else if (this->m_objectType != GameObjectType::Modifier || isSpeedPortalId(this->m_objectID)) {
-                if (!isLayoutObjectKept(this)) {
-                    visible = false;
-                }
             }
         }
         GameObject::setVisible(visible);

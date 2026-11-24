@@ -503,7 +503,8 @@ class $modify(AxisDrawGridLayerHook, DrawGridLayer) {
 // ============================================================================
 class $modify(AxisShaderLayerHook, ShaderLayer) {
     void performCalculations() {
-        if (Config::get().fast().noShaders) {
+        auto const& fast = Config::get().fast();
+        if (fast.noShaders || fast.showLayout) {
             return;
         }
         ShaderLayer::performCalculations();
