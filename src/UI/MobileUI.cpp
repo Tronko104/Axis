@@ -2494,10 +2494,20 @@ protected:
     }
 
     void setReplayMode(int newState) {
-        hacks::getRuntimeState().continueAfterPlayback = false;
-        if (newState == 2 && hacks::getRuntimeState().replayEvents.empty()) {
-            std::string fn = Config::get().getString("replay.filename", "");
-            if (!fn.empty()) hacks::loadReplay(fn);
+        auto& rt = hacks::getRuntimeState();
+        rt.continueAfterPlayback = false;
+        if (newState == 2) {
+            if (rt.replayEvents.empty()) {
+                std::string fn = Config::get().getString("replay.filename", "");
+                if (!fn.empty()) hacks::loadReplay(fn);
+            }
+            auto* pl = PlayLayer::get();
+            int curF = (pl && pl->m_started && !pl->m_hasCompletedLevel) ? rt.totalFrames : 0;
+            rt.replayPlaybackCursor = 0;
+            while (rt.replayPlaybackCursor < rt.replayEvents.size() &&
+                   rt.replayEvents[rt.replayPlaybackCursor].frame < curF) {
+                rt.replayPlaybackCursor++;
+            }
         }
         Config::get().setInt("replay.state", newState);
         Config::get().markDirty();

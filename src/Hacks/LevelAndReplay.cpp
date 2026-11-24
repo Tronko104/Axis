@@ -970,8 +970,44 @@ class $modify(AxisSafeModeLevelHook, GJGameLevel) {
 };
 
 // ============================================================================
-// PlayerObject Hooks (Level & Cosmetic & Safe Mode)
+// PlayerObject Hooks (Level & Cosmetic & Safe Mode & CBF Replay Splitting)
 // ============================================================================
+struct CbfStepInput {
+    double alpha = 0.0;
+    bool down = false;
+    int button = 1;
+    bool isPlayer1 = true;
+};
+static std::vector<CbfStepInput> s_cbfStepInputs;
+static bool s_cbfMidStep = false;
+static bool s_cbfP1Split = false;
+static bool s_cbfP2Split = false;
+static bool s_cbfP2Handled = false;
+static float s_cbfRotDelta = 0.0f;
+static cocos2d::CCPoint s_cbfP1Pos{};
+static cocos2d::CCPoint s_cbfP2Pos{};
+
+static bool cbfCanAct(PlayerObject* p) {
+    if (!p) return false;
+    return p->m_isOnGround || (p->m_touchingRings && p->m_touchingRings->count() > 0) ||
+           p->m_isDashing || p->m_isDart || p->m_isBird || p->m_isShip || p->m_isSwing;
+}
+
+static void cbfAdvancePlayer(PlayLayer* pl, PlayerObject* p, float d, float stepDelta) {
+    if (!pl || !p) return;
+    p->update(d);
+    pl->checkCollisions(p, (p->m_isOnSlope && !p->m_isDart) ? stepDelta : 0.0f, true);
+    p->updateRotation(d);
+    if (p->m_collisionLogTop) p->m_collisionLogTop->removeAllObjects();
+    if (p->m_collisionLogBottom) p->m_collisionLogBottom->removeAllObjects();
+    if (p->m_collisionLogLeft) p->m_collisionLogLeft->removeAllObjects();
+    if (p->m_collisionLogRight) p->m_collisionLogRight->removeAllObjects();
+    p->m_lastCollisionLeft = -1;
+    p->m_lastCollisionRight = -1;
+    p->m_lastCollisionBottom = -1;
+    p->m_lastCollisionTop = -1;
+}
+
 class $modify(AxisPlayerObjectHook, PlayerObject) {
     void playDeathEffect() {
         if (Config::get().getBool("cosmetic.no_death_effect", false)) {
@@ -1030,7 +1066,42 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
             this->togglePlatformerMode(true);
         }
 
-        PlayerObject::update(dt);
+        auto* pl = PlayLayer::get();
+        if (!s_cbfMidStep && pl && this == pl->m_player2 && s_cbfP2Handled) {
+            s_cbfP2Handled = false;
+        } else if (!s_cbfMidStep && pl && fast.replayState == 2 && !s_cbfStepInputs.empty() &&
+            this == pl->m_player1) {
+            PlayerObject* p2 = pl->m_player2;
+            s_cbfP1Split = cbfCanAct(this);
+            s_cbfP2Split = pl->m_gameState.m_isDualMode && cbfCanAct(p2);
+            s_cbfP1Pos = this->getPosition();
+            if (p2) s_cbfP2Pos = p2->getPosition();
+
+            s_cbfMidStep = true;
+            double prev = 0.0;
+            for (auto const& s : s_cbfStepInputs) {
+                float d = dt * static_cast<float>(std::max(0.0, s.alpha - prev));
+                if (s_cbfP1Split && d > 0.0f) cbfAdvancePlayer(pl, this, d, dt);
+                if (s_cbfP2Split && p2 && d > 0.0f) cbfAdvancePlayer(pl, p2, d, dt);
+                s_runtime.isReplayingInput = true;
+#ifdef GEODE_IS_MOBILE
+                pl->m_allowedButtons.clear();
+#endif
+                pl->handleButton(s.down, s.button, s.isPlayer1);
+                s_runtime.isReplayingInput = false;
+                prev = s.alpha;
+            }
+            s_cbfRotDelta = dt * static_cast<float>(std::max(0.0, 1.0 - prev));
+            PlayerObject::update(s_cbfP1Split ? s_cbfRotDelta : dt);
+            if (p2 && pl->m_gameState.m_isDualMode) {
+                p2->update(s_cbfP2Split ? s_cbfRotDelta : dt);
+                s_cbfP2Handled = true;
+            }
+            s_cbfMidStep = false;
+            s_cbfStepInputs.clear();
+        } else {
+            PlayerObject::update(dt);
+        }
 
         if (fast.hidePlayer) {
             this->setVisible(false);
@@ -1054,6 +1125,21 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         if (fast.noSwingFire) {
             if (m_swingBurstParticles1) m_swingBurstParticles1->setVisible(false);
             if (m_swingBurstParticles2) m_swingBurstParticles2->setVisible(false);
+        }
+    }
+
+    void updateRotation(float t) {
+        auto* pl = PlayLayer::get();
+        if (!s_cbfMidStep && pl && this == pl->m_player1 && s_cbfP1Split) {
+            PlayerObject::updateRotation(s_cbfRotDelta);
+            this->m_lastPosition = s_cbfP1Pos;
+            s_cbfP1Split = false;
+        } else if (!s_cbfMidStep && pl && this == pl->m_player2 && s_cbfP2Split) {
+            PlayerObject::updateRotation(s_cbfRotDelta);
+            this->m_lastPosition = s_cbfP2Pos;
+            s_cbfP2Split = false;
+        } else {
+            PlayerObject::updateRotation(t);
         }
     }
 
@@ -1148,64 +1234,20 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         bool isRecordingNow = livePlay && (Config::get().fast().replayState == 1);
         bool isPlayingNow = livePlay && (Config::get().fast().replayState == 2);
 
-        // Capture queued inputs (and CBF sub-step timing) before queue drains
+        // Capture queued inputs (and CBF sub-step timing only when CBF is active) before queue drains
         if (isRecordingNow) {
+            bool cbfOn = isCbfActive();
             double denom = std::max(static_cast<double>(dt), 1e-6);
             for (auto const& cmd : m_queuedButtons) {
                 int btn = static_cast<int>(cmd.m_button);
-                double off = std::clamp((cmd.m_timestamp - m_timestamp) / denom, 0.0, 0.9999);
+                double off = cbfOn ? std::clamp((cmd.m_timestamp - m_timestamp) / denom, 0.0, 0.9999) : 0.0;
                 m_fields->m_captureQueued.push_back({btn, cmd.m_isPush, cmd.m_isPlayer2, off});
             }
         }
 
-        // Playback: strip live user commands if Ignore Inputs is enabled & inject CBF sub-step macro commands
-        if (isPlayingNow && !s_runtime.replayEvents.empty()) {
-            if (fast.replayBlockInputs) {
-                m_queuedButtons.clear();
-            }
-
-            // Events scheduled for the upcoming physics step with non-zero CBF stepOffset
-            int upcomingFrame = s_runtime.totalFrames + 1;
-            double stepDt = std::max(static_cast<double>(dt), 1.0 / 1000.0);
-            while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size()) {
-                auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
-                if (ev.frame > upcomingFrame) break;
-                if (ev.frame == upcomingFrame && ev.stepOffset <= 0.0001) break;
-
-                bool p2 = ev.player2;
-                if (m_levelSettings && !m_levelSettings->m_platformerMode &&
-                    GameManager::sharedState()->getGameVariable("0010")) {
-                    p2 = !p2;
-                }
-                if (!m_levelSettings || (!m_levelSettings->m_twoPlayerMode && !m_gameState.m_isDualMode)) {
-                    p2 = false;
-                }
-
-                if (ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
-#ifdef GEODE_IS_MOBILE
-                    m_allowedButtons.clear();
-#endif
-                    PlayerButtonCommand cmd{};
-                    cmd.m_button = static_cast<PlayerButton>(ev.button);
-                    cmd.m_isPush = ev.down;
-                    cmd.m_isPlayer2 = p2;
-                    cmd.m_timestamp = m_timestamp + ev.stepOffset * stepDt;
-                    m_queuedButtons.push_back(cmd);
-                    m_fields->m_playbackQueued.push_back({ev.button, ev.down, p2, ev.stepOffset});
-                    s_runtime.replayPlaybackCursor++;
-                } else {
-                    struct ReplayGuard {
-                        ReplayGuard() { s_runtime.isReplayingInput = true; }
-                        ~ReplayGuard() { s_runtime.isReplayingInput = false; }
-                    } guard;
-#ifdef GEODE_IS_MOBILE
-                    m_allowedButtons.clear();
-#endif
-                    GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
-                    s_runtime.replayPlaybackCursor++;
-                }
-            }
-            checkContinueTransition();
+        // Playback: strip live user commands if Ignore Inputs is enabled
+        if (isPlayingNow && fast.replayBlockInputs) {
+            m_queuedButtons.clear();
         }
 
         GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
@@ -1277,11 +1319,16 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         auto* pl = PlayLayer::get();
         auto* ed = (!pl) ? LevelEditorLayer::get() : nullptr;
 
+        if (s_runtime.totalFrames == 0) {
+            m_fields->m_lastPhysicsStep = -1;
+        }
+
         // Advance physics-step frame counter once per physics step (immune to display FPS & CBF sub-steps)
         bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead;
         if (livePlay && m_currentStep != m_fields->m_lastPhysicsStep) {
             m_fields->m_lastPhysicsStep = m_currentStep;
             s_runtime.totalFrames++;
+            s_cbfStepInputs.clear();
 
             // Auto Clicker (Hold / Release / Offset / Mode)
             if (fast.autoClicker) {
@@ -1303,8 +1350,9 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                 }
             }
 
-            // Immediate Replay Playback (stepOffset == 0 or past frames)
+            // Deterministic Replay Playback (with optional CBF sub-step splitting)
             if (fast.replayState == 2 && !s_runtime.replayEvents.empty()) {
+                bool cbfOn = isCbfActive();
                 struct ReplayGuard {
                     ReplayGuard() { s_runtime.isReplayingInput = true; }
                     ~ReplayGuard() { s_runtime.isReplayingInput = false; }
@@ -1312,9 +1360,6 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                 while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size() &&
                        s_runtime.replayEvents[s_runtime.replayPlaybackCursor].frame <= s_runtime.totalFrames) {
                     auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
-                    if (ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001) {
-                        break; // already queued for sub-step dispatch
-                    }
                     bool p2 = ev.player2;
                     if (m_levelSettings && !m_levelSettings->m_platformerMode &&
                         GameManager::sharedState()->getGameVariable("0010")) {
@@ -1323,10 +1368,14 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                     if (!m_levelSettings || (!m_levelSettings->m_twoPlayerMode && !m_gameState.m_isDualMode)) {
                         p2 = false;
                     }
+                    if (cbfOn && ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
+                        s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2});
+                    } else {
 #ifdef GEODE_IS_MOBILE
-                    m_allowedButtons.clear();
+                        m_allowedButtons.clear();
 #endif
-                    GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
+                        GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
+                    }
                     s_runtime.replayPlaybackCursor++;
                 }
                 checkContinueTransition();
@@ -1768,6 +1817,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_pendingStartPosSwitch = false;
         s_playerTrail1.clear();
         s_playerTrail2.clear();
+        s_cbfStepInputs.clear();
+        s_cbfMidStep = false;
+        s_cbfP1Split = false;
+        s_cbfP2Split = false;
+        s_cbfP2Handled = false;
         s_checkpointFrames.clear();
         s_gamemodePortals.clear();
         s_speedPortals.clear();
@@ -2104,6 +2158,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         m_fields->m_instantCompleteDone = false;
         s_playerTrail1.clear();
         s_playerTrail2.clear();
+        s_cbfStepInputs.clear();
+        s_cbfMidStep = false;
+        s_cbfP1Split = false;
+        s_cbfP2Split = false;
+        s_cbfP2Handled = false;
 
         if (m_fields->m_noclipTintLayer) {
             m_fields->m_noclipTintLayer->setOpacity(0);
