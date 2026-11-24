@@ -3548,8 +3548,16 @@ public:
         this->setID("axis-floating-ball"_spr);
         this->setZOrder(10000);
 
-        auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
-        m_sprite = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
+        m_sprite = CCSprite::create("axis_ic_logo.png"_spr);
+        if (m_sprite) {
+            auto sz = m_sprite->getContentSize();
+            float maxDim = std::max(sz.width, sz.height);
+            m_baseScale = (maxDim > 0.01f) ? (40.0f / maxDim) : 1.0f;
+        } else {
+            auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
+            m_sprite = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
+            m_baseScale = 1.0f;
+        }
         if (!m_sprite) return false;
         m_sprite->setID("axis-floating-ball-sprite");
         this->addChild(m_sprite);
@@ -3575,7 +3583,7 @@ public:
         m_targetPos.y = std::clamp(cfg.getFloat("home.floating_button.y", m_targetPos.y), 18.0f, std::max(24.0f, winSize.height - 18.0f));
 
         if (m_sprite) {
-            m_sprite->setScale(m_scale);
+            m_sprite->setScale(m_baseScale * m_scale);
             if (!m_isTouching) {
                 m_sprite->setOpacity(static_cast<GLubyte>(m_idleOpacity * 255.0f));
             }
@@ -3648,7 +3656,7 @@ public:
         m_touchStart = loc;
 
         m_sprite->stopAllActions();
-        m_sprite->runAction(CCScaleTo::create(0.08f, m_scale * 0.88f));
+        m_sprite->runAction(CCScaleTo::create(0.08f, m_baseScale * m_scale * 0.88f));
         m_sprite->runAction(CCFadeTo::create(0.10f, 255));
         return true;
     }
@@ -3679,7 +3687,7 @@ public:
 
         if (m_sprite) {
             m_sprite->stopAllActions();
-            m_sprite->runAction(CCEaseBackOut::create(CCScaleTo::create(0.28f, m_scale)));
+            m_sprite->runAction(CCEaseBackOut::create(CCScaleTo::create(0.28f, m_baseScale * m_scale)));
             m_sprite->runAction(CCFadeTo::create(0.25f, static_cast<GLubyte>(m_idleOpacity * 255.0f)));
         }
 
@@ -3698,6 +3706,7 @@ private:
     CCSprite* m_sprite = nullptr;
     CCPoint m_targetPos{32.0f, 160.0f};
     CCPoint m_touchStart{};
+    float m_baseScale = 1.0f;
     float m_scale = 0.85f;
     float m_idleOpacity = 0.55f;
     bool m_isTouching = false;
@@ -3860,8 +3869,12 @@ class $modify(AxisMacroPauseHook, PauseLayer) {
         // (Fixes duplicate Axis menu button appearing on PauseLayer!)
         if (!Config::get().getBool("home.floating_button", true)) {
             if (auto* leftMenu = this->getChildByID("left-button-menu")) {
-                auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
-                if (auto* spr = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Small)) {
+                CCSprite* spr = makeIconSprite("axis_ic_logo.png"_spr, 32.0f);
+                if (!spr) {
+                    auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
+                    spr = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Small);
+                }
+                if (spr) {
                     auto* btn = CCMenuItemExt::createSpriteExtra(spr, [](auto) {
                         MobileUI::get().toggle();
                     });
