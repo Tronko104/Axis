@@ -111,8 +111,10 @@ static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSiz
 
 class AxisMobileMenu;
 class AxisMacroPopup;
+class AxisLabelLayoutOverlay;
 static AxisMobileMenu* s_activeMenu = nullptr;
 static AxisMacroPopup* s_activeMacroPopup = nullptr;
+static AxisLabelLayoutOverlay* s_activeLabelEditor = nullptr;
 static int s_selectedTabIndex = 1; // 0 = Favorites, 1 = Level (opened by default)
 
 // ============================================================================
@@ -1508,6 +1510,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
                 sb.addToggle("Only Current %", "status.best_run.only_current");
             });
         }},
+        {"Labels", "Hide Rec Label", "status.hide_recording_label", nullptr},
 
         // Universal & Settings
         {"Settings", "Safe Mode", "cheat_safety.safe_mode", nullptr},
@@ -1839,7 +1842,20 @@ protected:
         // 6. Labels (QOLMod-style Status HUD!)
         m_tabs.push_back({"Labels", "axis_ic_tag.png"_spr, [](MobileContentBuilder& b) {
             b.addHeader("QOLMod-Style HUD");
+            b.addSplitButtons(
+                "Move Labels", [] {
+                    MobileUI::get().close();
+                    MobileUI::get().openLabelLayoutEditor();
+                },
+                "Reset Layout", [] {
+                    MobileUI::get().resetLabelLayout();
+                },
+                true, false,
+                "axis_ic_layout_grid.png"_spr,
+                "axis_ic_eraser.png"_spr
+            );
             b.addToggle("Hide All Labels", "status.hide");
+            b.addToggle("Hide Rec Label", "status.hide_recording_label");
             b.addToggle("Cheat Indicator", "status.cheat_indicator", [](MobileContentBuilder& sb) {
                 addStatusItemOptions(sb, "status.cheat_indicator", [](MobileContentBuilder& x) {
                     x.addToggle("Hide when Legit", "status.cheat_indicator.hide_legit");
@@ -2352,7 +2368,13 @@ protected:
         }
         if (m_actionsLbl) {
             size_t count = hacks::getRuntimeState().replayEvents.size();
-            m_actionsLbl->setString(fmt::format("{} inputs", count).c_str());
+            if (hacks::isCbfActive()) {
+                m_actionsLbl->setString(fmt::format("CBF | {} inputs", count).c_str());
+                m_actionsLbl->setColor({140, 235, 195});
+            } else {
+                m_actionsLbl->setString(fmt::format("{} inputs", count).c_str());
+                m_actionsLbl->setColor({180, 185, 208});
+            }
         }
 
         // Segmented bar styling
@@ -2693,6 +2715,491 @@ protected:
 };
 
 // ============================================================================
+// AxisLabelLayoutOverlay: Interactive Drag-and-Drop HUD Label Positioner
+// ============================================================================
+class AxisLabelLayoutOverlay : public geode::Popup {
+public:
+    static AxisLabelLayoutOverlay* create() {
+        auto* ret = new AxisLabelLayoutOverlay();
+        if (ret && ret->initEditor()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    ~AxisLabelLayoutOverlay() override {
+        if (s_activeLabelEditor == this) {
+            s_activeLabelEditor = nullptr;
+        }
+    }
+
+    struct DragItem {
+        std::string key;
+        std::string title;
+        std::string sampleText;
+        int defaultAnchor = 0;
+        NineSlice* pill = nullptr;
+        CCLabelBMFont* label = nullptr;
+        CCSize boxSize{};
+        CCPoint pos{};
+        bool isDot = false;
+    };
+
+    static CCPoint anchorPt(int idx) {
+        switch (idx) {
+            case 0: return {0.0f, 1.0f};
+            case 1: return {1.0f, 1.0f};
+            case 2: return {0.0f, 0.0f};
+            case 3: return {1.0f, 0.0f};
+            case 4: return {0.5f, 1.0f};
+            case 5: return {0.5f, 0.0f};
+            case 6: return {0.0f, 0.5f};
+            case 7: return {1.0f, 0.5f};
+            default: return {0.5f, 0.5f};
+        }
+    }
+
+    static char const* hudFontFile(int fontIdx) {
+        switch (fontIdx) {
+            case 1: return "chatFont.fnt";
+            case 2: return "goldFont.fnt";
+            default: return "bigFont.fnt";
+        }
+    }
+
+    bool initEditor() {
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        if (!Popup::init(winSize.width, winSize.height)) return false;
+        s_activeLabelEditor = this;
+
+        this->setOpacity(170);
+        if (m_bgSprite) m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
+
+        auto acc = getAccentColor();
+
+        // Subtle center guide lines
+        auto* vMid = CCLayerColor::create({255, 255, 255, 26}, 1.0f, m_size.height);
+        vMid->setPosition({m_size.width * 0.5f - 0.5f, 0.0f});
+        m_mainLayer->addChild(vMid, 0);
+
+        auto* hMid = CCLayerColor::create({255, 255, 255, 26}, m_size.width, 1.0f);
+        hMid->setPosition({0.0f, m_size.height * 0.5f - 0.5f});
+        m_mainLayer->addChild(hMid, 0);
+
+        // Active magnetic snap lines
+        m_snapLineX = CCLayerColor::create({acc.r, acc.g, acc.b, 185}, 1.25f, m_size.height);
+        m_snapLineX->setVisible(false);
+        m_mainLayer->addChild(m_snapLineX, 5);
+
+        m_snapLineY = CCLayerColor::create({acc.r, acc.g, acc.b, 185}, m_size.width, 1.25f);
+        m_snapLineY->setVisible(false);
+        m_mainLayer->addChild(m_snapLineY, 5);
+
+        // Top instructional pill
+        auto* hintPill = NineSlice::create("square02b_001.png");
+        hintPill->setContentSize({276.0f, 22.0f});
+        hintPill->setColor(getPanelBgColor());
+        hintPill->setOpacity(215);
+        auto* hintLbl = CCLabelBMFont::create("Drag labels freely  |  Pull close to stack", "chatFont.fnt");
+        hintLbl->setScale(0.68f);
+        hintLbl->setColor({235, 238, 250});
+        hintPill->addChildAtPosition(hintLbl, Anchor::Center);
+        m_mainLayer->addChildAtPosition(hintPill, Anchor::Top, {0.0f, -16.0f});
+        hintPill->setZOrder(12);
+
+        // Empty state hint (shown only if no labels are enabled)
+        m_emptyHint = CCLabelBMFont::create("No active HUD labels. Enable counters in Labels tab first.", "bigFont.fnt");
+        m_emptyHint->limitLabelWidth(m_size.width - 60.0f, 0.42f, 0.2f);
+        m_emptyHint->setColor({210, 214, 232});
+        m_emptyHint->setVisible(false);
+        m_mainLayer->addChildAtPosition(m_emptyHint, Anchor::Center, {0.0f, 10.0f});
+        m_emptyHint->setZOrder(4);
+
+        // Bottom floating toolbar (Stack All | Snap | Reset | Done)
+        constexpr float kToolW = 352.0f;
+        constexpr float kToolH = 34.0f;
+        m_toolbarBg = NineSlice::create("square02b_001.png");
+        m_toolbarBg->setContentSize({kToolW, kToolH});
+        m_toolbarBg->setColor(getPanelBgColor());
+        m_toolbarBg->setOpacity(240);
+        m_mainLayer->addChildAtPosition(m_toolbarBg, Anchor::Bottom, {0.0f, 22.0f});
+        m_toolbarBg->setZOrder(12);
+
+        auto* toolMenu = CCMenu::create();
+        toolMenu->setContentSize({kToolW, kToolH});
+        toolMenu->setPosition({0.0f, 0.0f});
+        m_toolbarBg->addChild(toolMenu, 2);
+
+        auto addToolBtn = [&](float cx, float w, std::string const& text, char const* icon, ccColor3B bg, ccColor3B fg, std::function<void()> cb, NineSlice** outBg = nullptr, CCLabelBMFont** outLbl = nullptr) {
+            auto* spr = NineSlice::create("square02b_001.png");
+            spr->setContentSize({w, 24.0f});
+            spr->setColor(bg);
+            spr->setOpacity(235);
+            bool hasIc = false;
+            if (auto* ic = makeIconSprite(icon, 10.5f, fg)) {
+                spr->addChildAtPosition(ic, Anchor::Left, {11.0f, 0.0f});
+                hasIc = true;
+            }
+            auto* lbl = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
+            lbl->limitLabelWidth(w - (hasIc ? 26.0f : 10.0f), 0.34f, 0.16f);
+            lbl->setColor(fg);
+            spr->addChildAtPosition(lbl, Anchor::Center, {hasIc ? 6.0f : 0.0f, 0.0f});
+            if (outBg) *outBg = spr;
+            if (outLbl) *outLbl = lbl;
+
+            auto* btn = CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
+                if (cb) cb();
+            });
+            btn->setPosition({cx, kToolH * 0.5f});
+            toolMenu->addChild(btn);
+        };
+
+        addToolBtn(48.0f, 80.0f, "Stack", "axis_ic_layout_grid.png"_spr, getCardBgColor(false), {236, 238, 248}, [this] {
+            stackAllTopLeft();
+        });
+        addToolBtn(134.0f, 80.0f, "Snap: ON", "axis_ic_circle_dot.png"_spr, getCardBgColor(true), acc, [this] {
+            m_snapEnabled = !m_snapEnabled;
+            if (m_snapBtnLbl) m_snapBtnLbl->setString(m_snapEnabled ? "Snap: ON" : "Snap: OFF");
+            if (m_snapBtnBg) m_snapBtnBg->setColor(getCardBgColor(m_snapEnabled));
+        }, &m_snapBtnBg, &m_snapBtnLbl);
+        addToolBtn(220.0f, 80.0f, "Reset", "axis_ic_eraser.png"_spr, getCardBgColor(false), {236, 238, 248}, [this] {
+            MobileUI::get().resetLabelLayout();
+            rebuildItems();
+        });
+        addToolBtn(306.0f, 80.0f, "Done", "axis_ic_x.png"_spr, acc, {20, 20, 34}, [this] {
+            this->onClose(nullptr);
+        });
+
+        rebuildItems();
+        return true;
+    }
+
+    void rebuildItems() {
+        for (auto& it : m_items) {
+            if (it.pill) it.pill->removeFromParent();
+        }
+        m_items.clear();
+        m_dragIdx = -1;
+        hideSnapGuides();
+
+        auto& cfg = Config::get();
+        int fontIdx = std::clamp(cfg.getInt("status.font", 0), 0, 2);
+        char const* fontFile = hudFontFile(fontIdx);
+
+        float normScale = 0.44f;
+        if (auto* probe = CCLabelBMFont::create("L", fontFile)) {
+            float lh = probe->getContentHeight();
+            if (lh > 1.0f) normScale = (32.5f / lh) * 0.44f;
+        }
+        float userScale = std::clamp(cfg.getFloat("status.scale", 0.75f), 0.2f, 3.0f);
+        float baseScale = normScale * userScale;
+
+        struct DefSpec {
+            char const* key;
+            char const* title;
+            std::string sample;
+            int defAnchor;
+            bool isDot = false;
+        };
+        std::vector<DefSpec> specs = {
+            {"status.cheat_indicator", "Cheat Dot", ".", 0, true},
+            {"status.fps", "FPS", "240 FPS", 0},
+            {"status.cps", "CPS", "12 CPS", 0},
+            {"status.noclip_accuracy", "Noclip Acc", "100.00%", 0},
+            {"status.noclip_deaths", "Noclip Deaths", "0 Deaths", 0},
+            {"status.percentage", "Percentage", "45.20%", 0},
+            {"status.best_run", "Best Run", "Best Run: 67%", 0},
+            {"status.attempts", "Attempts", "Attempt 12", 0},
+            {"status.jumps", "Jumps", "Jumps: 42", 0},
+            {"status.level_time", "Level Time", "12.34s", 0},
+            {"status.session_time", "Session Time", "00:15:30", 0},
+            {"status.clock", "Clock", "14:25:00", 1},
+            {"status.testmode", "Testmode", "Testmode", 0},
+            {"status.position", "Position", "X: 120.5 Y: 90.0", 0},
+            {"status.velocity", "Velocity", "Vel Y: 0.00", 0},
+            {"status.frame", "Frame", "Frame: 1200", 0},
+            {"status.replay_state", "Replay State", "Replay: Idle", 3},
+        };
+        if (cfg.getBool("status.message", false)) {
+            std::string msg = cfg.getString("status.message.text", "Axis");
+            if (!msg.empty()) {
+                specs.push_back({"status.message", "Message", msg, 0});
+            }
+        }
+        std::string customSample;
+        for (int i = 1; i <= 24; ++i) {
+            std::string tmpl = cfg.getString(fmt::format("status.field.{}", i), "");
+            if (!tmpl.empty()) {
+                customSample = "Custom Fields";
+                break;
+            }
+        }
+        if (!customSample.empty()) {
+            specs.push_back({"status.custom_fields", "Custom Fields", customSample, 0});
+        }
+
+        constexpr float kSafeMargin = 4.0f;
+        CCSize containerSize{
+            std::max(100.0f, m_size.width - kSafeMargin * 2.0f),
+            std::max(100.0f, m_size.height - kSafeMargin * 2.0f)
+        };
+
+        std::array<std::vector<size_t>, 9> anchorGroups{};
+        for (auto const& sp : specs) {
+            bool isCustomField = (std::string(sp.key) == "status.custom_fields");
+            if (!isCustomField && !cfg.getBool(sp.key, false)) continue;
+
+            auto* lbl = CCLabelBMFont::create(sp.sample.c_str(), fontFile);
+            if (!lbl) continue;
+            float sc = sp.isDot ? (baseScale * 1.45f) : baseScale;
+            lbl->setScale(sc);
+            lbl->setColor({245, 247, 255});
+
+            auto bb = lbl->boundingBox().size;
+            CCSize boxSize{std::max(26.0f, bb.width + 12.0f), std::max(18.0f, bb.height + 6.0f)};
+
+            auto* pill = NineSlice::create("square02b_001.png");
+            pill->setContentSize(boxSize);
+            pill->setColor(getCardBgColor(false));
+            pill->setOpacity(170);
+            pill->addChildAtPosition(lbl, Anchor::Center);
+            m_mainLayer->addChild(pill, 6);
+
+            DragItem item;
+            item.key = sp.key;
+            item.title = sp.title;
+            item.sampleText = sp.sample;
+            item.defaultAnchor = std::clamp(cfg.getInt(std::string(sp.key) + ".pos", sp.defAnchor), 0, 8);
+            item.pill = pill;
+            item.label = lbl;
+            item.boxSize = boxSize;
+            item.isDot = sp.isDot;
+
+            size_t idx = m_items.size();
+            if (cfg.getBool(std::string(sp.key) + ".custom_pos", false)) {
+                float nx = std::clamp(cfg.getFloat(std::string(sp.key) + ".x", 0.5f), 0.0f, 1.0f);
+                float ny = std::clamp(cfg.getFloat(std::string(sp.key) + ".y", 0.5f), 0.0f, 1.0f);
+                item.pos = CCPoint{kSafeMargin + containerSize.width * nx, kSafeMargin + containerSize.height * ny};
+                pill->setPosition(item.pos);
+            } else {
+                anchorGroups[item.defaultAnchor].push_back(idx);
+            }
+            m_items.push_back(std::move(item));
+        }
+
+        // Compute default anchor positions identically to StatusHUD::sortAnchorChildren
+        for (int a = 0; a < 9; ++a) {
+            auto const& grp = anchorGroups[a];
+            if (grp.empty()) continue;
+            CCPoint pt = anchorPt(a);
+            CCPoint origin{
+                kSafeMargin + containerSize.width * pt.x,
+                kSafeMargin + containerSize.height * pt.y
+            };
+            float totalH = 0.0f;
+            for (size_t idx : grp) {
+                totalH += m_items[idx].label->boundingBox().size.height;
+            }
+            float y = 0.0f;
+            float modX = (pt.x <= 0.01f) ? 0.5f : (pt.x >= 0.99f ? -0.5f : 0.0f);
+            for (size_t idx : grp) {
+                auto& it = m_items[idx];
+                auto lb = it.label->boundingBox().size;
+                float px = origin.x + lb.width * modX;
+                float py = origin.y;
+                if (pt.y <= 0.01f) {
+                    py += y + lb.height * 0.5f;
+                } else if (pt.y < 0.99f) {
+                    py += (totalH * 0.5f) - y - lb.height * 0.5f;
+                } else {
+                    py += -y - lb.height * 0.5f;
+                }
+                it.pos = CCPoint{px, py};
+                it.pill->setPosition(it.pos);
+                y += lb.height;
+            }
+        }
+
+        if (m_emptyHint) {
+            m_emptyHint->setVisible(m_items.empty());
+        }
+    }
+
+    void saveItemPosition(DragItem const& it) {
+        constexpr float kSafeMargin = 4.0f;
+        CCSize containerSize{
+            std::max(100.0f, m_size.width - kSafeMargin * 2.0f),
+            std::max(100.0f, m_size.height - kSafeMargin * 2.0f)
+        };
+        float nx = std::clamp((it.pos.x - kSafeMargin) / containerSize.width, 0.0f, 1.0f);
+        float ny = std::clamp((it.pos.y - kSafeMargin) / containerSize.height, 0.0f, 1.0f);
+
+        auto& cfg = Config::get();
+        cfg.setBool(it.key + ".custom_pos", true);
+        cfg.setFloat(it.key + ".x", nx);
+        cfg.setFloat(it.key + ".y", ny);
+        cfg.markDirty();
+    }
+
+    void stackAllTopLeft() {
+        if (m_items.empty()) return;
+        constexpr float kSafeMargin = 4.0f;
+        float curY = m_size.height - kSafeMargin - 42.0f;
+        for (auto& it : m_items) {
+            float halfW = it.boxSize.width * 0.5f;
+            float halfH = it.boxSize.height * 0.5f;
+            it.pos.x = kSafeMargin + halfW + 6.0f;
+            it.pos.y = std::max(kSafeMargin + halfH + 44.0f, curY - halfH);
+            if (it.pill) it.pill->setPosition(it.pos);
+            saveItemPosition(it);
+            curY -= (it.boxSize.height + 2.0f);
+        }
+        Config::get().flushSave(true);
+    }
+
+    void hideSnapGuides() {
+        if (m_snapLineX) m_snapLineX->setVisible(false);
+        if (m_snapLineY) m_snapLineY->setVisible(false);
+    }
+
+    bool handleTouchBegan(CCTouch* touch) {
+        if (!touch || !m_mainLayer) return false;
+        CCPoint loc = m_mainLayer->convertToNodeSpace(touch->getLocation());
+
+        // Toolbar always keeps priority over label pills
+        if (m_toolbarBg) {
+            CCRect barBox = m_toolbarBg->boundingBox();
+            barBox.origin = barBox.origin - CCPoint{6.0f, 6.0f};
+            barBox.size = barBox.size + CCSize{12.0f, 12.0f};
+            if (barBox.containsPoint(loc)) return false;
+        }
+
+        for (int i = static_cast<int>(m_items.size()) - 1; i >= 0; --i) {
+            auto& it = m_items[i];
+            float hw = std::max(18.0f, it.boxSize.width * 0.5f + 8.0f);
+            float hh = std::max(14.0f, it.boxSize.height * 0.5f + 8.0f);
+            if (std::abs(loc.x - it.pos.x) <= hw && std::abs(loc.y - it.pos.y) <= hh) {
+                m_dragIdx = i;
+                m_dragOffset = it.pos - loc;
+                if (it.pill) {
+                    it.pill->setColor(getAccentColor());
+                    it.pill->setOpacity(225);
+                    it.pill->setZOrder(9);
+                }
+                if (it.label) it.label->setColor({20, 20, 34});
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool handleTouchMoved(CCTouch* touch) {
+        if (m_dragIdx < 0 || m_dragIdx >= static_cast<int>(m_items.size()) || !touch) return false;
+        CCPoint loc = m_mainLayer->convertToNodeSpace(touch->getLocation());
+        auto& active = m_items[m_dragIdx];
+
+        constexpr float kSafeMargin = 4.0f;
+        float hw = active.boxSize.width * 0.5f;
+        float hh = active.boxSize.height * 0.5f;
+        float nx = std::clamp(loc.x + m_dragOffset.x, kSafeMargin + hw, std::max(kSafeMargin + hw + 1.0f, m_size.width - kSafeMargin - hw));
+        float ny = std::clamp(loc.y + m_dragOffset.y, kSafeMargin + hh, std::max(kSafeMargin + hh + 1.0f, m_size.height - kSafeMargin - hh));
+
+        bool snappedX = false;
+        bool snappedY = false;
+
+        if (m_snapEnabled) {
+            if (std::abs(nx - m_size.width * 0.5f) < 7.0f) {
+                nx = m_size.width * 0.5f;
+                snappedX = true;
+            }
+            if (std::abs(ny - m_size.height * 0.5f) < 7.0f) {
+                ny = m_size.height * 0.5f;
+                snappedY = true;
+            }
+
+            for (int j = 0; j < static_cast<int>(m_items.size()); ++j) {
+                if (j == m_dragIdx) continue;
+                auto const& other = m_items[j];
+                if (!snappedX && std::abs(nx - other.pos.x) < 9.0f) {
+                    nx = other.pos.x;
+                    snappedX = true;
+                }
+                if (!snappedX && std::abs((nx - hw) - (other.pos.x - other.boxSize.width * 0.5f)) < 8.0f) {
+                    nx = (other.pos.x - other.boxSize.width * 0.5f) + hw;
+                    snappedX = true;
+                }
+                if (std::abs(nx - other.pos.x) < 22.0f) {
+                    float step = hh + other.boxSize.height * 0.5f + 2.0f;
+                    if (!snappedY && std::abs(ny - (other.pos.y - step)) < 8.5f) {
+                        ny = other.pos.y - step;
+                        snappedY = true;
+                    } else if (!snappedY && std::abs(ny - (other.pos.y + step)) < 8.5f) {
+                        ny = other.pos.y + step;
+                        snappedY = true;
+                    }
+                }
+                if (!snappedY && std::abs(ny - other.pos.y) < 7.0f) {
+                    ny = other.pos.y;
+                    snappedY = true;
+                }
+            }
+        }
+
+        if (m_snapLineX) {
+            m_snapLineX->setVisible(snappedX);
+            if (snappedX) m_snapLineX->setPositionX(nx - 0.5f);
+        }
+        if (m_snapLineY) {
+            m_snapLineY->setVisible(snappedY);
+            if (snappedY) m_snapLineY->setPositionY(ny - 0.5f);
+        }
+
+        active.pos = CCPoint{nx, ny};
+        if (active.pill) active.pill->setPosition(active.pos);
+        return true;
+    }
+
+    bool handleTouchEnded(CCTouch*) {
+        if (m_dragIdx < 0 || m_dragIdx >= static_cast<int>(m_items.size())) return false;
+        auto& active = m_items[m_dragIdx];
+        if (active.pill) {
+            active.pill->setColor(getCardBgColor(false));
+            active.pill->setOpacity(170);
+            active.pill->setZOrder(6);
+        }
+        if (active.label) active.label->setColor({245, 247, 255});
+        saveItemPosition(active);
+        m_dragIdx = -1;
+        hideSnapGuides();
+        return true;
+    }
+
+    void onClose(CCObject* sender) override {
+        Config::get().flushSave(true);
+        if (s_activeLabelEditor == this) {
+            s_activeLabelEditor = nullptr;
+        }
+        Popup::onClose(sender);
+    }
+
+private:
+    std::vector<DragItem> m_items;
+    int m_dragIdx = -1;
+    CCPoint m_dragOffset{};
+    bool m_snapEnabled = true;
+
+    NineSlice* m_toolbarBg = nullptr;
+    NineSlice* m_snapBtnBg = nullptr;
+    CCLabelBMFont* m_snapBtnLbl = nullptr;
+    CCLabelBMFont* m_emptyHint = nullptr;
+    CCLayerColor* m_snapLineX = nullptr;
+    CCLayerColor* m_snapLineY = nullptr;
+};
+
+// ============================================================================
 // AxisFloatingBall: QOLMod AndroidBall + Eclipse FloatingButton architecture
 // ============================================================================
 class AxisFloatingBall : public cocos2d::CCNodeRGBA {
@@ -2719,7 +3226,7 @@ public:
     }
 
     static bool isAnyMenuOpen() {
-        if (s_activeMacroPopup != nullptr) return true;
+        if (s_activeMacroPopup != nullptr || s_activeLabelEditor != nullptr) return true;
 #ifdef GEODE_IS_MOBILE
         return MobileUI::get().isOpen();
 #else
@@ -2972,7 +3479,24 @@ class $modify(AxisBallTouchHook, cocos2d::CCTouchDispatcher) {
 
     void touches(cocos2d::CCSet* pTouches, cocos2d::CCEvent* pEvent, unsigned int uIndex) {
         if (pTouches) {
-            if (auto* ball = AxisFloatingBall::get(); ball && ball->shouldShow() && !AxisFloatingBall::isAnyMenuOpen()) {
+            if (s_activeLabelEditor != nullptr) {
+                if (auto* touch = static_cast<CCTouch*>(pTouches->anyObject())) {
+                    switch (uIndex) {
+                        case ccTouchType::CCTOUCHBEGAN:
+                            if (s_activeLabelEditor->handleTouchBegan(touch)) return;
+                            break;
+                        case ccTouchType::CCTOUCHMOVED:
+                            if (s_activeLabelEditor->handleTouchMoved(touch)) return;
+                            break;
+                        case ccTouchType::CCTOUCHENDED:
+                        case ccTouchType::CCTOUCHCANCELLED:
+                            if (s_activeLabelEditor->handleTouchEnded(touch)) return;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            } else if (auto* ball = AxisFloatingBall::get(); ball && ball->shouldShow() && !AxisFloatingBall::isAnyMenuOpen()) {
                 if (auto* touch = static_cast<CCTouch*>(pTouches->anyObject())) {
                     switch (uIndex) {
                         case ccTouchType::CCTOUCHBEGAN:
@@ -3110,6 +3634,45 @@ void MobileUI::openXdBotPopup() {
     if (auto* pop = AxisMacroPopup::create()) {
         pop->show();
     }
+}
+
+void MobileUI::openLabelLayoutEditor() {
+    if (s_activeLabelEditor) return;
+    if (auto* pop = AxisLabelLayoutOverlay::create()) {
+        pop->show();
+    }
+}
+
+void MobileUI::resetLabelLayout() {
+    static constexpr std::array<const char*, 20> kStatusKeys = {
+        "status.cheat_indicator",
+        "status.fps",
+        "status.cps",
+        "status.noclip_accuracy",
+        "status.noclip_deaths",
+        "status.percentage",
+        "status.attempts",
+        "status.best_run",
+        "status.session_time",
+        "status.clock",
+        "status.testmode",
+        "status.message",
+        "status.jumps",
+        "status.level_time",
+        "status.frame",
+        "status.position",
+        "status.velocity",
+        "status.dead",
+        "status.replay_state",
+        "status.custom_fields"
+    };
+    auto& cfg = Config::get();
+    for (auto const* k : kStatusKeys) {
+        cfg.setBool(std::string(k) + ".custom_pos", false);
+    }
+    cfg.markDirty();
+    cfg.flushSave(true);
+    Notification::create("Label positions reset to anchors", NotificationIcon::Info, 1.3f)->show();
 }
 
 void MobileUI::refreshFloatingButton() {

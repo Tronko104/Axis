@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@ struct ReplayInputEvent {
     int button = 1;       // 1 = Jump, 2 = Left, 3 = Right
     bool player2 = false;
     bool down = true;
+    double stepOffset = 0.0; // Sub-step fraction [0.0, 1.0) for CBF / Click Between Steps
     float x = 0.0f;
     float y = 0.0f;
     float rotation = 0.0f;
@@ -35,8 +37,8 @@ struct LevelRuntimeState {
     bool isDead = false;
     bool trippedSafeMode = false;
 
-    std::vector<double> clickTimestamps;
-    std::vector<double> frameTimestamps;
+    std::deque<double> clickTimestamps;
+    std::deque<double> frameTimestamps;
     double sessionStartTime = 0.0;
     float measuredFPS = 60.0f;
 
@@ -46,6 +48,7 @@ struct LevelRuntimeState {
     std::vector<ReplayInputEvent> replayEvents;
     size_t replayPlaybackCursor = 0;
     bool isReplayingInput = false;
+    bool replayDirty = false;
 };
 
 LevelRuntimeState& getRuntimeState();
@@ -74,11 +77,12 @@ void switchStartPosToIndex(int index); // -1 = level start, 0..N-1 = StartPos #1
 // Replay actions
 std::vector<std::string> listReplays();
 bool loadReplay(const std::string& filename);
-void saveCurrentReplay();
+void saveCurrentReplay(bool notify = true);
 void clearCurrentReplay();
 void deleteCurrentReplay();
 void convertCurrentReplay(bool toJson);
 void openReplaysFolder();
+bool isCbfActive();
 
 // CBF & Display & Speedhack runtime sync
 void syncCBFSettings();

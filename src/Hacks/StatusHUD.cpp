@@ -99,9 +99,35 @@ static void sortAnchorChildren(CCNode* anchorNode, CCPoint anchorPt) {
 class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
     static constexpr int kSlotCount = 20;
 
+    static constexpr std::array<const char*, kSlotCount> kSlotKeys = {
+        "status.cheat_indicator",
+        "status.fps",
+        "status.cps",
+        "status.noclip_accuracy",
+        "status.noclip_deaths",
+        "status.percentage",
+        "status.attempts",
+        "status.best_run",
+        "status.session_time",
+        "status.clock",
+        "status.testmode",
+        "status.message",
+        "status.jumps",
+        "status.level_time",
+        "status.frame",
+        "status.position",
+        "status.velocity",
+        "status.dead",
+        "status.replay_state",
+        "status.custom_fields"
+    };
+
     struct SlotState {
         CCLabelBMFont* label = nullptr;
         int anchorIdx = -1;
+        bool customPos = false;
+        float customX = -1.0f;
+        float customY = -1.0f;
         bool visible = false;
         std::string text;
         ccColor3B color{255, 255, 255};
@@ -110,6 +136,9 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
     struct Fields {
         CCNode* m_hudContainer = nullptr;
+        CCNode* m_freeLayer = nullptr;
+        CCLabelBMFont* m_recordingLabel = nullptr;
+        CCSize m_containerSize{100.0f, 100.0f};
         std::array<CCNode*, 9> m_anchors{};
         std::array<SlotState, kSlotCount> m_slots{};
         float m_normScale = 0.44f;
@@ -129,6 +158,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         if (m_fields->m_hudContainer) {
             m_fields->m_hudContainer->removeFromParent();
             m_fields->m_hudContainer = nullptr;
+            m_fields->m_freeLayer = nullptr;
         }
 
         m_fields->m_lastFontIdx = fontIdx;
@@ -141,6 +171,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             std::max(100.0f, winSize.width - kSafeMargin * 2.0f),
             std::max(100.0f, winSize.height - kSafeMargin * 2.0f)
         };
+        m_fields->m_containerSize = containerSize;
 
         auto* container = CCNode::create();
         container->setID("axis-status-hud"_spr);
@@ -156,6 +187,27 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             anchorNode->setPosition({containerSize.width * pt.x, containerSize.height * pt.y});
             container->addChild(anchorNode);
             m_fields->m_anchors[a] = anchorNode;
+        }
+
+        auto* freeLayer = CCNode::create();
+        freeLayer->setID("axis-status-hud-free"_spr);
+        freeLayer->setContentSize(containerSize);
+        freeLayer->setPosition({0.0f, 0.0f});
+        container->addChild(freeLayer, 2);
+        m_fields->m_freeLayer = freeLayer;
+
+        if (!m_fields->m_recordingLabel) {
+            if (auto* recLbl = CCLabelBMFont::create("Recording", "chatFont.fnt")) {
+                recLbl->setID("axis-recording-indicator"_spr);
+                recLbl->setAnchorPoint({1.0f, 0.5f});
+                recLbl->setPosition({winSize.width - 6.5f, 12.0f});
+                recLbl->setScale(0.625f);
+                recLbl->setOpacity(160);
+                recLbl->setColor({255, 255, 255});
+                recLbl->setVisible(false);
+                m_uiLayer->addChild(recLbl, 1001);
+                m_fields->m_recordingLabel = recLbl;
+            }
         }
 
         const char* fontFile = getFontFile(fontIdx);
@@ -191,6 +243,13 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         if (!m_fields->m_hudContainer) return;
 
         auto& cfg = Config::get();
+
+        if (m_fields->m_recordingLabel) {
+            bool showRec = (cfg.fast().replayState == 1) && !cfg.getBool("status.hide_recording_label", false);
+            if (m_fields->m_recordingLabel->isVisible() != showRec) {
+                m_fields->m_recordingLabel->setVisible(showRec);
+            }
+        }
 
         if (cfg.getBool("status.hide", false)) {
             if (m_fields->m_hudContainer->isVisible()) {
@@ -468,31 +527,70 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             auto* lbl = slot.label;
             if (!lbl) continue;
 
+            std::string const key = kSlotKeys[s];
+            bool useCustom = cfg.getBool(key + ".custom_pos", false) && m_fields->m_freeLayer != nullptr;
+            float customX = useCustom ? std::clamp(cfg.getFloat(key + ".x", 0.5f), 0.0f, 1.0f) : -1.0f;
+            float customY = useCustom ? std::clamp(cfg.getFloat(key + ".y", 0.5f), 0.0f, 1.0f) : -1.0f;
+
             if (want.active != slot.visible) {
                 slot.visible = want.active;
                 lbl->setVisible(want.active);
-                dirtyAnchors[std::clamp(slot.anchorIdx, 0, 8)] = true;
-                dirtyAnchors[want.anchor] = true;
+                if (!slot.customPos && slot.anchorIdx >= 0 && slot.anchorIdx < 9) {
+                    dirtyAnchors[slot.anchorIdx] = true;
+                }
+                if (!useCustom) {
+                    dirtyAnchors[want.anchor] = true;
+                }
             }
 
             if (!want.active) continue;
 
-            if (want.anchor != slot.anchorIdx) {
-                dirtyAnchors[std::clamp(slot.anchorIdx, 0, 8)] = true;
-                lbl->retain();
-                lbl->removeFromParentAndCleanup(false);
-                m_fields->m_anchors[want.anchor]->addChild(lbl);
-                lbl->release();
-                lbl->setAlignment(static_cast<CCTextAlignment>(getAlignmentForAnchor(getAnchorPointForIndex(want.anchor))));
-                slot.anchorIdx = want.anchor;
-                dirtyAnchors[want.anchor] = true;
+            if (useCustom) {
+                if (!slot.customPos || lbl->getParent() != m_fields->m_freeLayer) {
+                    if (!slot.customPos && slot.anchorIdx >= 0 && slot.anchorIdx < 9) {
+                        dirtyAnchors[slot.anchorIdx] = true;
+                    }
+                    lbl->retain();
+                    lbl->removeFromParentAndCleanup(false);
+                    m_fields->m_freeLayer->addChild(lbl);
+                    lbl->release();
+                    lbl->setAlignment(kCCTextAlignmentCenter);
+                    slot.customPos = true;
+                    slot.anchorIdx = -1;
+                }
+                if (std::abs(customX - slot.customX) > 0.0002f ||
+                    std::abs(customY - slot.customY) > 0.0002f ||
+                    styleChanged) {
+                    slot.customX = customX;
+                    slot.customY = customY;
+                    lbl->setPosition({
+                        m_fields->m_containerSize.width * customX,
+                        m_fields->m_containerSize.height * customY
+                    });
+                }
+            } else {
+                if (slot.customPos || want.anchor != slot.anchorIdx || lbl->getParent() != m_fields->m_anchors[want.anchor]) {
+                    if (!slot.customPos && slot.anchorIdx >= 0 && slot.anchorIdx < 9) {
+                        dirtyAnchors[slot.anchorIdx] = true;
+                    }
+                    lbl->retain();
+                    lbl->removeFromParentAndCleanup(false);
+                    m_fields->m_anchors[want.anchor]->addChild(lbl);
+                    lbl->release();
+                    lbl->setAlignment(static_cast<CCTextAlignment>(getAlignmentForAnchor(getAnchorPointForIndex(want.anchor))));
+                    slot.customPos = false;
+                    slot.customX = -1.0f;
+                    slot.customY = -1.0f;
+                    slot.anchorIdx = want.anchor;
+                    dirtyAnchors[want.anchor] = true;
+                }
             }
 
             if (styleChanged || want.isDot != slot.isDot) {
                 slot.isDot = want.isDot;
                 lbl->setScale(want.isDot ? (baseScale * 1.45f) : baseScale);
                 lbl->setOpacity(want.isDot ? static_cast<GLubyte>(std::min(255, static_cast<int>(opacity) + 60)) : opacity);
-                dirtyAnchors[want.anchor] = true;
+                if (!useCustom) dirtyAnchors[want.anchor] = true;
             }
 
             if (want.color.r != slot.color.r || want.color.g != slot.color.g || want.color.b != slot.color.b) {
@@ -503,7 +601,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             if (want.text != slot.text) {
                 slot.text = want.text;
                 lbl->setString(want.text.c_str());
-                dirtyAnchors[want.anchor] = true;
+                if (!useCustom) dirtyAnchors[want.anchor] = true;
             }
         }
 

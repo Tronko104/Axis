@@ -1023,7 +1023,17 @@ void Menu::drawStatusWindow() {
     ImGui::SameLine(0.0f, 2.0f);
     Theme::spinnerFloat("##st_opac", "Opacity", "x", "status.opacity", 0.05f, 0.05f, 1.0f, "%.2f", halfW);
 
+    Theme::splitButtons(
+        "Move Labels", [] {
+            Menu::get().toggle();
+            Loader::get()->queueInMainThread([] {
+                MobileUI::get().openLabelLayoutEditor();
+            });
+        }, "",
+        "Reset Layout", [] { MobileUI::get().resetLabelLayout(); }, ""
+    );
     Theme::toggle("Hide Status", "status.hide");
+    Theme::toggle("Hide Recording Label", "status.hide_recording_label");
 
     auto statusItem = [](const char* label, const std::string& key, std::function<void()> extra = nullptr, bool showPrefix = false) {
         Theme::toggleWithPopup(label, key, "", [key, extra, showPrefix] {

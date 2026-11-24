@@ -8,6 +8,7 @@
 #include <Geode/modify/GJGameLevel.hpp>
 #include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/GameToolbox.hpp>
+#include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/modify/OptionsLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
@@ -15,10 +16,16 @@
 #include <Geode/utils/web.hpp>
 #include <matjson.hpp>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <ctime>
 #include <deque>
 #include <filesystem>
@@ -110,7 +117,7 @@ void recordFrameTimestamp() {
     auto& ts = s_runtime.frameTimestamps;
     ts.push_back(now);
     while (!ts.empty() && (now - ts.front()) > 0.5) {
-        ts.erase(ts.begin());
+        ts.pop_front();
     }
     if (ts.size() >= 2) {
         double span = ts.back() - ts.front();
@@ -142,16 +149,74 @@ void recordClickUp() {
 int getCurrentCPS() {
     double now = getSteadySeconds();
     auto& ts = s_runtime.clickTimestamps;
-    ts.erase(
-        std::remove_if(ts.begin(), ts.end(), [now](double t) { return (now - t) > 1.0; }),
-        ts.end()
-    );
+    while (!ts.empty() && (now - ts.front()) > 1.0) {
+        ts.pop_front();
+    }
     return static_cast<int>(ts.size());
 }
 
 // ============================================================================
-// Screenshot Helper
+// Screenshot Helper (Real Windows DIB Bitmap Clipboard + Mobile File Save)
 // ============================================================================
+#ifdef _WIN32
+static bool copyImagePixelsToClipboard(cocos2d::CCImage* img) {
+    if (!img) return false;
+    unsigned char const* rgba = img->getData();
+    int w = img->getWidth();
+    int h = img->getHeight();
+    if (!rgba || w <= 0 || h <= 0) return false;
+
+    size_t rowBytes = static_cast<size_t>(w) * 4;
+    size_t pixelBytes = rowBytes * static_cast<size_t>(h);
+    size_t totalBytes = sizeof(BITMAPINFOHEADER) + pixelBytes;
+
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, totalBytes);
+    if (!hMem) return false;
+
+    auto* ptr = static_cast<unsigned char*>(GlobalLock(hMem));
+    if (!ptr) {
+        GlobalFree(hMem);
+        return false;
+    }
+
+    BITMAPINFOHEADER bih{};
+    bih.biSize = sizeof(BITMAPINFOHEADER);
+    bih.biWidth = w;
+    bih.biHeight = h; // positive = bottom-up DIB
+    bih.biPlanes = 1;
+    bih.biBitCount = 32;
+    bih.biCompression = BI_RGB;
+    bih.biSizeImage = static_cast<DWORD>(pixelBytes);
+    std::memcpy(ptr, &bih, sizeof(BITMAPINFOHEADER));
+
+    unsigned char* dst = ptr + sizeof(BITMAPINFOHEADER);
+    for (int y = 0; y < h; ++y) {
+        unsigned char const* srcRow = rgba + static_cast<size_t>(h - 1 - y) * rowBytes;
+        unsigned char* dstRow = dst + static_cast<size_t>(y) * rowBytes;
+        for (int x = 0; x < w; ++x) {
+            dstRow[x * 4 + 0] = srcRow[x * 4 + 2]; // B
+            dstRow[x * 4 + 1] = srcRow[x * 4 + 1]; // G
+            dstRow[x * 4 + 2] = srcRow[x * 4 + 0]; // R
+            dstRow[x * 4 + 3] = srcRow[x * 4 + 3]; // A
+        }
+    }
+    GlobalUnlock(hMem);
+
+    if (!OpenClipboard(nullptr)) {
+        GlobalFree(hMem);
+        return false;
+    }
+    EmptyClipboard();
+    if (!SetClipboardData(CF_DIB, hMem)) {
+        CloseClipboard();
+        GlobalFree(hMem);
+        return false;
+    }
+    CloseClipboard();
+    return true;
+}
+#endif
+
 void takeScreenshot() {
     auto* dir = CCDirector::sharedDirector();
     if (!dir || !dir->getRunningScene()) return;
@@ -177,21 +242,37 @@ void takeScreenshot() {
     std::string filename = fmt::format("Axis_Screenshot_{}.png", static_cast<long long>(now));
     auto fullPath = screenshotsDir / filename;
 
+    auto* img = rt->newCCImage();
+    if (!img) return;
+
+    bool savedFile = false;
+    bool copiedBitmap = false;
+
+#ifdef _WIN32
     if (mode == 0 || mode == 2) {
-        if (auto* img = rt->newCCImage()) {
-            img->saveToFile(fullPath.string().c_str(), false);
-            img->release();
-        }
+        savedFile = img->saveToFile(fullPath.string().c_str(), false);
     }
     if (mode == 0 || mode == 1) {
+        copiedBitmap = copyImagePixelsToClipboard(img);
+        if (!copiedBitmap && savedFile) {
+            geode::utils::clipboard::write(fullPath.string());
+        }
+    }
+#else
+    // On mobile/non-Windows, save PNG for Copy mode as well so clipboard path points to an existing file
+    if (mode == 0 || mode == 1 || mode == 2) {
+        savedFile = img->saveToFile(fullPath.string().c_str(), false);
+    }
+    if ((mode == 0 || mode == 1) && savedFile) {
         geode::utils::clipboard::write(fullPath.string());
     }
+#endif
+    img->release();
 
-    Notification::create(
-        fmt::format("Screenshot captured ({})", filename),
-        NotificationIcon::Success,
-        1.5f
-    )->show();
+    std::string msg = copiedBitmap
+        ? fmt::format("Screenshot copied{}", savedFile ? fmt::format(" ({})", filename) : "")
+        : fmt::format("Screenshot saved ({})", filename);
+    Notification::create(msg, NotificationIcon::Success, 1.5f)->show();
 }
 
 // ============================================================================
@@ -526,6 +607,8 @@ bool loadReplay(const std::string& filename) {
         if (item.contains("p2")) ev.player2 = item["p2"].asBool().unwrapOr(false);
         else if (item.contains("2p")) ev.player2 = item["2p"].asBool().unwrapOr(false);
         if (item.contains("down")) ev.down = item["down"].asBool().unwrapOr(true);
+        if (item.contains("stepOffset")) ev.stepOffset = std::clamp(item["stepOffset"].asDouble().unwrapOr(0.0), 0.0, 0.9999);
+        else if (item.contains("step_offset")) ev.stepOffset = std::clamp(item["step_offset"].asDouble().unwrapOr(0.0), 0.0, 0.9999);
         if (item.contains("x")) ev.x = static_cast<float>(item["x"].asDouble().unwrapOr(0.0));
         if (item.contains("y")) ev.y = static_cast<float>(item["y"].asDouble().unwrapOr(0.0));
         if (item.contains("rot")) ev.rotation = static_cast<float>(item["rot"].asDouble().unwrapOr(0.0));
@@ -534,11 +617,13 @@ bool loadReplay(const std::string& filename) {
     }
 
     std::stable_sort(loaded.begin(), loaded.end(), [](ReplayInputEvent const& a, ReplayInputEvent const& b) {
-        return a.frame < b.frame;
+        if (a.frame != b.frame) return a.frame < b.frame;
+        return a.stepOffset < b.stepOffset;
     });
 
     s_runtime.replayEvents = std::move(loaded);
     s_runtime.replayPlaybackCursor = 0;
+    s_runtime.replayDirty = false;
 
     Notification::create(
         fmt::format("Loaded replay '{}' ({} inputs)", clean, s_runtime.replayEvents.size()),
@@ -548,7 +633,9 @@ bool loadReplay(const std::string& filename) {
     return true;
 }
 
-void saveCurrentReplay() {
+void saveCurrentReplay(bool notify) {
+    if (!notify && !s_runtime.replayDirty) return;
+
     std::string fname = Config::get().getString("replay.filename", "");
     if (fname.empty()) {
         if (auto* pl = PlayLayer::get(); pl && pl->m_level) {
@@ -561,9 +648,12 @@ void saveCurrentReplay() {
         fname = sanitizeFilename(fname);
     }
 
+    auto const& fast = Config::get().fast();
+    int activeTps = fast.physicsTpsEnabled ? std::max(60, fast.physicsTps) : 240;
+
     matjson::Value root = matjson::Value::object();
-    root["format"] = "axis-replay-v1";
-    root["fps"] = Config::get().getInt("display.fps", 240);
+    root["format"] = "axis-replay-v2";
+    root["fps"] = activeTps;
 
     std::vector<matjson::Value> arr;
     arr.reserve(s_runtime.replayEvents.size());
@@ -573,6 +663,9 @@ void saveCurrentReplay() {
         item["button"] = ev.button;
         item["p2"] = ev.player2;
         item["down"] = ev.down;
+        if (ev.stepOffset > 0.0001) {
+            item["stepOffset"] = ev.stepOffset;
+        }
         item["x"] = ev.x;
         item["y"] = ev.y;
         item["rot"] = ev.rotation;
@@ -583,13 +676,17 @@ void saveCurrentReplay() {
 
     auto path = getReplaysDir() / (fname + ".json");
     if (writeTextAtomic(path, root.dump(2))) {
-        Notification::create(fmt::format("Saved replay '{}'", fname), NotificationIcon::Success, 1.5f)->show();
+        s_runtime.replayDirty = false;
+        if (notify) {
+            Notification::create(fmt::format("Saved replay '{}'", fname), NotificationIcon::Success, 1.5f)->show();
+        }
     }
 }
 
 void clearCurrentReplay() {
     s_runtime.replayEvents.clear();
     s_runtime.replayPlaybackCursor = 0;
+    s_runtime.replayDirty = false;
     s_checkpointFrames.clear();
     Notification::create("Cleared current replay buffer", NotificationIcon::Info, 1.2f)->show();
 }
@@ -606,15 +703,18 @@ void deleteCurrentReplay() {
 }
 
 void convertCurrentReplay(bool toJson) {
-    saveCurrentReplay();
+    saveCurrentReplay(false);
     std::string fname = sanitizeFilename(Config::get().getString("replay.filename", "axis_replay"));
     std::string ext = toJson ? ".exported.json" : ".gdr";
     auto outPath = getReplaysDir() / (fname + ext);
 
+    auto const& fast = Config::get().fast();
+    int activeTps = fast.physicsTpsEnabled ? std::max(60, fast.physicsTps) : 240;
+
     matjson::Value gdr = matjson::Value::object();
     gdr["author"] = "Axis";
     gdr["description"] = "Exported from Axis Mod Menu";
-    gdr["framerate"] = Config::get().getInt("display.fps", 240);
+    gdr["framerate"] = activeTps;
     gdr["gameVersion"] = 22081;
 
     std::vector<matjson::Value> inputs;
@@ -625,6 +725,9 @@ void convertCurrentReplay(bool toJson) {
         in["btn"] = ev.button;
         in["2p"] = ev.player2;
         in["down"] = ev.down;
+        if (ev.stepOffset > 0.0001) {
+            in["stepOffset"] = ev.stepOffset;
+        }
         inputs.push_back(std::move(in));
     }
     gdr["inputs"] = std::move(inputs);
@@ -636,6 +739,14 @@ void convertCurrentReplay(bool toJson) {
 
 void openReplaysFolder() {
     geode::utils::file::openFolder(getReplaysDir());
+}
+
+bool isCbfActive() {
+    if (auto* cbfMod = Loader::get()->getLoadedMod("syzzi.click_between_frames")) {
+        bool softOff = cbfMod->hasSetting("soft-toggle") && cbfMod->getSettingValue<bool>("soft-toggle");
+        return !softOff;
+    }
+    return Config::get().getBool("level.cbf", false) || GameManager::sharedState()->getGameVariable("0171");
 }
 
 // ============================================================================
@@ -905,48 +1016,219 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
 // Noclip tick processing, Hitbox Trail, Stop Triggers on Death, Show Triggers)
 // ============================================================================
 class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
+    struct QueuedBtnMeta {
+        int button = 1;
+        bool down = false;
+        bool player2 = false;
+        double stepOffset = 0.0;
+    };
+
+    struct Fields {
+        int m_lastPhysicsStep = -1;
+        std::deque<QueuedBtnMeta> m_captureQueued;
+        std::deque<QueuedBtnMeta> m_playbackQueued;
+    };
+
+    void recordEventTransition(bool down, int button, bool isPlayer1, double stepOffset) {
+        PlayerObject* p = isPlayer1 ? m_player1 : m_player2;
+        if (button >= 1 && button <= 3 && p) {
+            bool wasHeld = p->m_holdingButtons[button];
+            if (down == wasHeld) return; // ignore redundant duplicate state
+        }
+
+        ReplayInputEvent ev;
+        ev.frame = s_runtime.totalFrames;
+        ev.button = button;
+        ev.player2 = !isPlayer1;
+        ev.down = down;
+        ev.stepOffset = std::clamp(stepOffset, 0.0, 0.9999);
+        if (p) {
+            ev.x = p->getPositionX();
+            ev.y = p->getPositionY();
+            ev.rotation = p->getRotation();
+            ev.yVel = p->m_yVelocity;
+        }
+        s_runtime.replayEvents.push_back(ev);
+        s_runtime.replayDirty = true;
+    }
+
+    void processQueuedButtons(float dt, bool clearInputQueue) {
+        auto const& fast = Config::get().fast();
+        auto* pl = PlayLayer::get();
+        bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead;
+
+        m_fields->m_captureQueued.clear();
+        m_fields->m_playbackQueued.clear();
+
+        // Capture exact CBF / Click-Between-Steps sub-step timing offsets before queue drains
+        if (livePlay && fast.replayState == 1) {
+            double denom = std::max(static_cast<double>(dt), 1e-6);
+            for (auto const& cmd : m_queuedButtons) {
+                int btn = static_cast<int>(cmd.m_button);
+                double off = std::clamp((cmd.m_timestamp - m_timestamp) / denom, 0.0, 0.9999);
+                m_fields->m_captureQueued.push_back({btn, cmd.m_isPush, cmd.m_isPlayer2, off});
+            }
+        }
+
+        // Playback: strip live user commands if Block Inputs is enabled & inject CBF sub-step macro commands
+        if (livePlay && fast.replayState == 2 && !s_runtime.replayEvents.empty()) {
+            if (fast.replayBlockInputs) {
+                m_queuedButtons.clear();
+            }
+
+            // Events scheduled for the upcoming physics step with non-zero CBF stepOffset
+            int upcomingFrame = s_runtime.totalFrames + 1;
+            double stepDt = std::max(static_cast<double>(dt), 1.0 / 1000.0);
+            while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size()) {
+                auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
+                if (ev.frame > upcomingFrame) break;
+                if (ev.frame == upcomingFrame && ev.stepOffset <= 0.0001) break;
+
+                bool p2 = ev.player2;
+                if (m_levelSettings && !m_levelSettings->m_platformerMode &&
+                    GameManager::sharedState()->getGameVariable("0010")) {
+                    p2 = !p2;
+                }
+                if (!m_levelSettings || (!m_levelSettings->m_twoPlayerMode && !m_gameState.m_isDualMode)) {
+                    p2 = false;
+                }
+
+                if (ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
+                    PlayerButtonCommand cmd{};
+                    cmd.m_button = static_cast<PlayerButton>(ev.button);
+                    cmd.m_isPush = ev.down;
+                    cmd.m_isPlayer2 = p2;
+                    cmd.m_timestamp = m_timestamp + ev.stepOffset * stepDt;
+                    m_queuedButtons.push_back(cmd);
+                    m_fields->m_playbackQueued.push_back({ev.button, ev.down, p2, ev.stepOffset});
+                    s_runtime.replayPlaybackCursor++;
+                } else {
+                    struct ReplayGuard {
+                        ReplayGuard() { s_runtime.isReplayingInput = true; }
+                        ~ReplayGuard() { s_runtime.isReplayingInput = false; }
+                    } guard;
+                    GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
+                    s_runtime.replayPlaybackCursor++;
+                }
+            }
+        }
+
+        GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
+
+        m_fields->m_captureQueued.clear();
+        m_fields->m_playbackQueued.clear();
+    }
+
     void handleButton(bool down, int button, bool isPlayer1) {
         auto const& fast = Config::get().fast();
 
+        // Recognize macro inputs dispatched out of m_queuedButtons (CBF/CBS playback)
+        bool matchedQueuedMacro = false;
+        if (fast.replayState == 2 && !s_runtime.isReplayingInput && !m_fields->m_playbackQueued.empty()) {
+            bool p2 = !isPlayer1;
+            auto it = std::find_if(m_fields->m_playbackQueued.begin(), m_fields->m_playbackQueued.end(),
+                [button, down, p2](QueuedBtnMeta const& m) {
+                    return m.button == button && m.down == down && m.player2 == p2;
+                });
+            if (it != m_fields->m_playbackQueued.end()) {
+                m_fields->m_playbackQueued.erase(it);
+                matchedQueuedMacro = true;
+            }
+        }
+
         // Block live user inputs during Replay playback
-        if (fast.replayState == 2 && fast.replayBlockInputs && !s_runtime.isReplayingInput) {
+        if (fast.replayState == 2 && fast.replayBlockInputs && !s_runtime.isReplayingInput && !matchedQueuedMacro) {
             return;
         }
 
-        if (button == 1) {
+        if (button == 1 && !matchedQueuedMacro && !s_runtime.isReplayingInput) {
             if (down) recordClickDown();
             else recordClickUp();
         }
 
         if (fast.replayState == 1 && !s_runtime.isReplayingInput) { // Record
-            PlayerObject* p = isPlayer1 ? m_player1 : m_player2;
-            ReplayInputEvent ev;
-            ev.frame = s_runtime.totalFrames;
-            ev.button = button;
-            ev.player2 = !isPlayer1;
-            ev.down = down;
-            if (p) {
-                ev.x = p->getPositionX();
-                ev.y = p->getPositionY();
-                ev.rotation = p->getRotation();
-                ev.yVel = p->m_yVelocity;
+            double off = 0.0;
+            bool p2 = !isPlayer1;
+            if (!m_fields->m_captureQueued.empty()) {
+                auto it = std::find_if(m_fields->m_captureQueued.begin(), m_fields->m_captureQueued.end(),
+                    [button, down, p2](QueuedBtnMeta const& m) {
+                        return m.button == button && m.down == down && m.player2 == p2;
+                    });
+                if (it != m_fields->m_captureQueued.end()) {
+                    off = it->stepOffset;
+                    m_fields->m_captureQueued.erase(it);
+                }
             }
-            s_runtime.replayEvents.push_back(ev);
+            recordEventTransition(down, button, isPlayer1, off);
         }
 
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        auto const& fast = Config::get().fast();
+        auto* pl = PlayLayer::get();
+        auto* ed = (!pl) ? LevelEditorLayer::get() : nullptr;
+
+        // Advance physics-step frame counter once per physics step (immune to display FPS & CBF sub-steps)
+        bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead;
+        if (livePlay && m_currentStep != m_fields->m_lastPhysicsStep) {
+            m_fields->m_lastPhysicsStep = m_currentStep;
+            s_runtime.totalFrames++;
+
+            // Auto Clicker (Hold / Release / Offset / Mode)
+            if (fast.autoClicker) {
+                auto& cfg = Config::get();
+                int holdFrames = std::max(1, cfg.getInt("level.auto_clicker.hold", 1));
+                int relFrames = std::max(1, cfg.getInt("level.auto_clicker.release", 5));
+                int offsetFrames = std::max(0, cfg.getInt("level.auto_clicker.offset", 0));
+                int cycle = holdFrames + relFrames;
+                if (s_runtime.totalFrames >= offsetFrames) {
+                    int posInCycle = (s_runtime.totalFrames - offsetFrames) % cycle;
+                    int mode = cfg.getInt("level.auto_clicker.mode", 0); // 0=Both, 1=P1, 2=P2
+                    if (posInCycle == 0) {
+                        if (mode == 0 || mode == 1) this->handleButton(true, 1, true);
+                        if (mode == 0 || mode == 2) this->handleButton(true, 1, false);
+                    } else if (posInCycle == holdFrames) {
+                        if (mode == 0 || mode == 1) this->handleButton(false, 1, true);
+                        if (mode == 0 || mode == 2) this->handleButton(false, 1, false);
+                    }
+                }
+            }
+
+            // Immediate Replay Playback (stepOffset == 0 or past frames)
+            if (fast.replayState == 2 && !s_runtime.replayEvents.empty()) {
+                struct ReplayGuard {
+                    ReplayGuard() { s_runtime.isReplayingInput = true; }
+                    ~ReplayGuard() { s_runtime.isReplayingInput = false; }
+                } guard;
+                while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size() &&
+                       s_runtime.replayEvents[s_runtime.replayPlaybackCursor].frame <= s_runtime.totalFrames) {
+                    auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
+                    if (ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001) {
+                        break; // already queued for sub-step dispatch
+                    }
+                    bool p2 = ev.player2;
+                    if (m_levelSettings && !m_levelSettings->m_platformerMode &&
+                        GameManager::sharedState()->getGameVariable("0010")) {
+                        p2 = !p2;
+                    }
+                    if (!m_levelSettings || (!m_levelSettings->m_twoPlayerMode && !m_gameState.m_isDualMode)) {
+                        p2 = false;
+                    }
+                    GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
+                    s_runtime.replayPlaybackCursor++;
+                }
+            }
+        }
+
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
 
-        auto* pl = PlayLayer::get();
-        if (!pl) return;
+        bool editorPlaying = ed && ed->m_playbackMode == PlaybackMode::Playing;
+        if (!pl && !editorPlaying) return;
 
-        auto const& fast = Config::get().fast();
-
-        // Noclip per-tick collision accounting (accurate death & accuracy tracking)
-        if (!pl->m_hasCompletedLevel && !pl->m_levelEndAnimationStarted) {
+        // Noclip per-tick collision accounting (PlayLayer + LevelEditorLayer playtest)
+        if ((pl && !pl->m_hasCompletedLevel && !pl->m_levelEndAnimationStarted) || editorPlaying) {
             if (s_runtime.wouldDieThisTick) {
                 s_runtime.noclipFrames++;
                 s_runtime.noclipCollidingNow = true;
@@ -959,33 +1241,36 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             s_runtime.wasCollidingLastTick = s_runtime.wouldDieThisTick;
             s_runtime.wouldDieThisTick = false;
 
-            int progressFrames = static_cast<int>(m_gameState.m_currentProgress);
-            int denom = std::max(progressFrames, s_runtime.totalFrames);
-            if (denom > 0) {
-                float acc = 100.0f * (1.0f - static_cast<float>(s_runtime.noclipFrames) / static_cast<float>(denom));
-                s_runtime.noclipAccuracy = std::clamp(acc, 0.0f, 100.0f);
-            }
+            if (pl) {
+                int progressFrames = static_cast<int>(m_gameState.m_currentProgress);
+                int denom = std::max(progressFrames, s_runtime.totalFrames);
+                if (denom > 0) {
+                    float acc = 100.0f * (1.0f - static_cast<float>(s_runtime.noclipFrames) / static_cast<float>(denom));
+                    s_runtime.noclipAccuracy = std::clamp(acc, 0.0f, 100.0f);
+                }
 
-            // Noclip Limits enforcement
-            if (fast.noclip && Config::get().getBool("level.noclip_limits", false) && !s_runtime.isDead) {
-                auto& cfg = Config::get();
-                bool exceedDeaths = cfg.getBool("level.noclip_limits.deaths_on", false) &&
-                    s_runtime.noclipDeaths >= cfg.getInt("level.noclip_limits.deaths_limit", 3);
-                bool exceedAcc = cfg.getBool("level.noclip_limits.acc_on", true) &&
-                    denom > 10 &&
-                    s_runtime.noclipAccuracy < cfg.getFloat("level.noclip_limits.acc_limit", 99.0f);
-                if ((exceedDeaths || exceedAcc) && m_player1) {
-                    struct BypassKillGuard {
-                        BypassKillGuard() { s_bypassNoclipKill = true; }
-                        ~BypassKillGuard() { s_bypassNoclipKill = false; }
-                    } guard;
-                    pl->destroyPlayer(m_player1, nullptr);
+                // Noclip Limits enforcement
+                if (fast.noclip && Config::get().getBool("level.noclip_limits", false) && !s_runtime.isDead) {
+                    auto& cfg = Config::get();
+                    bool exceedDeaths = cfg.getBool("level.noclip_limits.deaths_on", false) &&
+                        s_runtime.noclipDeaths >= cfg.getInt("level.noclip_limits.deaths_limit", 3);
+                    bool exceedAcc = cfg.getBool("level.noclip_limits.acc_on", true) &&
+                        denom > 10 &&
+                        s_runtime.noclipAccuracy < cfg.getFloat("level.noclip_limits.acc_limit", 99.0f);
+                    if ((exceedDeaths || exceedAcc) && m_player1) {
+                        struct BypassKillGuard {
+                            BypassKillGuard() { s_bypassNoclipKill = true; }
+                            ~BypassKillGuard() { s_bypassNoclipKill = false; }
+                        } guard;
+                        pl->destroyPlayer(m_player1, nullptr);
+                    }
                 }
             }
         }
 
-        // Hitbox Trail recording
-        if (fast.showHitboxesTrail && !s_runtime.isDead && !pl->m_hasCompletedLevel && m_player1) {
+        // Hitbox Trail recording (PlayLayer + LevelEditorLayer playtest)
+        bool aliveInLevel = (pl && !s_runtime.isDead && !pl->m_hasCompletedLevel) || editorPlaying;
+        if (fast.showHitboxesTrail && aliveInLevel && m_player1) {
             int maxDraw = std::clamp(Config::get().getInt("level.show_hitboxes_trail.max_draw", 240), 10, 2400);
             float innerScale1 = (m_player1->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
             s_playerTrail1.push_back({
@@ -1040,46 +1325,6 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                 s_runtime.stepNextFrame = false;
                 float tps = static_cast<float>(fast.physicsTpsEnabled ? std::max(60, fast.physicsTps) : 240);
                 dt = 1.0f / tps;
-            }
-        }
-
-        // Only advance gameplay frame counter during live PlayLayer simulation
-        bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead;
-        if (livePlay) {
-            s_runtime.totalFrames++;
-
-            // Auto Clicker (Hold / Release / Offset / Mode)
-            if (fast.autoClicker) {
-                auto& cfg = Config::get();
-                int holdFrames = std::max(1, cfg.getInt("level.auto_clicker.hold", 1));
-                int relFrames = std::max(1, cfg.getInt("level.auto_clicker.release", 5));
-                int offsetFrames = std::max(0, cfg.getInt("level.auto_clicker.offset", 0));
-                int cycle = holdFrames + relFrames;
-                if (s_runtime.totalFrames >= offsetFrames) {
-                    int posInCycle = (s_runtime.totalFrames - offsetFrames) % cycle;
-                    int mode = cfg.getInt("level.auto_clicker.mode", 0); // 0=Both, 1=P1, 2=P2
-                    if (posInCycle == 0) {
-                        if (mode == 0 || mode == 1) this->handleButton(true, 1, true);
-                        if (mode == 0 || mode == 2) this->handleButton(true, 1, false);
-                    } else if (posInCycle == holdFrames) {
-                        if (mode == 0 || mode == 1) this->handleButton(false, 1, true);
-                        if (mode == 0 || mode == 2) this->handleButton(false, 1, false);
-                    }
-                }
-            }
-
-            // Replay Playback
-            if (fast.replayState == 2 && !s_runtime.replayEvents.empty()) {
-                struct ReplayGuard {
-                    ReplayGuard() { s_runtime.isReplayingInput = true; }
-                    ~ReplayGuard() { s_runtime.isReplayingInput = false; }
-                } guard;
-                while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size() &&
-                       s_runtime.replayEvents[s_runtime.replayPlaybackCursor].frame <= s_runtime.totalFrames) {
-                    auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
-                    this->handleButton(ev.down, ev.button, !ev.player2);
-                    s_runtime.replayPlaybackCursor++;
-                }
             }
         }
 
@@ -1401,6 +1646,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void onQuit() {
+        auto const& cfg = Config::get();
+        if (cfg.fast().replayState == 1 && cfg.getBool("replay.auto_save", true) && !s_runtime.replayEvents.empty()) {
+            saveCurrentReplay(false);
+        }
         s_startPositions.clear();
         s_currentStartPosIndex = -1;
         s_pendingStartPosSwitch = false;
@@ -1500,6 +1749,23 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void pauseGame(bool p0) {
+        // Release active holds cleanly when pausing during macro recording (xdBot style)
+        if (Config::get().fast().replayState == 1 && !s_runtime.isReplayingInput) {
+            auto releaseForPlayer = [&](PlayerObject* p, bool isP1) {
+                if (!p) return;
+                for (int btn = 1; btn <= 3; ++btn) {
+                    if (btn > 1 && (!m_levelSettings || !m_levelSettings->m_platformerMode)) continue;
+                    if (p->m_holdingButtons[btn]) {
+                        this->handleButton(false, btn, isP1);
+                    }
+                }
+            };
+            releaseForPlayer(m_player1, true);
+            if (m_levelSettings && (m_levelSettings->m_twoPlayerMode || m_gameState.m_isDualMode)) {
+                releaseForPlayer(m_player2, false);
+            }
+        }
+
         if (Config::get().getBool("level.pause_during_complete", false)) {
             bool orig = m_levelEndAnimationStarted;
             m_levelEndAnimationStarted = false;
@@ -1669,12 +1935,13 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             return;
         }
 
-        // Auto-save replay if recording
+        // Silent auto-save replay if recording (no toast notification spam on reset/death!)
         if (cfg.fast().replayState == 1 && cfg.getBool("replay.auto_save", true) && !s_runtime.replayEvents.empty()) {
-            saveCurrentReplay();
+            saveCurrentReplay(false);
         }
         if (cfg.fast().replayState == 1 && (!m_checkpointArray || m_checkpointArray->count() == 0)) {
             s_runtime.replayEvents.clear();
+            s_runtime.replayDirty = false;
             s_checkpointFrames.clear();
         }
 
@@ -1745,6 +2012,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     void levelComplete() {
         auto& cfg = Config::get();
 
+        if (cfg.fast().replayState == 1 && cfg.getBool("replay.auto_save", true) && !s_runtime.replayEvents.empty()) {
+            saveCurrentReplay(false);
+        }
+
         // Accurate 0% Practice Complete (only if never respawned from a checkpoint!)
         if ((cfg.getBool("level.0_practice_complete", false) || cfg.getBool("level.zero_practice_complete", false)) &&
             m_isPracticeMode && !m_fields->m_hasRespawnedWithCheckpoint) {
@@ -1780,6 +2051,138 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             return;
         }
         PlayLayer::showNewBest(newReward, orbs, stars, demonKey, noRetry, noTitle);
+    }
+};
+
+// ============================================================================
+// LevelEditorLayer: Show Hitboxes, Hitbox Trail & Noclip Tint in Editor
+// ============================================================================
+class $modify(AxisEditorLayerHook, LevelEditorLayer) {
+    struct Fields {
+        PlaybackMode m_lastPlayback = PlaybackMode::Not;
+        bool m_axisDebugActive = false;
+        cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
+        float m_noclipTintAlpha = 0.0f;
+    };
+
+    void playerTookDamage(PlayerObject* player) {
+        auto& cfg = Config::get();
+        auto const& fast = cfg.fast();
+
+        if (fast.noclip && !s_bypassNoclipKill) {
+            bool isP1 = (player == m_player1);
+            bool isP2 = (player == m_player2);
+            bool allowNoclip = (isP1 && fast.noclipP1) || (isP2 && fast.noclipP2) || (!isP1 && !isP2);
+            if (allowNoclip) {
+                s_runtime.wouldDieThisTick = true;
+                s_runtime.noclipCollidingNow = true;
+                return;
+            }
+        }
+        if (cfg.getBool("level.no_collision", false) && cfg.getBool("level.no_collision.hazards", true)) {
+            return;
+        }
+        LevelEditorLayer::playerTookDamage(player);
+    }
+
+    void postUpdate(float dt) {
+        LevelEditorLayer::postUpdate(dt);
+
+        auto& cfg = Config::get();
+        auto const& fast = cfg.fast();
+        bool isPlaying = (this->m_playbackMode == PlaybackMode::Playing);
+
+        if (isPlaying && m_fields->m_lastPlayback != PlaybackMode::Playing) {
+            s_playerTrail1.clear();
+            s_playerTrail2.clear();
+            s_runtime.wouldDieThisTick = false;
+            s_runtime.wasCollidingLastTick = false;
+            s_runtime.noclipCollidingNow = false;
+        }
+        m_fields->m_lastPlayback = this->m_playbackMode;
+
+        // Noclip Tint during editor playtest
+        if (isPlaying && fast.noclip && fast.noclipTint && m_uiLayer) {
+            if (!m_fields->m_noclipTintLayer) {
+                auto col = toCCColor3B(fast.noclipTintColor);
+                auto* tint = CCLayerColor::create({col.r, col.g, col.b, 0});
+                tint->setID("axis-editor-noclip-tint");
+                m_uiLayer->addChild(tint, 900);
+                m_fields->m_noclipTintLayer = tint;
+            }
+            if (s_runtime.noclipCollidingNow) {
+                m_fields->m_noclipTintAlpha = std::min(1.0f, m_fields->m_noclipTintAlpha + std::max(0.25f, dt * 12.0f));
+            } else {
+                m_fields->m_noclipTintAlpha = std::max(0.0f, m_fields->m_noclipTintAlpha - dt * 5.0f);
+            }
+            auto col = toCCColor3B(fast.noclipTintColor);
+            m_fields->m_noclipTintLayer->setColor(col);
+            float maxOp = std::clamp(fast.noclipTintColor[3], 0.05f, 1.0f) * 95.0f;
+            m_fields->m_noclipTintLayer->setOpacity(static_cast<GLubyte>(m_fields->m_noclipTintAlpha * maxOp));
+        } else if (m_fields->m_noclipTintLayer) {
+            m_fields->m_noclipTintLayer->setOpacity(0);
+            m_fields->m_noclipTintAlpha = 0.0f;
+        }
+
+        bool showHitboxes = fast.showHitboxes ||
+            (isPlaying && fast.showHitboxesOnDeath && fast.showHitboxesOnDeathNoclip && s_runtime.noclipCollidingNow);
+        bool requireHB = cfg.getBool("level.show_hitboxes_trail.require_hitboxes", false);
+        bool drawTrail = isPlaying && fast.showHitboxesTrail && (!requireHB || showHitboxes);
+
+        if (m_debugDrawNode) {
+            if (showHitboxes || drawTrail) {
+                m_fields->m_axisDebugActive = true;
+                m_debugDrawNode->setVisible(true);
+                if (showHitboxes) {
+                    s_slopeHitboxFix = true;
+                    this->updateDebugDraw();
+                    s_slopeHitboxFix = false;
+                } else {
+                    m_debugDrawNode->clear();
+                }
+
+                float opMult = std::clamp(fast.showHitboxesOpacity, 0.0f, 100.0f) / 100.0f;
+                float stroke = std::max(0.15f, fast.showHitboxesStroke * 0.25f);
+                float fillA = fast.showHitboxesFill ? (0.25f * opMult) : 0.0f;
+
+                if (showHitboxes && isPlaying) {
+                    auto drawPlayerBoxes = [&](PlayerObject* p) {
+                        if (!p) return;
+                        if (fast.showHitboxesPlayer) {
+                            drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(), {1.0f, 0.0f, 0.0f, fillA}, stroke, {1.0f, 0.0f, 0.0f, opMult});
+                        }
+                        if (fast.showHitboxesPlayerCol) {
+                            float innerS = (p->m_vehicleSize >= 1.0f) ? 0.25f : 0.4f;
+                            drawHitboxRectRaw(m_debugDrawNode, p->getObjectRect(innerS, innerS), {0.0f, 1.0f, 0.0f, fillA}, stroke, {0.0f, 1.0f, 0.0f, opMult});
+                        }
+                    };
+                    drawPlayerBoxes(m_player1);
+                    if (m_gameState.m_isDualMode) drawPlayerBoxes(m_player2);
+                }
+
+                if (drawTrail) {
+                    float trailOp = std::clamp(cfg.getFloat("level.show_hitboxes_trail.opacity", 50.0f), 0.0f, 100.0f) / 100.0f;
+                    bool hiHalf = cfg.getBool("level.show_hitboxes_trail.highlight_halfticks", false);
+                    auto drawTrailDeque = [&](std::deque<HitboxTrailSample> const& q) {
+                        for (auto const& s : q) {
+                            cocos2d::ccColor4F outerCol = (hiHalf && s.halfTick)
+                                ? cocos2d::ccColor4F{1.0f, 0.85f, 0.0f, trailOp}
+                                : cocos2d::ccColor4F{1.0f, 0.15f, 0.15f, trailOp};
+                            cocos2d::ccColor4F innerCol = {0.15f, 1.0f, 0.25f, trailOp};
+                            drawHitboxRectRaw(m_debugDrawNode, s.outer, {outerCol.r, outerCol.g, outerCol.b, fillA * trailOp}, stroke, outerCol);
+                            drawHitboxRectRaw(m_debugDrawNode, s.inner, {innerCol.r, innerCol.g, innerCol.b, fillA * trailOp}, stroke, innerCol);
+                        }
+                    };
+                    drawTrailDeque(s_playerTrail1);
+                    drawTrailDeque(s_playerTrail2);
+                }
+            } else if (m_fields->m_axisDebugActive) {
+                m_fields->m_axisDebugActive = false;
+                if (!GameManager::sharedState()->getGameVariable("0045")) {
+                    m_debugDrawNode->setVisible(false);
+                }
+            }
+        }
     }
 };
 
