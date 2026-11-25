@@ -3,36 +3,10 @@
 #include <imgui.h>
 #include <chrono>
 #include <cstddef>
-#include <functional>
 #include <string>
 #include <vector>
 
 namespace axis::ui {
-
-struct MoveAction {
-    size_t windowIndex = 0;
-    ImVec2 start{0.0f, 0.0f};
-    ImVec2 end{0.0f, 0.0f};
-    ImVec2 delta{0.0f, 0.0f};
-    double duration = 0.25;
-    double totalTime = 0.0;
-
-    ImVec2 evaluate(double dt);
-    bool isFinished() const;
-    double getProgress() const;
-};
-
-struct AxisWindow {
-    std::string title;
-    int column = 0;
-    int orderInColumn = 0;
-    ImVec2 pos{0.0f, 0.0f};
-    ImVec2 drawPos{0.0f, 0.0f};
-    ImVec2 size{180.0f, 100.0f};
-    bool collapsed = false;
-    bool scrollable = false;
-    std::function<void()> drawContent;
-};
 
 class Menu {
 public:
@@ -44,14 +18,35 @@ public:
     bool isOpen() const { return m_isOpen; }
     void sortInterface();
 
+    // Section shown in the dashboard sidebar.
+    enum class Section : int {
+        Home = 0,
+        Gameplay,
+        Speedhack,
+        Cosmetic,
+        Creator,
+        Bypass,
+        Interface,
+        Keybinds,
+        Count
+    };
+
 private:
     Menu() = default;
-    void setupWindows();
-    void updateWindowLayout(ImVec2 displaySize, float effectiveScale);
-    void triggerWindowAnimations(bool state, ImVec2 displaySize, float effectiveScale);
-    static ImVec2 randomWindowPosition(const ImVec2& screenSize, const ImVec2& windowSize);
 
-    // Window drawers for the 16 Axis desktop panels
+    // ---- Dashboard shell -------------------------------------------------
+    void drawShell(ImVec2 displaySize, float scale, float alpha);
+    void drawSidebar(float width, float height, float scale, float alpha);
+    void drawTopBar(float width, float scale, float alpha);
+    void drawBottomBar(float width, float scale, float alpha);
+    void drawSectionBody(float width, float height, float scale, float alpha);
+    void drawSettingsWindow(float scale);
+
+    // One card wrapping an existing panel, drawn inside its own column.
+    void drawPanelCard(int panelIndex, const char* id, const char* title, float width, float scale, float alpha);
+    void drawPanelByIndex(int panelIndex);
+
+    // ---- Panel drawers (unchanged content) -------------------------------
     void drawAxisWindow();
     void drawScreenshotWindow();
     void drawBypassWindow();
@@ -72,19 +67,16 @@ private:
     bool m_initialized = false;
     bool m_isOpen = false;
     bool m_justToggled = false;
-    bool m_pendingToggleAnim = false;
     bool m_focusSearchNextFrame = false;
     bool m_clearSearchInput = false;
-    bool m_hasMeasuredSizes = false;
-    int m_sortFrames = 3;
+    bool m_showSettings = false;
+    Section m_section = Section::Home;
     float m_animProgress = 0.0f;
     std::chrono::steady_clock::time_point m_lastToggleTime{};
     ImVec2 m_lastDisplaySize{0.0f, 0.0f};
     ImFont* m_font = nullptr;
     ImFont* m_watermarkFont = nullptr;
     std::vector<std::pair<float, ImFont*>> m_sizedFonts;
-    std::vector<AxisWindow> m_windows;
-    std::vector<MoveAction> m_actions;
     int m_crashConfirmStep = 0;
 };
 
