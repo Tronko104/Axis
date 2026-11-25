@@ -1725,6 +1725,7 @@ protected:
         m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, listSize.height * 0.5f + 10.0f});
 
         auto* scroll = ScrollLayer::create(listSize);
+        scroll->setAnchorPoint({0.0f, 0.0f});
         scroll->setStealingTouches(true);
         scroll->setCancelTouchLimit(8.0f);
         scroll->setPosition({(m_size.width - listSize.width) * 0.5f - 4.0f, 10.0f});
@@ -3260,6 +3261,7 @@ protected:
 
         CCSize listSize{hostSize.width - 10.0f, hostSize.height - 38.0f};
         auto* scroll = ScrollLayer::create(listSize);
+        scroll->setAnchorPoint({0.0f, 0.0f});
         scroll->setStealingTouches(true);
         scroll->setCancelTouchLimit(8.0f);
         scroll->setPosition({2.0f, 2.0f});
@@ -3323,6 +3325,7 @@ protected:
         CCSize listSize{hostSize.width - 10.0f, hostSize.height - 6.0f};
 
         auto* scroll = ScrollLayer::create(listSize);
+        scroll->setAnchorPoint({0.0f, 0.0f});
         scroll->setStealingTouches(true);
         scroll->setCancelTouchLimit(8.0f);
         scroll->setPosition({2.0f, 3.0f});
@@ -3982,6 +3985,7 @@ protected:
 
         CCSize listSz{kRightW - 16.0f, kBodyH - 32.0f};
         m_libScroll = ScrollLayer::create(listSz);
+        m_libScroll->setAnchorPoint({0.0f, 0.0f});
         m_libScroll->setStealingTouches(true);
         m_libScroll->setCancelTouchLimit(8.0f);
         m_libScroll->setPosition({4.0f, 5.0f});
