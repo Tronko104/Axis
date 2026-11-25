@@ -1,6 +1,7 @@
 #pragma once
 
 #include <imgui.h>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -50,7 +51,7 @@ private:
     void triggerWindowAnimations(bool state, ImVec2 displaySize, float effectiveScale);
     static ImVec2 randomWindowPosition(const ImVec2& screenSize, const ImVec2& windowSize);
 
-    // Window drawers for the 15 Axis desktop panels
+    // Window drawers for the 16 Axis desktop panels
     void drawAxisWindow();
     void drawScreenshotWindow();
     void drawBypassWindow();
@@ -65,6 +66,7 @@ private:
     void drawDisplayWindow();
     void drawKeybindsWindow();
     void drawUtilityWindow();
+    void drawReplayWindow();
     void drawFavoritesWindow();
 
     bool m_initialized = false;
@@ -72,9 +74,11 @@ private:
     bool m_justToggled = false;
     bool m_pendingToggleAnim = false;
     bool m_focusSearchNextFrame = false;
+    bool m_clearSearchInput = false;
     bool m_hasMeasuredSizes = false;
     int m_sortFrames = 3;
     float m_animProgress = 0.0f;
+    std::chrono::steady_clock::time_point m_lastToggleTime{};
     ImVec2 m_lastDisplaySize{0.0f, 0.0f};
     ImFont* m_font = nullptr;
     ImFont* m_watermarkFont = nullptr;

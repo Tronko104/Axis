@@ -109,6 +109,7 @@ bool isCbfActive();
 void syncCBFSettings();
 void updateDisplayAndSpeedhack(float dt);
 void applyThreadPriority();
+void applyDisplayFullscreen();
 
 // Show Trajectory simulation guards & object filter bridge
 bool isTrajectorySimulating();

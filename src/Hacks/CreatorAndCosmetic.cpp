@@ -7,12 +7,15 @@
 #include <Geode/modify/CCParticleSystemQuad.hpp>
 #include <Geode/modify/DrawGridLayer.hpp>
 #include <Geode/modify/EditLevelLayer.hpp>
+#ifndef GEODE_IS_WINDOWS
 #include <Geode/modify/EditorOptionsLayer.hpp>
+#endif
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GameObject.hpp>
+#include <Geode/modify/GameSettingsLayer.hpp>
 #include <Geode/modify/HardStreak.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/modify/LevelInfoLayer.hpp>
@@ -461,8 +464,32 @@ class $modify(AxisDefaultSongHook, SongSelectNode) {
 };
 
 // ============================================================================
-// EditorOptionsLayer: Toolbox Button Bypass
+// GameSettingsLayer / EditorOptionsLayer: Toolbox Button Bypass (Windows + Android)
 // ============================================================================
+class $modify(AxisGameSettingsToolboxHook, GameSettingsLayer) {
+    void onButtonRows(CCObject* sender) {
+        if (Config::get().getBool("creator.toolbox_button_bypass", false) && sender) {
+            m_buttonRows = std::max(1, m_buttonRows + (sender->getTag() ? 1 : -1));
+            if (m_buttonRowsLabel) {
+                m_buttonRowsLabel->setString(fmt::format("{}", m_buttonRows).c_str());
+            }
+            return;
+        }
+        GameSettingsLayer::onButtonRows(sender);
+    }
+
+    void onButtonsPerRow(CCObject* sender) {
+        if (Config::get().getBool("creator.toolbox_button_bypass", false) && sender) {
+            m_buttonsPerRow = std::max(1, m_buttonsPerRow + (sender->getTag() ? 1 : -1));
+            if (m_buttonsPerRowLabel) {
+                m_buttonsPerRowLabel->setString(fmt::format("{}", m_buttonsPerRow).c_str());
+            }
+            return;
+        }
+        GameSettingsLayer::onButtonsPerRow(sender);
+    }
+};
+
 #ifndef GEODE_IS_WINDOWS
 class $modify(AxisToolboxBypassHook, EditorOptionsLayer) {
     void onButtonRows(CCObject* sender) {

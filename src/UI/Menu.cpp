@@ -8,6 +8,7 @@
 
 #include <Geode/Geode.hpp>
 #include <imgui-cocos.hpp>
+#include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
 #include <array>
@@ -144,12 +145,12 @@ ImVec2 Menu::randomWindowPosition(const ImVec2& screenSize, const ImVec2& window
 }
 
 void Menu::updateWindowLayout(ImVec2 displaySize, float effectiveScale) {
-    constexpr int NUM_COLS = 9;
-    float margin = std::max(2.0f, std::round(3.75f * effectiveScale));
+    constexpr int NUM_COLS = 10;
+    float margin = std::max(2.0f, std::round(3.5f * effectiveScale));
     float topMargin = margin;
     float maxFitColWidth = (displaySize.x - margin * (NUM_COLS + 1)) / static_cast<float>(NUM_COLS);
-    float colWidth = std::min(std::round(202.5f * effectiveScale), maxFitColWidth);
-    colWidth = std::max(85.0f * effectiveScale, colWidth);
+    float colWidth = std::min(std::round(184.0f * effectiveScale), maxFitColWidth);
+    colWidth = std::max(82.0f * effectiveScale, colWidth);
 
     std::array<float, NUM_COLS> colY{};
     colY.fill(topMargin);
@@ -157,7 +158,7 @@ void Menu::updateWindowLayout(ImVec2 displaySize, float effectiveScale) {
     for (auto& win : m_windows) {
         int c = std::clamp(win.column, 0, NUM_COLS - 1);
         win.pos = ImVec2(margin + c * (colWidth + margin), colY[c]);
-        float estimatedH = win.collapsed ? frameH : (win.size.y > 14.0f ? win.size.y : 160.0f * effectiveScale);
+        float estimatedH = win.collapsed ? frameH : (win.size.y > 14.0f ? win.size.y : 140.0f * effectiveScale);
         colY[c] += estimatedH + margin;
     }
 }
@@ -195,9 +196,27 @@ void Menu::triggerWindowAnimations(bool state, ImVec2 displaySize, float effecti
 }
 
 void Menu::toggle() {
+    auto now = std::chrono::steady_clock::now();
+    if (m_lastToggleTime.time_since_epoch().count() != 0) {
+        double elapsedMs = std::chrono::duration<double, std::milli>(now - m_lastToggleTime).count();
+        // Prevent mechanical switch chatter / micro double-click on Tab from opening and instantly closing
+        if (m_isOpen && elapsedMs < 250.0) {
+            return;
+        }
+        if (!m_isOpen && elapsedMs < 150.0) {
+            return;
+        }
+    }
+    m_lastToggleTime = now;
+
     m_isOpen = !m_isOpen;
     m_justToggled = true;
     m_pendingToggleAnim = true;
+
+    // Always clear previous search query when closing or opening the menu
+    Config::get().setString("home.search", "");
+    m_clearSearchInput = true;
+
     if (m_isOpen && Config::get().getBool("home.auto_select", false)) {
         m_focusSearchNextFrame = true;
     }
@@ -229,7 +248,7 @@ void Menu::sortInterface() {
 
 void Menu::setupWindows() {
     m_windows.clear();
-    // 9-column Axis desktop window layout
+    // 10-column balanced Axis desktop window layout
     m_windows = {
         {"Axis",         0, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawAxisWindow(); }},
         {"Keybinds",     0, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawKeybindsWindow(); }},
@@ -240,18 +259,25 @@ void Menu::setupWindows() {
         {"Level",        4, 0, {0, 0}, {0, 0}, {0, 0}, false, true,  [this] { drawLevelWindow(); }},
         {"Status",       5, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawStatusWindow(); }},
         {"Universal",    6, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawUniversalWindow(); }},
-        {"Screenshot",   6, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawScreenshotWindow(); }},
-        {"Cheat Safety", 7, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawCheatSafetyWindow(); }},
-        {"Utility",      7, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawUtilityWindow(); }},
-        {"Display",      8, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawDisplayWindow(); }},
-        {"Interface",    8, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawInterfaceWindow(); }},
-        {"Speedhack",    8, 2, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawSpeedhackWindow(); }}
+        {"Display",      7, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawDisplayWindow(); }},
+        {"Interface",    7, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawInterfaceWindow(); }},
+        {"Utility",      8, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawUtilityWindow(); }},
+        {"Cheat Safety", 8, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawCheatSafetyWindow(); }},
+        {"Replay",       9, 0, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawReplayWindow(); }},
+        {"Screenshot",   9, 1, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawScreenshotWindow(); }},
+        {"Speedhack",    9, 2, {0, 0}, {0, 0}, {0, 0}, false, false, [this] { drawSpeedhackWindow(); }}
     };
 }
 
 void Menu::draw() {
     auto& io = ImGui::GetIO();
     float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
+
+    if (m_clearSearchInput) {
+        m_clearSearchInput = false;
+        Config::get().setString("home.search", "");
+        ImGui::ClearActiveID();
+    }
 
     // Flush any debounced config edits safely on the main thread
     Config::get().flushSave(false);
@@ -263,14 +289,14 @@ void Menu::draw() {
     float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
     float effectiveScale = std::clamp(rawResScale * userScale, 0.45f, 2.5f);
 
-    // Trigger pending Eclipse open/close animations safely INSIDE an ImGui frame
+    // Trigger pending open/close animations safely INSIDE an ImGui frame
     if (m_pendingToggleAnim) {
         m_pendingToggleAnim = false;
         Theme::applyStyle(effectiveScale);
         triggerWindowAnimations(m_isOpen, io.DisplaySize, effectiveScale);
     }
 
-    // Update Eclipse-style MoveActions safely by window index
+    // Update MoveActions safely by window index
     for (auto& action : m_actions) {
         ImVec2 nextPos = action.evaluate(dt);
         if (action.windowIndex < m_windows.size()) {
@@ -324,7 +350,7 @@ void Menu::draw() {
             toggle();
         }
     } else if (m_isOpen && io.WantTextInput) {
-        // Allow Escape to close text focus or menu cleanly
+        // Allow Tab to close menu cleanly even while search box has focus
         if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
             toggle();
         }
@@ -332,8 +358,8 @@ void Menu::draw() {
 
     Theme::applyStyle(effectiveScale);
 
-    // Select crisp native font closest to target pixel height (16.8px at 1080p)
-    float targetFontPx = 16.8f * effectiveScale;
+    // Select crisp native font closest to target pixel height (14.2px at 1080p for sleek compact rows)
+    float targetFontPx = 14.2f * effectiveScale;
     ImFont* activeFont = m_font;
     float activeFontBaseSz = 18.0f;
     if (!m_sizedFonts.empty()) {
@@ -357,18 +383,18 @@ void Menu::draw() {
     // Draw Axis watermark at bottom-right of screen
     if (m_watermarkFont && m_animProgress > 0.001f) {
         auto* bgDl = ImGui::GetBackgroundDrawList();
-        float wmFontSize = 54.0f * effectiveScale;
-        const char* wmText = "Axis v1.0.0";
-        ImVec2 wmSz = m_watermarkFont->CalcTextSizeA(wmFontSize, FLT_MAX, 0.0f, wmText);
+        float wmFontSize = 46.0f * effectiveScale;
+        std::string wmText = fmt::format("Axis {}", Mod::get()->getVersion().toVString());
+        ImVec2 wmSz = m_watermarkFont->CalcTextSizeA(wmFontSize, FLT_MAX, 0.0f, wmText.c_str());
         ImVec2 wmPos(
-            io.DisplaySize.x - wmSz.x - 12.0f * effectiveScale,
-            io.DisplaySize.y - wmSz.y - 14.0f * effectiveScale
+            io.DisplaySize.x - wmSz.x - 14.0f * effectiveScale,
+            io.DisplaySize.y - wmSz.y - 12.0f * effectiveScale
         );
-        float wmAlpha = std::clamp(m_animProgress * 0.40f, 0.0f, 1.0f);
+        float wmAlpha = std::clamp(m_animProgress * 0.38f, 0.0f, 1.0f);
         ImU32 shadowCol = ImGui::ColorConvertFloat4ToU32(ImVec4(0.0f, 0.0f, 0.0f, wmAlpha * 0.9f));
         ImU32 wmCol = ImGui::ColorConvertFloat4ToU32(ImVec4(0.96f, 0.96f, 0.98f, wmAlpha));
-        bgDl->AddText(m_watermarkFont, wmFontSize, ImVec2(wmPos.x + 1.5f * effectiveScale, wmPos.y + 1.5f * effectiveScale), shadowCol, wmText);
-        bgDl->AddText(m_watermarkFont, wmFontSize, wmPos, wmCol, wmText);
+        bgDl->AddText(m_watermarkFont, wmFontSize, ImVec2(wmPos.x + 1.5f * effectiveScale, wmPos.y + 1.5f * effectiveScale), shadowCol, wmText.c_str());
+        bgDl->AddText(m_watermarkFont, wmFontSize, wmPos, wmCol, wmText.c_str());
     }
 
     if (io.DisplaySize.x != m_lastDisplaySize.x || io.DisplaySize.y != m_lastDisplaySize.y) {
@@ -393,11 +419,11 @@ void Menu::draw() {
         }
     }
 
-    constexpr int NUM_COLS = 9;
-    float margin = std::max(2.0f, std::round(3.75f * effectiveScale));
+    constexpr int NUM_COLS = 10;
+    float margin = std::max(2.0f, std::round(3.5f * effectiveScale));
     float maxFitColWidth = (io.DisplaySize.x - margin * (NUM_COLS + 1)) / static_cast<float>(NUM_COLS);
-    float colWidth = std::min(std::round(202.5f * effectiveScale), maxFitColWidth);
-    colWidth = std::max(85.0f * effectiveScale, colWidth);
+    float colWidth = std::min(std::round(184.0f * effectiveScale), maxFitColWidth);
+    colWidth = std::max(82.0f * effectiveScale, colWidth);
 
     float colAlpha = std::clamp(m_animProgress * 1.5f, 0.0f, 1.0f);
     bool darkText = Config::get().getBool("home.theme.dark_text", false);
@@ -432,18 +458,20 @@ void Menu::draw() {
             float winW = ImGui::GetWindowWidth();
             auto cTitle = Config::get().getColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
             ImU32 headerCol = ImGui::ColorConvertFloat4ToU32(ImVec4(cTitle[0], cTitle[1], cTitle[2], colAlpha));
+            ImU32 headerBottomLine = ImGui::ColorConvertFloat4ToU32(ImVec4(cTitle[0] * 0.55f, cTitle[1] * 0.55f, cTitle[2] * 0.55f, colAlpha));
             ImU32 titleTextCol = darkText
                 ? ImGui::ColorConvertFloat4ToU32(ImVec4(0.10f, 0.10f, 0.14f, colAlpha))
                 : ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, colAlpha));
 
             auto* dl = ImGui::GetWindowDrawList();
             dl->AddRectFilled(winPos, ImVec2(winPos.x + winW, winPos.y + headerH), headerCol);
+            dl->AddLine(ImVec2(winPos.x, winPos.y + headerH), ImVec2(winPos.x + winW, winPos.y + headerH), headerBottomLine, 1.0f);
 
             // Minus '-' (or '+' when collapsed) icon on the left side of the header bar
             float minusY = std::round(winPos.y + headerH * 0.5f);
             float iconLeft = winPos.x + 5.0f * effectiveScale;
             float iconRight = winPos.x + 11.0f * effectiveScale;
-            float iconThick = std::max(1.2f, 1.8f * effectiveScale);
+            float iconThick = std::max(1.2f, 1.7f * effectiveScale);
             dl->AddLine(ImVec2(iconLeft, minusY), ImVec2(iconRight, minusY), titleTextCol, iconThick);
             if (win.collapsed) {
                 float iconMidX = std::round((iconLeft + iconRight) * 0.5f);
@@ -481,10 +509,11 @@ void Menu::draw() {
                 ));
                 if (win.scrollable) {
                     float maxBodyH = std::max(
-                        80.0f * effectiveScale,
+                        40.0f * effectiveScale,
                         io.DisplaySize.y - win.pos.y - headerH - 14.0f * effectiveScale
                     );
-                    if (ImGui::BeginChild("##scroll_body", ImVec2(0.0f, maxBodyH), false, ImGuiWindowFlags_None)) {
+                    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, maxBodyH));
+                    if (ImGui::BeginChild("##scroll_body", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AutoResizeY, ImGuiWindowFlags_None)) {
                         win.drawContent();
                     }
                     ImGui::EndChild();
@@ -692,7 +721,6 @@ void Menu::drawScreenshotWindow() {
 // 3. Bypass Window
 // ============================================================================
 void Menu::drawBypassWindow() {
-    Theme::toggle("Anti-Kick", "bypass.anti_kick", "BYPASS/HACK_ANTI_KICK");
     Theme::toggle("Challenge Level", "bypass.challenge", "BYPASS/HACK_CHALLENGE");
     Theme::toggle("Keymaster", "bypass.keymaster", "BYPASS/HACK_KEYMASTER");
     Theme::toggle("Main Levels", "bypass.main_levels", "BYPASS/HACK_MAIN_LEVELS");
@@ -721,25 +749,16 @@ void Menu::drawSpeedhackWindow() {
 // 5. Creator Window
 // ============================================================================
 void Menu::drawCreatorWindow() {
-    Theme::toggle("Accurate Save", "creator.accurate_save", "CREATOR/HACK_ACCURATE_SAVE");
     Theme::toggle("Copy Hack", "creator.copy_hack", "CREATOR/HACK_COPY_HACK");
     Theme::toggle("Custom Object Bypass", "creator.custom_object_bypass", "CREATOR/HACK_CUSTOM_OBJECT_BYPASS");
     Theme::toggle("Default Song Bypass", "creator.default_song_bypass", "CREATOR/HACK_DEFAULT_SONG_BYPASS");
-    Theme::toggle("Editor Extension", "creator.editor_extension", "CREATOR/HACK_EDITOR_EXTENSION");
     Theme::toggle("Free Scroll", "creator.free_scroll", "CREATOR/HACK_FREE_SCROLL");
+    Theme::toggle("Hide Grid", "creator.hide_grid", "CREATOR/HACK_HIDE_GRID");
     Theme::toggle("Hide UI", "creator.hide_ui", "CREATOR/HACK_HIDE_UI");
     Theme::toggle("Level Edit", "creator.level_edit", "CREATOR/HACK_LEVEL_EDIT");
-    Theme::toggleWithPopup("Multiple Editor Trails", "creator.multiple_editor_trails", "CREATOR/MULTIPLE_EDITOR_TRAILS/HACK_MULTIPLE_EDITOR_TRAILS", [] {
-        Theme::actionButton("Clear All");
-        Theme::actionButton("Clear Latest");
-        Theme::actionButton("Clear Oldest");
-        Theme::spinnerFloat("##trails_op", "Transparency", "", "creator.multiple_trails.opacity", 0.05f, 0.0f, 1.0f, "%.2f");
-    });
     Theme::toggle("No Copy Mark", "creator.no_c_mark", "CREATOR/HACK_NO_C_MARK");
-    Theme::toggle("Place Over", "creator.place_over", "CREATOR/HACK_PLACE_OVER");
     Theme::toggle("Smooth Editor Trail", "creator.smooth_editor_trail", "CREATOR/HACK_SMOOTH_EDITOR_TRAIL");
     Theme::toggle("Toolbox Button Bypass", "creator.toolbox_button_bypass", "CREATOR/HACK_TOOLBOX_BUTTON_BYPASS");
-    Theme::toggle("Trigger Value Bypass", "creator.trigger_value_bypass", "CREATOR/HACK_TRIGGER_VALUE_BYPASS");
     Theme::toggle("Verify Hack", "creator.verify_hack", "CREATOR/HACK_VERIFY_HACK");
 }
 
@@ -751,45 +770,21 @@ void Menu::drawCosmeticWindow() {
         Theme::toggle("Better Calculation", "cosmetic.accurate_percentage.better_calc", "COSMETIC/ACCURATE_PERCENTAGE/DROPDOWN/BETTER_CALCULATION");
         Theme::spinnerInt("##acc_dec", "Decimals", "", "cosmetic.accurate_percentage.decimals", 1, 0, 8);
     });
-    Theme::toggle("Ball Rotation Bug", "cosmetic.ball_rotation_bug", "COSMETIC/HACK_BALL_ROTATION_BUG");
-    Theme::toggle("Classic Particles", "cosmetic.classic_particles", "COSMETIC/HACK_CLASSIC_PARTICLES");
-    Theme::toggle("Classic Pulse", "cosmetic.classic_pulse", "COSMETIC/HACK_CLASSIC_PULSE");
-    Theme::toggle("Classic Wave Trail", "cosmetic.classic_wave_trail", "COSMETIC/HACK_CLASSIC_WAVE_TRAIL");
-    Theme::toggle("Coin Shower", "cosmetic.coin_shower", "COSMETIC/HACK_COIN_SHOWER");
-    Theme::toggle("Frozen Animations", "cosmetic.frozen_animations", "COSMETIC/HACK_FROZEN_ANIMATIONS");
     Theme::toggle("Hide Pause Button", "cosmetic.hide_pause_button", "COSMETIC/HACK_HIDE_PAUSE_BUTTON");
     Theme::toggle("Hide Pause Menu", "cosmetic.hide_pause_menu", "COSMETIC/HACK_HIDE_PAUSE_MENU");
     Theme::toggle("Hide Player", "cosmetic.hide_player", "COSMETIC/HACK_HIDE_PLAYER");
-    Theme::toggleWithPopup("Icon Randomiser", "cosmetic.icon_randomiser", "COSMETIC/ICON_RANDOMISER/HACK_ICON_RANDOMISER", [] {
-        Theme::toggle("Icons", "cosmetic.icon_randomiser.icons");
-        Theme::toggle("Colours", "cosmetic.icon_randomiser.colours");
-    });
     Theme::toggle("No Camera", "cosmetic.no_camera", "COSMETIC/HACK_NO_CAMERA");
     Theme::toggle("No Camera Zoom", "cosmetic.no_camera_zoom", "COSMETIC/HACK_NO_CAMERA_ZOOM");
     Theme::toggle("No Circle Effect", "cosmetic.no_circle_effect", "COSMETIC/HACK_NO_CIRCLES");
     Theme::toggle("No Dash Fire", "cosmetic.no_dash_fire", "COSMETIC/HACK_NO_DASH_FIRE");
     Theme::toggle("No Death Effect", "cosmetic.no_death_effect", "COSMETIC/HACK_NO_DEATH_EFFECT");
-    Theme::toggle("No Do Not Flip", "cosmetic.no_do_not_flip", "COSMETIC/HACK_NO_DO_NOT_FLIP");
     Theme::toggle("No End Shake", "cosmetic.no_end_shake", "COSMETIC/HACK_NO_END_SHAKE");
     Theme::toggle("No Ghost Trail", "cosmetic.no_ghost_trail", "COSMETIC/HACK_NO_GHOST_TRAIL");
     Theme::toggle("No Glow", "cosmetic.no_glow", "COSMETIC/HACK_NO_GLOW");
     Theme::toggle("No Mirror", "cosmetic.no_mirror", "COSMETIC/HACK_NO_MIRROR");
     Theme::toggle("No New Best Popup", "cosmetic.no_new_best_popup", "COSMETIC/HACK_NO_NEW_BEST_POPUP");
     Theme::toggle("No Orb Ring", "cosmetic.no_orb_ring", "COSMETIC/HACK_NO_ORB_RING");
-    Theme::toggleWithPopup("No Particles", "cosmetic.no_particles", "COSMETIC/NO_PARTICLES/HACK_NO_PARTICLES", [] {
-        ImGui::Text("Select Active Particles");
-        static const char* pNames[] = {
-            "Boost Effect", "Bubble Effect", "Bump Effect", "Burst Effect",
-            "Chest Effects", "Coin Effect", "Dash Effect", "Destroy Effect",
-            "Drag Effect", "End Portal Effect", "Explode Effects", "Fireball Effect",
-            "Firework Effect", "Glitter", "Key Effect", "Land Effect",
-            "Portal Effect", "Ring Effect", "Ship Drag", "Speed Effect",
-            "Star Effect", "Swing Burst"
-        };
-        for (int i = 0; i < 22; ++i) {
-            Theme::toggle(pNames[i], fmt::format("cosmetic.no_particles.type_{}", i));
-        }
-    });
+    Theme::toggle("No Particles", "cosmetic.no_particles", "COSMETIC/NO_PARTICLES/HACK_NO_PARTICLES");
     Theme::toggle("No Particles Classic", "cosmetic.no_particles_classic", "COSMETIC/HACK_NO_PARTICLES_CLASSIC");
     Theme::toggle("No Portal Circle", "cosmetic.no_portal_circle", "COSMETIC/HACK_NO_PORTAL_CIRCLE");
     Theme::toggle("No Portal Lightning", "cosmetic.no_portal_lightning", "COSMETIC/HACK_NO_PORTAL_LIGHTNING");
@@ -817,7 +812,6 @@ void Menu::drawCosmeticWindow() {
     Theme::toggleWithPopup("Wave Pulse Size", "cosmetic.wave_pulse_size", "COSMETIC/WAVE_PULSE_SIZE/HACK_WAVE_PULSE_SIZE", [] {
         Theme::spinnerFloat("##wps_mult", "Wave Pulse Multiplier", "x", "cosmetic.wave_pulse_size.mult", 0.1f, 0.0f, 10.0f, "%.1f");
     });
-    Theme::toggle("Wave Trail on Death", "cosmetic.wave_trail_on_death", "COSMETIC/HACK_WAVE_TRAIL_ON_DEATH");
 }
 
 // ============================================================================
@@ -837,28 +831,11 @@ void Menu::drawLevelWindow() {
             if (ImGui::RadioButton(acModes[i], m == i)) { m = i; Config::get().markDirty(); }
         }
     });
-    Theme::toggleWithPopup("Auto Deafen", "level.auto_deafen", "LEVEL/AUTO_DEAFEN/HACK_AUTO_DEAFEN", [] {
-        Theme::spinnerFloat("##ad_at", "Deafen at", "%", "level.auto_deafen.deafen_at", 1.0f, 0.0f, 100.0f, "%.0f");
-        Theme::spinnerFloat("##ad_un", "Undeafen at", "%", "level.auto_deafen.undeafen_at", 1.0f, 0.0f, 100.0f, "%.0f");
-        Theme::keybindBox("Shortcut", "level.auto_deafen.shortcut");
-        Theme::toggle("Deafen In Practice", "level.auto_deafen.in_practice");
-        Theme::toggle("Deafen With StartPos", "level.auto_deafen.with_startpos");
-        Theme::toggle("Undeafen on Pause", "level.auto_deafen.on_pause");
-    });
     Theme::toggleWithPopup("Auto Kill", "level.auto_kill", "LEVEL/AUTO_KILL/HACK_AUTO_KILL", [] {
         Theme::spinnerFloat("##ak_cl", "Classic", "%", "level.auto_kill.classic_pct", 1.0f, 0.0f, 100.0f, "%.1f");
         Theme::spinnerFloat("##ak_pl", "Platformer", "s", "level.auto_kill.plat_time", 1.0f, 0.1f, 3600.0f, "%.1f");
     });
-    Theme::toggleWithPopup("Auto Music Sync", "level.auto_music_sync", "LEVEL/AUTO_MUSIC_SYNC/HACK_AUTO_MUSIC_SYNC", [] {
-        Theme::spinnerInt("##ams_th", "Threshold", "ms", "level.auto_music_sync.threshold", 5, 5, 500);
-        Theme::toggle("No Legacy Sync", "level.auto_music_sync.no_legacy");
-    });
-    Theme::toggleWithPopup("Auto Pickup Coins", "level.auto_pickup_coins", "LEVEL/AUTO_PICKUP_COINS/HACK_AUTO_PICKUP_COINS", [] {
-        ImGui::Text("Select Coins");
-        Theme::toggle("Coin 1", "level.auto_pickup_coins.coin_0");
-        Theme::toggle("Coin 2", "level.auto_pickup_coins.coin_1");
-        Theme::toggle("Coin 3", "level.auto_pickup_coins.coin_2");
-    });
+    Theme::toggle("Auto Pickup Coins", "level.auto_pickup_coins", "LEVEL/AUTO_PICKUP_COINS/HACK_AUTO_PICKUP_COINS");
     Theme::toggle("Auto Song Download", "level.auto_song_download", "LEVEL/HACK_AUTO_SONG_DOWNLOAD");
     if (Theme::toggleWithPopup("Click Between Frames", "level.cbf", "LEVEL/CBF/HACK_CBF", [] {
         if (Theme::toggle("Click on Steps", "level.cbf.click_on_steps", "LEVEL/CBF/DROPDOWN/CLICK_ON_STEPS")) {
@@ -867,8 +844,6 @@ void Menu::drawLevelWindow() {
     })) {
         hacks::syncCBFSettings();
     }
-    Theme::toggle("Click Between Steps", "level.click_between_steps", "LEVEL/HACK_CBF_GMVAR_CBS");
-    Theme::toggle("Click on Steps", "level.click_on_steps", "LEVEL/HACK_CBF_GMVAR_COS");
     Theme::toggle("Checkpoint Limit Bypass", "level.checkpoint_limit_bypass", "LEVEL/HACK_CHECKPOINT_LIMIT_BYPASS");
     Theme::toggle("Collect Coins In Practice", "level.collect_coins_practice", "LEVEL/HACK_COLLECT_COINS_IN_PRACTICE");
     Theme::toggle("Confirm Exit", "level.confirm_exit", "LEVEL/HACK_CONFIRM_EXIT");
@@ -882,7 +857,6 @@ void Menu::drawLevelWindow() {
     Theme::toggle("Force Platformer", "level.force_platformer", "LEVEL/HACK_FORCE_PLATFORMER");
     Theme::toggleWithPopup("Frame Stepper", "level.frame_stepper", "LEVEL/FRAME_STEPPER/HACK_FRAME_STEPPER", [] {
         Theme::keybindBox("Step", "level.frame_stepper.step_key");
-        Theme::keybindBox("Back", "level.frame_stepper.back_key");
         Theme::keybindBox("Pause", "level.frame_stepper.pause_key");
     });
     Theme::toggleWithPopup("Hitbox Multiplier", "level.hitbox_multiplier", "LEVEL/HITBOX_MULTIPLIER/HACK_HITBOX_MULTIPLIER", [] {
@@ -891,12 +865,6 @@ void Menu::drawLevelWindow() {
         Theme::spinnerToggleFloat("Multiplier", "x", "level.hitbox_mult.solids_val", 0.05f, 0.01f, 10.0f, "%.2f", "Solids", "level.hitbox_mult.solids");
     });
     Theme::toggle("Instant Complete", "level.instant_complete", "LEVEL/HACK_INSTANT_COMPLETE");
-    Theme::toggleWithPopup("Jumpscare", "level.jumpscare", "LEVEL/JUMPSCARE/HACK_JUMPSCARE", [] {
-        Theme::spinnerFloat("##js_pct", "Percentage", "%", "level.jumpscare.pct", 1.0f, 0.0f, 100.0f, "%.0f");
-        Theme::spinnerFloat("##js_prob", "Probability", "%", "level.jumpscare.prob", 1.0f, 0.0f, 100.0f, "%.0f");
-        Theme::spinnerFloat("##js_time", "Time", "s", "level.jumpscare.time", 0.5f, 0.0f, 300.0f, "%.1f");
-        Theme::toggle("Only From 0", "level.jumpscare.only_from_0");
-    });
     Theme::toggle("Jump Hack", "level.jump_hack", "LEVEL/HACK_JUMP_HACK");
     Theme::toggleWithPopup("Noclip", "level.noclip", "LEVEL/NOCLIP/HACK_NOCLIP", [] {
         Theme::toggle("Player 1", "level.noclip.p1");
@@ -916,12 +884,13 @@ void Menu::drawLevelWindow() {
         Theme::toggle("Specials", "level.no_collision.specials");
     });
     Theme::toggle("Pause During Complete", "level.pause_during_complete", "LEVEL/HACK_PAUSE_DURING_COMPLETE");
-    Theme::toggle("Practice Bug Fix", "level.practice_bug_fix", "LEVEL/HACK_PRACTICE_BUG_FIX");
     Theme::toggle("Practice Music", "level.practice_music", "LEVEL/HACK_PRACTICE_MUSIC");
+#ifndef GEODE_IS_WINDOWS
     Theme::toggleWithPopup("Random Seed", "level.random_seed", "LEVEL/RANDOM_SEED/HACK_RANDOM_SEED", [] {
         Theme::spinnerInt("##rs_seed", "Seed", "", "level.random_seed.seed", 1, 0, 9999999);
         Theme::toggle("Lock Variance", "level.random_seed.lock_variance", "LEVEL/RANDOM_SEED/DROPDOWN/HACK_LOCK_VARIANCE");
     });
+#endif
     Theme::toggle("Replay Last Checkpoint", "level.replay_last_checkpoint", "LEVEL/HACK_REPLAY_LAST_CHECKPOINT");
     Theme::toggleWithPopup("Respawn Time", "level.respawn_time", "LEVEL/RESPAWN_TIME/HACK_RESPAWN_TIME", [] {
         Theme::spinnerInt("##rt_ms", "Time", "ms", "level.respawn_time.ms", 25, 0, 5000);
@@ -930,19 +899,14 @@ void Menu::drawLevelWindow() {
     Theme::toggle("Shipcopter", "level.shipcopter", "LEVEL/HACK_SHIPCOPTER");
     Theme::toggleWithPopup("Show Hitboxes", "level.show_hitboxes", "LEVEL/SHOW_HITBOXES/HACK_SHOW_HITBOXES", [] {
         Theme::toggle("Player", "level.show_hitboxes.player");
-        Theme::toggle("Player Rotation", "level.show_hitboxes.player_rot");
         Theme::toggle("Player Collision Block", "level.show_hitboxes.player_col");
         Theme::toggleWithColor("Solids", "level.show_hitboxes.solids", "level.show_hitboxes.solids_color");
         Theme::toggleWithColor("Hazards", "level.show_hitboxes.hazards", "level.show_hitboxes.hazards_color");
         Theme::toggleWithColor("Passable", "level.show_hitboxes.passable", "level.show_hitboxes.passable_color");
         Theme::toggleWithColor("Specials", "level.show_hitboxes.specials", "level.show_hitboxes.specials_color");
-        Theme::toggle("Show Axis-Aligned", "level.show_hitboxes.axis_aligned", "LEVEL/SHOW_HITBOXES/DROPDOWN/AXIS_ALIGNED_BOX");
         Theme::toggle("Fill Hitboxes", "level.show_hitboxes.fill");
         Theme::spinnerFloat("##sh_op", "Opacity", "%", "level.show_hitboxes.opacity", 1.0f, 0.0f, 100.0f, "%.0f");
-        Theme::spinnerFloat("##sh_st", "Stroke Size", "", "level.show_hitboxes.stroke", 0.25f, 0.25f, 10.0f, "%.2f");
-        Theme::toggle("Hide Activated Objects", "level.show_hitboxes.hide_used");
-        Theme::toggle("Show Active Only", "level.show_hitboxes.active_only");
-        Theme::toggle("Selected Objects Only", "level.show_hitboxes.selected_only", "LEVEL/SHOW_HITBOXES/DROPDOWN/SELECTED_OBJECTS");
+        Theme::spinnerFloat("##sh_st", "Stroke Size", "", "level.show_hitboxes.stroke", 0.25f, 0.25f, 5.0f, "%.2f");
     });
     Theme::toggleWithPopup("Show Hitboxes on Death", "level.show_hitboxes_on_death", "LEVEL/SHOW_HITBOXES_ON_DEATH/HACK_SHOW_HITBOXES_ON_DEATH", [] {
         Theme::toggle("Show with Noclip", "level.show_hitboxes_on_death.noclip");
@@ -980,7 +944,6 @@ void Menu::drawLevelWindow() {
         Theme::toggle("Speed Portals", "level.smart_startpos.speed");
         Theme::toggle("Size Portals", "level.smart_startpos.size");
         Theme::toggle("Mirror Portals", "level.smart_startpos.mirror");
-        Theme::toggle("Legacy Calculation", "level.smart_startpos.legacy");
     });
     Theme::toggleWithPopup("StartPos Switcher", "level.startpos_switcher", "LEVEL/STARTPOS_SWITCHER/HACK_STARTPOS_SWITCHER", [] {
         Theme::keybindBox("Left", "level.startpos_switcher.left_key");
@@ -1147,7 +1110,6 @@ void Menu::drawUniversalWindow() {
     Theme::toggle("Compact Lists", "universal.compact_lists", "UNIVERSAL/HACK_COMPACT_LISTS");
     Theme::toggleWithColor("Custom Background", "universal.custom_bg", "universal.custom_bg.color", "UNIVERSAL/CUSTOM_BG/HACK_CUSTOM_BG");
     Theme::toggle("Fast Chests", "universal.fast_chests", "UNIVERSAL/HACK_FAST_CHESTS");
-    Theme::toggle("Load Audio to Memory", "universal.load_audio_to_memory", "UNIVERSAL/HACK_LOAD_AUDIO_TO_MEMORY");
     Theme::toggle("Lock Cursor", "universal.lock_cursor", "UNIVERSAL/HACK_LOCK_CURSOR");
     Theme::toggle("Main Menu Play", "universal.main_menu_play", "UNIVERSAL/HACK_MAIN_MENU_PLAY");
     Theme::toggle("No Music Fade Out", "universal.no_music_fade_out", "UNIVERSAL/HACK_NO_AUDIO_FADE_OUT");
@@ -1169,20 +1131,6 @@ void Menu::drawUniversalWindow() {
         hacks::applyThreadPriority();
     }
     Theme::toggleWithPopup("Transition Customiser", "universal.transition_customiser", "UNIVERSAL/TRANSITION_CUSTOMISER/HACK_TRANSITION_CUSTOMISER", [] {
-        static const char* transitions[] = {
-            "Fade (default)", "Cross Fade", "Fade Bottom Left", "Fade Down",
-            "Fade Top Right", "Fade Top", "Flip Angular", "Flip X",
-            "Flip Y", "Jump Zoom", "Move In Bottom", "Move In Left",
-            "Move In Right", "Move In Top", "Page Turn", "Progress In Out",
-            "Progress Out In", "Radial CW", "Radial CCW", "Rotation Zoom",
-            "Shrink Grow", "Slide In Bottom", "Slide In Left", "Slide In Right",
-            "Slide In Top", "Split Columns", "Split Rows", "Tiles",
-            "Zoom Flip Angular", "Zoom Flip X", "Zoom Flip Y"
-        };
-        int& t = Config::get().refInt("universal.transition_customiser.type", 0);
-        if (ImGui::Combo("Select Transition", &t, transitions, 31)) {
-            Config::get().markDirty();
-        }
         Theme::spinnerFloat("##tc_dur", "Duration", "s", "universal.transition_customiser.duration", 0.05f, 0.0f, 5.0f, "%.2f");
     });
     Theme::toggle("Transparent Lists", "universal.transparent_lists", "UNIVERSAL/HACK_TRANSPARENT_LISTS");
@@ -1234,25 +1182,29 @@ void Menu::drawDisplayWindow() {
         "", " Hz", "display.tps", 10, 60, 3600,
         "Physics TPS", "display.physics_tps", "DISPLAY/PHYSICS_BYPASS/HACK_PHYSICS_BYPASS"
     );
-    Theme::toggle("Frame Extrapolation", "display.frame_extrapolation", "DISPLAY/HACK_FRAME_EXTRAPOLATION");
     Theme::toggle("Vertical Sync", "display.vsync", "DISPLAY/HACK_VSYNC");
     Theme::splitToggles(
         "Lock Delta", "display.lock_delta", "DISPLAY/DELTA/HACK_LOCK_DELTA",
         "Real Time", "display.real_time", "DISPLAY/DELTA/HACK_REAL_TIME"
     );
-    Theme::toggle("Borderless Classic", "display.borderless_classic", "DISPLAY/HACK_BORDERLESS_CLASSIC");
 
     // Fullscreen toggle + Borderless/Exclusive mode selector (50/50 split)
     float totalW = ImGui::GetContentRegionAvail().x;
     float halfW = (totalW - 2.0f) * 0.5f;
-    Theme::toggle("Fullscreen", "display.fullscreen", "DISPLAY/FULLSCREEN/HACK_FULLSCREEN", halfW);
+    if (Theme::toggle("Fullscreen", "display.fullscreen", "DISPLAY/FULLSCREEN/HACK_FULLSCREEN", halfW)) {
+        hacks::applyDisplayFullscreen();
+    }
     ImGui::SameLine(0.0f, 2.0f);
     static const char* fsModes[] = {"Exclusive", "Borderless"};
     int fsIdx = std::clamp(Config::get().getInt("display.fullscreen_mode", 1), 0, 1);
     Theme::submenuPopup(fsModes[fsIdx], "display_fs_mode", [] {
         int& m = Config::get().refInt("display.fullscreen_mode", 1);
         for (int i = 0; i < 2; ++i) {
-            if (ImGui::RadioButton(fsModes[i], m == i)) { m = i; Config::get().markDirty(); }
+            if (ImGui::RadioButton(fsModes[i], m == i)) {
+                m = i;
+                Config::get().markDirty();
+                hacks::applyDisplayFullscreen();
+            }
         }
     }, "", halfW);
 }
@@ -1379,7 +1331,57 @@ void Menu::drawUtilityWindow() {
 }
 
 // ============================================================================
-// 15. Favorites Window (Right-click any toggle to pin/unpin)
+// 15. Replay Window
+// ============================================================================
+void Menu::drawReplayWindow() {
+    int& state = Config::get().refInt("replay.state", 0);
+    Theme::splitRadioDots(
+        "Record", state == 1, [&state] { state = (state == 1) ? 0 : 1; Config::get().markDirty(); },
+        "Play",   state == 2, [&state] { state = (state == 2) ? 0 : 2; Config::get().markDirty(); }
+    );
+
+    auto& fname = Config::get().refString("replay.filename", "");
+    ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x);
+    if (ImGui::InputTextWithHint("##rep_fn", "Filename", &fname)) {
+        Config::get().markDirty();
+    }
+    ImGui::PopItemWidth();
+
+    Theme::submenuPopup("Load Saved", "rep_load", [] {
+        auto files = hacks::listReplays();
+        if (files.empty()) {
+            ImGui::TextDisabled("No saved macros");
+        } else {
+            for (auto const& f : files) {
+                if (ImGui::Selectable(f.c_str(), Config::get().getString("replay.filename", "") == f)) {
+                    Config::get().setString("replay.filename", f);
+                    hacks::loadReplay(f);
+                    Config::get().markDirty();
+                }
+            }
+        }
+    });
+
+    Theme::splitToggleButton("Auto-save", "replay.auto_save", "Save", [] {
+        hacks::saveCurrentReplay(true);
+    });
+    Theme::toggle("Ignore Inputs", "replay.block_inputs");
+    Theme::splitButtons(
+        "Continue", [] { hacks::continueSavedReplay(); }, "",
+        "Clear",    [] { hacks::clearCurrentReplay(); }, ""
+    );
+    Theme::splitButtons(
+        "Delete",   [] { hacks::deleteCurrentReplay(); }, "",
+        "Folder",   [] { hacks::openReplaysFolder(); }, ""
+    );
+    if (Theme::actionButton("Macro Studio")) {
+        toggle();
+        MobileUI::get().openXdBotPopup();
+    }
+}
+
+// ============================================================================
+// 16. Favorites Window (Right-click any toggle to pin/unpin)
 // ============================================================================
 void Menu::drawFavoritesWindow() {
     auto favs = Config::get().getFavorites(); // copy so unpinning inside loop is safe

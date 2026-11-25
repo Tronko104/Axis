@@ -72,17 +72,17 @@ void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float sca
     ImVec4 bg = getWindowBgColor();
 
     if (active) {
-        // Active row gradient: Mauve on right fading smoothly to background on left
+        // Active row gradient: subtle accent tint on left fading into stronger accent on right
         ImVec4 leftTint(
-            bg.x * 0.95f + accent.x * 0.05f,
-            bg.y * 0.95f + accent.y * 0.05f,
-            bg.z * 0.95f + accent.z * 0.05f,
+            bg.x * 0.94f + accent.x * 0.06f,
+            bg.y * 0.94f + accent.y * 0.06f,
+            bg.z * 0.94f + accent.z * 0.06f,
             1.0f
         );
         ImVec4 rightTint(
-            bg.x * 0.68f + accent.x * 0.32f,
-            bg.y * 0.68f + accent.y * 0.32f,
-            bg.z * 0.68f + accent.z * 0.32f,
+            bg.x * 0.70f + accent.x * 0.30f,
+            bg.y * 0.70f + accent.y * 0.30f,
+            bg.z * 0.70f + accent.z * 0.30f,
             1.0f
         );
         dl->AddRectFilledMultiColor(
@@ -93,10 +93,8 @@ void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float sca
     }
 
     if (drawRightBar) {
-        // State OFF: dark/dim bar (#1e1e28 / 0.18f, 0.18f, 0.24f)
-        // State ON: bright accent Mauve (#cba6f7)
-        ImVec4 barCol = active ? accent : ImVec4(0.18f, 0.18f, 0.24f, 1.0f);
-        float barW = std::max(1.5f, 2.6f * scale);
+        ImVec4 barCol = active ? accent : ImVec4(0.24f, 0.24f, 0.30f, 0.75f);
+        float barW = std::max(1.5f, 2.5f * scale);
         dl->AddRectFilled(
             ImVec2(maxPt.x - barW - 1.0f, minPt.y + 1.0f),
             ImVec2(maxPt.x - 1.0f, maxPt.y - 1.0f),
@@ -166,27 +164,27 @@ void Theme::applyStyle(float scale) {
     auto& style = ImGui::GetStyle();
     style = ImGuiStyle();
 
-    style.WindowPadding = ImVec2(2.0f, 2.0f);
-    style.WindowRounding = 0.0f;
+    style.WindowPadding = ImVec2(3.0f, 3.0f);
+    style.WindowRounding = 2.0f;
     style.WindowBorderSize = 1.0f;
     style.WindowMinSize = ImVec2(24.0f, 14.0f);
     style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
     style.WindowMenuButtonPosition = ImGuiDir_Left;
 
-    style.FramePadding = ImVec2(4.0f, 2.5f);
-    style.FrameRounding = 0.0f;
+    style.FramePadding = ImVec2(4.0f, 1.5f);
+    style.FrameRounding = 1.5f;
     style.FrameBorderSize = 0.0f;
 
-    style.PopupRounding = 0.0f;
+    style.PopupRounding = 2.0f;
     style.PopupBorderSize = 1.0f;
 
-    style.ItemSpacing = ImVec2(2.0f, 1.5f);
-    style.ItemInnerSpacing = ImVec2(3.0f, 2.0f);
+    style.ItemSpacing = ImVec2(2.0f, 1.0f);
+    style.ItemInnerSpacing = ImVec2(3.0f, 1.5f);
     style.IndentSpacing = 12.0f;
-    style.ScrollbarSize = 5.5f;
+    style.ScrollbarSize = 5.0f;
     style.ScrollbarRounding = 2.0f;
     style.GrabMinSize = 6.0f;
-    style.GrabRounding = 0.0f;
+    style.GrabRounding = 1.5f;
 
     style.ScaleAllSizes(scale);
 
@@ -198,24 +196,24 @@ void Theme::applyStyle(float scale) {
     auto& colors = style.Colors;
     colors[ImGuiCol_WindowBg] = winBg;
     colors[ImGuiCol_ChildBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    colors[ImGuiCol_PopupBg] = winBg;
-    colors[ImGuiCol_Border] = ImVec4(0.05f, 0.05f, 0.08f, 1.0f);
+    colors[ImGuiCol_PopupBg] = ImVec4(winBg.x * 0.96f, winBg.y * 0.96f, winBg.z * 0.96f, 0.98f);
+    colors[ImGuiCol_Border] = ImVec4(0.06f, 0.06f, 0.09f, 0.95f);
     colors[ImGuiCol_BorderShadow] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
 
     colors[ImGuiCol_TitleBg] = titleAccent;
     colors[ImGuiCol_TitleBgActive] = titleAccent;
     colors[ImGuiCol_TitleBgCollapsed] = titleAccent;
 
-    colors[ImGuiCol_Text] = darkText ? ImVec4(0.10f, 0.10f, 0.14f, 1.0f) : ImVec4(0.92f, 0.92f, 0.95f, 1.0f);
-    colors[ImGuiCol_TextDisabled] = ImVec4(0.52f, 0.51f, 0.58f, 1.0f);
+    colors[ImGuiCol_Text] = darkText ? ImVec4(0.10f, 0.10f, 0.14f, 1.0f) : ImVec4(0.91f, 0.91f, 0.94f, 1.0f);
+    colors[ImGuiCol_TextDisabled] = ImVec4(0.54f, 0.54f, 0.60f, 1.0f);
 
-    colors[ImGuiCol_FrameBg] = ImVec4(0.075f, 0.075f, 0.114f, 1.0f); // #13131d
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.105f, 0.105f, 0.155f, 1.0f);
-    colors[ImGuiCol_FrameBgActive] = ImVec4(0.135f, 0.135f, 0.195f, 1.0f);
+    colors[ImGuiCol_FrameBg] = ImVec4(winBg.x * 0.68f, winBg.y * 0.68f, winBg.z * 0.72f, 1.0f);
+    colors[ImGuiCol_FrameBgHovered] = ImVec4(winBg.x * 0.85f + 0.03f, winBg.y * 0.85f + 0.03f, winBg.z * 0.88f + 0.04f, 1.0f);
+    colors[ImGuiCol_FrameBgActive] = ImVec4(winBg.x * 0.95f + 0.05f, winBg.y * 0.95f + 0.05f, winBg.z * 0.98f + 0.06f, 1.0f);
 
     colors[ImGuiCol_Button] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    colors[ImGuiCol_ButtonHovered] = ImVec4(1.0f, 1.0f, 1.0f, 0.06f);
-    colors[ImGuiCol_ButtonActive] = ImVec4(1.0f, 1.0f, 1.0f, 0.12f);
+    colors[ImGuiCol_ButtonHovered] = ImVec4(1.0f, 1.0f, 1.0f, 0.07f);
+    colors[ImGuiCol_ButtonActive] = ImVec4(accent.x, accent.y, accent.z, 0.18f);
 
     colors[ImGuiCol_Header] = accent;
     colors[ImGuiCol_HeaderHovered] = accent;
@@ -224,8 +222,8 @@ void Theme::applyStyle(float scale) {
     colors[ImGuiCol_SliderGrab] = accent;
     colors[ImGuiCol_SliderGrabActive] = accent;
 
-    colors[ImGuiCol_ScrollbarBg] = ImVec4(0.071f, 0.071f, 0.106f, 1.0f); // #12121b
-    colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.431f, 0.361f, 0.537f, 1.0f); // #6e5c89
+    colors[ImGuiCol_ScrollbarBg] = ImVec4(winBg.x * 0.60f, winBg.y * 0.60f, winBg.z * 0.65f, 1.0f);
+    colors[ImGuiCol_ScrollbarGrab] = ImVec4(accent.x * 0.55f, accent.y * 0.55f, accent.z * 0.55f, 0.85f);
     colors[ImGuiCol_ScrollbarGrabHovered] = accent;
     colors[ImGuiCol_ScrollbarGrabActive] = accent;
 }
@@ -266,11 +264,16 @@ bool Theme::toggle(const char* label, const std::string& configKey, const std::s
     // Pre-draw active gradient background so button text renders cleanly over it
     drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + w, curScreen.y + h), value, scale, true);
 
+    ImVec4 accent = getAccentColor();
     ImVec4 textCol;
     if (searching) {
-        textCol = matched ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f) : ImVec4(0.38f, 0.38f, 0.44f, 0.50f);
+        if (matched) {
+            textCol = value ? accent : (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else {
+            textCol = value ? ImVec4(accent.x, accent.y, accent.z, 0.42f) : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
+        }
     } else {
-        textCol = value ? getAccentColor() : getNormalTextColor();
+        textCol = value ? accent : getNormalTextColor();
     }
 
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
@@ -326,11 +329,16 @@ bool Theme::toggleWithPopup(
     ImVec2 curScreen = ImGui::GetCursorScreenPos();
     drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + totalW, curScreen.y + h), value, scale, true);
 
+    ImVec4 accent = getAccentColor();
     ImVec4 textCol;
     if (searching) {
-        textCol = matched ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f) : ImVec4(0.38f, 0.38f, 0.44f, 0.50f);
+        if (matched) {
+            textCol = value ? accent : (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else {
+            textCol = value ? ImVec4(accent.x, accent.y, accent.z, 0.42f) : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
+        }
     } else {
-        textCol = value ? getAccentColor() : getNormalTextColor();
+        textCol = value ? accent : getNormalTextColor();
     }
 
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
@@ -398,7 +406,16 @@ void Theme::submenuPopup(
     float totalW = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     float h = ImGui::GetFrameHeight();
 
-    ImGui::PushStyleColor(ImGuiCol_Text, getNormalTextColor());
+    std::string query;
+    bool matched = isSearchMatch(label, query);
+    bool searching = !query.empty();
+    ImVec4 textCol = getNormalTextColor();
+    if (searching) {
+        textCol = matched ? (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f))
+                          : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
+    }
+
+    ImGui::PushStyleColor(ImGuiCol_Text, textCol);
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
 
     std::string btnId = fmt::format("{}##sub_{}", label, popupId);
@@ -459,7 +476,16 @@ bool Theme::actionButton(const char* label, const std::string& tipKey, float wid
     float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     float h = ImGui::GetFrameHeight();
 
-    ImGui::PushStyleColor(ImGuiCol_Text, getNormalTextColor());
+    std::string query;
+    bool matched = isSearchMatch(label, query);
+    bool searching = !query.empty();
+    ImVec4 textCol = getNormalTextColor();
+    if (searching) {
+        textCol = matched ? (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f))
+                          : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
+    }
+
+    ImGui::PushStyleColor(ImGuiCol_Text, textCol);
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
 
     bool clicked = ImGui::Button(label, ImVec2(w, h));
@@ -467,9 +493,9 @@ bool Theme::actionButton(const char* label, const std::string& tipKey, float wid
     ImVec2 minPt = ImGui::GetItemRectMin();
     ImVec2 maxPt = ImGui::GetItemRectMax();
     auto* dl = ImGui::GetWindowDrawList();
-    ImU32 lineCol = toU32(ImVec4(0.22f, 0.21f, 0.29f, 1.0f));
-    dl->AddLine(ImVec2(minPt.x + 1.0f, minPt.y + 1.0f), ImVec2(minPt.x + 1.0f, maxPt.y - 1.0f), lineCol, std::max(1.0f, 1.5f * scale));
-    dl->AddLine(ImVec2(maxPt.x - 1.5f, minPt.y + 1.0f), ImVec2(maxPt.x - 1.5f, maxPt.y - 1.0f), lineCol, std::max(1.0f, 1.5f * scale));
+    ImU32 lineCol = toU32(ImVec4(0.26f, 0.26f, 0.34f, 0.85f));
+    dl->AddLine(ImVec2(minPt.x + 1.0f, minPt.y + 1.0f), ImVec2(minPt.x + 1.0f, maxPt.y - 1.0f), lineCol, std::max(1.0f, 1.4f * scale));
+    dl->AddLine(ImVec2(maxPt.x - 1.5f, minPt.y + 1.0f), ImVec2(maxPt.x - 1.5f, maxPt.y - 1.0f), lineCol, std::max(1.0f, 1.4f * scale));
 
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
@@ -648,7 +674,20 @@ bool Theme::radioDotRow(const char* label, bool active, float width) {
         drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + w, curScreen.y + h), true, scale, false);
     }
 
-    ImVec4 textCol = active ? getAccentColor() : getNormalTextColor();
+    std::string query;
+    bool matched = isSearchMatch(label, query);
+    bool searching = !query.empty();
+    ImVec4 accent = getAccentColor();
+    ImVec4 textCol;
+    if (searching) {
+        if (matched) {
+            textCol = active ? accent : (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else {
+            textCol = active ? ImVec4(accent.x, accent.y, accent.z, 0.42f) : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
+        }
+    } else {
+        textCol = active ? accent : getNormalTextColor();
+    }
     ImGui::PushStyleColor(ImGuiCol_Text, textCol);
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
 

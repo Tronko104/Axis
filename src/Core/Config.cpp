@@ -470,9 +470,10 @@ void Config::load() {
         }
     }
 
-    // Never keep speedhack or replay playback active across restarts (prevents startup freezes)
+    // Never keep speedhack, replay playback, or transient search query across restarts
     m_bools["speedhack.enabled"] = false;
     m_ints["replay.state"] = 0;
+    m_strings["home.search"] = "";
 
     // Migrate old configs cleanly
     int ver = getInt("config.version", 1);

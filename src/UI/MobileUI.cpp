@@ -2783,7 +2783,6 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Bypass", "Music Customiser", "bypass.music_unlocker", nullptr},
         {"Bypass", "Slider Limit", "bypass.slider_limit", nullptr},
         {"Bypass", "Text Length", "bypass.text_length", nullptr},
-        {"Bypass", "Anti-Kick", "bypass.anti_kick", nullptr},
         {"Bypass", "Challenge Level", "bypass.challenge", nullptr},
         {"Bypass", "Keymaster", "bypass.keymaster", nullptr},
         {"Bypass", "Treasure Room", "bypass.treasure_room", nullptr},
@@ -3123,7 +3122,6 @@ protected:
             b.addToggle("Music Customiser", "bypass.music_unlocker");
             b.addToggle("Slider Limit", "bypass.slider_limit");
             b.addToggle("Text Length", "bypass.text_length");
-            b.addToggle("Anti-Kick", "bypass.anti_kick");
             b.addToggle("Challenge Level", "bypass.challenge");
             b.addToggle("Keymaster", "bypass.keymaster");
             b.addToggle("Treasure Room", "bypass.treasure_room");

@@ -98,6 +98,22 @@ void applyThreadPriority() {
 #endif
 }
 
+void applyDisplayFullscreen() {
+#ifdef GEODE_IS_DESKTOP
+    if (PlayLayer::get() || LevelEditorLayer::get()) {
+        showQuickToast("Exit level or editor before toggling fullscreen", ToastIcon::Warning, 0.9f);
+        return;
+    }
+    auto& cfg = Config::get();
+    bool fs = cfg.getBool("display.fullscreen", true);
+    bool borderless = (cfg.getInt("display.fullscreen_mode", 1) == 1);
+    if (auto* gm = GameManager::sharedState()) {
+        gm->setGameVariable("0025", fs);
+        gm->switchScreenMode(fs, borderless, false, false);
+    }
+#endif
+}
+
 void updateDisplayAndSpeedhack(float /*dt*/) {
     auto& cfg = Config::get();
     auto const& fast = cfg.fast();
@@ -172,12 +188,17 @@ void updateDisplayAndSpeedhack(float /*dt*/) {
     if (cfg.getBool("universal.lock_cursor", false) && !axis::ui::Menu::get().isOpen()) {
         if (auto* pl = PlayLayer::get(); pl && !pl->m_isPaused && !pl->m_hasCompletedLevel) {
 #ifdef GEODE_IS_WINDOWS
+            HWND hwnd = nullptr;
             if (HDC dc = wglGetCurrentDC()) {
-                if (HWND hwnd = WindowFromDC(dc); hwnd && GetForegroundWindow() == hwnd) {
-                    RECT rect;
-                    if (GetWindowRect(hwnd, &rect)) {
-                        SetCursorPos((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
-                    }
+                hwnd = WindowFromDC(dc);
+            }
+            if (!hwnd) {
+                hwnd = GetForegroundWindow();
+            }
+            if (hwnd && GetForegroundWindow() == hwnd) {
+                RECT rect;
+                if (GetWindowRect(hwnd, &rect)) {
+                    SetCursorPos((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
                 }
             }
 #elif defined(GEODE_IS_MACOS)
