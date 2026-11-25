@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MobileUI.hpp"
+
 #include <imgui.h>
 #include <chrono>
 #include <cstddef>
@@ -46,7 +48,7 @@ private:
     void drawPanelCard(int panelIndex, const char* id, const char* title, float width, float scale, float alpha);
     void drawPanelByIndex(int panelIndex);
 
-    // ---- Panel drawers (unchanged content) -------------------------------
+    // ---- Panel drawers ---------------------------------------------------
     void drawAxisWindow();
     void drawScreenshotWindow();
     void drawBypassWindow();
