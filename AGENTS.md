@@ -108,7 +108,7 @@ Axis/
    - Run `geode package merge` so `bin/axis.geode` contains `axis.dll`, `axis.android64.so`, and `axis.android32.so`.
    - Always verify archive integrity with `unzip -t bin/axis.geode` and inspect contents with `unzip -l bin/axis.geode`.
 3. **Clean Workspace**: Never commit `build/`, `build-win/`, `build-android64/`, or `build-android32/` directories.
-4. **Builds only in the local Desktop session**: compiling (Windows and Android) is done exclusively on the user's PC, never in cloud/remote chats. Cloud chats are **code-only**: do not install toolchains, do not keep build directories, do not compile — edit, review and push code, so work can continue from a phone while the PC is off. On the PC the toolchain lives in `~/.local/share/axis-toolchain` (Android NDK r29 `29.0.14206865`, portable CMake 3.31.5, Geode CLI 4.0.2, Geode SDK `v6.0.0-beta.3` with prebuilt `bin/6.0.0/`) and builds run without a GD profile via raw CMake:
+4. **Where builds run**: compile on a machine with a persistent filesystem and enough space - the user's PC (toolchain in `~/.local/share/axis-toolchain`) or **Antigravity**, which has enough space. The ephemeral Freebuff cloud workspace is **code-only**: no toolchain installs and no build directories, because its VM and `/tmp` disappear with the session, so from there just edit, review and push code (e.g. from a phone while the PC is off). Toolchain reference (Android NDK r29 `29.0.14206865`, portable CMake 3.31.5, Geode CLI 4.0.2, Geode SDK `v6.0.0-beta.3` with prebuilt `bin/6.0.0/`); builds run without a GD profile via raw CMake:
    ```bash
    source ~/.local/share/axis-toolchain/env.sh
    cmake -S . -B build-android64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
