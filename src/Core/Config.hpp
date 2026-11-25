@@ -75,7 +75,12 @@ struct FastConfig {
     float showHitboxesOpacity = 100.0f;
     float showHitboxesStroke = 1.5f;
     bool showHitboxesPlayer = true;
+    bool showHitboxesPlayerRot = true;
     bool showHitboxesPlayerCol = true;
+    bool showHitboxesAxisAligned = false;
+    bool showHitboxesHideUsed = false;
+    bool showHitboxesActiveOnly = false;
+    bool showHitboxesSelectedOnly = false;
     bool showHitboxesSolids = true;
     bool showHitboxesHazards = true;
     bool showHitboxesPassable = true;

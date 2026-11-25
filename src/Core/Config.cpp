@@ -366,7 +366,12 @@ void Config::syncFastCache() {
     f.showHitboxesOpacity = getFloat("level.show_hitboxes.opacity", 100.0f);
     f.showHitboxesStroke = getFloat("level.show_hitboxes.stroke", 1.5f);
     f.showHitboxesPlayer = getBool("level.show_hitboxes.player", true);
+    f.showHitboxesPlayerRot = getBool("level.show_hitboxes.player_rot", true);
     f.showHitboxesPlayerCol = getBool("level.show_hitboxes.player_col", true);
+    f.showHitboxesAxisAligned = getBool("level.show_hitboxes.axis_aligned", false);
+    f.showHitboxesHideUsed = getBool("level.show_hitboxes.hide_used", false);
+    f.showHitboxesActiveOnly = getBool("level.show_hitboxes.active_only", false);
+    f.showHitboxesSelectedOnly = getBool("level.show_hitboxes.selected_only", false);
     f.showHitboxesSolids = getBool("level.show_hitboxes.solids", true);
     f.showHitboxesHazards = getBool("level.show_hitboxes.hazards", true);
     f.showHitboxesPassable = getBool("level.show_hitboxes.passable", true);

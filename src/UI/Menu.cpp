@@ -899,12 +899,15 @@ void Menu::drawLevelWindow() {
     Theme::toggle("Shipcopter", "level.shipcopter", "LEVEL/HACK_SHIPCOPTER");
     Theme::toggleWithPopup("Show Hitboxes", "level.show_hitboxes", "LEVEL/SHOW_HITBOXES/HACK_SHOW_HITBOXES", [] {
         Theme::toggle("Player", "level.show_hitboxes.player");
+        Theme::toggle("Player Rotated", "level.show_hitboxes.player_rot");
         Theme::toggle("Player Collision Block", "level.show_hitboxes.player_col");
         Theme::toggleWithColor("Solids", "level.show_hitboxes.solids", "level.show_hitboxes.solids_color");
         Theme::toggleWithColor("Hazards", "level.show_hitboxes.hazards", "level.show_hitboxes.hazards_color");
         Theme::toggleWithColor("Passable", "level.show_hitboxes.passable", "level.show_hitboxes.passable_color");
         Theme::toggleWithColor("Specials", "level.show_hitboxes.specials", "level.show_hitboxes.specials_color");
         Theme::toggle("Fill Hitboxes", "level.show_hitboxes.fill");
+        Theme::toggle("Axis-Aligned Only", "level.show_hitboxes.axis_aligned");
+        Theme::toggle("Hide Used Objects", "level.show_hitboxes.hide_used");
         Theme::spinnerFloat("##sh_op", "Opacity", "%", "level.show_hitboxes.opacity", 1.0f, 0.0f, 100.0f, "%.0f");
         Theme::spinnerFloat("##sh_st", "Stroke Size", "", "level.show_hitboxes.stroke", 0.25f, 0.25f, 5.0f, "%.2f");
     });

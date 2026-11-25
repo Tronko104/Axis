@@ -242,6 +242,12 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
     }
 
     void postUpdate(float dt) {
+        if (isPhysicsTpsHiddenSubstep()) {
+            return;
+        }
+        if (float rdt = getPhysicsTpsRealDelta(); rdt > 0.0f) {
+            dt = rdt;
+        }
         PlayLayer::postUpdate(dt);
 
         ensureHUDNodes();

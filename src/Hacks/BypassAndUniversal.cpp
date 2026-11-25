@@ -18,6 +18,7 @@
 #include <Geode/modify/MenuGameLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/OptionsLayer.hpp>
+#include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/RewardUnlockLayer.hpp>
 #include <Geode/modify/SliderTouchLogic.hpp>
 
@@ -50,11 +51,22 @@ float s_lastPitchSemitones = 0.0f;
 FMOD::DSP* s_pitchDsp = nullptr;
 Mod* s_cbfMod = nullptr;
 
+bool s_tpsHiddenSubstep = false;
+float s_tpsRealDelta = 0.0f;
+
 double getSteadyMs() {
     using namespace std::chrono;
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
 }
 } // namespace
+
+bool isPhysicsTpsHiddenSubstep() {
+    return s_tpsHiddenSubstep;
+}
+
+float getPhysicsTpsRealDelta() {
+    return s_tpsRealDelta;
+}
 
 void syncCBFSettings() {
     if (!s_cbfMod) {
@@ -248,6 +260,11 @@ class $modify(AxisSchedulerHook, CCScheduler) {
             }
             if (applySpeed) {
                 dt *= fast.speedhackSpeed;
+                if (isCbfActive()) {
+                    if (auto* dir = CCDirector::sharedDirector()) {
+                        dir->setActualDeltaTime(dir->getActualDeltaTime() * fast.speedhackSpeed);
+                    }
+                }
             }
         }
 
@@ -256,41 +273,50 @@ class $modify(AxisSchedulerHook, CCScheduler) {
 };
 
 // ============================================================================
-// GJBaseGameLayer: Physics TPS Bypass (GD 2.2081 double getModifiedDelta + multi-step)
+// GJBaseGameLayer: Physics TPS Bypass (Eclipse-style multi-step + hidden postUpdate)
 // ============================================================================
 class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
     struct Fields {
         double m_tpsExtraDelta = 0.0;
     };
 
+    double calcModifiedDeltaForTps(float dt, double tps, bool updateExtraDelta) {
+        double spt = 1.0 / tps;
+        double d = static_cast<double>(dt);
+        if (updateExtraDelta && m_resumeTimer > 0) {
+            --m_resumeTimer;
+            d = 0.0;
+        }
+        double totalDelta = d + m_extraDelta;
+        double timestep = static_cast<double>(std::min(m_gameState.m_timeWarp, 1.0f)) * spt;
+        double steps = std::round(totalDelta / timestep);
+        double newDelta = steps * timestep;
+        if (updateExtraDelta) {
+            m_extraDelta = totalDelta - newDelta;
+        }
+        return newDelta;
+    }
+
     double getModifiedDelta(float dt) {
         auto const& fast = Config::get().fast();
         if (!fast.physicsTpsEnabled || fast.physicsTps == 240 || m_isEditor) {
             return GJBaseGameLayer::getModifiedDelta(dt);
         }
-
-        double spt = 1.0 / static_cast<double>(std::clamp(fast.physicsTps, 60, 3600));
-        if (m_resumeTimer > 0) {
-            --m_resumeTimer;
-            dt = 0.0f;
-        }
-        double totalDelta = static_cast<double>(dt) + m_extraDelta;
-        double timestep = static_cast<double>(std::min(m_gameState.m_timeWarp, 1.0f)) * spt;
-        double steps = std::round(totalDelta / timestep);
-        double newDelta = steps * timestep;
-        m_extraDelta = totalDelta - newDelta;
-        return newDelta;
+        return calcModifiedDeltaForTps(dt, static_cast<double>(std::clamp(fast.physicsTps, 60, 3600)), true);
     }
 
     void update(float dt) {
         auto const& fast = Config::get().fast();
         if (!fast.physicsTpsEnabled || fast.physicsTps == 240 || m_isEditor || !m_started) {
+            s_tpsHiddenSubstep = false;
+            s_tpsRealDelta = 0.0f;
             GJBaseGameLayer::update(dt);
             return;
         }
 
         auto* fields = m_fields.self();
         fields->m_tpsExtraDelta += static_cast<double>(dt);
+        s_tpsRealDelta = static_cast<float>(calcModifiedDeltaForTps(dt, 240.0, false));
         double stepDt = 1.0 / static_cast<double>(std::clamp(fast.physicsTps, 60, 3600));
 
         if (fields->m_tpsExtraDelta >= stepDt) {
@@ -299,6 +325,7 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
 
             double startMs = getSteadyMs();
             double budgetMs = std::max(16.0, static_cast<double>(dt) * 1000.0);
+            s_tpsHiddenSubstep = true;
             while (steps > 1) {
                 GJBaseGameLayer::update(static_cast<float>(stepDt));
                 --steps;
@@ -306,8 +333,10 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
                     break;
                 }
             }
+            s_tpsHiddenSubstep = false;
             GJBaseGameLayer::update(static_cast<float>(stepDt * static_cast<double>(steps)));
         }
+        s_tpsRealDelta = 0.0f;
     }
 };
 
@@ -629,11 +658,40 @@ class $modify(AxisCreatorLayerHook, CreatorLayer) {
 };
 
 // ============================================================================
-// OptionsLayer: Allow Low Volume
+// OptionsLayer & PauseLayer: Allow Low Volume
 // ============================================================================
 class $modify(AxisOptionsLayerVolumeHook, OptionsLayer) {
     void musicSliderChanged(CCObject* sender) {
         OptionsLayer::musicSliderChanged(sender);
+        if (Config::get().getBool("universal.allow_low_volume", false)) {
+            if (auto* thumb = typeinfo_cast<SliderThumb*>(sender)) {
+                if (auto* fmod = FMODAudioEngine::sharedEngine()) {
+                    float orig = fmod->getBackgroundMusicVolume();
+                    float val = thumb->getValue();
+                    fmod->setBackgroundMusicVolume(val);
+                    if (orig <= 0.0f && val > 0.0f) {
+                        GameManager::sharedState()->playMenuMusic();
+                    }
+                }
+            }
+        }
+    }
+
+    void sfxSliderChanged(CCObject* sender) {
+        OptionsLayer::sfxSliderChanged(sender);
+        if (Config::get().getBool("universal.allow_low_volume", false)) {
+            if (auto* thumb = typeinfo_cast<SliderThumb*>(sender)) {
+                if (auto* fmod = FMODAudioEngine::sharedEngine()) {
+                    fmod->setEffectsVolume(thumb->getValue());
+                }
+            }
+        }
+    }
+};
+
+class $modify(AxisPauseLayerVolumeHook, PauseLayer) {
+    void musicSliderChanged(CCObject* sender) {
+        PauseLayer::musicSliderChanged(sender);
         if (Config::get().getBool("universal.allow_low_volume", false)) {
             if (auto* thumb = typeinfo_cast<SliderThumb*>(sender)) {
                 if (auto* fmod = FMODAudioEngine::sharedEngine()) {
@@ -644,7 +702,7 @@ class $modify(AxisOptionsLayerVolumeHook, OptionsLayer) {
     }
 
     void sfxSliderChanged(CCObject* sender) {
-        OptionsLayer::sfxSliderChanged(sender);
+        PauseLayer::sfxSliderChanged(sender);
         if (Config::get().getBool("universal.allow_low_volume", false)) {
             if (auto* thumb = typeinfo_cast<SliderThumb*>(sender)) {
                 if (auto* fmod = FMODAudioEngine::sharedEngine()) {

@@ -2541,8 +2541,11 @@ static OptionsBuilderFn makeNoCollisionOptions() {
 static OptionsBuilderFn makeShowHitboxesOptions() {
     return [](MobileContentBuilder& b) {
         b.addToggle("Player Box", "level.show_hitboxes.player");
+        b.addToggle("Player Rotated", "level.show_hitboxes.player_rot");
         b.addToggle("Inner Box", "level.show_hitboxes.player_col");
         b.addToggle("Fill Hitboxes", "level.show_hitboxes.fill");
+        b.addToggle("Axis-Aligned Only", "level.show_hitboxes.axis_aligned");
+        b.addToggle("Hide Used Objects", "level.show_hitboxes.hide_used");
         b.addToggleWithColor("Solids", "level.show_hitboxes.solids", "level.show_hitboxes.solids_color");
         b.addToggleWithColor("Hazards", "level.show_hitboxes.hazards", "level.show_hitboxes.hazards_color");
         b.addToggleWithColor("Passable", "level.show_hitboxes.passable", "level.show_hitboxes.passable_color");
