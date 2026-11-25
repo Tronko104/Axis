@@ -21,18 +21,27 @@ This file is the persistent source of truth for AI coding agents working on **Ax
 ---
 
 ## 3. Core Working Rules (Non-Negotiable)
-1. **Unified Codebase (Windows + Android)**:
+1. **Strict Branch-per-Chat Workflow**:
+   - `main` is the stable unified branch managed exclusively by the **Generale** chat.
+   - All other chats (in both **Antigravity** and **Freebuff**) **MUST work ONLY on their own dedicated branch** and **MUST NEVER commit or push directly to `main`**:
+     - `Windows` chat → branch **`windows`**
+     - `Android` chat → branch **`android`**
+     - `Auto Frame Window Counter` chat → branch **`auto-frame-window-counter`**
+   - On startup, each chat should check out / pull its own branch (`git checkout <branch> && git pull origin <branch>`) and only push to that branch.
+   - Branches are merged into `main` **only** via the **Generale** chat when the user explicitly asks to unify them.
+2. **Unified Codebase (Windows + Android)**:
    - Axis is **one unified mod** across Windows and Android, not two separate menus with different hack logic.
    - All gameplay, cosmetic, bypass, creator, replay, and HUD logic lives in `src/Hacks/` and must share the same solid implementation across both platforms.
-   - Never leave Windows with worse or divergent hack implementations compared to Android (e.g., hitboxes, trajectory, show layout, replay).
+   - **CRITICAL**: Even when working inside the `windows` or `android` branch, if a shared hack (e.g., `Noclip`, `Hitboxes`, `Trajectory`, `Show Layout`, `Replay`, etc.) stops working or needs a fix that applies to both platforms, you **MUST** fix it for **both Windows and Android** — never leave the other platform broken!
+   - Never leave Windows with worse or divergent hack implementations compared to Android.
    - Only exclude features on Android if they are strictly platform-specific and unsupported there (e.g., FPS Bypass, Borderless/Exclusive Fullscreen, Resolution selector).
-2. **Keep Both UIs & Config in Sync**:
+3. **Keep Both UIs & Config in Sync**:
    - Whenever adding, fixing, or improving a hack or setting, update **all relevant layers**:
      - `src/Hacks/` (shared implementation)
      - `src/UI/Menu.cpp` & `src/UI/Theme.cpp` (Desktop Dear ImGui menu via `gd-imgui-cocos`)
      - `src/UI/MobileUI.cpp` (Android native Cocos2d menu + draggable floating button)
      - `src/Core/Config.cpp` & `src/Core/Config.hpp` (persistent config + `FastConfig` cache)
-3. **Public Text & Localisation**:
+4. **Public Text & Localisation**:
    - Keep all public documentation (`README.md`, `about.md`, `mod.json`), GitHub release notes, and in-game strings (`resources/langs/en-GB.json`) in clear, natural English.
 
 ---
