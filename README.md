@@ -56,10 +56,12 @@
 
 ```text
 Axis/
+├── AGENTS.md                 # Persistent context & development rules
 ├── CMakeLists.txt
 ├── mod.json
 ├── about.md
 ├── logo.png
+├── LICENSE
 ├── bin/
 │   └── axis.geode          # Prebuilt multi-platform package (Win64, Android64, Android32)
 ├── resources/
@@ -89,9 +91,13 @@ Axis/
 
 ## Building
 
+Requires **Geode SDK `v6.0.0-beta.3`** and **Geode CLI `>= 4.0.0`** (C++20).
+
 ### Local (Geode CLI)
 ```bash
-geode build
+geode build -p windows -- -DCMAKE_BUILD_TYPE=Release
+geode build -p android64 -- -DCMAKE_BUILD_TYPE=Release
+geode build -p android32 -- -DCMAKE_BUILD_TYPE=Release
 ```
 
 ### GitHub Actions
