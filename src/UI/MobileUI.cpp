@@ -3,6 +3,7 @@
 #include "../Core/Config.hpp"
 #include "../Core/Localisation.hpp"
 #include "../Hacks/Hacks.hpp"
+#include "../Hacks/FrameCounter.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCTouchDispatcher.hpp>
@@ -523,8 +524,13 @@ protected:
         okLbl->setColor({255, 255, 255});
         okSpr->addChildAtPosition(okLbl, Anchor::Center);
         auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this, onConfirm](auto) {
-            if (onConfirm) onConfirm();
+            auto cb = onConfirm;
             this->onClose(nullptr);
+            if (cb) {
+                geode::Loader::get()->queueInMainThread([cb = std::move(cb)]() mutable {
+                    cb();
+                });
+            }
         });
         btnMenu->addChildAtPosition(okBtn, Anchor::Right, {-52.0f, 0.0f});
 
@@ -534,8 +540,10 @@ protected:
 
 class AxisMobileMenu;
 class AxisMacroPopup;
+class AxisPlaybackPopup;
 static AxisMobileMenu* s_activeMenu = nullptr;
 static AxisMacroPopup* s_activeMacroPopup = nullptr;
+static AxisPlaybackPopup* s_activePlaybackPopup = nullptr;
 static int s_selectedTabIndex = 1; // 0 = Favorites, 1 = Level (opened by default)
 
 // ============================================================================
@@ -603,6 +611,7 @@ protected:
 
         m_input = TextInput::create(160.0f, "Value");
         m_input->setCommonFilter(isInt ? CommonFilter::Int : CommonFilter::Float);
+        m_input->setNumericMode(true);
         m_input->setString(isInt
             ? fmt::format("{}", static_cast<int>(std::lround(currentVal)))
             : fmt::format("{:.{}f}", currentVal, decimals));
@@ -632,17 +641,25 @@ protected:
     }
 
     void applyAndClose() {
+        std::string s;
         if (m_input) {
-            std::string s = m_input->getString();
-            if (!s.empty() && s != "-" && s != ".") {
-                try {
-                    float val = std::clamp(std::stof(s), m_min, m_max);
-                    if (m_isInt) val = std::round(val);
-                    if (m_onApply) m_onApply(val);
-                } catch (...) {}
-            }
+            s = m_input->getString();
+            m_input->unfocus();
         }
+        auto cb = std::move(m_onApply);
+        float minV = m_min;
+        float maxV = m_max;
+        bool isInt = m_isInt;
         this->onClose(nullptr);
+        if (!s.empty() && s != "-" && s != "." && cb) {
+            try {
+                float val = std::clamp(std::stof(s), minV, maxV);
+                if (isInt) val = std::round(val);
+                geode::Loader::get()->queueInMainThread([cb = std::move(cb), val]() mutable {
+                    cb(val);
+                });
+            } catch (...) {}
+        }
     }
 };
 
@@ -710,10 +727,18 @@ protected:
         okSpr->addChildAtPosition(okLbl, Anchor::Center, {7.0f, 0.0f});
 
         auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this](auto) {
-            if (m_input && m_onApply) {
-                m_onApply(m_input->getString());
+            std::string val;
+            if (m_input) {
+                val = m_input->getString();
+                m_input->unfocus();
             }
+            auto cb = std::move(m_onApply);
             this->onClose(nullptr);
+            if (cb) {
+                geode::Loader::get()->queueInMainThread([cb = std::move(cb), val = std::move(val)]() mutable {
+                    cb(val);
+                });
+            }
         });
         okMenu->addChildAtPosition(okBtn, Anchor::Center);
         m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 20.0f});
@@ -1725,6 +1750,7 @@ protected:
         m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, listSize.height * 0.5f + 10.0f});
 
         auto* scroll = ScrollLayer::create(listSize);
+        scroll->setAnchorPoint({0.0f, 0.0f});
         scroll->setStealingTouches(true);
         scroll->setCancelTouchLimit(8.0f);
         scroll->setPosition({(m_size.width - listSize.width) * 0.5f - 4.0f, 10.0f});
@@ -3260,6 +3286,7 @@ protected:
 
         CCSize listSize{hostSize.width - 10.0f, hostSize.height - 38.0f};
         auto* scroll = ScrollLayer::create(listSize);
+        scroll->setAnchorPoint({0.0f, 0.0f});
         scroll->setStealingTouches(true);
         scroll->setCancelTouchLimit(8.0f);
         scroll->setPosition({2.0f, 2.0f});
@@ -3323,6 +3350,7 @@ protected:
         CCSize listSize{hostSize.width - 10.0f, hostSize.height - 6.0f};
 
         auto* scroll = ScrollLayer::create(listSize);
+        scroll->setAnchorPoint({0.0f, 0.0f});
         scroll->setStealingTouches(true);
         scroll->setCancelTouchLimit(8.0f);
         scroll->setPosition({2.0f, 3.0f});
@@ -3716,15 +3744,15 @@ protected:
 
                 auto* nameLbl = CCLabelBMFont::create(f.c_str(), "bigFont.fnt");
                 nameLbl->setAnchorPoint({0.0f, 0.5f});
-                nameLbl->limitLabelWidth(rowW - 86.0f, 0.34f, 0.15f);
+                nameLbl->limitLabelWidth(rowW - 102.0f, 0.33f, 0.14f);
                 nameLbl->setColor(sel ? acc : ccColor3B{242, 244, 252});
-                menu->addChildAtPosition(nameLbl, Anchor::Left, {9.0f, 0.0f});
+                menu->addChildAtPosition(nameLbl, Anchor::Left, {8.0f, 0.0f});
 
                 auto* loadBg = NineSlice::create("square02b_001.png");
-                loadBg->setContentSize({42.0f, 20.0f});
+                loadBg->setContentSize({38.0f, 20.0f});
                 loadBg->setColor(sel ? acc : ccColor3B{48, 49, 72});
                 auto* loadLbl = CCLabelBMFont::create("Load", "bigFont.fnt");
-                loadLbl->setScale(0.29f);
+                loadLbl->setScale(0.28f);
                 loadLbl->setColor(sel ? ccColor3B{20, 20, 34} : ccColor3B{240, 242, 252});
                 loadBg->addChildAtPosition(loadLbl, Anchor::Center);
                 auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [this, f](auto) {
@@ -3733,7 +3761,29 @@ protected:
                     hacks::loadReplay(f);
                     refreshAll();
                 });
-                menu->addChildAtPosition(loadBtn, Anchor::Right, {-48.0f, 0.0f});
+                menu->addChildAtPosition(loadBtn, Anchor::Right, {-66.0f, 0.0f});
+
+                auto* renBg = NineSlice::create("square02b_001.png");
+                renBg->setContentSize({20.0f, 20.0f});
+                renBg->setColor({55, 58, 88});
+                if (auto* pIc = makeIconSprite("axis_ic_pencil.png"_spr, 10.0f, acc)) {
+                    renBg->addChildAtPosition(pIc, Anchor::Center);
+                }
+                auto* renBtn = CCMenuItemExt::createSpriteExtra(renBg, [this, f](auto) {
+                    geode::WeakRef<AxisMacroPopup> self(this);
+                    if (auto* pop = AxisTextEditPopup::create(
+                        "Rename Macro",
+                        f,
+                        f,
+                        [self, f](std::string const& newName) {
+                            hacks::renameReplay(f, newName);
+                            if (auto p = self.lock()) p->refreshAll();
+                        }
+                    )) {
+                        pop->show();
+                    }
+                });
+                menu->addChildAtPosition(renBtn, Anchor::Right, {-36.0f, 0.0f});
 
                 auto* delBg = NineSlice::create("square02b_001.png");
                 delBg->setContentSize({20.0f, 20.0f});
@@ -3742,14 +3792,15 @@ protected:
                     delBg->addChildAtPosition(tIc, Anchor::Center);
                 }
                 auto* delBtn = CCMenuItemExt::createSpriteExtra(delBg, [this, f](auto) {
+                    geode::WeakRef<AxisMacroPopup> self(this);
                     if (auto* pop = AxisConfirmPopup::create(
                         "Delete Macro",
                         fmt::format("Are you sure you want to delete \"{}\"?", f),
                         "Delete",
-                        [this, f] {
+                        [self, f] {
                             Config::get().setString("replay.filename", f);
                             hacks::deleteCurrentReplay();
-                            refreshAll();
+                            if (auto p = self.lock()) p->refreshAll();
                         }
                     )) {
                         pop->show();
@@ -3818,6 +3869,12 @@ protected:
         m_actionsLbl->setScale(0.65f);
         m_actionsLbl->setColor({180, 185, 208});
         topMenu->addChildAtPosition(m_actionsLbl, Anchor::Left, {162.0f, 0.0f});
+
+        auto* showBtn = makeFlatBtn(86.0f, 20.0f, "Showcases", "axis_ic_timer.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [this] {
+            this->onClose(nullptr);
+            MobileUI::get().openPlaybackPopup();
+        });
+        topMenu->addChildAtPosition(showBtn, Anchor::Right, {-74.0f, 0.0f});
 
         auto* closeBg = NineSlice::create("square02b_001.png");
         closeBg->setContentSize({20.0f, 20.0f});
@@ -3895,11 +3952,12 @@ protected:
         fnBg->addChildAtPosition(m_fileLbl, Anchor::Left, {24.0f, 0.0f});
 
         auto* fnBtn = CCMenuItemExt::createSpriteExtra(fnBg, [this](auto) {
+            geode::WeakRef<AxisMacroPopup> self(this);
             std::string cur = Config::get().getString("replay.filename", "axis_replay");
-            if (auto* pop = AxisTextEditPopup::create("Macro Name", cur, "axis_replay", [this](std::string const& s) {
+            if (auto* pop = AxisTextEditPopup::create("Macro Name", cur, "axis_replay", [self](std::string const& s) {
                 Config::get().setString("replay.filename", s);
                 Config::get().markDirty();
-                refreshAll();
+                if (auto p = self.lock()) p->refreshAll();
             })) {
                 pop->show();
             }
@@ -3982,6 +4040,7 @@ protected:
 
         CCSize listSz{kRightW - 16.0f, kBodyH - 32.0f};
         m_libScroll = ScrollLayer::create(listSz);
+        m_libScroll->setAnchorPoint({0.0f, 0.0f});
         m_libScroll->setStealingTouches(true);
         m_libScroll->setCancelTouchLimit(8.0f);
         m_libScroll->setPosition({4.0f, 5.0f});
@@ -3999,6 +4058,624 @@ protected:
         Config::get().flushSave(true);
         if (s_activeMacroPopup == this) {
             s_activeMacroPopup = nullptr;
+        }
+        Popup::onClose(sender);
+    }
+};
+
+// ============================================================================
+// AxisPlaybackPopup: Dedicated Playback & Frame Counter Studio
+// Select saved macro -> Analyze 240 TPS -> Ready Playback (Save / Load / Rename / Delete)
+// ============================================================================
+class AxisPlaybackPopup : public geode::Popup {
+public:
+    static AxisPlaybackPopup* create() {
+        auto* ret = new AxisPlaybackPopup();
+        if (ret && ret->initStudio()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    ~AxisPlaybackPopup() override {
+        if (s_activePlaybackPopup == this) {
+            s_activePlaybackPopup = nullptr;
+        }
+    }
+
+private:
+    NineSlice* m_statusBg = nullptr;
+    CCLabelBMFont* m_statusLbl = nullptr;
+    CCLabelBMFont* m_progressLbl = nullptr;
+    CCLabelBMFont* m_analyzeBtnLbl = nullptr;
+    NineSlice* m_analyzeBtnBg = nullptr;
+    CCLabelBMFont* m_playToggleLbl = nullptr;
+    NineSlice* m_playToggleBg = nullptr;
+
+    CCLabelBMFont* m_macroHeaderLbl = nullptr;
+    ScrollLayer* m_macroScroll = nullptr;
+    CCLabelBMFont* m_pbHeaderLbl = nullptr;
+    ScrollLayer* m_pbScroll = nullptr;
+
+    std::string m_selectedMacro;
+    bool m_wasAnalyzing = false;
+
+    CCMenuItemSpriteExtra* makeFlatBtn(
+        float w,
+        float h,
+        std::string const& text,
+        char const* iconPath,
+        ccColor3B bgCol,
+        ccColor3B fgCol,
+        ccColor3B iconCol,
+        std::function<void()> cb
+    ) {
+        auto* spr = NineSlice::create("square02b_001.png");
+        spr->setContentSize({w, h});
+        spr->setColor(bgCol);
+        spr->setOpacity(235);
+
+        bool hasIcon = false;
+        if (auto* ic = makeIconSprite(iconPath, 10.5f, iconCol)) {
+            spr->addChildAtPosition(ic, Anchor::Left, {11.0f, 0.0f});
+            hasIcon = true;
+        }
+        auto* lbl = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
+        lbl->limitLabelWidth(w - (hasIcon ? 26.0f : 10.0f), 0.32f, 0.15f);
+        lbl->setColor(fgCol);
+        spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 6.0f : 0.0f, 0.0f});
+
+        return CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
+            if (cb) cb();
+        });
+    }
+
+    void addCompactToggleChip(CCNode* parentMenu, float cx, float cy, float w, float h, std::string const& label, std::string const& key) {
+        bool cur = Config::get().getBool(key, false);
+        auto* bg = NineSlice::create("square02b_001.png");
+        bg->setContentSize({w, h});
+        bg->setColor(getCardBgColor(cur));
+        bg->setOpacity(cur ? 225 : 165);
+        bg->setPosition({cx, cy});
+        parentMenu->addChild(bg, -1);
+
+        auto* tg = CCMenuItemExt::createTogglerWithStandardSprites(0.50f, [key, bg](CCMenuItemToggler* s) {
+            bool nv = !s->isToggled();
+            Config::get().setBool(key, nv);
+            Config::get().markDirty();
+            if (bg) {
+                bg->setColor(getCardBgColor(nv));
+                bg->setOpacity(nv ? 225 : 165);
+            }
+        });
+        tg->toggle(cur);
+        tg->setPosition({cx - w * 0.5f + 12.0f, cy});
+        parentMenu->addChild(tg, 1);
+
+        auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
+        lbl->setAnchorPoint({0.0f, 0.5f});
+        lbl->limitLabelWidth(w - 26.0f, 0.28f, 0.14f);
+        lbl->setColor({236, 238, 248});
+        lbl->setPosition({cx - w * 0.5f + 22.0f, cy});
+        parentMenu->addChild(lbl, 1);
+
+        auto* hit = CCNode::create();
+        hit->setContentSize({w - 4.0f, h});
+        auto* tap = CCMenuItemExt::createSpriteExtra(hit, [tg](auto) {
+            if (tg) tg->activate();
+        });
+        tap->m_scaleMultiplier = 1.0f;
+        tap->setPosition({cx, cy});
+        parentMenu->addChild(tap, 0);
+    }
+
+    void refreshHeaderAndControls() {
+        auto st = hacks::frame_counter::getStatus();
+        auto acc = getAccentColor();
+
+        if (m_statusBg && m_statusLbl) {
+            if (st.analyzing) {
+                m_statusBg->setColor({220, 150, 45});
+                m_statusLbl->setString("ANALYZE");
+                m_statusLbl->setColor({20, 20, 32});
+            } else if (st.playbackActive) {
+                bool playing = (Config::get().getInt("replay.state", 0) == 2);
+                m_statusBg->setColor(playing ? ccColor3B{72, 200, 115} : acc);
+                m_statusLbl->setString(playing ? "PLAYING" : "READY");
+                m_statusLbl->setColor({20, 20, 32});
+            } else {
+                m_statusBg->setColor({55, 57, 82});
+                m_statusLbl->setString("IDLE");
+                m_statusLbl->setColor({210, 214, 232});
+            }
+        }
+
+        if (m_progressLbl) {
+            m_progressLbl->setString(st.statusText.c_str());
+            m_progressLbl->limitLabelWidth(182.0f, 0.54f, 0.25f);
+        }
+
+        if (m_analyzeBtnBg && m_analyzeBtnLbl) {
+            m_analyzeBtnBg->setColor(st.analyzing ? ccColor3B{175, 50, 75} : acc);
+            m_analyzeBtnLbl->setString(st.analyzing ? "Cancel" : "Analyze Macro");
+            m_analyzeBtnLbl->setColor(st.analyzing ? ccColor3B{255, 255, 255} : ccColor3B{20, 20, 34});
+        }
+
+        if (m_playToggleBg && m_playToggleLbl) {
+            bool isPlaying = (Config::get().getInt("replay.state", 0) == 2) && st.playbackActive;
+            m_playToggleBg->setColor(isPlaying ? ccColor3B{72, 200, 115} : getCardBgColor(false));
+            m_playToggleLbl->setString(isPlaying ? "Stop" : "Play");
+            m_playToggleLbl->setColor(isPlaying ? ccColor3B{20, 20, 34} : ccColor3B{242, 244, 252});
+        }
+    }
+
+    void rebuildMacroSelector() {
+        if (!m_macroScroll) return;
+        m_macroScroll->m_contentLayer->removeAllChildren();
+
+        auto macros = hacks::listReplays();
+        if (m_selectedMacro.empty()) {
+            std::string cur = Config::get().getString("replay.filename", "");
+            if (!cur.empty() && std::find(macros.begin(), macros.end(), cur) != macros.end()) {
+                m_selectedMacro = cur;
+            } else if (!macros.empty()) {
+                m_selectedMacro = macros.front();
+            }
+        } else if (!macros.empty() && std::find(macros.begin(), macros.end(), m_selectedMacro) == macros.end()) {
+            m_selectedMacro = macros.front();
+        }
+
+        if (m_macroHeaderLbl) {
+            m_macroHeaderLbl->setString(fmt::format("1. Saved Macros ({})", macros.size()).c_str());
+        }
+
+        float rowW = m_macroScroll->getContentWidth() - 4.0f;
+        if (macros.empty()) {
+            auto* row = CCNode::create();
+            row->setContentSize({rowW, 42.0f});
+            auto* lbl = CCLabelBMFont::create("No saved macros.\nRecord one in Bot menu.", "chatFont.fnt");
+            lbl->setAlignment(CCTextAlignment::kCCTextAlignmentCenter);
+            lbl->setScale(0.60f);
+            lbl->setColor({170, 175, 198});
+            row->addChildAtPosition(lbl, Anchor::Center);
+            m_macroScroll->m_contentLayer->addChild(row);
+        } else {
+            auto acc = getAccentColor();
+            for (auto const& m : macros) {
+                bool sel = (m == m_selectedMacro);
+                auto* menu = CCMenu::create();
+                menu->setContentSize({rowW, 24.0f});
+
+                auto* bg = NineSlice::create("square02b_001.png");
+                bg->setContentSize({rowW, 22.0f});
+                bg->setColor(sel ? acc : getCardBgColor(false));
+                bg->setOpacity(sel ? 235 : 165);
+
+                auto* lbl = CCLabelBMFont::create(m.c_str(), "bigFont.fnt");
+                lbl->setAnchorPoint({0.0f, 0.5f});
+                lbl->limitLabelWidth(rowW - 16.0f, 0.30f, 0.14f);
+                lbl->setColor(sel ? ccColor3B{20, 20, 34} : ccColor3B{240, 242, 252});
+                bg->addChildAtPosition(lbl, Anchor::Left, {8.0f, 0.0f});
+
+                auto* btn = CCMenuItemExt::createSpriteExtra(bg, [this, m](auto) {
+                    m_selectedMacro = m;
+                    rebuildMacroSelector();
+                });
+                btn->m_scaleMultiplier = 1.02f;
+                menu->addChildAtPosition(btn, Anchor::Center);
+                m_macroScroll->m_contentLayer->addChild(menu);
+            }
+        }
+        m_macroScroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(2.5f));
+        m_macroScroll->scrollToTop();
+    }
+
+    void rebuildPlaybacksList() {
+        if (!m_pbScroll) return;
+        m_pbScroll->m_contentLayer->removeAllChildren();
+
+        auto pbs = hacks::frame_counter::listPlaybacks();
+        std::string activeName = hacks::frame_counter::getActivePlaybackName();
+        bool activeOn = hacks::frame_counter::isPlaybackCounterActive();
+
+        if (m_pbHeaderLbl) {
+            m_pbHeaderLbl->setString(fmt::format("2. Showcases ({})", pbs.size()).c_str());
+        }
+
+        float rowW = m_pbScroll->getContentWidth() - 4.0f;
+        if (pbs.empty()) {
+            auto* row = CCNode::create();
+            row->setContentSize({rowW, 64.0f});
+            auto* lbl = CCLabelBMFont::create(
+                "No showcases yet.\nSelect a macro on the left\nand tap Create Showcase!",
+                "chatFont.fnt"
+            );
+            lbl->setAlignment(CCTextAlignment::kCCTextAlignmentCenter);
+            lbl->setScale(0.60f);
+            lbl->setColor({170, 175, 198});
+            row->addChildAtPosition(lbl, Anchor::Center);
+            m_pbScroll->m_contentLayer->addChild(row);
+        } else {
+            auto acc = getAccentColor();
+            for (auto const& pb : pbs) {
+                bool sel = activeOn && (pb.name == activeName);
+                auto* menu = CCMenu::create();
+                menu->setContentSize({rowW, 34.0f});
+
+                auto* bg = NineSlice::create("square02b_001.png");
+                bg->setContentSize({rowW, 32.0f});
+                bg->setColor(getCardBgColor(sel));
+                bg->setOpacity(sel ? 230 : 170);
+                menu->addChildAtPosition(bg, Anchor::Center);
+
+                float rightReserve = pb.savedToDisk ? 96.0f : 116.0f;
+                std::string dispTitle = pb.savedToDisk ? pb.name : fmt::format("* {}", pb.name);
+                auto* nameLbl = CCLabelBMFont::create(dispTitle.c_str(), "bigFont.fnt");
+                nameLbl->setAnchorPoint({0.0f, 0.5f});
+                nameLbl->limitLabelWidth(rowW - rightReserve, 0.30f, 0.14f);
+                nameLbl->setColor(sel ? acc : (pb.savedToDisk ? ccColor3B{242, 244, 252} : ccColor3B{255, 210, 120}));
+                menu->addChildAtPosition(nameLbl, Anchor::TopLeft, {8.0f, -9.5f});
+
+                auto* metaLbl = CCLabelBMFont::create(
+                    fmt::format("{}  |  {} tim  |  {}x 0-1f",
+                        pb.savedToDisk ? "Saved" : "Unsaved",
+                        pb.trackedCount,
+                        pb.oneFrameCount).c_str(),
+                    "chatFont.fnt"
+                );
+                metaLbl->setAnchorPoint({0.0f, 0.5f});
+                metaLbl->limitLabelWidth(rowW - rightReserve, 0.52f, 0.24f);
+                metaLbl->setColor(pb.savedToDisk ? ccColor3B{165, 175, 200} : ccColor3B{235, 185, 105});
+                menu->addChildAtPosition(metaLbl, Anchor::BottomLeft, {8.0f, 9.0f});
+
+                auto* loadBg = NineSlice::create("square02b_001.png");
+                loadBg->setContentSize({pb.savedToDisk ? 38.0f : 34.0f, 20.0f});
+                loadBg->setColor(sel ? acc : ccColor3B{48, 49, 72});
+                auto* loadLbl = CCLabelBMFont::create(sel ? "On" : "Play", "bigFont.fnt");
+                loadLbl->setScale(0.26f);
+                loadLbl->setColor(sel ? ccColor3B{20, 20, 34} : ccColor3B{240, 242, 252});
+                loadBg->addChildAtPosition(loadLbl, Anchor::Center);
+                auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [this, pb](auto) {
+                    hacks::frame_counter::loadPlayback(pb.name, true, true);
+                    refreshAll();
+                });
+                menu->addChildAtPosition(loadBtn, Anchor::Right, {pb.savedToDisk ? -66.0f : -84.0f, 0.0f});
+
+                if (!pb.savedToDisk) {
+                    auto* saveBg = NineSlice::create("square02b_001.png");
+                    saveBg->setContentSize({20.0f, 20.0f});
+                    saveBg->setColor({55, 145, 92});
+                    if (auto* sIc = makeIconSprite("axis_ic_save.png"_spr, 10.0f, {255, 255, 255})) {
+                        saveBg->addChildAtPosition(sIc, Anchor::Center);
+                    }
+                    auto* saveBtn = CCMenuItemExt::createSpriteExtra(saveBg, [this, pb](auto) {
+                        geode::WeakRef<AxisPlaybackPopup> self(this);
+                        std::string pbName = pb.name;
+                        if (auto* pop = AxisTextEditPopup::create(
+                            "Save Showcase",
+                            pbName,
+                            pbName,
+                            [self, pbName](std::string const& saveName) {
+                                hacks::frame_counter::saveShowcaseByName(pbName, saveName, true);
+                                if (auto p = self.lock()) p->refreshAll();
+                            }
+                        )) {
+                            pop->show();
+                        }
+                    });
+                    menu->addChildAtPosition(saveBtn, Anchor::Right, {-56.0f, 0.0f});
+                }
+
+                auto* renBg = NineSlice::create("square02b_001.png");
+                renBg->setContentSize({20.0f, 20.0f});
+                renBg->setColor({55, 58, 88});
+                if (auto* pIc = makeIconSprite("axis_ic_pencil.png"_spr, 10.0f, acc)) {
+                    renBg->addChildAtPosition(pIc, Anchor::Center);
+                }
+                auto* renBtn = CCMenuItemExt::createSpriteExtra(renBg, [this, pb](auto) {
+                    geode::WeakRef<AxisPlaybackPopup> self(this);
+                    std::string pbName = pb.name;
+                    if (auto* pop = AxisTextEditPopup::create(
+                        "Rename Showcase",
+                        pbName,
+                        pbName,
+                        [self, pbName](std::string const& newName) {
+                            hacks::frame_counter::renamePlayback(pbName, newName);
+                            if (auto p = self.lock()) p->refreshAll();
+                        }
+                    )) {
+                        pop->show();
+                    }
+                });
+                menu->addChildAtPosition(renBtn, Anchor::Right, {pb.savedToDisk ? -36.0f : -34.0f, 0.0f});
+
+                auto* delBg = NineSlice::create("square02b_001.png");
+                delBg->setContentSize({20.0f, 20.0f});
+                delBg->setColor({165, 50, 72});
+                if (auto* tIc = makeIconSprite("axis_ic_trash_2.png"_spr, 10.5f, {255, 255, 255})) {
+                    delBg->addChildAtPosition(tIc, Anchor::Center);
+                }
+                auto* delBtn = CCMenuItemExt::createSpriteExtra(delBg, [this, pb](auto) {
+                    geode::WeakRef<AxisPlaybackPopup> self(this);
+                    std::string pbName = pb.name;
+                    if (auto* pop = AxisConfirmPopup::create(
+                        "Delete Showcase",
+                        fmt::format("Are you sure you want to delete showcase \"{}\"?", pbName),
+                        "Delete",
+                        [self, pbName] {
+                            hacks::frame_counter::deletePlayback(pbName);
+                            if (auto p = self.lock()) p->refreshAll();
+                        }
+                    )) {
+                        pop->show();
+                    }
+                });
+                menu->addChildAtPosition(delBtn, Anchor::Right, {pb.savedToDisk ? -13.0f : -12.0f, 0.0f});
+
+                m_pbScroll->m_contentLayer->addChild(menu);
+            }
+        }
+        m_pbScroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
+        m_pbScroll->scrollToTop();
+    }
+
+    void openShowcaseSettings() {
+        geode::WeakRef<AxisPlaybackPopup> self(this);
+        auto* pop = AxisMobileOptionsPopup::create("Frame Window Settings", [self](MobileContentBuilder& b) {
+            b.addHeader("Analysis & Counter");
+            b.addToggle("Include Releases", "frame_counter.include_releases", nullptr, [self](bool) {
+                hacks::frame_counter::onSettingsChanged();
+                if (auto p = self.lock()) p->refreshAll();
+            });
+            b.addToggle("World Markers", "frame_counter.world_markers");
+
+            b.addHeader("HUD Appearance");
+            b.addFloatSlider("HUD Scale", "frame_counter.hud_scale", 0.50f, 2.00f, 2, "x", [](float) {
+                hacks::frame_counter::onSettingsChanged();
+            });
+
+            b.addHeader("Procedural Bell SFX");
+            b.addToggle("Bell SFX", "frame_counter.sfx_enabled");
+            b.addFloatSlider("SFX Volume", "frame_counter.sfx_volume", 0.00f, 1.00f, 2, "");
+            b.addSplitButtons(
+                "Test 0-1f Bell", [] { hacks::frame_counter::previewBucketSfx(8); },
+                "Reload SFX", [] { hacks::frame_counter::reloadSfx(); },
+                true, false, "axis_ic_play.png"_spr, "axis_ic_settings.png"_spr
+            );
+            b.addButton("Open SFX Folder", [] {
+                hacks::frame_counter::openSfxFolder();
+            }, false, "axis_ic_folder_open.png"_spr);
+        });
+        if (pop) pop->show();
+    }
+
+    void refreshAll() {
+        refreshHeaderAndControls();
+        rebuildMacroSelector();
+        rebuildPlaybacksList();
+    }
+
+    bool initStudio() {
+        if (!Popup::init(464.0f, 268.0f)) return false;
+        s_activePlaybackPopup = this;
+
+        m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
+
+        auto acc = getAccentColor();
+        auto bgCol = getPanelBgColor();
+        auto subCol = getSubPanelBgColor();
+
+        auto* border = NineSlice::create("square02b_001.png");
+        border->setContentSize(m_size + CCSize{2.5f, 2.5f});
+        border->setColor(acc);
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+
+        auto* panel = NineSlice::create("square02b_001.png");
+        panel->setContentSize(m_size);
+        panel->setColor(bgCol);
+        m_mainLayer->addChildAtPosition(panel, Anchor::Center);
+
+        auto* topMenu = CCMenu::create();
+        topMenu->setContentSize({m_size.width, 32.0f});
+        m_mainLayer->addChildAtPosition(topMenu, Anchor::Top, {0.0f, -16.0f});
+
+        if (auto* tIc = makeIconSprite("axis_ic_timer.png"_spr, 15.0f, acc)) {
+            topMenu->addChildAtPosition(tIc, Anchor::Left, {18.0f, 0.0f});
+        }
+        auto* titleLbl = CCLabelBMFont::create("Frame Window Showcase", "bigFont.fnt");
+        titleLbl->setScale(0.44f);
+        titleLbl->setAnchorPoint({0.0f, 0.5f});
+        titleLbl->setColor({245, 246, 252});
+        topMenu->addChildAtPosition(titleLbl, Anchor::Left, {32.0f, 0.0f});
+
+        m_statusBg = NineSlice::create("square02b_001.png");
+        m_statusBg->setContentSize({54.0f, 16.0f});
+        m_statusLbl = CCLabelBMFont::create("IDLE", "bigFont.fnt");
+        m_statusLbl->setScale(0.26f);
+        m_statusBg->addChildAtPosition(m_statusLbl, Anchor::Center);
+        topMenu->addChildAtPosition(m_statusBg, Anchor::Left, {246.0f, 0.0f});
+
+        auto* cfgBg = NineSlice::create("square02b_001.png");
+        cfgBg->setContentSize({20.0f, 20.0f});
+        cfgBg->setColor(getCardBgColor(false));
+        if (auto* sIc = makeIconSprite("axis_ic_settings.png"_spr, 12.0f, acc)) {
+            cfgBg->addChildAtPosition(sIc, Anchor::Center);
+        }
+        auto* cfgBtn = CCMenuItemExt::createSpriteExtra(cfgBg, [this](auto) {
+            openShowcaseSettings();
+        });
+        topMenu->addChildAtPosition(cfgBtn, Anchor::Right, {-40.0f, 0.0f});
+
+        auto* closeBg = NineSlice::create("square02b_001.png");
+        closeBg->setContentSize({20.0f, 20.0f});
+        closeBg->setColor({175, 50, 75});
+        if (auto* xIc = makeIconSprite("axis_ic_x.png"_spr, 12.0f, {255, 255, 255})) {
+            closeBg->addChildAtPosition(xIc, Anchor::Center);
+        }
+        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [this](auto) {
+            this->onClose(nullptr);
+        });
+        topMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
+
+        // LEFT COLUMN: Bot Macro Selector + Analyze + Save/Play Controls
+        constexpr float kLeftW = 198.0f;
+        constexpr float kBodyH = 220.0f;
+        auto* leftBg = NineSlice::create("square02b_001.png");
+        leftBg->setContentSize({kLeftW, kBodyH});
+        leftBg->setColor(subCol);
+        leftBg->setPosition({10.0f + kLeftW * 0.5f, 10.0f + kBodyH * 0.5f});
+        m_mainLayer->addChild(leftBg, 1);
+
+        m_macroHeaderLbl = CCLabelBMFont::create("1. Bot Macros (0)", "bigFont.fnt");
+        m_macroHeaderLbl->setAnchorPoint({0.0f, 0.5f});
+        m_macroHeaderLbl->setScale(0.32f);
+        m_macroHeaderLbl->setColor(acc);
+        leftBg->addChildAtPosition(m_macroHeaderLbl, Anchor::TopLeft, {8.0f, -12.0f});
+
+        CCSize macroListSz{kLeftW - 14.0f, 90.0f};
+        m_macroScroll = ScrollLayer::create(macroListSz);
+        m_macroScroll->setAnchorPoint({0.0f, 0.0f});
+        m_macroScroll->setStealingTouches(true);
+        m_macroScroll->setCancelTouchLimit(8.0f);
+        m_macroScroll->setPosition({5.0f, kBodyH - 22.0f - macroListSz.height});
+        leftBg->addChild(m_macroScroll, 2);
+
+        m_progressLbl = CCLabelBMFont::create("Select a macro to create Showcase", "chatFont.fnt");
+        m_progressLbl->setAnchorPoint({0.5f, 0.5f});
+        m_progressLbl->limitLabelWidth(kLeftW - 16.0f, 0.54f, 0.25f);
+        m_progressLbl->setColor({185, 192, 215});
+        m_progressLbl->setPosition({kLeftW * 0.5f, kBodyH - 124.0f});
+        leftBg->addChild(m_progressLbl, 2);
+
+        auto* leftMenu = CCMenu::create();
+        leftMenu->setContentSize({kLeftW, kBodyH});
+        leftMenu->setPosition({0.0f, 0.0f});
+        leftBg->addChild(leftMenu, 3);
+
+        // Create Showcase / Cancel primary button
+        m_analyzeBtnBg = NineSlice::create("square02b_001.png");
+        m_analyzeBtnBg->setContentSize({kLeftW - 14.0f, 25.0f});
+        m_analyzeBtnBg->setColor(acc);
+        m_analyzeBtnLbl = CCLabelBMFont::create("Create Showcase", "bigFont.fnt");
+        m_analyzeBtnLbl->setScale(0.32f);
+        m_analyzeBtnLbl->setColor({20, 20, 34});
+        m_analyzeBtnBg->addChildAtPosition(m_analyzeBtnLbl, Anchor::Center);
+        auto* analyzeBtn = CCMenuItemExt::createSpriteExtra(m_analyzeBtnBg, [this](auto) {
+            if (hacks::frame_counter::getStatus().analyzing) {
+                hacks::frame_counter::cancelAnalysis();
+            } else {
+                hacks::frame_counter::analyzeMacroByName(m_selectedMacro);
+            }
+            refreshHeaderAndControls();
+        });
+        analyzeBtn->setPosition({kLeftW * 0.5f, kBodyH - 148.0f});
+        leftMenu->addChild(analyzeBtn);
+
+        // Save As | Play/Stop row
+        float halfW = (kLeftW - 18.0f) * 0.5f;
+        auto* saveAsBtn = makeFlatBtn(halfW, 24.0f, "Save...", "axis_ic_save.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [this] {
+            geode::WeakRef<AxisPlaybackPopup> self(this);
+            std::string defName = hacks::frame_counter::getActivePlaybackName();
+            if (defName.empty()) defName = m_selectedMacro.empty() ? "showcase" : m_selectedMacro;
+            if (auto* pop = AxisTextEditPopup::create("Save Showcase", defName, defName, [self](std::string const& nn) {
+                hacks::frame_counter::saveCurrentPlayback(nn, true);
+                if (auto p = self.lock()) p->refreshAll();
+            })) {
+                pop->show();
+            }
+        });
+        saveAsBtn->setPosition({kLeftW * 0.5f - halfW * 0.5f - 2.0f, kBodyH - 178.0f});
+        leftMenu->addChild(saveAsBtn);
+
+        m_playToggleBg = NineSlice::create("square02b_001.png");
+        m_playToggleBg->setContentSize({halfW, 24.0f});
+        m_playToggleBg->setColor(getCardBgColor(false));
+        m_playToggleLbl = CCLabelBMFont::create("Play", "bigFont.fnt");
+        m_playToggleLbl->setScale(0.32f);
+        m_playToggleLbl->setColor({242, 244, 252});
+        m_playToggleBg->addChildAtPosition(m_playToggleLbl, Anchor::Center);
+        auto* playBtn = CCMenuItemExt::createSpriteExtra(m_playToggleBg, [this](auto) {
+            auto st = hacks::frame_counter::getStatus();
+            int curState = Config::get().getInt("replay.state", 0);
+            if (st.playbackActive && curState == 2) {
+                Config::get().setInt("replay.state", 0);
+                Config::get().markDirty();
+                hacks::frame_counter::stopPlaybackCounter();
+            } else if (st.ready || !st.activePlaybackName.empty()) {
+                if (!st.activePlaybackName.empty()) {
+                    hacks::frame_counter::loadPlayback(st.activePlaybackName, true, false);
+                } else {
+                    Config::get().setInt("replay.state", 2);
+                    Config::get().markDirty();
+                }
+            } else {
+                hacks::showQuickToast("Create or Play a Showcase first", hacks::ToastIcon::Info, 0.8f);
+            }
+            refreshAll();
+        });
+        playBtn->setPosition({kLeftW * 0.5f + halfW * 0.5f + 2.0f, kBodyH - 178.0f});
+        leftMenu->addChild(playBtn);
+
+        // Quick Toggles Strip (Markers | SFX)
+        addCompactToggleChip(leftMenu, kLeftW * 0.5f - halfW * 0.5f - 2.0f, kBodyH - 206.0f, halfW, 22.0f, "Markers", "frame_counter.world_markers");
+        addCompactToggleChip(leftMenu, kLeftW * 0.5f + halfW * 0.5f + 2.0f, kBodyH - 206.0f, halfW, 22.0f, "Bell SFX", "frame_counter.sfx_enabled");
+
+        // RIGHT COLUMN: Session (Unsaved) + Saved Showcases Library
+        constexpr float kRightW = 240.0f;
+        auto* rightBg = NineSlice::create("square02b_001.png");
+        rightBg->setContentSize({kRightW, kBodyH});
+        rightBg->setColor(subCol);
+        rightBg->setPosition({m_size.width - 10.0f - kRightW * 0.5f, 10.0f + kBodyH * 0.5f});
+        m_mainLayer->addChild(rightBg, 1);
+
+        if (auto* pbIc = makeIconSprite("axis_ic_play_fill.png"_spr, 11.0f, acc)) {
+            rightBg->addChildAtPosition(pbIc, Anchor::TopLeft, {14.0f, -14.0f});
+        }
+        m_pbHeaderLbl = CCLabelBMFont::create("2. Showcases (0)", "bigFont.fnt");
+        m_pbHeaderLbl->setAnchorPoint({0.0f, 0.5f});
+        m_pbHeaderLbl->setScale(0.32f);
+        m_pbHeaderLbl->setColor(acc);
+        rightBg->addChildAtPosition(m_pbHeaderLbl, Anchor::TopLeft, {25.0f, -14.0f});
+
+        CCSize pbListSz{kRightW - 16.0f, kBodyH - 32.0f};
+        m_pbScroll = ScrollLayer::create(pbListSz);
+        m_pbScroll->setAnchorPoint({0.0f, 0.0f});
+        m_pbScroll->setStealingTouches(true);
+        m_pbScroll->setCancelTouchLimit(8.0f);
+        m_pbScroll->setPosition({4.0f, 5.0f});
+        rightBg->addChild(m_pbScroll, 2);
+
+        auto* pbSb = Scrollbar::create(m_pbScroll);
+        pbSb->setPosition({kRightW - 6.0f, 5.0f + pbListSz.height * 0.5f});
+        rightBg->addChild(pbSb, 3);
+
+        refreshAll();
+        this->scheduleUpdate();
+        return true;
+    }
+
+    void update(float dt) override {
+        (void)dt;
+        auto st = hacks::frame_counter::getStatus();
+        if (st.analyzing) {
+            // Drive incremental headless analysis cleanly even while paused in PauseLayer!
+            hacks::frame_counter::stepAnalysis();
+            m_wasAnalyzing = true;
+            refreshHeaderAndControls();
+        } else if (m_wasAnalyzing) {
+            m_wasAnalyzing = false;
+            refreshAll();
+        }
+    }
+
+    void onClose(CCObject* sender) override {
+        this->unscheduleUpdate();
+        Config::get().flushSave(true);
+        if (s_activePlaybackPopup == this) {
+            s_activePlaybackPopup = nullptr;
         }
         Popup::onClose(sender);
     }
@@ -4031,7 +4708,7 @@ public:
     }
 
     static bool isAnyMenuOpen() {
-        if (s_activeMacroPopup != nullptr) return true;
+        if (s_activeMacroPopup != nullptr || s_activePlaybackPopup != nullptr) return true;
 #ifdef GEODE_IS_MOBILE
         return MobileUI::get().isOpen();
 #else
@@ -4355,33 +5032,50 @@ class $modify(AxisMacroPauseHook, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
 
-        // Dedicated Macro Studio button on the right side of PauseLayer
-        CCNode* rightMenu = this->getChildByID("right-button-menu");
+        // Dedicated PauseLayer dock menu for compact Bot button + Showcase / Frame Window button directly below
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        bool hasRightMenu = this->getChildByID("right-button-menu") != nullptr;
+        auto* dockMenu = CCMenu::create();
+        dockMenu->setID("axis-pause-dock-menu"_spr);
+        dockMenu->setPosition({hasRightMenu ? winSize.width - 74.0f : winSize.width - 34.0f, winSize.height * 0.5f});
+        this->addChild(dockMenu, 10);
+
         CCSprite* btnSpr = nullptr;
-        if (auto* botIcon = makeIconSprite("axis_ic_bot.png"_spr, 22.0f, {255, 255, 255})) {
+        if (auto* botIcon = makeIconSprite("axis_ic_bot.png"_spr, 18.0f, {255, 255, 255})) {
             btnSpr = CircleButtonSprite::create(botIcon, CircleBaseColor::DarkPurple, CircleBaseSize::Small);
         }
         if (!btnSpr) {
             btnSpr = CCSprite::createWithSpriteFrameName("GJ_playBtn2_001.png");
-            if (btnSpr) btnSpr->setScale(0.35f);
+            if (btnSpr) btnSpr->setScale(0.28f);
+        } else {
+            btnSpr->setScale(0.76f);
         }
         if (btnSpr) {
             auto* macroBtn = CCMenuItemExt::createSpriteExtra(btnSpr, [](auto) {
                 MobileUI::get().openXdBotPopup();
             });
             macroBtn->setID("axis-macro-pause-button"_spr);
-            if (rightMenu) {
-                rightMenu->addChild(macroBtn);
-                rightMenu->updateLayout();
-            } else {
-                auto* fallbackMenu = CCMenu::create();
-                fallbackMenu->setID("axis-macro-fallback-menu"_spr);
-                auto winSize = CCDirector::sharedDirector()->getWinSize();
-                macroBtn->setPosition({winSize.width - 34.0f, winSize.height * 0.5f + 56.0f});
-                fallbackMenu->setPosition({0.0f, 0.0f});
-                fallbackMenu->addChild(macroBtn);
-                this->addChild(fallbackMenu, 10);
-            }
+            macroBtn->setPosition({0.0f, 18.0f});
+            dockMenu->addChild(macroBtn);
+        }
+
+        CCSprite* pbSpr = nullptr;
+        if (auto* pbIcon = makeIconSprite("axis_ic_timer.png"_spr, 18.0f, {255, 255, 255})) {
+            pbSpr = CircleButtonSprite::create(pbIcon, CircleBaseColor::DarkAqua, CircleBaseSize::Small);
+        }
+        if (!pbSpr) {
+            pbSpr = CCSprite::createWithSpriteFrameName("GJ_playBtn2_001.png");
+            if (pbSpr) pbSpr->setScale(0.28f);
+        } else {
+            pbSpr->setScale(0.76f);
+        }
+        if (pbSpr) {
+            auto* playbackBtn = CCMenuItemExt::createSpriteExtra(pbSpr, [](auto) {
+                MobileUI::get().openPlaybackPopup();
+            });
+            playbackBtn->setID("axis-playback-pause-button"_spr);
+            playbackBtn->setPosition({0.0f, -18.0f});
+            dockMenu->addChild(playbackBtn);
         }
 
 #ifdef GEODE_IS_MOBILE
@@ -4465,6 +5159,13 @@ bool MobileUI::isOpen() const {
 void MobileUI::openXdBotPopup() {
     if (s_activeMacroPopup) return;
     if (auto* pop = AxisMacroPopup::create()) {
+        pop->show();
+    }
+}
+
+void MobileUI::openPlaybackPopup() {
+    if (s_activePlaybackPopup) return;
+    if (auto* pop = AxisPlaybackPopup::create()) {
         pop->show();
     }
 }

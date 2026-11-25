@@ -1,5 +1,6 @@
 #include "Config.hpp"
 #include "../Hacks/Hacks.hpp"
+#include <asp/fs/std.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -290,6 +291,14 @@ void Config::applyDefaults() {
     m_bools["replay.block_inputs"] = true;
     m_ints["replay.convert_format"] = 0; // 0 = .json, 1 = .gdr
 
+    // Frame Window Showcase internal settings
+    m_floats["frame_counter.hud_scale"] = 1.0f;
+    m_floats["frame_counter.hud_opacity"] = 0.0f;
+    m_bools["frame_counter.world_markers"] = true;
+    m_bools["frame_counter.include_releases"] = true;
+    m_bools["frame_counter.sfx_enabled"] = true;
+    m_floats["frame_counter.sfx_volume"] = 0.85f;
+
     // Register flagged cheat keys (demonListOnly = flagged strictly on DemonList/Axis, allowed on Leaderboards)
     registerCheatKey("bypass.anti_kick", "Anti-Kick");
     registerCheatKey("creator.level_edit", "Level Edit");
@@ -419,10 +428,17 @@ void Config::syncFastCache() {
     f.accuratePercentageBetter = getBool("cosmetic.accurate_percentage.better_calc", true);
     f.accuratePercentageDecimals = std::clamp(getInt("cosmetic.accurate_percentage.decimals", 2), 0, 8);
     f.smoothEditorTrail = getBool("creator.smooth_editor_trail", false);
+
+    f.frameCounterHudScale = std::clamp(getFloat("frame_counter.hud_scale", 1.0f), 0.5f, 2.0f);
+    f.frameCounterHudOpacity = std::clamp(getFloat("frame_counter.hud_opacity", 0.0f), 0.0f, 1.0f);
+    f.frameCounterWorldMarkers = getBool("frame_counter.world_markers", true);
+    f.frameCounterIncludeReleases = getBool("frame_counter.include_releases", true);
+    f.frameCounterSfxEnabled = getBool("frame_counter.sfx_enabled", true);
+    f.frameCounterSfxVolume = std::clamp(getFloat("frame_counter.sfx_volume", 0.85f), 0.0f, 1.0f);
 }
 
 void Config::load() {
-    auto path = Mod::get()->getSaveDir() / "axis_config.json";
+    auto path = Mod::get()->getSaveDir().toStdPath().unwrapOrDefault() / "axis_config.json";
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return;
 
@@ -577,6 +593,13 @@ void Config::load() {
         m_bools["level.show_trajectory.hitbox"] = true;
         save();
     }
+    if (ver < 11) {
+        m_ints["config.version"] = 11;
+        m_bools["frame_counter.include_releases"] = true;
+        m_bools["frame_counter.sfx_enabled"] = true;
+        m_floats["frame_counter.hud_opacity"] = 0.0f;
+        save();
+    }
 
     syncFastCache();
 }
@@ -626,7 +649,7 @@ void Config::save() {
     }
     root["colors"] = std::move(colorsObj);
 
-    auto saveDir = Mod::get()->getSaveDir();
+    auto saveDir = Mod::get()->getSaveDir().toStdPath().unwrapOrDefault();
     std::error_code ec;
     std::filesystem::create_directories(saveDir, ec);
     auto path = saveDir / "axis_config.json";

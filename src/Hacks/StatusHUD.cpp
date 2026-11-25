@@ -1,4 +1,5 @@
 #include "Hacks.hpp"
+#include "FrameCounter.hpp"
 #include "../Core/Config.hpp"
 
 #include <Geode/Geode.hpp>
@@ -249,14 +250,16 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
         auto& cfg = Config::get();
 
+        bool hideForShowcase = frame_counter::isPlaybackCounterActive();
+
         if (m_fields->m_recordingLabel) {
-            bool showRec = (cfg.fast().replayState == 1) && !cfg.getBool("status.hide_recording_label", false);
+            bool showRec = !hideForShowcase && (cfg.fast().replayState == 1) && !cfg.getBool("status.hide_recording_label", false);
             if (m_fields->m_recordingLabel->isVisible() != showRec) {
                 m_fields->m_recordingLabel->setVisible(showRec);
             }
         }
 
-        if (cfg.getBool("status.hide", false)) {
+        if (hideForShowcase || cfg.getBool("status.hide", false)) {
             if (m_fields->m_hudContainer->isVisible()) {
                 m_fields->m_hudContainer->setVisible(false);
             }

@@ -1,4 +1,5 @@
 #include "Hacks.hpp"
+#include "FrameCounter.hpp"
 #include "../Core/Config.hpp"
 
 #include <Geode/Geode.hpp>
@@ -462,7 +463,9 @@ class $modify(AxisDefaultSongHook, SongSelectNode) {
 
 // ============================================================================
 // EditorOptionsLayer: Toolbox Button Bypass
+// (Geode v6.0.0 2.2091 bindings currently omit Win64 addresses for EditorOptionsLayer)
 // ============================================================================
+#ifndef GEODE_IS_WINDOWS
 class $modify(AxisToolboxBypassHook, EditorOptionsLayer) {
     void onButtonRows(CCObject* sender) {
         if (Config::get().getBool("creator.toolbox_button_bypass", false) && sender) {
@@ -486,6 +489,7 @@ class $modify(AxisToolboxBypassHook, EditorOptionsLayer) {
         EditorOptionsLayer::onButtonsPerRow(sender);
     }
 };
+#endif
 
 // ============================================================================
 // DrawGridLayer: Hide Grid
@@ -596,7 +600,7 @@ class $modify(AxisGameObjectHook, GameObject) {
 };
 
 class $modify(AxisTrajectoryEffectObjHook, EffectGameObject) {
-    void triggerObject(GJBaseGameLayer* layer, int uniqueID, gd::vector<int> const* remapKeys) {
+    void triggerObject(GJBaseGameLayer* layer, int uniqueID, std::vector<int> const* remapKeys) {
         if (isTrajectorySimulating()) {
             return;
         }
@@ -720,14 +724,18 @@ class $modify(AxisUILayerHook, UILayer) {
 // GJBaseGameLayer: Collect Coins In Practice, All Modes Platformer, No Camera Zoom
 // ============================================================================
 class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
-    void collisionCheckObjects(PlayerObject* player, gd::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
+    void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
         if (isTrajectorySimulating()) {
             if (!sectionObjects || !player) {
                 GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
                 return;
             }
-            gd::vector<GameObject*> filtered;
-            filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
+            std::vector<GameObject*> filtered;
+            if (frame_counter::isSimulating()) {
+                frame_counter::filterCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
+            } else {
+                filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
+            }
             GJBaseGameLayer::collisionCheckObjects(
                 player,
                 &filtered,

@@ -1,6 +1,7 @@
 #include "Localisation.hpp"
 #include "Config.hpp"
 #include <Geode/Geode.hpp>
+#include <asp/fs/std.hpp>
 #include <filesystem>
 #include <fstream>
 #include <matjson.hpp>
@@ -22,7 +23,7 @@ void Localisation::init() {
 }
 
 bool Localisation::loadLanguage(const std::string& langCode) {
-    auto resDir = Mod::get()->getResourcesDir();
+    auto resDir = Mod::get()->getResourcesDir().toStdPath().unwrapOrDefault();
     std::error_code ec;
     auto path = resDir / (langCode + ".json");
     if (!std::filesystem::exists(path, ec)) {

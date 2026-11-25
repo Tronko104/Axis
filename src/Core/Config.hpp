@@ -128,6 +128,14 @@ struct FastConfig {
     bool accuratePercentageBetter = true;
     int accuratePercentageDecimals = 2;
     bool smoothEditorTrail = false;
+
+    // Frame Window Showcase internal settings (not a global mod-menu hack)
+    float frameCounterHudScale = 1.0f;
+    float frameCounterHudOpacity = 0.0f;
+    bool frameCounterWorldMarkers = true;
+    bool frameCounterIncludeReleases = true;
+    bool frameCounterSfxEnabled = true;
+    float frameCounterSfxVolume = 0.85f;
 };
 
 class Config {

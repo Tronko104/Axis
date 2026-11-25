@@ -1,6 +1,7 @@
 #include "KeybindManager.hpp"
 #include "Config.hpp"
 #include "../Hacks/Hacks.hpp"
+#include <asp/fs/std.hpp>
 #include <filesystem>
 #include <fstream>
 #include <matjson.hpp>
@@ -23,7 +24,7 @@ void KeybindManager::init() {
 }
 
 void KeybindManager::load() {
-    auto path = Mod::get()->getSaveDir() / "axis_keybinds.json";
+    auto path = Mod::get()->getSaveDir().toStdPath().unwrapOrDefault() / "axis_keybinds.json";
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return;
 
@@ -77,7 +78,7 @@ void KeybindManager::save() {
     }
     matjson::Value root = std::move(arr);
 
-    auto saveDir = Mod::get()->getSaveDir();
+    auto saveDir = Mod::get()->getSaveDir().toStdPath().unwrapOrDefault();
     std::error_code ec;
     std::filesystem::create_directories(saveDir, ec);
     auto path = saveDir / "axis_keybinds.json";

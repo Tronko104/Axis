@@ -43,7 +43,7 @@ $on_mod(Loaded) {
     KeybindManager::get().init();
     axis::hacks::applyThreadPriority();
 
-    // Respect Geode v5 "open-menu-keybind" setting (defaults to Tab in mod.json)
+    // Respect Geode v5/v6 "open-menu-keybind" setting (defaults to Tab in mod.json)
     geode::listenForKeybindSettingPresses("open-menu-keybind", [](Keybind const&, bool down, bool repeat, double) {
         if (down && !repeat) {
             if (!isAxisMenuOpen() && CCIMEDispatcher::sharedDispatcher()->hasDelegate()) {
@@ -52,6 +52,10 @@ $on_mod(Loaded) {
             toggleAxisMenu();
         }
     });
+}
+
+$on_game(TexturesLoaded) {
+    MobileUI::get().ensureFloatingButton();
 }
 
 class $modify(AxisAppDelegateHook, AppDelegate) {

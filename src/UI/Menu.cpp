@@ -82,12 +82,11 @@ void Menu::init() {
         .setup([this] {
             auto& io = ImGui::GetIO();
             io.IniFilename = nullptr;
-            std::error_code ec;
             auto fontPath = Mod::get()->getResourcesDir() / "Poppins.ttf";
-            if (!std::filesystem::exists(fontPath, ec)) {
+            if (!fontPath.exists()) {
                 fontPath = Mod::get()->getResourcesDir() / "fonts" / "Poppins.ttf";
             }
-            if (std::filesystem::exists(fontPath, ec)) {
+            if (fontPath.exists()) {
                 m_sizedFonts.clear();
                 // 4 strategic sizes keep atlas compact (<2048px) on Android while staying razor-sharp from 576p to 4K
                 static const float kSizes[] = {11.0f, 14.0f, 18.0f, 24.0f};
