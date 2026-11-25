@@ -1,4 +1,5 @@
 #include "Hacks.hpp"
+#include "FrameCounter.hpp"
 #include "LayoutModeData.hpp"
 #include "../Core/Config.hpp"
 
@@ -17,6 +18,7 @@
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
+#include <asp/fs/std.hpp>
 #include <matjson.hpp>
 
 #ifdef _WIN32
@@ -693,7 +695,7 @@ std::vector<std::string> listReplays() {
     return out;
 }
 
-bool loadReplay(const std::string& filename) {
+bool loadReplay(const std::string& filename, bool notify) {
     if (filename.empty()) return false;
     auto dir = getReplaysDir();
     std::string clean = sanitizeFilename(filename);
@@ -716,7 +718,9 @@ bool loadReplay(const std::string& filename) {
 
     auto parsed = matjson::parse(content);
     if (!parsed.isOk()) {
-        showQuickToast(fmt::format("Failed to parse '{}'", filename), ToastIcon::Error, 0.85f);
+        if (notify) {
+            showQuickToast(fmt::format("Failed to parse '{}'", filename), ToastIcon::Error, 0.85f);
+        }
         return false;
     }
     auto const& root = parsed.unwrap();
@@ -765,12 +769,15 @@ bool loadReplay(const std::string& filename) {
     }
     s_runtime.replayDirty = false;
     s_runtime.continueAfterPlayback = false;
+    frame_counter::invalidateCache();
 
-    showQuickToast(
-        fmt::format("Loaded '{}' ({} inputs)", clean, s_runtime.replayEvents.size()),
-        ToastIcon::Success,
-        0.75f
-    );
+    if (notify) {
+        showQuickToast(
+            fmt::format("Loaded '{}' ({} inputs)", clean, s_runtime.replayEvents.size()),
+            ToastIcon::Success,
+            0.75f
+        );
+    }
     return true;
 }
 
@@ -830,6 +837,7 @@ void clearCurrentReplay() {
     s_runtime.replayDirty = false;
     s_runtime.continueAfterPlayback = false;
     s_checkpointFrames.clear();
+    frame_counter::invalidateCache();
     showQuickToast("Cleared replay buffer", ToastIcon::Info, 0.65f);
 }
 
@@ -842,6 +850,39 @@ void deleteCurrentReplay() {
     if (removed) {
         showQuickToast(fmt::format("Deleted '{}'", fname), ToastIcon::Info, 0.70f);
     }
+}
+
+bool renameReplay(const std::string& oldName, const std::string& newName) {
+    std::string cleanOld = sanitizeFilename(oldName);
+    std::string cleanNew = sanitizeFilename(newName);
+    if (cleanOld.empty() || cleanNew.empty() || cleanOld == cleanNew) return false;
+
+    auto dir = getReplaysDir();
+    std::error_code ec;
+    bool renamedAny = false;
+    for (const char* ext : {".json", ".gdr", ".exported.json"}) {
+        auto src = dir / (cleanOld + ext);
+        auto dst = dir / (cleanNew + ext);
+        if (std::filesystem::exists(src, ec)) {
+            if (std::filesystem::exists(dst, ec)) {
+                showQuickToast(fmt::format("'{}' already exists", cleanNew), ToastIcon::Warning, 0.9f);
+                return false;
+            }
+            std::filesystem::rename(src, dst, ec);
+            if (!ec) {
+                renamedAny = true;
+            }
+        }
+    }
+    if (renamedAny) {
+        auto& cfg = Config::get();
+        if (sanitizeFilename(cfg.getString("replay.filename", "")) == cleanOld) {
+            cfg.setString("replay.filename", cleanNew);
+            cfg.markDirty();
+        }
+        showQuickToast(fmt::format("Renamed '{}' -> '{}'", cleanOld, cleanNew), ToastIcon::Success, 0.85f);
+    }
+    return renamedAny;
 }
 
 void convertCurrentReplay(bool toJson) {
@@ -1384,7 +1425,7 @@ static bool isTrajectorySimPlayer(PlayerObject* p) {
 }
 
 bool isTrajectorySimulating() {
-    return s_trajectorySimulating;
+    return s_trajectorySimulating || frame_counter::isSimulating();
 }
 
 static void applyTrajectorySpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player, GameObject* obj) {
@@ -1395,15 +1436,9 @@ static void applyTrajectorySpecialCollision(GJBaseGameLayer* bgl, PlayerObject* 
         return;
     }
 
-    bool intersects = false;
-    if (obj->m_orientedBox && obj->m_shouldUseOuterOb && player->m_orientedBox &&
-        reinterpret_cast<std::uintptr_t>(obj->m_orientedBox) >= 0x10000 &&
-        reinterpret_cast<std::uintptr_t>(player->m_orientedBox) >= 0x10000) {
-        intersects = obj->m_orientedBox->overlaps(player->m_orientedBox);
-    } else {
-        intersects = player->getObjectRect().intersectsRect(obj->getObjectRect());
+    if (!player->getObjectRect().intersectsRect(obj->getObjectRect())) {
+        return;
     }
-    if (!intersects) return;
 
     if (obj->m_objectID == 1829) { // S-block
         player->stopDashing();
@@ -1844,6 +1879,7 @@ struct CbfStepInput {
     bool down = false;
     int button = 1;
     bool isPlayer1 = true;
+    size_t eventIndex = 0;
 };
 static std::vector<CbfStepInput> s_cbfStepInputs;
 static bool s_cbfMidStep = false;
@@ -1889,28 +1925,28 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void playDeathEffect() {
-        if (s_trajectorySimulating || Config::get().getBool("cosmetic.no_death_effect", false)) {
+        if (isTrajectorySimulating() || Config::get().getBool("cosmetic.no_death_effect", false)) {
             return;
         }
         PlayerObject::playDeathEffect();
     }
 
     void playSpawnEffect() {
-        if (s_trajectorySimulating || Config::get().getBool("cosmetic.no_respawn_flash", false)) {
+        if (isTrajectorySimulating() || Config::get().getBool("cosmetic.no_respawn_flash", false)) {
             return;
         }
         PlayerObject::playSpawnEffect();
     }
 
     void playSpiderDashEffect(CCPoint from, CCPoint to) {
-        if (s_trajectorySimulating || Config::get().getBool("cosmetic.no_spider_dash", false)) {
+        if (isTrajectorySimulating() || Config::get().getBool("cosmetic.no_spider_dash", false)) {
             return;
         }
         PlayerObject::playSpiderDashEffect(from, to);
     }
 
     void toggleGhostEffect(GhostType type) {
-        if (s_trajectorySimulating) {
+        if (isTrajectorySimulating()) {
             return;
         }
         if (Config::get().getBool("cosmetic.no_ghost_trail", false)) {
@@ -1920,13 +1956,17 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void incrementJumps() {
-        if (s_trajectorySimulating || isSafeModeEnforced()) {
+        if (isTrajectorySimulating() || isSafeModeEnforced()) {
             return;
         }
         PlayerObject::incrementJumps();
     }
 
     void playerDestroyed(bool noEffects) {
+        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(this)) {
+            frame_counter::onSimPlayerDestroyed(this);
+            return;
+        }
         if (s_trajectorySimulating && isTrajectorySimPlayer(this)) {
             this->m_isDead = true;
             s_trajectoryDead = true;
@@ -1942,7 +1982,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
 
     void stopDashing() {
         PlayerObject::stopDashing();
-        if (s_trajectorySimulating && isTrajectorySimPlayer(this) && m_dashFireSprite) {
+        if (((s_trajectorySimulating && isTrajectorySimPlayer(this)) || frame_counter::isSimPlayer(this)) && m_dashFireSprite) {
             m_dashFireSprite->setVisible(false);
         }
     }
@@ -1960,9 +2000,9 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
             this->togglePlatformerMode(true);
         }
 
-        if (s_trajectorySimulating) {
+        if (s_trajectorySimulating || frame_counter::isSimulating()) {
             PlayerObject::update(dt);
-            if (isTrajectorySimPlayer(this)) {
+            if (s_trajectorySimulating && isTrajectorySimPlayer(this)) {
                 hideSimPlayerEffects(this);
             }
             return;
@@ -1991,6 +2031,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
                     else recordClickUp();
                 }
                 pl->handleButton(s.down, s.button, s.isPlayer1);
+                frame_counter::onPlaybackInput(s.eventIndex, s.isPlayer1);
                 s_runtime.isReplayingInput = false;
                 prev = s.alpha;
             }
@@ -2102,6 +2143,9 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
         int pIdx = isPlayer1 ? 0 : 1;
         if (button >= 1 && button <= 3) {
+            if (!m_fields->m_hasRecordedBtn[pIdx][button] && !down) {
+                return;
+            }
             if (m_fields->m_hasRecordedBtn[pIdx][button] && m_fields->m_lastRecordedDown[pIdx][button] == down) {
                 return;
             }
@@ -2237,13 +2281,14 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                         p2 = false;
                     }
                     if (cbfOn && ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
-                        s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2});
+                        s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2, s_runtime.replayPlaybackCursor});
                     } else {
                         if (ev.button == 1) {
                             if (ev.down) recordClickDown();
                             else recordClickUp();
                         }
                         GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
+                        frame_counter::onPlaybackInput(s_runtime.replayPlaybackCursor, !p2);
                     }
                     s_runtime.replayPlaybackCursor++;
                 }
@@ -2256,7 +2301,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void handleButton(bool down, int button, bool isPlayer1) {
-        if (s_trajectorySimulating) {
+        if (s_trajectorySimulating || frame_counter::isSimulating()) {
             GJBaseGameLayer::handleButton(down, button, isPlayer1);
             return;
         }
@@ -2444,7 +2489,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void shakeCamera(float duration, float strength, float interval) {
-        if (s_trajectorySimulating ||
+        if (isTrajectorySimulating() ||
             Config::get().getBool("cosmetic.no_shake", false) ||
             Config::get().getBool("cosmetic.no_end_shake", false) ||
             Config::get().getBool("cosmetic.no_camera_shake", false)) {
@@ -2455,7 +2500,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
     void lightningFlash(CCPoint from, CCPoint to, ccColor3B color, float lineWidth, float duration, int displacement, bool flash, float opacity) {
         auto& cfg = Config::get();
-        if (s_trajectorySimulating ||
+        if (isTrajectorySimulating() ||
             cfg.getBool("cosmetic.no_portal_lightning", false) ||
             cfg.getBool("cosmetic.no_bg_flash", false) ||
             cfg.getBool("cosmetic.no_lightning", false)) {
@@ -2465,7 +2510,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void toggleFlipped(bool flip, bool noEffects) {
-        if (s_trajectorySimulating ||
+        if (isTrajectorySimulating() ||
             Config::get().getBool("cosmetic.no_mirror", false) ||
             Config::get().getBool("cosmetic.no_mirror_portal", false)) {
             return;
@@ -2474,6 +2519,9 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
+        if (frame_counter::isSimulating()) {
+            return !frame_counter::isSimObjectActivated(object);
+        }
         if (s_trajectorySimulating) {
             return false;
         }
@@ -2481,6 +2529,10 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void playerTouchedRing(PlayerObject* player, RingObject* object) {
+        if (frame_counter::isSimulating()) {
+            GJBaseGameLayer::playerTouchedRing(player, object);
+            return;
+        }
         if (s_trajectorySimulating) {
             return;
         }
@@ -2488,22 +2540,22 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void activateSFXTrigger(SFXTriggerGameObject* object) {
-        if (s_trajectorySimulating) {
+        if (isTrajectorySimulating()) {
             return;
         }
         GJBaseGameLayer::activateSFXTrigger(object);
     }
 
     void activateSongEditTrigger(SongTriggerGameObject* object) {
-        if (s_trajectorySimulating) {
+        if (isTrajectorySimulating()) {
             return;
         }
         GJBaseGameLayer::activateSongEditTrigger(object);
     }
 
     void flipGravity(PlayerObject* player, bool flip, bool noEffects) {
-        if (s_trajectorySimulating) {
-            if (isTrajectorySimPlayer(player)) {
+        if (isTrajectorySimulating()) {
+            if (isTrajectorySimPlayer(player) || frame_counter::isSimPlayer(player)) {
                 GJBaseGameLayer::flipGravity(player, flip, true);
             }
             return;
@@ -3031,6 +3083,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             applyForcePlatformer(true);
         }
 
+        frame_counter::onPlayLayerInit(this);
+
         return true;
     }
 
@@ -3247,10 +3301,15 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_dualPortals.clear();
         s_mirrorPortals.clear();
         s_lastEditedTrigger = nullptr;
+        frame_counter::onPlayLayerQuit(this);
         PlayLayer::onQuit();
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
+        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(player)) {
+            frame_counter::onSimPlayerDestroyed(player);
+            return;
+        }
         if (s_trajectorySimulating && isTrajectorySimPlayer(player)) {
             if (player) player->m_isDead = true;
             s_trajectoryDead = true;
@@ -3361,6 +3420,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void pauseGame(bool p0) {
+        frame_counter::setPaused(true);
         // Release active holds cleanly when pausing during macro recording (xdBot style)
         if (Config::get().fast().replayState == 1 && !s_runtime.isReplayingInput) {
             auto releaseForPlayer = [&](PlayerObject* p, bool isP1) {
@@ -3506,6 +3566,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (cfg.getBool("interface.hide_attempt", false) && m_attemptLabel) {
             m_attemptLabel->setVisible(false);
         }
+
+        frame_counter::updateVisuals(this, dt);
     }
 
     void resetLevel() {
@@ -3626,6 +3688,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
 
         s_runtime.currentRunStart = this->getCurrentPercent();
+        frame_counter::onPlayLayerReset(this);
     }
 
     void levelComplete() {

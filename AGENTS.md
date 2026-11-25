@@ -101,12 +101,8 @@ Axis/
 
 ---
 
-## 8. Planned Features & Pending Tasks
-- **Auto Frame Window Counter (240 TPS, NaN GD style)** *(planned, not yet implemented in `main`)*:
-  - Dedicated menu on both Desktop (`Menu.cpp`) and Android (`MobileUI.cpp`) — **not** a regular hack toggle mixed into `Level`/`Replay`.
-  - **Always-visible top-left live HUD** ("NaN Counter") showing the 7 colour-coded buckets (`9-12f`, `7-8f`, `5-6f`, `4f`, `3f`, `2f`, `1f`; inputs `> 12f` ignored) with `+1` pop animations and `Raw Precision` + `With Nerves`.
-  - Headless $\pm 12$ tick simulation engine (`FrameCounter.hpp/.cpp`) cleanly separated from rendering.
-  - World-space on-click expanding ring + exact frame number on `PlayerObject`, 2–3s start-of-run legend (with CBF equivalence), and 100% completion summary.
-  - Procedural glockenspiel/chime SFX (`resources/sfx/{1f,2f,3f,4f,5-6f,7-8f,9-12f}.wav`, ascending pentatonic C5 → E6) with polyphonic anti-clipping playback and an independent master SFX volume slider.
-  - Open-source references: `declanjhaveri-cloud/Auto-frame-window-counter` (re-simulation) and `hyper-5/frame-window-counter` (world-space camera markers & $L^*$ math).
+## 8. Frame Counter Architecture & Pending Tasks
+- **Auto Frame Window Counter (`FrameCounter.hpp` / `FrameCounter.cpp`, `resources/sfx/*.wav`)** *(implemented on `main`)*:
+  - Dedicated UI on Desktop (`Menu.cpp`) and Android (`MobileUI.cpp`) — **not** a regular hack toggle mixed into `Level`/`Replay`.
+  - Live HUD ("Axis Counter") showing the 9-tier colour-coded buckets, `+1` pop animations, `Raw Precision` + `With Nerves`, world-space persistent rings on `PlayerObject`, and procedural glockenspiel/chime SFX (`resources/sfx/{1f,2f,3f,4f,5-6f,7-8f,9-12f}.wav`) with polyphonic anti-clipping playback and master SFX volume control.
 - **GitHub Release (`v1.1.0`)**: Publish a GitHub Release with `bin/axis.geode` attached once `uploads.github.com` upload credentials are available.

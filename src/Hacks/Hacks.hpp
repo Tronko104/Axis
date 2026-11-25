@@ -96,10 +96,11 @@ void switchStartPosToIndex(int index); // -1 = level start, 0..N-1 = StartPos #1
 
 // Replay actions
 std::vector<std::string> listReplays();
-bool loadReplay(const std::string& filename);
+bool loadReplay(const std::string& filename, bool notify = true);
 void saveCurrentReplay(bool notify = true);
 void clearCurrentReplay();
 void deleteCurrentReplay();
+bool renameReplay(const std::string& oldName, const std::string& newName);
 void convertCurrentReplay(bool toJson);
 void continueSavedReplay();
 void openReplaysFolder();
