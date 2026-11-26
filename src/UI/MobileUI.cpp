@@ -524,13 +524,21 @@ protected:
         okLbl->setColor({255, 255, 255});
         okSpr->addChildAtPosition(okLbl, Anchor::Center);
         auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this, onConfirm](auto) {
+            geode::WeakRef<AxisConfirmPopup> self(this);
             auto cb = onConfirm;
-            this->onClose(nullptr);
-            if (cb) {
-                geode::Loader::get()->queueInMainThread([cb = std::move(cb)]() mutable {
-                    cb();
-                });
-            }
+            this->setVisible(false);
+            this->setTouchEnabled(false);
+            this->setKeypadEnabled(false);
+            geode::Loader::get()->queueInMainThread([self, cb = std::move(cb)]() mutable {
+                if (auto p = self.lock()) {
+                    p->onClose(nullptr);
+                }
+                if (cb) {
+                    geode::Loader::get()->queueInMainThread([cb = std::move(cb)]() mutable {
+                        cb();
+                    });
+                }
+            });
         });
         btnMenu->addChildAtPosition(okBtn, Anchor::Right, {-52.0f, 0.0f});
 
@@ -641,25 +649,34 @@ protected:
     }
 
     void applyAndClose() {
+        geode::WeakRef<AxisValueEditPopup> self(this);
         std::string s;
         if (m_input) {
             s = m_input->getString();
             m_input->unfocus();
+            m_input->setCallback(nullptr);
         }
         auto cb = std::move(m_onApply);
         float minV = m_min;
         float maxV = m_max;
         bool isInt = m_isInt;
-        this->onClose(nullptr);
-        if (!s.empty() && s != "-" && s != "." && cb) {
-            try {
-                float val = std::clamp(std::stof(s), minV, maxV);
-                if (isInt) val = std::round(val);
-                geode::Loader::get()->queueInMainThread([cb = std::move(cb), val]() mutable {
-                    cb(val);
-                });
-            } catch (...) {}
-        }
+        this->setVisible(false);
+        this->setTouchEnabled(false);
+        this->setKeypadEnabled(false);
+        geode::Loader::get()->queueInMainThread([self, cb = std::move(cb), s = std::move(s), minV, maxV, isInt]() mutable {
+            if (auto p = self.lock()) {
+                p->onClose(nullptr);
+            }
+            if (!s.empty() && s != "-" && s != "." && cb) {
+                try {
+                    float val = std::clamp(std::stof(s), minV, maxV);
+                    if (isInt) val = std::round(val);
+                    geode::Loader::get()->queueInMainThread([cb = std::move(cb), val]() mutable {
+                        cb(val);
+                    });
+                } catch (...) {}
+            }
+        });
     }
 };
 
@@ -727,18 +744,28 @@ protected:
         okSpr->addChildAtPosition(okLbl, Anchor::Center, {7.0f, 0.0f});
 
         auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this](auto) {
+            geode::WeakRef<AxisTextEditPopup> self(this);
             std::string val;
             if (m_input) {
                 val = m_input->getString();
                 m_input->unfocus();
+                m_input->setCallback(nullptr);
+                m_input->setEnterCallback(nullptr);
             }
             auto cb = std::move(m_onApply);
-            this->onClose(nullptr);
-            if (cb) {
-                geode::Loader::get()->queueInMainThread([cb = std::move(cb), val = std::move(val)]() mutable {
-                    cb(val);
-                });
-            }
+            this->setVisible(false);
+            this->setTouchEnabled(false);
+            this->setKeypadEnabled(false);
+            geode::Loader::get()->queueInMainThread([self, cb = std::move(cb), val = std::move(val)]() mutable {
+                if (auto p = self.lock()) {
+                    p->Popup::onClose(nullptr);
+                }
+                if (cb) {
+                    geode::Loader::get()->queueInMainThread([cb = std::move(cb), val = std::move(val)]() mutable {
+                        cb(val);
+                    });
+                }
+            });
         });
         okMenu->addChildAtPosition(okBtn, Anchor::Center);
         m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 20.0f});
@@ -748,6 +775,15 @@ protected:
             m_closeBtn->setScale(0.65f);
         }
         return true;
+    }
+
+    void onClose(CCObject* sender) override {
+        if (m_input) {
+            m_input->unfocus();
+            m_input->setCallback(nullptr);
+            m_input->setEnterCallback(nullptr);
+        }
+        Popup::onClose(sender);
     }
 };
 
@@ -3757,10 +3793,14 @@ protected:
                 loadLbl->setColor(sel ? ccColor3B{20, 20, 34} : ccColor3B{240, 242, 252});
                 loadBg->addChildAtPosition(loadLbl, Anchor::Center);
                 auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [this, f](auto) {
-                    Config::get().setString("replay.filename", f);
-                    Config::get().markDirty();
-                    hacks::loadReplay(f);
-                    refreshAll();
+                    geode::WeakRef<AxisMacroPopup> self(this);
+                    std::string fname = f;
+                    geode::Loader::get()->queueInMainThread([self, fname]() {
+                        Config::get().setString("replay.filename", fname);
+                        Config::get().markDirty();
+                        hacks::loadReplay(fname);
+                        if (auto p = self.lock()) p->refreshAll();
+                    });
                 });
                 menu->addChildAtPosition(loadBtn, Anchor::Right, {-66.0f, 0.0f});
 
@@ -4261,8 +4301,14 @@ private:
                 bg->addChildAtPosition(lbl, Anchor::Left, {8.0f, 0.0f});
 
                 auto* btn = CCMenuItemExt::createSpriteExtra(bg, [this, m](auto) {
-                    m_selectedMacro = m;
-                    rebuildMacroSelector();
+                    geode::WeakRef<AxisPlaybackPopup> self(this);
+                    std::string macroName = m;
+                    geode::Loader::get()->queueInMainThread([self, macroName]() {
+                        if (auto p = self.lock()) {
+                            p->m_selectedMacro = macroName;
+                            p->rebuildMacroSelector();
+                        }
+                    });
                 });
                 btn->m_scaleMultiplier = 1.02f;
                 menu->addChildAtPosition(btn, Anchor::Center);
@@ -4339,8 +4385,12 @@ private:
                 loadLbl->setColor(sel ? ccColor3B{20, 20, 34} : ccColor3B{240, 242, 252});
                 loadBg->addChildAtPosition(loadLbl, Anchor::Center);
                 auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [this, pb](auto) {
-                    hacks::frame_counter::loadPlayback(pb.name, true, true);
-                    refreshAll();
+                    geode::WeakRef<AxisPlaybackPopup> self(this);
+                    std::string pbName = pb.name;
+                    geode::Loader::get()->queueInMainThread([self, pbName]() {
+                        hacks::frame_counter::loadPlayback(pbName, true, true);
+                        if (auto p = self.lock()) p->refreshAll();
+                    });
                 });
                 menu->addChildAtPosition(loadBtn, Anchor::Right, {pb.savedToDisk ? -66.0f : -84.0f, 0.0f});
 

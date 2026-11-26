@@ -295,8 +295,9 @@ struct RuntimeEngineState {
     bool simulating = false;
     bool simDead = false;
     bool simIsDual = false;
-    PlayerObject* simP1 = nullptr;
-    PlayerObject* simP2 = nullptr;
+    PlayLayer* simPlPtr = nullptr;
+    WeakRef<PlayerObject> simP1;
+    WeakRef<PlayerObject> simP2;
     std::unordered_set<GameObject*> simTouchedObjects;
     std::unordered_set<GameObject*> simActivatedOrbs;
     std::vector<std::pair<RingObject*, bool>> savedRingStates;
@@ -365,7 +366,7 @@ static std::string sanitizePlaybackFilename(std::string const& raw) {
 }
 
 static std::filesystem::path getPlaybacksDir() {
-    auto dir = Mod::get()->getSaveDir().toStdPath().unwrapOrDefault() / "playbacks";
+    auto dir = std::filesystem::path(Mod::get()->getSaveDir().native()) / "playbacks";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir;
@@ -387,14 +388,10 @@ static bool writeTextAtomic(std::filesystem::path const& path, std::string const
         std::filesystem::rename(tmp, path, ec);
         if (ec) {
             ec.clear();
-            std::filesystem::remove(path, ec);
-            ec.clear();
-            std::filesystem::rename(tmp, path, ec);
-            if (ec) {
-                ec.clear();
-                std::filesystem::remove(tmp, ec);
-                return false;
-            }
+            std::filesystem::copy_file(tmp, path, std::filesystem::copy_options::overwrite_existing, ec);
+            std::error_code rmEc;
+            std::filesystem::remove(tmp, rmEc);
+            if (ec) return false;
         }
         return true;
     } catch (...) {
@@ -668,13 +665,13 @@ static WorldSimSnap captureWorldSnap(int frame, PlayLayer* pl, PlayerObject* p1,
 
 static void restoreWorldSnap(PlayLayer* pl, WorldSimSnap const& snap) {
     if (!pl) return;
-    if (s_fc.simP1) {
-        applyPlayerSnap(s_fc.simP1, snap.p1);
-        hideSimEffects(s_fc.simP1);
+    if (auto p1 = s_fc.simP1.lock(); p1 && p1->getParent()) {
+        applyPlayerSnap(p1.data(), snap.p1);
+        hideSimEffects(p1.data());
     }
-    if (s_fc.simP2) {
-        applyPlayerSnap(s_fc.simP2, snap.p2);
-        hideSimEffects(s_fc.simP2);
+    if (auto p2 = s_fc.simP2.lock(); p2 && p2->getParent()) {
+        applyPlayerSnap(p2.data(), snap.p2);
+        hideSimEffects(p2.data());
     }
     s_fc.simIsDual = snap.isDual;
     s_fc.simDead = false;
@@ -685,44 +682,53 @@ static void restoreWorldSnap(PlayLayer* pl, WorldSimSnap const& snap) {
 }
 
 static void cleanupSimPlayers() {
-    if (s_fc.simP1) {
-        if (s_fc.simP1->getParent()) s_fc.simP1->removeFromParent();
-        s_fc.simP1->release();
-        s_fc.simP1 = nullptr;
+    if (auto p1 = s_fc.simP1.lock()) {
+        if (p1->getParent()) p1->removeFromParent();
     }
-    if (s_fc.simP2) {
-        if (s_fc.simP2->getParent()) s_fc.simP2->removeFromParent();
-        s_fc.simP2->release();
-        s_fc.simP2 = nullptr;
+    s_fc.simP1 = {};
+    if (auto p2 = s_fc.simP2.lock()) {
+        if (p2->getParent()) p2->removeFromParent();
     }
+    s_fc.simP2 = {};
+    s_fc.simPlPtr = nullptr;
 }
 
 static bool ensureSimPlayers(PlayLayer* pl) {
     if (!pl || !pl->m_objectLayer || !pl->m_player1 || !pl->m_objects || pl->m_objects->count() == 0) {
         return false;
     }
-    auto checkSlot = [&](PlayerObject*& slot, PlayerObject* tmpl) {
-        if (slot && !slot->getParent()) {
-            slot->release();
-            slot = nullptr;
+    if (s_fc.simPlPtr != pl) {
+        cleanupSimPlayers();
+        s_fc.simPlPtr = pl;
+    }
+    auto checkSlot = [&](WeakRef<PlayerObject>& slot, PlayerObject* tmpl) -> bool {
+        auto locked = slot.lock();
+        if (locked && locked->getParent() != pl->m_objectLayer) {
+            if (locked->getParent()) locked->removeFromParent();
+            locked = nullptr;
+            slot = {};
         }
-        if (!slot && tmpl) {
-            slot = PlayerObject::create(1, 1, pl, pl->m_objectLayer, !pl->m_isEditor);
-            if (slot) {
-                slot->retain();
-                slot->copyAttributes(tmpl);
-                slot->setVisible(false);
-                slot->m_isPlatformer = tmpl->m_isPlatformer;
-                pl->m_objectLayer->addChild(slot, tmpl->getZOrder());
-                hideSimEffects(slot);
+        if (!locked && tmpl) {
+            auto* created = PlayerObject::create(1, 1, pl, pl->m_objectLayer, !pl->m_isEditor);
+            if (created) {
+                created->setID("axis-fc-sim-player");
+                created->copyAttributes(tmpl);
+                created->setVisible(false);
+                created->m_isPlatformer = tmpl->m_isPlatformer;
+                hideSimEffects(created);
+                pl->m_objectLayer->addChild(created, tmpl->getZOrder());
+                slot = created;
+                return true;
             }
+            return false;
         }
+        return locked != nullptr;
     };
-    checkSlot(s_fc.simP1, pl->m_player1);
+    bool ok1 = checkSlot(s_fc.simP1, pl->m_player1);
     if (pl->m_player2) {
         checkSlot(s_fc.simP2, pl->m_player2);
     }
-    return s_fc.simP1 != nullptr;
+    return ok1;
 }
 
 static void saveAndTrackRingState(RingObject* ring) {
@@ -814,10 +820,14 @@ static void applySimSpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player,
             player->flipGravity(!player->m_isUpsideDown, true);
             break;
         case GameObjectType::DualPortal:
-            if (!s_fc.simIsDual && s_fc.simP1 && s_fc.simP2) {
-                applyPlayerSnap(s_fc.simP2, capturePlayerSnap(s_fc.simP1));
-                s_fc.simP2->flipGravity(!s_fc.simP1->m_isUpsideDown, true);
-                hideSimEffects(s_fc.simP2);
+            if (!s_fc.simIsDual) {
+                auto sim1 = s_fc.simP1.lock();
+                auto sim2 = s_fc.simP2.lock();
+                if (sim1 && sim2) {
+                    applyPlayerSnap(sim2.data(), capturePlayerSnap(sim1.data()));
+                    sim2->flipGravity(!sim1->m_isUpsideDown, true);
+                    hideSimEffects(sim2.data());
+                }
             }
             s_fc.simIsDual = true;
             break;
@@ -897,7 +907,7 @@ static void stepSingleSimPlayer(GJBaseGameLayer* bgl, PlayerObject* p, float ste
 static void applySimButton(GJBaseGameLayer* bgl, bool down, int button, bool player2) {
     if (!bgl) return;
     bool p1 = !(player2 && s_fc.simIsDual);
-    PlayerObject* target = p1 ? s_fc.simP1 : s_fc.simP2;
+    auto target = p1 ? s_fc.simP1.lock() : s_fc.simP2.lock();
     if (!target) return;
     if (down) {
         target->pushButton(static_cast<PlayerButton>(button));
@@ -909,9 +919,16 @@ static void applySimButton(GJBaseGameLayer* bgl, bool down, int button, bool pla
 static void stepSimWorldTick(PlayLayer* pl, float stepDt = kSimDt) {
     s_fc.stepActivatedOrbs.clear();
     if (!pl || s_fc.simDead || stepDt <= 1e-6f) return;
-    stepSingleSimPlayer(pl, s_fc.simP1, stepDt);
-    if (s_fc.simIsDual && s_fc.simP2 && !s_fc.simDead) {
-        stepSingleSimPlayer(pl, s_fc.simP2, stepDt);
+    if (auto p1 = s_fc.simP1.lock()) {
+        stepSingleSimPlayer(pl, p1.data(), stepDt);
+    } else {
+        s_fc.simDead = true;
+        return;
+    }
+    if (s_fc.simIsDual && !s_fc.simDead) {
+        if (auto p2 = s_fc.simP2.lock()) {
+            stepSingleSimPlayer(pl, p2.data(), stepDt);
+        }
     }
 }
 
@@ -969,18 +986,20 @@ static std::vector<uint8_t> synthesizeProceduralBellWav(float freqHz, float deca
     return wav;
 }
 
-static void unloadSfxSounds() {
-    if (s_fc.sfxGroup) {
-        s_fc.sfxGroup->stop();
-        s_fc.sfxGroup->release();
-        s_fc.sfxGroup = nullptr;
+static void unloadSfxSounds(bool releaseHandles = true) {
+    if (releaseHandles && s_fc.sfxSystemPtr) {
+        if (s_fc.sfxGroup) {
+            s_fc.sfxGroup->stop();
+            s_fc.sfxGroup->release();
+        }
+        for (auto& s : s_fc.sfxSounds) {
+            if (s) s->release();
+        }
     }
+    s_fc.sfxGroup = nullptr;
     s_fc.activeChannels.clear();
     for (auto& s : s_fc.sfxSounds) {
-        if (s) {
-            s->release();
-            s = nullptr;
-        }
+        s = nullptr;
     }
     s_fc.sfxLoaded = false;
     s_fc.sfxSystemPtr = nullptr;
@@ -988,9 +1007,9 @@ static void unloadSfxSounds() {
 
 static std::filesystem::path resolveSfxFilePath(const char* wavName) {
     std::error_code ec;
-    auto saveOverride = Mod::get()->getSaveDir().toStdPath().unwrapOrDefault() / "sfx" / wavName;
+    auto saveOverride = std::filesystem::path(Mod::get()->getSaveDir().native()) / "sfx" / wavName;
     if (std::filesystem::exists(saveOverride, ec)) return saveOverride;
-    auto resDir = Mod::get()->getResourcesDir().toStdPath().unwrapOrDefault();
+    auto resDir = std::filesystem::path(Mod::get()->getResourcesDir().native());
     if (std::filesystem::exists(resDir / wavName, ec)) return resDir / wavName;
     if (std::filesystem::exists(resDir / "sfx" / wavName, ec)) return resDir / "sfx" / wavName;
     if (std::filesystem::exists(resDir / "resources" / "sfx" / wavName, ec)) return resDir / "resources" / "sfx" / wavName;
@@ -1023,8 +1042,8 @@ static bool loadSfxSoundsIfNeeded() {
     if (s_fc.sfxLoaded && s_fc.sfxSystemPtr == engine->m_system) {
         return true;
     }
-    if (s_fc.sfxSystemPtr != engine->m_system) {
-        unloadSfxSounds();
+    if (s_fc.sfxSystemPtr && s_fc.sfxSystemPtr != engine->m_system) {
+        unloadSfxSounds(false);
     }
 
     if (!s_fc.sfxGroup) {
@@ -1037,7 +1056,7 @@ static bool loadSfxSoundsIfNeeded() {
     int loadedCount = 0;
     for (size_t i = 0; i < kBuckets.size(); ++i) {
         FMOD::Sound* snd = nullptr;
-        auto saveOverride = Mod::get()->getSaveDir().toStdPath().unwrapOrDefault() / "sfx" / kBuckets[i].wavName;
+        auto saveOverride = std::filesystem::path(Mod::get()->getSaveDir().native()) / "sfx" / kBuckets[i].wavName;
         std::error_code ec;
         bool hasUserOverride = std::filesystem::exists(saveOverride, ec);
         bool preferSynthForDistinctPitch = !hasUserOverride && (i == 1 || i == 8);
@@ -1164,7 +1183,8 @@ static bool shouldShowCounterHud(PlayLayer* pl = nullptr) {
 }
 
 static cocos2d::CCTexture2D* getOrCreateSoftGlowTexture() {
-    if (s_fc.softGlowTex) return s_fc.softGlowTex.data();
+    if (s_fc.softGlowTex && s_fc.softGlowTex->getName() != 0) return s_fc.softGlowTex.data();
+    s_fc.softGlowTex = nullptr;
     constexpr int kSize = 64;
     std::vector<uint8_t> rgba(static_cast<size_t>(kSize) * kSize * 4, 0);
     float half = (kSize - 1) * 0.5f;
@@ -1635,7 +1655,9 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
                 if (partDt > 1e-5f) {
                     stepSimWorldTick(pl, partDt);
                     for (auto* orb : s_fc.stepActivatedOrbs) orbsActivatedThisRun.push_back(orb);
-                    if (s_fc.simDead || (s_fc.simP1 && s_fc.simP1->m_isDead) || (s_fc.simIsDual && s_fc.simP2 && s_fc.simP2->m_isDead)) {
+                    auto s1 = s_fc.simP1.lock();
+                    auto s2 = s_fc.simP2.lock();
+                    if (s_fc.simDead || (s1 && s1->m_isDead) || (s_fc.simIsDual && s2 && s2->m_isDead)) {
                         return false;
                     }
                 }
@@ -1655,11 +1677,13 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
             for (auto* orb : s_fc.stepActivatedOrbs) orbsActivatedThisRun.push_back(orb);
         }
 
-        if (s_fc.simDead || (s_fc.simP1 && s_fc.simP1->m_isDead) || (s_fc.simIsDual && s_fc.simP2 && s_fc.simP2->m_isDead)) {
+        auto sim1 = s_fc.simP1.lock();
+        auto sim2 = s_fc.simP2.lock();
+        if (s_fc.simDead || (sim1 && sim1->m_isDead) || (s_fc.simIsDual && sim2 && sim2->m_isDead)) {
             return false;
         }
 
-        if (t >= settleCheckStart && cursor >= sched.size() && s_fc.simP1 &&
+        if (t >= settleCheckStart && cursor >= sched.size() && sim1 &&
             t >= 0 && static_cast<size_t>(t) < s_fc.baselineTrail.size()) {
             auto const& bp = s_fc.baselineTrail[static_cast<size_t>(t)];
             if (bp.valid) {
@@ -1673,11 +1697,11 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
                     }
                 }
                 if (allOrbsOk &&
-                    encodePlayerModeMask(s_fc.simP1, s_fc.simIsDual) == bp.modeMask &&
-                    s_fc.simP1->m_isOnGround == bp.onGround &&
-                    std::abs(s_fc.simP1->getPositionX() - bp.x) < 0.35f &&
-                    std::abs(s_fc.simP1->getPositionY() - bp.y) < 0.35f &&
-                    std::abs(static_cast<float>(s_fc.simP1->m_yVelocity) - bp.yVel) < 0.10f) {
+                    encodePlayerModeMask(sim1.data(), s_fc.simIsDual) == bp.modeMask &&
+                    sim1->m_isOnGround == bp.onGround &&
+                    std::abs(sim1->getPositionX() - bp.x) < 0.35f &&
+                    std::abs(sim1->getPositionY() - bp.y) < 0.35f &&
+                    std::abs(static_cast<float>(sim1->m_yVelocity) - bp.yVel) < 0.10f) {
                     return true;
                 }
             }
@@ -1692,11 +1716,11 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
         }
     }
 
-    if (s_fc.simP1) {
-        if (encodePlayerModeMask(s_fc.simP1, s_fc.simIsDual) != job.expectedModeMaskAtHorizon) {
+    if (auto sim1 = s_fc.simP1.lock()) {
+        if (encodePlayerModeMask(sim1.data(), s_fc.simIsDual) != job.expectedModeMaskAtHorizon) {
             return false;
         }
-        if (std::abs(s_fc.simP1->getPositionX() - job.expectedXAtHorizon) > 95.0f) {
+        if (std::abs(sim1->getPositionX() - job.expectedXAtHorizon) > 95.0f) {
             return false;
         }
     }
@@ -2019,9 +2043,12 @@ void stepAnalysis() {
         while (s_fc.baselineTick <= s_fc.baselineMaxTick) {
             int t = s_fc.baselineTick;
 
+            auto bSim1 = s_fc.simP1.lock();
+            auto bSim2 = s_fc.simP2.lock();
+
             for (auto& job : s_fc.probeJobs) {
                 if (!job.forceExcluded && job.anchorFrame == t) {
-                    job.anchorSnap = captureWorldSnap(t, pl, s_fc.simP1, s_fc.simP2, s_fc.simIsDual);
+                    job.anchorSnap = captureWorldSnap(t, pl, bSim1.data(), bSim2.data(), s_fc.simIsDual);
                     job.baselineValid = !s_fc.baselineDead;
                 }
             }
@@ -2032,18 +2059,18 @@ void stepAnalysis() {
                 if (!pl->m_levelSettings || !pl->m_levelSettings->m_twoPlayerMode) {
                     p2 = false;
                 }
-                if (!p2 && s_fc.simP1 && ev.x > 5.0f) {
-                    float dx = std::abs(s_fc.simP1->getPositionX() - ev.x);
-                    float dy = std::abs(s_fc.simP1->getPositionY() - ev.y);
+                if (!p2 && bSim1 && ev.x > 5.0f) {
+                    float dx = std::abs(bSim1->getPositionX() - ev.x);
+                    float dy = std::abs(bSim1->getPositionY() - ev.y);
                     if (s_fc.baselineDead || dx > 28.0f || dy > 60.0f) {
                         cocos2d::CCPoint evPt{ev.x, ev.y};
-                        s_fc.simP1->setPosition(evPt);
-                        s_fc.simP1->m_position = evPt;
-                        s_fc.simP1->m_lastPosition = evPt;
-                        s_fc.simP1->setRotation(ev.rotation);
-                        s_fc.simP1->m_yVelocity = ev.yVel;
-                        s_fc.simP1->m_isDead = false;
-                        s_fc.simP1->m_isObjectRectDirty = true;
+                        bSim1->setPosition(evPt);
+                        bSim1->m_position = evPt;
+                        bSim1->m_lastPosition = evPt;
+                        bSim1->setRotation(ev.rotation);
+                        bSim1->m_yVelocity = ev.yVel;
+                        bSim1->m_isDead = false;
+                        bSim1->m_isObjectRectDirty = true;
                         s_fc.simDead = false;
                         s_fc.baselineDead = false;
                     }
@@ -2055,26 +2082,27 @@ void stepAnalysis() {
             // Tick 0 is strictly pre-tick spawn anchor; step physics from tick 1 onward
             if (t > 0 && !s_fc.baselineDead) {
                 stepSimWorldTick(pl, kSimDt);
-                if (s_fc.simDead || (s_fc.simP1 && s_fc.simP1->m_isDead)) {
+                bSim1 = s_fc.simP1.lock();
+                if (s_fc.simDead || (bSim1 && bSim1->m_isDead)) {
                     s_fc.baselineDead = true;
                 }
             }
 
-            if (t >= 0 && static_cast<size_t>(t) < s_fc.baselineTrail.size() && s_fc.simP1) {
+            if (t >= 0 && static_cast<size_t>(t) < s_fc.baselineTrail.size() && bSim1) {
                 auto& bp = s_fc.baselineTrail[static_cast<size_t>(t)];
-                bp.x = s_fc.simP1->getPositionX();
-                bp.y = s_fc.simP1->getPositionY();
-                bp.yVel = static_cast<float>(s_fc.simP1->m_yVelocity);
-                bp.modeMask = encodePlayerModeMask(s_fc.simP1, s_fc.simIsDual);
-                bp.onGround = s_fc.simP1->m_isOnGround;
+                bp.x = bSim1->getPositionX();
+                bp.y = bSim1->getPositionY();
+                bp.yVel = static_cast<float>(bSim1->m_yVelocity);
+                bp.modeMask = encodePlayerModeMask(bSim1.data(), s_fc.simIsDual);
+                bp.onGround = bSim1->m_isOnGround;
                 bp.valid = !s_fc.baselineDead;
             }
 
             for (auto& job : s_fc.probeJobs) {
                 if (job.forceExcluded) continue;
-                if (t == job.eventFrame && s_fc.simP1 && pl->m_levelLength > 0.0f) {
+                if (t == job.eventFrame && bSim1 && pl->m_levelLength > 0.0f) {
                     job.percentAtEvent = std::clamp(
-                        (s_fc.simP1->getPositionX() / pl->m_levelLength) * 100.0f,
+                        (bSim1->getPositionX() / pl->m_levelLength) * 100.0f,
                         0.0f,
                         100.0f
                     );
@@ -2089,9 +2117,9 @@ void stepAnalysis() {
                 if (t == job.horizonFrame) {
                     if (s_fc.baselineDead) {
                         job.baselineValid = false;
-                    } else if (s_fc.simP1) {
-                        job.expectedModeMaskAtHorizon = encodePlayerModeMask(s_fc.simP1, s_fc.simIsDual);
-                        job.expectedXAtHorizon = s_fc.simP1->getPositionX();
+                    } else if (bSim1) {
+                        job.expectedModeMaskAtHorizon = encodePlayerModeMask(bSim1.data(), s_fc.simIsDual);
+                        job.expectedXAtHorizon = bSim1->getPositionX();
                     }
                 }
             }
@@ -2677,9 +2705,14 @@ bool isPlaybackCounterActive() {
 
 void onPlayLayerInit(void* playLayerPtr) {
     auto* pl = static_cast<PlayLayer*>(playLayerPtr);
+    cancelAnalysis();
+    cleanupSimPlayers();
+    s_fc.probeJobs.clear();
+    s_fc.baselineTrail.clear();
+    s_fc.levelStartSnap = WorldSimSnap{};
+    s_fc.hasStartSnap = false;
     clearHudNodes();
     clearWorldMarkers();
-    s_fc.hasStartSnap = false;
     s_fc.isPaused = false;
     s_fc.liveStats = FrameCounterStats{};
     s_fc.triggeredThisRun.clear();
@@ -2743,8 +2776,12 @@ void onPlayLayerQuit(void* playLayerPtr) {
     stopPlaybackCounter();
     s_fc.isPaused = false;
     cleanupSimPlayers();
-    clearHudNodes();
+    s_fc.probeJobs.clear();
+    s_fc.baselineTrail.clear();
+    s_fc.levelStartSnap = WorldSimSnap{};
     s_fc.hasStartSnap = false;
+    clearHudNodes();
+    s_fc.softGlowTex = nullptr;
 }
 
 void setPaused(bool paused) {
@@ -2872,13 +2909,13 @@ void reloadSfx() {
 }
 
 void openSfxFolder() {
-    auto dir = Mod::get()->getSaveDir().toStdPath().unwrapOrDefault() / "sfx";
+    auto dir = std::filesystem::path(Mod::get()->getSaveDir().native()) / "sfx";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
 #ifdef GEODE_IS_MOBILE
     showQuickToast("Custom SFX path: save/sfx/*.wav", ToastIcon::Info, 1.2f);
 #else
-    geode::utils::file::openFolder(asp::fs::Path::fromStdPath(dir));
+    geode::utils::file::openFolder(dir.string());
 #endif
 }
 
@@ -2892,12 +2929,18 @@ bool isSimulating() {
 
 bool isSimPlayer(void* playerPtr) {
     auto* p = static_cast<PlayerObject*>(playerPtr);
-    return s_fc.simulating && p && (p == s_fc.simP1 || p == s_fc.simP2);
+    if (!s_fc.simulating || !p) return false;
+    auto sim1 = s_fc.simP1.lock();
+    auto sim2 = s_fc.simP2.lock();
+    return (sim1 && p == sim1.data()) || (sim2 && p == sim2.data());
 }
 
 void onSimPlayerDestroyed(void* playerPtr) {
     auto* p = static_cast<PlayerObject*>(playerPtr);
-    if (s_fc.simulating && p && (p == s_fc.simP1 || p == s_fc.simP2)) {
+    if (!s_fc.simulating || !p) return;
+    auto sim1 = s_fc.simP1.lock();
+    auto sim2 = s_fc.simP2.lock();
+    if ((sim1 && p == sim1.data()) || (sim2 && p == sim2.data())) {
         p->m_isDead = true;
         s_fc.simDead = true;
     }

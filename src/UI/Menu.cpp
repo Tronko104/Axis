@@ -1377,10 +1377,16 @@ void Menu::drawReplayWindow() {
         "Delete",   [] { hacks::deleteCurrentReplay(); }, "",
         "Folder",   [] { hacks::openReplaysFolder(); }, ""
     );
-    if (Theme::actionButton("Macro Studio")) {
-        toggle();
-        MobileUI::get().openXdBotPopup();
-    }
+    Theme::splitButtons(
+        "Macro Studio", [this] {
+            toggle();
+            MobileUI::get().openXdBotPopup();
+        }, "",
+        "Showcases", [this] {
+            toggle();
+            MobileUI::get().openPlaybackPopup();
+        }, ""
+    );
 }
 
 // ============================================================================

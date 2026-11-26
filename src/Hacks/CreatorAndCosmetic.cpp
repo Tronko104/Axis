@@ -1,4 +1,5 @@
 #include "Hacks.hpp"
+#include "FrameCounter.hpp"
 #include "../Core/Config.hpp"
 
 #include <Geode/Geode.hpp>
@@ -756,7 +757,11 @@ class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
                 return;
             }
             std::vector<GameObject*> filtered;
-            filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
+            if (frame_counter::isSimulating()) {
+                frame_counter::filterCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
+            } else {
+                filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
+            }
             GJBaseGameLayer::collisionCheckObjects(
                 player,
                 &filtered,
