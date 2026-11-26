@@ -1,26 +1,16 @@
 #pragma once
 
-#include "MobileUI.hpp"
-
-#include <imgui.h>
 #include <chrono>
-#include <cstddef>
+#include <functional>
+#include <imgui.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace axis::ui {
 
 class Menu {
 public:
-    static Menu& get();
-
-    void init();
-    void draw();
-    void toggle();
-    bool isOpen() const { return m_isOpen; }
-    void sortInterface();
-
-    // Section shown in the dashboard sidebar.
     enum class Section : int {
         Home = 0,
         Gameplay,
@@ -30,56 +20,72 @@ public:
         Bypass,
         Interface,
         Keybinds,
+        FrameCounter,
         Count
     };
 
-private:
-    Menu() = default;
+    static Menu& get();
 
-    // ---- Dashboard shell -------------------------------------------------
-    void drawShell(ImVec2 displaySize, float scale, float alpha);
-    void drawSidebar(float width, float height, float scale, float alpha);
-    void drawTopBar(float width, float scale, float alpha);
-    void drawBottomBar(float width, float scale, float alpha);
-    void drawSectionBody(float width, float height, float scale, float alpha);
-    void drawSettingsWindow(float scale);
+    void init();
+    void draw();
+    void toggle();
 
-    // One card wrapping an existing panel, drawn inside its own column.
-    void drawPanelCard(int panelIndex, const char* id, const char* title, float width, float scale, float alpha);
-    void drawPanelByIndex(int panelIndex);
+    bool isOpen() const { return m_isOpen; }
+    bool isAnimating() const { return m_animProgress > 0.001f; }
+    float getOpenProgress() const { return m_animProgress; }
+    void requestFocusSearch() { m_focusSearchNextFrame = true; }
+    void sortInterface();
 
-    // ---- Panel drawers ---------------------------------------------------
+    static bool isDarkText();
+
+    // Panel draw functions (used in category sections, search results, and settings)
     void drawAxisWindow();
     void drawScreenshotWindow();
     void drawBypassWindow();
     void drawSpeedhackWindow();
-    void drawCreatorWindow();
-    void drawCosmeticWindow();
     void drawLevelWindow();
-    void drawStatusWindow();
     void drawUniversalWindow();
+    void drawCosmeticWindow();
+    void drawFavoritesWindow();
     void drawCheatSafetyWindow();
+    void drawCreatorWindow();
     void drawInterfaceWindow();
     void drawDisplayWindow();
+    void drawStatusWindow();
+    void drawReplayWindow();
     void drawKeybindsWindow();
     void drawUtilityWindow();
-    void drawReplayWindow();
-    void drawFavoritesWindow();
+    void drawFrameCounterSection(float colW, float gap, float scale, float alpha);
+
+private:
+    Menu() = default;
+
+    void drawShell(ImVec2 displaySize, float scale, float alpha);
+    void drawSidebar(float sideW, float shellH, float scale, float alpha);
+    void drawTopBar(float contentW, float scale, float alpha);
+    void drawBottomBar(float contentW, float scale, float alpha);
+    void drawSectionBody(float contentW, float contentH, float scale, float alpha);
+    void drawSettingsWindow(float scale);
+    void drawThemeQuickPopup(float scale);
+    void drawPanelCard(const char* id, const char* title, int icon, float width,
+                       const std::function<void()>& drawFn);
+    void drawPanelByIndex(int panelIndex);
+    bool probePanelMatches(int panelIndex);
 
     bool m_initialized = false;
     bool m_isOpen = false;
     bool m_justToggled = false;
+    bool m_showSettings = false;
     bool m_focusSearchNextFrame = false;
     bool m_clearSearchInput = false;
-    bool m_showSettings = false;
-    Section m_section = Section::Home;
-    float m_animProgress = 0.0f;
     std::chrono::steady_clock::time_point m_lastToggleTime{};
-    ImVec2 m_lastDisplaySize{0.0f, 0.0f};
+    float m_animProgress = 0.0f;
+    int m_crashConfirmStep = 0;
+    Section m_section = Section::Home;
+
     ImFont* m_font = nullptr;
     ImFont* m_watermarkFont = nullptr;
     std::vector<std::pair<float, ImFont*>> m_sizedFonts;
-    int m_crashConfirmStep = 0;
 };
 
 } // namespace axis::ui

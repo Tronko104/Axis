@@ -4,51 +4,55 @@
 #include "../Core/Config.hpp"
 #include "../Core/KeybindManager.hpp"
 
+#include <fmt/format.h>
 #include <Geode/Geode.hpp>
 #include <imgui-cocos.hpp>
 #include <imgui_internal.h>
-#include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
 
 using namespace geode::prelude;
-using axis::core::Config;
-using axis::core::KeybindManager;
-using namespace axis::ui::dashboard;
 
 namespace axis::ui {
 
-// ===========================================================================
-//  Frame
-// ===========================================================================
+using core::Config;
+
+bool Menu::isDarkText() {
+    return Config::get().getBool("home.theme.dark_text", false);
+}
+
 void Menu::draw() {
-    auto& io = ImGui::GetIO();
-    float dt = std::clamp(io.DeltaTime, 0.0f, 0.1f);
+    if (!m_initialized) return;
+
+    auto& cfg = Config::get();
+    cfg.flushSave(false);
 
     if (m_clearSearchInput) {
         m_clearSearchInput = false;
-        Config::get().setString("home.search", "");
+        cfg.setString("home.search", "");
         ImGui::ClearActiveID();
     }
 
-    // Flush any debounced config edits safely on the main thread
-    Config::get().flushSave(false);
+    ImGuiIO& io = ImGui::GetIO();
+    float dt = std::min(io.DeltaTime, 0.05f);
 
-    float userScale = Config::get().getFloat("home.scale", 1.0f);
-    if (Config::get().getBool("home.auto_scale", false)) {
-        userScale = 1.0f;
+    float userScale = std::clamp(cfg.getFloat("home.scale", 1.0f), 0.5f, 2.5f);
+    float rawResScale = 1.0f;
+    if (cfg.getBool("home.auto_scale", false) && io.DisplaySize.y > 100.0f) {
+        rawResScale = std::clamp(io.DisplaySize.y / 900.0f, 0.65f, 1.85f);
     }
-    float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
     float effectiveScale = std::clamp(rawResScale * userScale, 0.45f, 2.5f);
 
+    int animMs = std::clamp(cfg.getInt("home.anim_speed", 250), 0, 2000);
+    float speedMul = (animMs <= 10) ? 120.0f : (1000.0f / static_cast<float>(animMs)) * 4.5f;
+
     float target = m_isOpen ? 1.0f : 0.0f;
-    m_animProgress += (target - m_animProgress) * std::clamp(dt * 18.0f, 0.0f, 1.0f);
+    m_animProgress += (target - m_animProgress) * std::clamp(dt * speedMul, 0.0f, 1.0f);
     if (std::abs(target - m_animProgress) < 0.004f) {
         m_animProgress = target;
     }
 
-    if (!m_isOpen && m_animProgress <= 0.0f) {
+    if (!m_isOpen && m_animProgress <= 0.001f) {
         ImGuiCocos::get().setInputMode(ImGuiCocos::InputMode::Default);
         return;
     }
@@ -56,34 +60,34 @@ void Menu::draw() {
     ImGuiCocos::get().setInputMode(
         m_isOpen ? ImGuiCocos::InputMode::Blocking : ImGuiCocos::InputMode::Default);
 
-    // Handle Tab, Escape, and custom Alt shortcut key while ImGui has input focus
+    // Handle keyboard closing cleanly (Tab / Escape / alt shortcut) with debounce protection
     if (m_justToggled) {
         m_justToggled = false;
     } else if (m_isOpen && !io.WantTextInput) {
-        int altKey = Config::get().getInt("home.shortcut.alt", 0);
         bool altPressed = false;
-        if (altKey > 0 && altKey < 512) {
-            ImGuiKey ik = KeybindManager::cocosKeyToImGui(static_cast<cocos2d::enumKeyCodes>(altKey));
+        int altCode = cfg.getInt("home.shortcut.alt", 0);
+        if (altCode != 0) {
+            ImGuiKey ik = core::KeybindManager::cocosKeyToImGui(static_cast<cocos2d::enumKeyCodes>(altCode));
             if (ik != ImGuiKey_None && ImGui::IsKeyPressed(ik, false)) {
                 altPressed = true;
             }
         }
-        bool anyPopup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+        bool anyPopup = ImGui::IsPopupOpen(static_cast<const char*>(nullptr), ImGuiPopupFlags_AnyPopup);
         if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) || altPressed ||
             (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !anyPopup)) {
             toggle();
         }
     } else if (m_isOpen && io.WantTextInput) {
-        // Allow Tab to close menu cleanly even while search box has focus
         if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
             toggle();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            ImGui::ClearActiveID();
         }
     }
 
     Theme::applyStyle(effectiveScale);
-    applyDashboardStyle(effectiveScale);
+    dash::applyDashboardStyle(effectiveScale);
 
-    // Select crisp native font closest to target pixel height (14.2px at 1080p for sleek compact rows)
     float targetFontPx = 14.2f * effectiveScale;
     ImFont* activeFont = m_font;
     float activeFontBaseSz = 18.0f;
@@ -98,6 +102,7 @@ void Menu::draw() {
             }
         }
     }
+    float prevFontScale = io.FontGlobalScale;
     if (activeFont) {
         io.FontGlobalScale = std::clamp(targetFontPx / activeFontBaseSz, 0.70f, 1.35f);
         ImGui::PushFont(activeFont);
@@ -105,83 +110,93 @@ void Menu::draw() {
         io.FontGlobalScale = std::clamp(effectiveScale, 0.6f, 1.6f);
     }
 
-    // Draw Axis watermark at bottom-right of screen while the dashboard is visible
+    // Draw subtle bottom-right Axis watermark while dashboard is visible
     if (m_watermarkFont && m_animProgress > 0.001f) {
-        auto* bgDl = ImGui::GetBackgroundDrawList();
-        float wmFontSize = 46.0f * effectiveScale;
-        std::string wmText = fmt::format("Axis {}", Mod::get()->getVersion().toVString());
+        ImDrawList* bgDl = ImGui::GetBackgroundDrawList();
+        std::string wmText = "AXIS";
+        float wmFontSize = 44.0f * effectiveScale;
         ImVec2 wmSz = m_watermarkFont->CalcTextSizeA(wmFontSize, FLT_MAX, 0.0f, wmText.c_str());
         ImVec2 wmPos(
-            io.DisplaySize.x - wmSz.x - 14.0f * effectiveScale,
+            io.DisplaySize.x - wmSz.x - 16.0f * effectiveScale,
             io.DisplaySize.y - wmSz.y - 12.0f * effectiveScale
         );
-        float wmAlpha = std::clamp(m_animProgress * 0.38f, 0.0f, 1.0f);
-        ImU32 shadowCol = ImGui::ColorConvertFloat4ToU32(ImVec4(0.0f, 0.0f, 0.0f, wmAlpha * 0.9f));
-        ImU32 wmCol = ImGui::ColorConvertFloat4ToU32(ImVec4(0.96f, 0.96f, 0.98f, wmAlpha));
-        bgDl->AddText(m_watermarkFont, wmFontSize, ImVec2(wmPos.x + 1.5f * effectiveScale, wmPos.y + 1.5f * effectiveScale), shadowCol, wmText.c_str());
-        bgDl->AddText(m_watermarkFont, wmFontSize, wmPos, wmCol, wmText.c_str());
+        float wmAlpha = std::clamp(m_animProgress * 0.34f, 0.0f, 1.0f);
+        bgDl->AddText(m_watermarkFont, wmFontSize,
+                      ImVec2(wmPos.x + 1.5f * effectiveScale, wmPos.y + 1.5f * effectiveScale),
+                      dash::withAlpha(IM_COL32(0, 0, 0, 180), wmAlpha), wmText.c_str());
+        bgDl->AddText(m_watermarkFont, wmFontSize, wmPos,
+                      dash::withAlpha(dash::accentCol(), wmAlpha), wmText.c_str());
     }
 
-    m_lastDisplaySize = io.DisplaySize;
     drawShell(io.DisplaySize, effectiveScale, std::clamp(m_animProgress, 0.0f, 1.0f));
 
     if (activeFont) {
         ImGui::PopFont();
     }
+    io.FontGlobalScale = prevFontScale;
 }
 
-// ===========================================================================
-//  Shell: sidebar + top bar + content + status bar
-// ===========================================================================
 void Menu::drawShell(ImVec2 displaySize, float scale, float alpha) {
-    float winW = std::min(std::round(1100.0f * scale), displaySize.x * 0.96f);
-    float winH = std::min(std::round(680.0f * scale), displaySize.y * 0.94f);
+    float maxW = std::max(540.0f, displaySize.x - 36.0f);
+    float maxH = std::max(380.0f, displaySize.y - 36.0f);
+    float shellW = std::min(1100.0f * scale, maxW);
+    float shellH = std::min(680.0f * scale, maxH);
+    float sideW = std::clamp(220.0f * scale, 180.0f, shellW * 0.32f);
+    float mainW = shellW - sideW;
 
-    ImGui::SetNextWindowSize(ImVec2(winW, winH), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(
-        ImVec2((displaySize.x - winW) * 0.5f, (displaySize.y - winH) * 0.5f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(
-        ImVec2(760.0f * scale, 440.0f * scale), ImVec2(displaySize.x, displaySize.y));
+    float slideY = (1.0f - alpha) * 12.0f * scale;
+    ImVec2 winPos((displaySize.x - shellW) * 0.5f, (displaySize.y - shellH) * 0.5f + slideY);
 
-    ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoTitleBar |
-        ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoScrollbar |
-        ImGuiWindowFlags_NoScrollWithMouse;
+    // Crisp elevated backdrop + outer glow/shadow
+    ImDrawList* bgDl = ImGui::GetBackgroundDrawList();
+    bgDl->AddRectFilled(
+        ImVec2(winPos.x - 6.0f * scale, winPos.y - 4.0f * scale),
+        ImVec2(winPos.x + shellW + 6.0f * scale, winPos.y + shellH + 10.0f * scale),
+        dash::withAlpha(IM_COL32(0, 0, 0, 130), alpha), 20.0f * scale);
 
+    ImGui::SetNextWindowPos(winPos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(shellW, shellH), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, col4(kColBg));
-    ImGui::PushStyleColor(ImGuiCol_Border, col4(kColBorder));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, dash::col4(dash::withAlpha(dash::bgCol(), alpha)));
+    ImGui::PushStyleColor(ImGuiCol_Border, dash::col4(dash::withAlpha(dash::borderCol(), alpha)));
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                             ImGuiWindowFlags_NoSavedSettings;
 
     if (ImGui::Begin("##axis_dashboard", nullptr, flags)) {
-        float fullH = ImGui::GetContentRegionAvail().y;
-        float sidebarW = std::round(220.0f * scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
 
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kColSidebar));
-        ImGui::BeginChild("##axis_sidebar", ImVec2(sidebarW, fullH), false, ImGuiWindowFlags_NoScrollbar);
-        ImGui::PopStyleColor();
-        drawSidebar(sidebarW, fullH, scale, alpha);
+        // Left sidebar
+        ImGui::BeginChild("##axis_sidebar", ImVec2(sideW, shellH), false,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        drawSidebar(sideW, shellH, scale, alpha);
         ImGui::EndChild();
 
         ImGui::SameLine(0.0f, 0.0f);
 
-        ImGui::BeginChild("##axis_main", ImVec2(0.0f, fullH), false, ImGuiWindowFlags_NoScrollbar);
-        float topH = std::round(56.0f * scale);
-        float barH = std::round(34.0f * scale);
-        float mainW = ImGui::GetContentRegionAvail().x;
+        // Right main pane (topbar + content + bottombar)
+        ImGui::BeginChild("##axis_main", ImVec2(mainW, shellH), false,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        float topH = 56.0f * scale;
+        float botH = 36.0f * scale;
+        float bodyH = std::max(80.0f, shellH - topH - botH);
+
         drawTopBar(mainW, scale, alpha);
-        drawSectionBody(mainW, fullH - topH - barH, scale, alpha);
+        drawSectionBody(mainW, bodyH, scale, alpha);
         drawBottomBar(mainW, scale, alpha);
         ImGui::EndChild();
+
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
     }
     ImGui::End();
-
     ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar(4);
+    ImGui::PopStyleVar(3);
 
     if (m_showSettings) {
         drawSettingsWindow(scale);
@@ -190,72 +205,117 @@ void Menu::drawShell(ImVec2 displaySize, float scale, float alpha) {
 
 void Menu::drawSidebar(float width, float height, float scale, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 origin = ImGui::GetWindowPos();
-    dl->AddLine(
-        ImVec2(origin.x + width - 1.0f, origin.y),
-        ImVec2(origin.x + width - 1.0f, origin.y + height),
-        withAlpha(kColBorder, alpha), 1.0f);
+    ImVec2 p = ImGui::GetCursorScreenPos();
 
-    float padX = std::round(14.0f * scale);
-    float y = std::round(16.0f * scale);
+    // Elevated sidebar fill + right border matching HTML --bg-elevated (#121215) & --border (#2a2a30)
+    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + height),
+                      dash::withAlpha(dash::sidebarCol(), alpha),
+                      16.0f * scale, ImDrawFlags_RoundCornersLeft);
+    dl->AddLine(ImVec2(p.x + width - 1.0f, p.y), ImVec2(p.x + width - 1.0f, p.y + height),
+                dash::withAlpha(dash::borderCol(), alpha), 1.0f);
 
-    // Logo
-    float box = std::round(34.0f * scale);
-    ImVec2 logo(origin.x + padX, origin.y + y);
-    dl->AddRectFilled(logo, ImVec2(logo.x + box, logo.y + box), withAlpha(IM_COL32(17, 17, 17, 255), alpha), 10.0f * scale);
-    dl->AddRect(logo, ImVec2(logo.x + box, logo.y + box), withAlpha(IM_COL32(51, 51, 51, 255), alpha), 10.0f * scale);
-    drawIcon(dl, IconLogo, ImVec2(logo.x + box * 0.5f, logo.y + box * 0.5f), box * 0.6f, withAlpha(kColAccent, alpha));
+    float padX = 12.0f * scale;
+    float padY = 16.0f * scale;
 
-    float textY = logo.y + (box - ImGui::GetTextLineHeight()) * 0.5f;
-    ImVec2 namePos(logo.x + box + 10.0f * scale, textY);
-    dl->AddText(namePos, withAlpha(kColText, alpha), "Axis");
-    dl->AddText(ImVec2(namePos.x + ImGui::CalcTextSize("Axis").x + 1.0f, textY), withAlpha(kColAccent, alpha), ".");
+    // Logo area (.logo-icon 36x36 #111 rounded 10px border #333 + "Axis.")
+    ImVec2 logoPos(p.x + padX + 10.0f * scale, p.y + padY + 6.0f * scale);
+    float iconSz = 36.0f * scale;
+    ImVec2 icMax(logoPos.x + iconSz, logoPos.y + iconSz);
+    dl->AddRectFilled(logoPos, icMax, dash::withAlpha(IM_COL32(17, 17, 17, 255), alpha), 10.0f * scale);
+    dl->AddRect(logoPos, icMax, dash::withAlpha(IM_COL32(51, 51, 51, 255), alpha), 10.0f * scale);
+    dash::drawIcon(dl, dash::IconLogo, ImVec2(logoPos.x + iconSz * 0.5f, logoPos.y + iconSz * 0.5f),
+                   20.0f * scale, dash::withAlpha(dash::accentCol(), alpha));
 
-    // Separator under the logo
-    float sepY = logo.y + box + 14.0f * scale;
-    dl->AddLine(ImVec2(origin.x + padX, sepY), ImVec2(origin.x + width - padX, sepY), withAlpha(kColBorder, alpha));
+    ImFont* font = ImGui::GetFont();
+    float titleSize = ImGui::GetFontSize() * 1.28f;
+    float textX = icMax.x + 10.0f * scale;
+    float textY = logoPos.y + (iconSz - titleSize) * 0.5f;
+    dl->AddText(font, titleSize, ImVec2(textX, textY), dash::withAlpha(dash::textCol(), alpha), "Axis");
+    float axisW = font->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "Axis").x;
+    dl->AddText(font, titleSize, ImVec2(textX + axisW, textY), dash::withAlpha(dash::accentCol(), alpha), ".");
 
-    // Navigation
+    float divY = icMax.y + 16.0f * scale;
+    dl->AddLine(ImVec2(p.x + padX, divY), ImVec2(p.x + width - padX, divY),
+                dash::withAlpha(dash::borderCol(), alpha), 1.0f);
+
+    // Navigation items
+    struct NavDef {
+        Section sec;
+        const char* label;
+        int icon;
+    };
+    static const NavDef kNavItems[] = {
+        {Section::Home,         "Home",          dash::IconHome},
+        {Section::Gameplay,     "Gameplay",      dash::IconPlay},
+        {Section::Speedhack,    "Speedhack",     dash::IconSpeed},
+        {Section::Cosmetic,     "Cosmetic",      dash::IconCosmetic},
+        {Section::Creator,      "Creator",       dash::IconCreator},
+        {Section::Bypass,       "Bypass",        dash::IconBypass},
+        {Section::Interface,    "Interface",     dash::IconInterface},
+        {Section::Keybinds,     "Keybinds",      dash::IconKeybind},
+        {Section::FrameCounter, "Frame Counter", dash::IconPrecision},
+    };
+
+    float navStartY = divY + 12.0f * scale;
     float itemW = width - padX * 2.0f;
-    ImGui::SetCursorPos(ImVec2(padX, sepY - origin.y + 10.0f * scale));
-
-    static const char* labels[] = {"Home", "Gameplay", "Speedhack", "Cosmetic", "Creator", "Bypass", "Interface", "Keybinds"};
-    static const int icons[] = {IconHome, IconPlay, IconBolt, IconSparkle, IconWrench, IconShield, IconSliders, IconKey};
-
-    for (int i = 0; i < static_cast<int>(Section::Count); ++i) {
-        bool active = (static_cast<int>(m_section) == i);
-        if (navItem(labels[i], icons[i], active, itemW, scale, alpha)) {
-            m_section = static_cast<Section>(i);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + padX, navStartY));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f * scale));
+    for (auto const& nav : kNavItems) {
+        ImGui::SetCursorScreenPos(ImVec2(p.x + padX, ImGui::GetCursorScreenPos().y));
+        bool active = (m_section == nav.sec) && Config::get().getString("home.search", "").empty();
+        if (dash::navItem(nav.label, nav.icon, active, itemW, scale, alpha)) {
+            m_section = nav.sec;
+            if (!Config::get().getString("home.search", "").empty()) {
+                Config::get().setString("home.search", "");
+            }
         }
-        ImGui::Dummy(ImVec2(0.0f, 2.0f * scale));
+    }
+    ImGui::PopStyleVar();
+
+    // Footer status pill (.status-pill)
+    float footPad = 14.0f * scale;
+    float pillH = 34.0f * scale;
+    float sepY = p.y + height - footPad - pillH - 12.0f * scale;
+    dl->AddLine(ImVec2(p.x + padX, sepY), ImVec2(p.x + width - padX, sepY),
+                dash::withAlpha(dash::borderCol(), alpha), 1.0f);
+
+    auto& cfg = Config::get();
+    bool noclipOn = cfg.getBool("level.noclip", false);
+    int activeCheats = 0;
+    static const char* kFlaggedKeys[] = {
+        "level.noclip", "speedhack.enabled", "level.no_spikes", "level.no_hitbox",
+        "level.jump_hack", "level.force_platformer", "level.instant_complete",
+        "level.hitbox_mult.enabled", "level.gravity.enabled", "bypass.noclip_accuracy"
+    };
+    for (const char* k : kFlaggedKeys) {
+        if (cfg.getBool(k, false)) ++activeCheats;
     }
 
-    // Footer status pill
-    int activeCheats = static_cast<int>(Config::get().getActiveCheatNames().size());
-    bool danger = activeCheats > 0;
-    std::string pill = danger
-        ? fmt::format("{} cheat attivi", activeCheats)
-        : std::string("Nessun cheat");
-    ImU32 pillCol = danger ? kColDanger : kColSuccess;
+    std::string pillText;
+    ImU32 pillCol;
+    if (noclipOn) {
+        pillText = (activeCheats > 1) ? fmt::format("Noclip + {} active", activeCheats - 1) : "Noclip active";
+        pillCol = dash::kColDanger;
+    } else if (activeCheats > 0) {
+        pillText = (activeCheats == 1) ? "1 cheat active" : fmt::format("{} cheats active", activeCheats);
+        pillCol = dash::kColDanger;
+    } else {
+        pillText = "No active cheats";
+        pillCol = dash::kColSuccess;
+    }
 
-    float pillH = std::round(28.0f * scale);
-    ImVec2 pillPos(origin.x + padX, origin.y + height - pillH - 14.0f * scale);
-    dl->AddLine(
-        ImVec2(origin.x + padX, pillPos.y - 8.0f * scale),
-        ImVec2(origin.x + width - padX, pillPos.y - 8.0f * scale),
-        withAlpha(kColBorder, alpha));
-    dl->AddRectFilled(
-        pillPos, ImVec2(pillPos.x + itemW, pillPos.y + pillH),
-        withAlpha(danger ? IM_COL32(255, 59, 92, 26) : IM_COL32(0, 230, 118, 24), alpha), pillH * 0.5f);
-    dl->AddRect(
-        pillPos, ImVec2(pillPos.x + itemW, pillPos.y + pillH),
-        withAlpha(pillCol, alpha * 0.45f), pillH * 0.5f);
-    dl->AddCircleFilled(
-        ImVec2(pillPos.x + 14.0f * scale, pillPos.y + pillH * 0.5f), 3.2f * scale,
-        withAlpha(pillCol, alpha));
-    dl->AddText(
-        ImVec2(pillPos.x + 24.0f * scale, pillPos.y + (pillH - ImGui::GetTextLineHeight()) * 0.5f),
-        withAlpha(pillCol, alpha), pill.c_str());
+    ImVec2 pillMin(p.x + padX, sepY + 12.0f * scale);
+    ImVec2 pillMax(p.x + width - padX, pillMin.y + pillH);
+    dl->AddRectFilled(pillMin, pillMax, dash::withAlpha(pillCol, 0.11f * alpha), pillH * 0.5f);
+    dl->AddRect(pillMin, pillMax, dash::withAlpha(pillCol, 0.28f * alpha), pillH * 0.5f);
+
+    float pulse = (activeCheats > 0) ? (0.4f + 0.6f * (0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 4.5f))) : 1.0f;
+    ImVec2 dotPos(pillMin.x + 15.0f * scale, pillMin.y + pillH * 0.5f);
+    dl->AddCircleFilled(dotPos, 3.6f * scale, dash::withAlpha(pillCol, alpha * pulse), 12);
+    float pillFontSz = std::max(10.5f, ImGui::GetFontSize() * 0.85f);
+    dl->AddText(font, pillFontSz,
+                ImVec2(dotPos.x + 9.0f * scale, pillMin.y + (pillH - pillFontSz) * 0.5f),
+                dash::withAlpha(pillCol, alpha), pillText.c_str());
 }
 
 } // namespace axis::ui

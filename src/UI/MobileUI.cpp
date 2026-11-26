@@ -2902,32 +2902,37 @@ protected:
     void applyThemePreset(int preset) {
         Config::get().setInt("home.theme", preset);
         switch (preset) {
-            case 0: // Axis Mauve (Default)
+            case 0: // Axis Cyan (Default)
+                Config::get().setColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
+                Config::get().setColor("home.theme.title_accent", {0.0f, 0.898f, 1.0f, 1.0f});
+                Config::get().setColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
+                break;
+            case 1: // Axis Mauve
                 Config::get().setColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
                 Config::get().setColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
                 Config::get().setColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
                 break;
-            case 1: // Axis Rose
+            case 2: // Axis Rose
                 Config::get().setColor("home.theme.accent", {0.910f, 0.220f, 0.400f, 1.0f});
                 Config::get().setColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
                 Config::get().setColor("home.theme.background", {0.165f, 0.165f, 0.165f, 1.0f});
                 break;
-            case 2: // Axis Teal
+            case 3: // Axis Teal
                 Config::get().setColor("home.theme.accent", {0.302f, 0.749f, 0.612f, 1.0f});
                 Config::get().setColor("home.theme.title_accent", {0.302f, 0.749f, 0.612f, 1.0f});
                 Config::get().setColor("home.theme.background", {0.161f, 0.161f, 0.161f, 1.0f});
                 break;
-            case 3: // Classic Dark
+            case 4: // Classic Dark
                 Config::get().setColor("home.theme.accent", {0.85f, 0.85f, 0.85f, 1.0f});
                 Config::get().setColor("home.theme.title_accent", {0.22f, 0.22f, 0.22f, 1.0f});
                 Config::get().setColor("home.theme.background", {0.12f, 0.12f, 0.12f, 1.0f});
                 break;
-            case 4: // Crimson
+            case 5: // Crimson
                 Config::get().setColor("home.theme.accent", {0.92f, 0.18f, 0.22f, 1.0f});
                 Config::get().setColor("home.theme.title_accent", {0.92f, 0.18f, 0.22f, 1.0f});
                 Config::get().setColor("home.theme.background", {0.15f, 0.14f, 0.14f, 1.0f});
                 break;
-            case 5: // Royal Blue
+            case 6: // Royal Blue
                 Config::get().setColor("home.theme.accent", {0.25f, 0.56f, 0.96f, 1.0f});
                 Config::get().setColor("home.theme.title_accent", {0.25f, 0.56f, 0.96f, 1.0f});
                 Config::get().setColor("home.theme.background", {0.14f, 0.15f, 0.18f, 1.0f});
@@ -3259,7 +3264,7 @@ protected:
 
             b.addHeader("Theme");
             b.addCycle("Preset", "home.theme", {
-                "Mauve v9", "Pink", "Teal v8", "Classic Dark", "Crimson", "Royal Blue"
+                "Axis Cyan", "Mauve v9", "Pink", "Teal v8", "Classic Dark", "Crimson", "Royal Blue"
             }, [this](int p) { applyThemePreset(p); });
             b.addColor("Accent Color", "home.theme.accent", [this] {
                 refreshChromeColors();

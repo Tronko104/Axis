@@ -1,282 +1,420 @@
 #pragma once
 
+#include "../Core/Config.hpp"
 #include <imgui.h>
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 
-#include "../Core/Config.hpp"
-#include "../Core/KeybindManager.hpp"
-
-// Shared chrome helpers for the Axis dashboard shell (sidebar, cards, chips).
 namespace axis::ui::dashboard {
 
-// ===========================================================================
-//  Dashboard palette (single-window shell, sidebar + cards)
-// ===========================================================================
-inline constexpr ImU32 kColBg        = IM_COL32(10, 10, 12, 245);
-inline constexpr ImU32 kColSidebar   = IM_COL32(18, 18, 21, 255);
-inline constexpr ImU32 kColCard      = IM_COL32(24, 24, 28, 255);
-inline constexpr ImU32 kColCardHover = IM_COL32(32, 32, 37, 255);
-inline constexpr ImU32 kColBorder    = IM_COL32(42, 42, 48, 255);
-inline constexpr ImU32 kColText      = IM_COL32(232, 232, 237, 255);
-inline constexpr ImU32 kColTextDim   = IM_COL32(139, 139, 150, 255);
-inline constexpr ImU32 kColAccent    = IM_COL32(0, 229, 255, 255);
-inline constexpr ImU32 kColDanger    = IM_COL32(255, 59, 92, 255);
-inline constexpr ImU32 kColSuccess   = IM_COL32(0, 230, 118, 255);
+using axis::core::Config;
+
+inline ImU32 toImU32(const std::array<float, 4>& c) {
+    auto clampU8 = [](float v) -> ImU32 {
+        return static_cast<ImU32>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+    };
+    return IM_COL32(clampU8(c[0]), clampU8(c[1]), clampU8(c[2]), clampU8(c[3]));
+}
+
+inline ImU32 shiftBrightness(const std::array<float, 4>& base, int deltaR, int deltaG, int deltaB) {
+    auto clampU8 = [](int v) -> ImU32 {
+        return static_cast<ImU32>(std::clamp(v, 0, 255));
+    };
+    int r = static_cast<int>(std::clamp(base[0], 0.0f, 1.0f) * 255.0f + 0.5f) + deltaR;
+    int g = static_cast<int>(std::clamp(base[1], 0.0f, 1.0f) * 255.0f + 0.5f) + deltaG;
+    int b = static_cast<int>(std::clamp(base[2], 0.0f, 1.0f) * 255.0f + 0.5f) + deltaB;
+    return IM_COL32(clampU8(r), clampU8(g), clampU8(b), 255);
+}
+
+inline ImU32 bgCol() {
+    auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
+    c[3] = 1.0f;
+    return toImU32(c);
+}
+
+inline ImU32 sidebarCol() {
+    auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
+    return shiftBrightness(c, 8, 8, 9);   // #0a0a0c -> #121215 (--bg-elevated)
+}
+
+inline ImU32 cardCol() {
+    auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
+    return shiftBrightness(c, 14, 14, 16); // #0a0a0c -> #18181c (--bg-card)
+}
+
+inline ImU32 cardHoverCol() {
+    auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
+    return shiftBrightness(c, 22, 22, 26);
+}
+
+inline ImU32 borderCol() {
+    auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
+    return shiftBrightness(c, 32, 32, 36); // #0a0a0c -> #2a2a30 (--border)
+}
+
+inline ImU32 accentCol() {
+    auto c = Config::get().getColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
+    c[3] = 1.0f;
+    return toImU32(c);
+}
+
+inline ImU32 accentDimCol() {
+    auto c = Config::get().getColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
+    c[0] *= 0.82f;
+    c[1] *= 0.82f;
+    c[2] *= 0.84f;
+    c[3] = 1.0f;
+    return toImU32(c); // #00e5ff -> ~#00bcd4
+}
+
+inline ImU32 textCol() {
+    if (Config::get().getBool("home.theme.dark_text", false)) {
+        return IM_COL32(28, 30, 38, 255);
+    }
+    return IM_COL32(232, 232, 237, 255); // #e8e8ed
+}
+
+inline ImU32 textDimCol() {
+    if (Config::get().getBool("home.theme.dark_text", false)) {
+        return IM_COL32(85, 88, 102, 255);
+    }
+    return IM_COL32(139, 139, 150, 255); // #8b8b96
+}
+
+inline constexpr ImU32 kColDanger    = IM_COL32(255, 59, 92, 255);   // #ff3b5c
+inline constexpr ImU32 kColSuccess   = IM_COL32(0, 230, 118, 255);   // #00e676
+inline constexpr ImU32 kColWarning   = IM_COL32(255, 171, 0, 255);   // #ffab00
 
 inline ImVec4 col4(ImU32 c) {
     return ImGui::ColorConvertU32ToFloat4(c);
 }
 
 inline ImU32 withAlpha(ImU32 c, float a) {
+    ImU32 origA = (c >> IM_COL32_A_SHIFT) & 0xFF;
     ImU32 av = static_cast<ImU32>(std::clamp(a, 0.0f, 1.0f) *
-                                   static_cast<float>((c >> IM_COL32_A_SHIFT) & 0xFF));
-    return (c & ~IM_COL32_A_MASK) | (av << IM_COL32_A_SHIFT);
+                                  static_cast<float>(origA) + 0.5f);
+    return (c & ~(0xFFu << IM_COL32_A_SHIFT)) | (av << IM_COL32_A_SHIFT);
 }
 
 enum IconKind : int {
     IconLogo = 0,
     IconHome,
     IconPlay,
-    IconBolt,
-    IconSparkle,
-    IconWrench,
-    IconShield,
-    IconSliders,
-    IconKey,
+    IconSpeed,
+    IconCosmetic,
+    IconCreator,
+    IconBypass,
+    IconInterface,
+    IconKeybind,
+    IconSun,
     IconGear,
-    IconStar,
     IconClose,
-    IconSearch
+    IconSearch,
+    IconPrecision,
+    IconShield,
+    IconMonitor,
+    IconUser,
+    IconReplay,
 };
 
-// Minimal line-art icons drawn with the ImGui draw list (no texture assets).
 inline void drawIcon(ImDrawList* dl, int kind, ImVec2 c, float s, ImU32 col) {
-    const float h = s * 0.5f;
-    const float th = std::max(1.2f, s * 0.12f);
+    float h = s * 0.42f;
+    float th = std::max(1.4f, s * 0.11f);
     switch (kind) {
-        case IconLogo: {
-            dl->AddLine(ImVec2(c.x, c.y - h), ImVec2(c.x - h * 0.86f, c.y + h), col, th);
-            dl->AddLine(ImVec2(c.x, c.y - h), ImVec2(c.x + h * 0.86f, c.y + h), col, th);
-            dl->AddLine(ImVec2(c.x - h * 0.38f, c.y + h * 0.25f), ImVec2(c.x + h * 0.38f, c.y + h * 0.25f), col, th);
+        case IconLogo: { // Stylised glowing A monogram inside logo badge
+            dl->AddLine(ImVec2(c.x, c.y - h), ImVec2(c.x - h * 0.85f, c.y + h * 0.88f), col, th * 1.15f);
+            dl->AddLine(ImVec2(c.x, c.y - h), ImVec2(c.x + h * 0.85f, c.y + h * 0.88f), col, th * 1.15f);
+            dl->AddLine(ImVec2(c.x - h * 0.44f, c.y + h * 0.25f), ImVec2(c.x + h * 0.44f, c.y + h * 0.25f), col, th * 1.1f);
             break;
         }
-        case IconHome: {
+        case IconHome: { // House silhouette
             dl->AddTriangleFilled(
                 ImVec2(c.x, c.y - h), ImVec2(c.x - h, c.y + h * 0.05f), ImVec2(c.x + h, c.y + h * 0.05f), col);
             dl->AddRectFilled(
-                ImVec2(c.x - h * 0.62f, c.y + h * 0.05f), ImVec2(c.x + h * 0.62f, c.y + h), col, 1.0f);
+                ImVec2(c.x - h * 0.62f, c.y + h * 0.05f), ImVec2(c.x + h * 0.62f, c.y + h * 0.92f), col, 1.5f);
             break;
         }
-        case IconPlay: {
+        case IconPlay: { // Play arrow
             dl->AddTriangleFilled(
-                ImVec2(c.x - h * 0.62f, c.y - h), ImVec2(c.x + h * 0.86f, c.y), ImVec2(c.x - h * 0.62f, c.y + h), col);
+                ImVec2(c.x - h * 0.60f, c.y - h), ImVec2(c.x + h * 0.88f, c.y), ImVec2(c.x - h * 0.60f, c.y + h), col);
             break;
         }
-        case IconBolt: {
+        case IconSpeed: { // Fast lightning bolt
             ImVec2 pts[4] = {
                 ImVec2(c.x + h * 0.30f, c.y - h), ImVec2(c.x - h * 0.62f, c.y + h * 0.12f),
                 ImVec2(c.x + h * 0.02f, c.y + h * 0.12f), ImVec2(c.x - h * 0.22f, c.y + h)
             };
-            dl->AddQuadFilled(pts[0], pts[1], pts[2], pts[3], col);
+            dl->AddPolyline(pts, 4, col, 0, th * 1.35f);
             break;
         }
-        case IconSparkle: {
+        case IconCosmetic: { // Starburst / Sparkles
             dl->AddQuadFilled(
-                ImVec2(c.x, c.y - h), ImVec2(c.x + h * 0.42f, c.y), ImVec2(c.x, c.y + h),
-                ImVec2(c.x - h * 0.42f, c.y), col);
+                ImVec2(c.x, c.y - h), ImVec2(c.x + h * 0.38f, c.y), ImVec2(c.x, c.y + h),
+                ImVec2(c.x - h * 0.38f, c.y), col);
             dl->AddQuadFilled(
-                ImVec2(c.x - h, c.y), ImVec2(c.x - h * 0.55f, c.y - h * 0.28f), ImVec2(c.x - h * 0.1f, c.y),
-                ImVec2(c.x - h * 0.55f, c.y + h * 0.28f), withAlpha(col, 0.55f));
+                ImVec2(c.x - h, c.y), ImVec2(c.x, c.y - h * 0.35f), ImVec2(c.x + h, c.y),
+                ImVec2(c.x, c.y + h * 0.35f), col);
             break;
         }
-        case IconWrench: {
-            dl->AddLine(ImVec2(c.x - h * 0.7f, c.y + h * 0.7f), ImVec2(c.x + h * 0.25f, c.y - h * 0.25f), col, th * 1.6f);
+        case IconCreator: { // Wrench / Hammer stroke
+            dl->AddLine(ImVec2(c.x - h * 0.7f, c.y + h * 0.7f), ImVec2(c.x + h * 0.25f, c.y - h * 0.25f), col, th * 1.45f);
             dl->AddCircle(ImVec2(c.x + h * 0.45f, c.y - h * 0.45f), h * 0.42f, col, 12, th);
             break;
         }
-        case IconShield: {
+        case IconBypass:
+        case IconShield: { // Security shield outline
             ImVec2 pts[5] = {
-                ImVec2(c.x - h * 0.85f, c.y - h * 0.75f), ImVec2(c.x + h * 0.85f, c.y - h * 0.75f),
-                ImVec2(c.x + h * 0.7f, c.y + h * 0.2f), ImVec2(c.x, c.y + h),
-                ImVec2(c.x - h * 0.7f, c.y + h * 0.2f)
+                ImVec2(c.x - h * 0.80f, c.y - h * 0.72f), ImVec2(c.x + h * 0.80f, c.y - h * 0.72f),
+                ImVec2(c.x + h * 0.68f, c.y + h * 0.18f), ImVec2(c.x, c.y + h),
+                ImVec2(c.x - h * 0.68f, c.y + h * 0.18f)
             };
-            dl->AddConvexPolyFilled(pts, 5, col);
+            dl->AddConvexPolyFilled(pts, 5, withAlpha(col, 0.16f));
+            dl->AddPolyline(pts, 5, col, ImDrawFlags_Closed, th);
             break;
         }
-        case IconSliders: {
-            for (int i = 0; i < 3; ++i) {
-                float y = c.y - h * 0.7f + i * h * 0.7f;
+        case IconInterface:
+        case IconMonitor: { // Sliders / Screen lines
+            for (int r = -1; r <= 1; ++r) {
+                float y = c.y + static_cast<float>(r) * h * 0.62f;
                 dl->AddLine(ImVec2(c.x - h, y), ImVec2(c.x + h, y), col, th * 0.9f);
-                float kx = (i == 0) ? c.x + h * 0.35f : (i == 1 ? c.x - h * 0.35f : c.x + h * 0.1f);
-                dl->AddCircleFilled(ImVec2(kx, y), std::max(1.5f, th), col, 8);
+                float kx = c.x + (r == 0 ? h * 0.36f : -h * 0.36f);
+                dl->AddCircleFilled(ImVec2(kx, y), std::max(1.8f, th * 1.15f), col, 8);
             }
             break;
         }
-        case IconKey: {
-            dl->AddCircle(ImVec2(c.x - h * 0.4f, c.y - h * 0.35f), h * 0.45f, col, 12, th);
-            dl->AddLine(ImVec2(c.x - h * 0.1f, c.y - h * 0.05f), ImVec2(c.x + h * 0.85f, c.y + h * 0.7f), col, th);
-            dl->AddLine(ImVec2(c.x + h * 0.35f, c.y + h * 0.25f), ImVec2(c.x + h * 0.62f, c.y), col, th);
+        case IconKeybind: { // Keyboard keycap
+            dl->AddRect(ImVec2(c.x - h * 0.92f, c.y - h * 0.68f), ImVec2(c.x + h * 0.92f, c.y + h * 0.68f), col, 2.0f, 0, th);
+            dl->AddLine(ImVec2(c.x - h * 0.42f, c.y + h * 0.18f), ImVec2(c.x + h * 0.42f, c.y + h * 0.18f), col, th);
+            dl->AddCircleFilled(ImVec2(c.x - h * 0.4f, c.y - h * 0.22f), std::max(1.2f, th * 0.75f), col, 6);
+            dl->AddCircleFilled(ImVec2(c.x + h * 0.4f, c.y - h * 0.22f), std::max(1.2f, th * 0.75f), col, 6);
             break;
         }
-        case IconGear: {
-            dl->AddCircle(c, h * 0.48f, col, 14, th);
+        case IconSun: { // Theme sun rays
+            dl->AddCircle(c, h * 0.42f, col, 12, th);
             for (int i = 0; i < 8; ++i) {
-                float a = (static_cast<float>(i) / 8.0f) * 6.2831853f;
-                ImVec2 p0(c.x + std::cos(a) * h * 0.62f, c.y + std::sin(a) * h * 0.62f);
+                float a = static_cast<float>(i) * 0.78539816f;
+                ImVec2 p0(c.x + std::cos(a) * h * 0.66f, c.y + std::sin(a) * h * 0.66f);
                 ImVec2 p1(c.x + std::cos(a) * h, c.y + std::sin(a) * h);
                 dl->AddLine(p0, p1, col, th);
             }
             break;
         }
-        case IconStar: {
-            ImVec2 pts[10];
-            for (int i = 0; i < 10; ++i) {
-                float a = -1.5707963f + static_cast<float>(i) * 0.6283185f;
-                float r = (i % 2 == 0) ? h : h * 0.45f;
-                pts[i] = ImVec2(c.x + std::cos(a) * r, c.y + std::sin(a) * r);
+        case IconGear: { // Settings gear
+            dl->AddCircle(c, h * 0.44f, col, 12, th * 1.1f);
+            for (int i = 0; i < 6; ++i) {
+                float a = static_cast<float>(i) * 1.04719755f;
+                ImVec2 p0(c.x + std::cos(a) * h * 0.56f, c.y + std::sin(a) * h * 0.56f);
+                ImVec2 p1(c.x + std::cos(a) * h * 0.92f, c.y + std::sin(a) * h * 0.92f);
+                dl->AddLine(p0, p1, col, th * 1.35f);
             }
-            dl->AddPolyline(pts, 10, col, ImDrawFlags_Closed, th);
             break;
         }
-        case IconClose: {
-            dl->AddLine(ImVec2(c.x - h * 0.7f, c.y - h * 0.7f), ImVec2(c.x + h * 0.7f, c.y + h * 0.7f), col, th);
-            dl->AddLine(ImVec2(c.x + h * 0.7f, c.y - h * 0.7f), ImVec2(c.x - h * 0.7f, c.y + h * 0.7f), col, th);
+        case IconUser: { // Profile silhouette (HTML top-right button)
+            dl->AddCircle(ImVec2(c.x, c.y - h * 0.38f), h * 0.36f, col, 12, th);
+            dl->PathArcTo(ImVec2(c.x, c.y + h * 0.85f), h * 0.68f, 3.3f, 6.12f, 10);
+            dl->PathStroke(col, 0, th);
             break;
         }
-        case IconSearch: {
-            dl->AddCircle(ImVec2(c.x - h * 0.15f, c.y - h * 0.15f), h * 0.62f, col, 14, th);
-            dl->AddLine(ImVec2(c.x + h * 0.35f, c.y + h * 0.35f), ImVec2(c.x + h * 0.9f, c.y + h * 0.9f), col, th);
+        case IconPrecision: { // Target bullseye for Frame Counter
+            dl->AddCircle(c, h * 0.85f, col, 16, th);
+            dl->AddCircle(c, h * 0.42f, col, 12, th);
+            dl->AddCircleFilled(c, std::max(1.8f, th), col, 8);
             break;
         }
-        default:
+        case IconReplay: { // Film / timeline bars
+            dl->AddRect(ImVec2(c.x - h * 0.85f, c.y - h * 0.68f), ImVec2(c.x + h * 0.85f, c.y + h * 0.68f), col, 2.0f, 0, th);
+            dl->AddTriangleFilled(
+                ImVec2(c.x - h * 0.25f, c.y - h * 0.35f),
+                ImVec2(c.x + h * 0.40f, c.y),
+                ImVec2(c.x - h * 0.25f, c.y + h * 0.35f), col);
             break;
+        }
+        case IconClose: { // Crisp X
+            dl->AddLine(ImVec2(c.x - h * 0.72f, c.y - h * 0.72f), ImVec2(c.x + h * 0.72f, c.y + h * 0.72f), col, th * 1.15f);
+            dl->AddLine(ImVec2(c.x + h * 0.72f, c.y - h * 0.72f), ImVec2(c.x - h * 0.72f, c.y + h * 0.72f), col, th * 1.15f);
+            break;
+        }
+        case IconSearch: { // Magnifying glass
+            dl->AddCircle(ImVec2(c.x - h * 0.16f, c.y - h * 0.16f), h * 0.58f, col, 14, th);
+            dl->AddLine(ImVec2(c.x + h * 0.28f, c.y + h * 0.28f), ImVec2(c.x + h * 0.85f, c.y + h * 0.85f), col, th * 1.15f);
+            break;
+        }
+        default: {
+            dl->AddCircleFilled(c, h * 0.45f, col);
+            break;
+        }
     }
 }
 
-// Sidebar navigation row.
 inline bool navItem(const char* label, int icon, bool active, float width, float scale, float alpha) {
     ImGui::PushID(label);
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = std::round(36.0f * scale);
+    float h = 36.0f * scale;
     bool clicked = ImGui::InvisibleButton("##nav", ImVec2(width, h));
     bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
+    ImU32 acc = accentCol();
     if (active) {
-        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), withAlpha(IM_COL32(0, 229, 255, 26), alpha), 8.0f * scale);
+        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), withAlpha(acc, 0.12f * alpha), 8.0f * scale);
     } else if (hovered) {
-        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), withAlpha(IM_COL32(255, 255, 255, 12), alpha), 8.0f * scale);
+        dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), withAlpha(IM_COL32(255, 255, 255, 11), alpha), 8.0f * scale);
     }
 
-    ImU32 fg = active ? withAlpha(kColAccent, alpha)
-                      : withAlpha(hovered ? kColText : kColTextDim, alpha);
-    drawIcon(dl, icon, ImVec2(p.x + 16.0f * scale, p.y + h * 0.5f), 14.0f * scale, fg);
+    ImU32 fg = active ? withAlpha(acc, alpha)
+                      : withAlpha(hovered ? textCol() : textDimCol(), alpha);
+    drawIcon(dl, icon, ImVec2(p.x + 17.0f * scale, p.y + h * 0.5f), 15.0f * scale,
+             active ? fg : withAlpha(fg, 0.82f));
     dl->AddText(
-        ImVec2(p.x + 32.0f * scale, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), fg, label);
+        ImVec2(p.x + 34.0f * scale, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f), fg, label);
 
     ImGui::PopID();
     return clicked;
 }
 
-// Quick access pill toggling a boolean config key.
 inline bool quickChip(const char* label, const std::string& key, float scale, float alpha) {
-    bool& value = Config::get().refBool(key, false);
     ImGui::PushID(key.c_str());
-
-    float w = std::round(ImGui::CalcTextSize(label).x + 34.0f * scale);
-    float h = std::round(26.0f * scale);
+    bool value = Config::get().getBool(key, false);
+    ImVec2 ts = ImGui::CalcTextSize(label);
+    float h = 30.0f * scale;
+    float w = ts.x + 34.0f * scale;
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool clicked = ImGui::InvisibleButton("##chip", ImVec2(w, h));
     bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
-    ImU32 bg = value ? withAlpha(IM_COL32(0, 229, 255, 26), alpha)
-                     : withAlpha(hovered ? kColCardHover : kColCard, alpha);
-    ImU32 border = value ? withAlpha(IM_COL32(0, 229, 255, 90), alpha) : withAlpha(kColBorder, alpha);
+    ImU32 acc = accentCol();
+    ImU32 bg = value ? withAlpha(acc, 0.11f * alpha)
+                     : withAlpha(hovered ? cardHoverCol() : cardCol(), alpha);
+    ImU32 border = value ? withAlpha(acc, 0.38f * alpha)
+                         : withAlpha(hovered ? shiftBrightness({0.25f, 0.25f, 0.28f, 1.0f}, 0, 0, 0) : borderCol(), alpha);
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, h * 0.5f);
     dl->AddRect(p, ImVec2(p.x + w, p.y + h), border, h * 0.5f);
 
-    ImU32 dot = value ? withAlpha(kColAccent, alpha) : withAlpha(IM_COL32(68, 68, 68, 255), alpha);
-    dl->AddCircleFilled(ImVec2(p.x + 12.0f * scale, p.y + h * 0.5f), 3.0f * scale, dot);
+    ImVec2 dotPos(p.x + 13.0f * scale, p.y + h * 0.5f);
+    if (value) {
+        dl->AddCircleFilled(dotPos, 5.5f * scale, withAlpha(acc, 0.24f * alpha), 12);
+    }
+    ImU32 dot = value ? withAlpha(acc, alpha) : withAlpha(IM_COL32(72, 72, 82, 255), alpha);
+    dl->AddCircleFilled(dotPos, 3.0f * scale, dot, 10);
     dl->AddText(
-        ImVec2(p.x + 21.0f * scale, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
-        withAlpha(value ? kColAccent : kColText, alpha), label);
+        ImVec2(p.x + 22.0f * scale, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
+        withAlpha(value ? acc : textCol(), alpha), label);
 
     if (clicked) {
-        if (!KeybindManager::get().handleHackClick(key, label)) {
-            value = !value;
-            Config::get().markAttemptCheated();
-            Config::get().markDirty();
-        }
+        Config::get().setBool(key, !value);
+        Config::get().markDirty();
     }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-        Config::get().toggleFavorite(key, label);
-    }
-
     ImGui::PopID();
     return clicked;
 }
 
-// Small square icon button used by the top bar.
-inline bool iconButton(const char* id, int icon, float scale, float alpha) {
+inline bool iconButton(const char* id, int icon, float scale, float alpha, bool active = false) {
     ImGui::PushID(id);
-    float s = std::round(34.0f * scale);
+    float s = 34.0f * scale;
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool clicked = ImGui::InvisibleButton("##btn", ImVec2(s, s));
     bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
-    dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s),
-                      withAlpha(hovered ? kColCardHover : kColCard, alpha), 8.0f * scale);
-    dl->AddRect(p, ImVec2(p.x + s, p.y + s), withAlpha(kColBorder, alpha), 8.0f * scale);
-    drawIcon(dl, icon, ImVec2(p.x + s * 0.5f, p.y + s * 0.5f), 14.0f * scale,
-             withAlpha(hovered ? kColText : kColTextDim, alpha));
+    ImU32 acc = accentCol();
+    ImU32 fill = active ? withAlpha(acc, 0.14f * alpha)
+                        : withAlpha(hovered ? cardHoverCol() : cardCol(), alpha);
+    ImU32 brd = active ? withAlpha(acc, 0.45f * alpha) : withAlpha(borderCol(), alpha);
+    dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s), fill, 8.0f * scale);
+    dl->AddRect(p, ImVec2(p.x + s, p.y + s), brd, 8.0f * scale);
+    drawIcon(dl, icon, ImVec2(p.x + s * 0.5f, p.y + s * 0.5f), 15.0f * scale,
+             withAlpha(active ? acc : (hovered ? textCol() : textDimCol()), alpha));
 
     ImGui::PopID();
     return clicked;
 }
 
-// Applies the dashboard metrics on top of Theme::applyStyle (which is shared
-// with the legacy widget look). Called once per frame, before drawing.
+inline void drawCardHeader(const char* title, int icon, float scale, float alpha) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float h = 24.0f * scale;
+    float w = std::max(10.0f, ImGui::GetContentRegionAvail().x);
+
+    ImU32 icCol = withAlpha(textCol(), 0.72f * alpha);
+    drawIcon(dl, icon, ImVec2(p.x + 8.0f * scale, p.y + h * 0.45f), 15.0f * scale, icCol);
+    dl->AddText(
+        ImVec2(p.x + 24.0f * scale, p.y + (h * 0.9f - ImGui::GetTextLineHeight()) * 0.5f),
+        withAlpha(textCol(), alpha), title);
+    ImGui::Dummy(ImVec2(w, h + 4.0f * scale));
+}
+
 inline void applyDashboardStyle(float scale) {
-    auto& st = ImGui::GetStyle();
+    ImGuiStyle& st = ImGui::GetStyle();
     st.WindowPadding = ImVec2(10.0f * scale, 10.0f * scale);
-    st.WindowRounding = 14.0f * scale;
+    st.WindowRounding = 12.0f * scale;
     st.ChildRounding = 12.0f * scale;
-    st.FramePadding = ImVec2(7.0f * scale, 3.0f * scale);
-    st.FrameRounding = 6.0f * scale;
     st.PopupRounding = 10.0f * scale;
-    st.ItemSpacing = ImVec2(6.0f * scale, 3.0f * scale);
-    st.ItemInnerSpacing = ImVec2(4.0f * scale, 2.0f * scale);
-    st.ScrollbarSize = 6.0f * scale;
-    st.ScrollbarRounding = 3.0f * scale;
-    st.GrabRounding = 3.0f * scale;
-    st.ChildBorderSize = 1.0f;
+    st.FramePadding = ImVec2(8.0f * scale, 5.0f * scale);
+    st.FrameRounding = 8.0f * scale;
+    st.GrabRounding = 6.0f * scale;
+    st.ScrollbarSize = 8.0f * scale;
+    st.ScrollbarRounding = 6.0f * scale;
+    st.ItemSpacing = ImVec2(6.0f * scale, 4.0f * scale);
+    st.ItemInnerSpacing = ImVec2(6.0f * scale, 4.0f * scale);
+
+    auto& cols = st.Colors;
+    ImVec4 cBg = col4(sidebarCol());
+    ImVec4 cCard = col4(cardCol());
+    ImVec4 cHover = col4(cardHoverCol());
+    ImVec4 cBorder = col4(borderCol());
+    ImVec4 cAccent = col4(accentCol());
+    ImVec4 cAccentDim = col4(accentDimCol());
+    ImVec4 cText = col4(textCol());
+    ImVec4 cTextDim = col4(textDimCol());
+
+    cols[ImGuiCol_Text] = cText;
+    cols[ImGuiCol_TextDisabled] = cTextDim;
+    cols[ImGuiCol_WindowBg] = cBg;
+    cols[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
+    cols[ImGuiCol_PopupBg] = cBg;
+    cols[ImGuiCol_Border] = cBorder;
+    cols[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
+    cols[ImGuiCol_FrameBg] = cCard;
+    cols[ImGuiCol_FrameBgHovered] = cHover;
+    cols[ImGuiCol_FrameBgActive] = cHover;
+    cols[ImGuiCol_TitleBg] = cBg;
+    cols[ImGuiCol_TitleBgActive] = cCard;
+    cols[ImGuiCol_TitleBgCollapsed] = cBg;
+    cols[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+    cols[ImGuiCol_ScrollbarGrab] = ImVec4(cBorder.x, cBorder.y, cBorder.z, 0.7f);
+    cols[ImGuiCol_ScrollbarGrabHovered] = cTextDim;
+    cols[ImGuiCol_ScrollbarGrabActive] = cAccent;
+    cols[ImGuiCol_CheckMark] = cAccent;
+    cols[ImGuiCol_SliderGrab] = cAccentDim;
+    cols[ImGuiCol_SliderGrabActive] = cAccent;
+    cols[ImGuiCol_Button] = cCard;
+    cols[ImGuiCol_ButtonHovered] = cHover;
+    cols[ImGuiCol_ButtonActive] = ImVec4(cAccent.x, cAccent.y, cAccent.z, 0.25f);
+    cols[ImGuiCol_Header] = ImVec4(cAccent.x, cAccent.y, cAccent.z, 0.16f);
+    cols[ImGuiCol_HeaderHovered] = ImVec4(cAccent.x, cAccent.y, cAccent.z, 0.24f);
+    cols[ImGuiCol_HeaderActive] = ImVec4(cAccent.x, cAccent.y, cAccent.z, 0.34f);
+    cols[ImGuiCol_Separator] = cBorder;
+    cols[ImGuiCol_SeparatorHovered] = cAccentDim;
+    cols[ImGuiCol_SeparatorActive] = cAccent;
 }
 
-inline bool approxCol(float a, float b) {
-    return std::abs(a - b) < 0.02f;
-}
-
-// Moves installs still on the old mauve default to the dashboard palette.
-// Custom user colours are never touched.
 inline void migrateLegacyTheme() {
-    auto accent = Config::get().getColor("home.theme.accent", {0.0f, 0.0f, 0.0f, 0.0f});
-    if (approxCol(accent[0], 0.796f) && approxCol(accent[1], 0.651f) && approxCol(accent[2], 0.969f)) {
+    int preset = Config::get().getInt("home.theme", 0);
+    if (preset != 0) return;
+    auto acc = Config::get().getColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
+    if (std::abs(acc[0] - 0.796f) < 0.03f && std::abs(acc[1] - 0.651f) < 0.03f && std::abs(acc[2] - 0.969f) < 0.03f) {
         Config::get().setColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
-        Config::get().markDirty();
-    }
-    auto title = Config::get().getColor("home.theme.title_accent", {0.0f, 0.0f, 0.0f, 0.0f});
-    if (approxCol(title[0], 0.796f) && approxCol(title[1], 0.651f) && approxCol(title[2], 0.969f)) {
-        Config::get().setColor("home.theme.title_accent", {0.0f, 0.722f, 0.831f, 1.0f});
-        Config::get().markDirty();
-    }
-    auto bg = Config::get().getColor("home.theme.background", {0.0f, 0.0f, 0.0f, 0.0f});
-    if (approxCol(bg[0], 0.118f) && approxCol(bg[1], 0.118f) && approxCol(bg[2], 0.180f)) {
+        Config::get().setColor("home.theme.title_accent", {0.0f, 0.898f, 1.0f, 1.0f});
         Config::get().setColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
         Config::get().markDirty();
     }
 }
 
 } // namespace axis::ui::dashboard
+
+namespace axis::ui {
+namespace dash = dashboard;
+} // namespace axis::ui

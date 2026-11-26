@@ -1,4 +1,5 @@
 #include "Menu.hpp"
+#include "MobileUI.hpp"
 #include "DashboardUI.hpp"
 #include "Theme.hpp"
 #include "../Core/Config.hpp"
@@ -22,23 +23,8 @@ namespace axis::ui {
 
 // 1. Axis settings
 void Menu::drawAxisWindow() {
-    float totalW = ImGui::GetContentRegionAvail().x;
-    float leftW = totalW * 0.48f;
-    float rightW = totalW - leftW - 2.0f;
-
-    // Row 1: Search + Auto-Select
-    ImGui::PushItemWidth(leftW);
-    auto& searchStr = Config::get().refString("home.search", "");
-    if (m_focusSearchNextFrame) {
-        ImGui::SetKeyboardFocusHere();
-        m_focusSearchNextFrame = false;
-    }
-    ImGui::InputTextWithHint("##search", "Search", &searchStr);
-    ImGui::PopItemWidth();
-    ImGui::SameLine(0.0f, 2.0f);
-    Theme::toggle("Auto-Select", "home.auto_select", "HOME/SEARCH/AUTO_SELECT", rightW);
-
-    // Row 2: Auto-Update
+    // Row 1: Auto-Select & Auto-Update
+    Theme::toggle("Auto-Select", "home.auto_select", "HOME/SEARCH/AUTO_SELECT");
     Theme::toggle("Auto-Update", "home.auto_update", "HOME/AUTO_UPDATE");
 
     // Row 3: Language: en-GB
@@ -66,7 +52,8 @@ void Menu::drawAxisWindow() {
     // Row 5: Theme
     Theme::submenuPopup("Theme", "home_theme", [] {
         static const char* presets[] = {
-            "Axis Mauve (Default)",
+            "Axis Cyan (Default)",
+            "Axis Mauve",
             "Axis Rose",
             "Axis Teal",
             "Classic Dark",
@@ -74,36 +61,41 @@ void Menu::drawAxisWindow() {
             "Royal Blue"
         };
         int curPreset = Config::get().getInt("home.theme", 0);
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 7; ++i) {
             if (ImGui::RadioButton(presets[i], curPreset == i)) {
                 Config::get().setInt("home.theme", i);
                 switch (i) {
-                    case 0: // Axis Mauve (#cba6f7 / #1e1e2e)
+                    case 0: // Axis Cyan (#00e5ff / #0a0a0c)
+                        Config::get().setColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
+                        Config::get().setColor("home.theme.title_accent", {0.0f, 0.898f, 1.0f, 1.0f});
+                        Config::get().setColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
+                        break;
+                    case 1: // Axis Mauve (#cba6f7 / #1e1e2e)
                         Config::get().setColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
                         break;
-                    case 1: // Axis Rose (#e83866 / #2a2a2a)
+                    case 2: // Axis Rose (#e83866 / #2a2a2a)
                         Config::get().setColor("home.theme.accent", {0.910f, 0.220f, 0.400f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.165f, 0.165f, 0.165f, 1.0f});
                         break;
-                    case 2: // Axis Teal (#4dbf9c)
+                    case 3: // Axis Teal (#4dbf9c)
                         Config::get().setColor("home.theme.accent", {0.302f, 0.749f, 0.612f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.302f, 0.749f, 0.612f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.161f, 0.161f, 0.161f, 1.0f});
                         break;
-                    case 3: // Classic Dark
+                    case 4: // Classic Dark
                         Config::get().setColor("home.theme.accent", {0.85f, 0.85f, 0.85f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.22f, 0.22f, 0.22f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.12f, 0.12f, 0.12f, 1.0f});
                         break;
-                    case 4: // Crimson
+                    case 5: // Crimson
                         Config::get().setColor("home.theme.accent", {0.92f, 0.18f, 0.22f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.92f, 0.18f, 0.22f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.15f, 0.14f, 0.14f, 1.0f});
                         break;
-                    case 5: // Royal Blue
+                    case 6: // Royal Blue
                         Config::get().setColor("home.theme.accent", {0.25f, 0.56f, 0.96f, 1.0f});
                         Config::get().setColor("home.theme.title_accent", {0.25f, 0.56f, 0.96f, 1.0f});
                         Config::get().setColor("home.theme.background", {0.14f, 0.15f, 0.18f, 1.0f});
@@ -114,11 +106,11 @@ void Menu::drawAxisWindow() {
         }
         ImGui::Separator();
         ImGui::Text("Advanced");
-        auto& acc = Config::get().refColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
+        auto& acc = Config::get().refColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
         if (ImGui::ColorEdit3("Accent", acc.data())) Config::get().markDirty();
-        auto& tAcc = Config::get().refColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
+        auto& tAcc = Config::get().refColor("home.theme.title_accent", {0.0f, 0.898f, 1.0f, 1.0f});
         if (ImGui::ColorEdit3("Title Accent", tAcc.data())) Config::get().markDirty();
-        auto& bg = Config::get().refColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
+        auto& bg = Config::get().refColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
         if (ImGui::ColorEdit3("Background", bg.data())) Config::get().markDirty();
         Theme::toggle("Dark Text", "home.theme.dark_text");
     });
@@ -138,9 +130,10 @@ void Menu::drawAxisWindow() {
     });
 
     // Row 7: Alt Hotkey | Icon Hotkey
-    float halfW = (totalW - 2.0f) * 0.5f;
+    float totalW = ImGui::GetContentRegionAvail().x;
+    float halfW = (totalW - 6.0f) * 0.5f;
     Theme::keybindBox("Alt Hotkey", "home.shortcut.alt", halfW);
-    ImGui::SameLine(0.0f, 2.0f);
+    ImGui::SameLine(0.0f, 6.0f);
     Theme::keybindBox("Icon Hotkey", "home.shortcut.iconic", halfW);
 
     // Row 8: Interface Scale 1x

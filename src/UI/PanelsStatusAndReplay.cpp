@@ -1,4 +1,5 @@
 #include "Menu.hpp"
+#include "MobileUI.hpp"
 #include "DashboardUI.hpp"
 #include "Theme.hpp"
 #include "../Core/Config.hpp"
