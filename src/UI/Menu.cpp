@@ -771,7 +771,6 @@ void Menu::drawCosmeticWindow() {
         Theme::spinnerInt("##acc_dec", "Decimals", "", "cosmetic.accurate_percentage.decimals", 1, 0, 8);
     });
     Theme::toggle("Hide Pause Button", "cosmetic.hide_pause_button", "COSMETIC/HACK_HIDE_PAUSE_BUTTON");
-    Theme::toggle("Hide Pause Menu", "cosmetic.hide_pause_menu", "COSMETIC/HACK_HIDE_PAUSE_MENU");
     Theme::toggle("Hide Player", "cosmetic.hide_player", "COSMETIC/HACK_HIDE_PLAYER");
     Theme::toggle("No Camera", "cosmetic.no_camera", "COSMETIC/HACK_NO_CAMERA");
     Theme::toggle("No Camera Zoom", "cosmetic.no_camera_zoom", "COSMETIC/HACK_NO_CAMERA_ZOOM");

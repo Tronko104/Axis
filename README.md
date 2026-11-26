@@ -44,7 +44,7 @@
 | **Status** | Opacity, Scale, Font picker, and 19 live draggable/anchored HUD labels |
 | **Universal** | Allow Low Volume, Always Show Coins, Auto Deafen, Custom Background, Discord Rich Presence, Fast Alt-Tab, High FPS Rotation Fix, Pitch Shifter, TransparentBG/Lists |
 | **Cheat Safety** | Rulesets (`Axis`, `Demon List`, `Leaderboards`, `None`), Auto Safe Mode, Safe Mode, Safe Mode Popup |
-| **Interface** | Hide Attempt, Hide Pause Button, Hide Pause Menu, Hide Playtest Text, Hide Practice Buttons, Menu Gameplay |
+| **Interface** | Hide Attempt, Hide Pause Button, Hide Playtest Text, Hide Practice Buttons, Menu Gameplay |
 | **Display** | Unlock FPS, TPS Bypass, Vertical Sync, No Lag Spike, Fullscreen Mode, Resolution selector |
 | **Keybinds** | Choose Keybind, Choose Hack to Set, View/Remove Keybinds, Disable in Editor |
 | **Utility** | P1/P2 Click/Left/Right custom bindings, Uncomplete/Restart Level, Practice Mode, Resources/AppData folders, DevTools |

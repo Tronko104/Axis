@@ -147,7 +147,6 @@ static std::string getHackDescription(std::string const& key, std::string const&
         {"cosmetic.accurate_percentage", "COSMETIC/ACCURATE_PERCENTAGE/HACK_ACCURATE_PERCENTAGE"},
         {"cosmetic.accurate_percentage.better_calc", "COSMETIC/ACCURATE_PERCENTAGE/DROPDOWN/BETTER_CALCULATION"},
         {"cosmetic.hide_pause_button", "COSMETIC/HACK_HIDE_PAUSE_BUTTON"},
-        {"cosmetic.hide_pause_menu", "COSMETIC/HACK_HIDE_PAUSE_MENU"},
         {"cosmetic.hide_player", "COSMETIC/HACK_HIDE_PLAYER"},
         {"cosmetic.no_camera_zoom", "COSMETIC/HACK_NO_CAMERA_ZOOM"},
         {"cosmetic.no_dash_fire", "COSMETIC/HACK_NO_DASH_FIRE"},
@@ -2797,7 +2796,6 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Cosmetic", "StartPos Reset Camera", "cosmetic.startpos_reset_camera", nullptr},
         {"Cosmetic", "Stop Triggers on Death", "cosmetic.stop_triggers_on_death", nullptr},
         {"Cosmetic", "Hide Pause Button", "cosmetic.hide_pause_button", nullptr},
-        {"Cosmetic", "Hide Pause Menu", "cosmetic.hide_pause_menu", nullptr},
 
         // Speed / TPS
         {"Speed/TPS", "Speedhack", "speedhack.enabled", nullptr},
@@ -3080,7 +3078,7 @@ protected:
             b.addToggle("Confirm Normal", "level.confirm_normal");
         }});
 
-        // 2. Cosmetic (no Hide Pause Menu softlock, no stubs)
+        // 2. Cosmetic (no stubs)
         m_tabs.push_back({"Cosmetic", "axis_ic_palette.png"_spr, [](MobileContentBuilder& b) {
             b.addHeader("Wave & Trails");
             b.addToggle("Solid Wave Trail", "cosmetic.solid_wave_trail");
@@ -3119,7 +3117,6 @@ protected:
             b.addToggle("StartPos Reset Camera", "cosmetic.startpos_reset_camera");
             b.addToggle("Stop Triggers on Death", "cosmetic.stop_triggers_on_death");
             b.addToggle("Hide Pause Button", "cosmetic.hide_pause_button");
-            b.addToggle("Hide Pause Menu", "cosmetic.hide_pause_menu");
         }});
 
         // 3. Speed / TPS (Speedhack + Physics TPS, no desktop-only FPS unlocker on mobile)

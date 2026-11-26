@@ -58,8 +58,6 @@
   "COSMETIC/HACK_FROZEN_ANIMATIONS/TIP": "Disables sprite animations like the Robot and Spider",
   "COSMETIC/HACK_HIDE_PAUSE_BUTTON": "Hide Pause Button",
   "COSMETIC/HACK_HIDE_PAUSE_BUTTON/TIP": "Hides the pause button when the in-game cursor is enabled",
-  "COSMETIC/HACK_HIDE_PAUSE_MENU": "Hide Pause Menu",
-  "COSMETIC/HACK_HIDE_PAUSE_MENU/TIP": "Adds a discreet button in the pause menu to hide or show the pause overlay.",
   "COSMETIC/HACK_HIDE_PLAYER": "Hide Player",
   "COSMETIC/HACK_HIDE_PLAYER/TIP": "Hides the player",
   "COSMETIC/HACK_NO_CAMERA": "No Camera",
