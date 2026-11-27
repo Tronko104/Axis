@@ -72,6 +72,7 @@ void Config::applyDefaults() {
     m_bools["speedhack.enabled"] = false;
     m_bools["speedhack.audio"] = true;
     m_bools["speedhack.classic"] = false;
+    m_bools["speedhack.gameplay_only"] = true;
 
     // Creator sub-settings defaults
     m_floats["creator.multiple_trails.opacity"] = 0.65f;
@@ -336,6 +337,7 @@ void Config::syncFastCache() {
     f.speedhackEnabled = getBool("speedhack.enabled", false);
     f.speedhackAudio = getBool("speedhack.audio", true);
     f.speedhackClassic = getBool("speedhack.classic", false);
+    f.speedhackGameplayOnly = getBool("speedhack.gameplay_only", true);
     f.speedhackSpeed = std::clamp(getFloat("speedhack.speed", 0.4f), 0.01f, 100.0f);
     f.lockDelta = getBool("display.lock_delta", false);
     f.realTime = getBool("display.real_time", false);
@@ -491,8 +493,7 @@ void Config::load() {
         }
     }
 
-    // Never keep speedhack, replay playback, or transient search query across restarts
-    m_bools["speedhack.enabled"] = false;
+    // Never keep replay playback or transient search query across restarts
     m_ints["replay.state"] = 0;
     m_strings["home.search"] = "";
 
@@ -604,6 +605,11 @@ void Config::load() {
         m_bools["frame_counter.include_releases"] = true;
         m_bools["frame_counter.sfx_enabled"] = true;
         m_floats["frame_counter.hud_opacity"] = 0.0f;
+        save();
+    }
+    if (ver < 12) {
+        m_ints["config.version"] = 12;
+        m_bools["speedhack.gameplay_only"] = true;
         save();
     }
 

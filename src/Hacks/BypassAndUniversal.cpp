@@ -59,6 +59,52 @@ double getSteadyMs() {
     using namespace std::chrono;
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
 }
+
+bool isSpeedhackEffectiveNow(axis::core::FastConfig const& fast) {
+    if (!fast.speedhackEnabled) return false;
+    if (frame_counter::isAnalyzing() || frame_counter::isTrialStepping()) {
+        return false;
+    }
+
+    if (fast.speedhackGameplayOnly) {
+        if (auto* pl = PlayLayer::get()) {
+            if (pl->m_isPaused || pl->m_hasCompletedLevel || pl->m_levelEndAnimationStarted) {
+                return false;
+            }
+            if (getRuntimeState().isDead) {
+                return false;
+            }
+            if (pl->m_player1 && pl->m_player1->m_isDead) {
+                return false;
+            }
+            if (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDead) {
+                return false;
+            }
+            return true;
+        }
+        if (auto* lel = LevelEditorLayer::get()) {
+            if (lel->m_playbackMode != PlaybackMode::Playing) {
+                return false;
+            }
+            if (lel->m_player1 && lel->m_player1->m_isDead) {
+                return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    if (fast.speedhackClassic) {
+        return true;
+    }
+    if (auto* pl = PlayLayer::get()) {
+        return !pl->m_isPaused && !pl->m_hasCompletedLevel;
+    }
+    if (auto* lel = LevelEditorLayer::get()) {
+        return (lel->m_playbackMode == PlaybackMode::Playing);
+    }
+    return true;
+}
 } // namespace
 
 bool isPhysicsTpsHiddenSubstep() {
@@ -156,9 +202,10 @@ void updateDisplayAndSpeedhack(float /*dt*/) {
     }
 
     // 2. Speedhack Audio (only writes master channel pitch when value changes!)
+    cfg.flushSave(false);
     if (auto* fmod = FMODAudioEngine::sharedEngine()) {
         float desiredAudioPitch = 1.0f;
-        if (fast.speedhackEnabled && fast.speedhackAudio) {
+        if (fast.speedhackAudio && isSpeedhackEffectiveNow(fast)) {
             desiredAudioPitch = std::clamp(fast.speedhackSpeed, 0.05f, 10.0f);
         }
 
@@ -247,24 +294,12 @@ class $modify(AxisSchedulerHook, CCScheduler) {
             dt = 1.0f / fps;
         }
 
-        // Speedhack (classic applies globally to CCScheduler; non-classic skips while menu open or paused)
-        if (fast.speedhackEnabled) {
-            bool applySpeed = fast.speedhackClassic;
-            if (!applySpeed) {
-                if (auto* pl = PlayLayer::get()) {
-                    applySpeed = !pl->m_isPaused && !pl->m_hasCompletedLevel;
-                } else if (auto* lel = LevelEditorLayer::get()) {
-                    applySpeed = (lel->m_playbackMode == PlaybackMode::Playing);
-                } else {
-                    applySpeed = true;
-                }
-            }
-            if (applySpeed) {
-                dt *= fast.speedhackSpeed;
-                if (isCbfActive()) {
-                    if (auto* dir = CCDirector::sharedDirector()) {
-                        dir->setActualDeltaTime(dir->getActualDeltaTime() * fast.speedhackSpeed);
-                    }
+        // Speedhack
+        if (isSpeedhackEffectiveNow(fast)) {
+            dt *= fast.speedhackSpeed;
+            if (isCbfActive()) {
+                if (auto* dir = CCDirector::sharedDirector()) {
+                    dir->setActualDeltaTime(dir->getActualDeltaTime() * fast.speedhackSpeed);
                 }
             }
         }

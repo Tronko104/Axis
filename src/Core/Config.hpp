@@ -37,6 +37,7 @@ struct FastConfig {
     bool speedhackEnabled = false;
     bool speedhackAudio = true;
     bool speedhackClassic = false;
+    bool speedhackGameplayOnly = true;
     float speedhackSpeed = 0.4f;
     bool lockDelta = false;
     bool realTime = false;

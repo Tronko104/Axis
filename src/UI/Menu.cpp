@@ -741,6 +741,7 @@ void Menu::drawSpeedhackWindow() {
         "Speed", "x", "speedhack.speed", 0.05f, 0.01f, 100.0f, "%.1f",
         "Enabled", "speedhack.enabled", "SPEEDHACK/LAYOUT/HACK_SPEEDHACK"
     );
+    Theme::toggle("Gameplay Only", "speedhack.gameplay_only", "SPEEDHACK/HACK_SPEEDHACK_GAMEPLAY_ONLY");
     Theme::toggle("Speedhack Audio", "speedhack.audio", "SPEEDHACK/HACK_SPEEDHACK_AUDIO");
     Theme::toggle("Classic Mode", "speedhack.classic", "SPEEDHACK/HACK_SPEEDHACK_CLASSIC/HACK_SPEEDHACK");
 }

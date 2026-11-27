@@ -231,6 +231,7 @@ static std::string getHackDescription(std::string const& key, std::string const&
         {"level.startpos_switcher", "LEVEL/STARTPOS_SWITCHER/HACK_STARTPOS_SWITCHER"},
         {"speedhack.audio", "SPEEDHACK/HACK_SPEEDHACK_AUDIO"},
         {"speedhack.classic", "SPEEDHACK/HACK_SPEEDHACK_CLASSIC"},
+        {"speedhack.gameplay_only", "SPEEDHACK/HACK_SPEEDHACK_GAMEPLAY_ONLY"},
         {"universal.allow_low_volume", "UNIVERSAL/HACK_ALLOW_LOW_VOLUME"},
         {"universal.compact_lists", "UNIVERSAL/HACK_COMPACT_LISTS"},
         {"universal.fast_chests", "UNIVERSAL/HACK_FAST_CHESTS"},
@@ -3009,6 +3010,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
 
         // Speed / TPS
         {"Speed/TPS", "Speedhack", "speedhack.enabled", nullptr},
+        {"Speed/TPS", "Gameplay Only", "speedhack.gameplay_only", nullptr},
         {"Speed/TPS", "Speedhack Audio", "speedhack.audio", nullptr},
         {"Speed/TPS", "Classic Mode", "speedhack.classic", nullptr},
         {"Speed/TPS", "Physics TPS", "display.physics_tps", nullptr},
@@ -3356,6 +3358,7 @@ protected:
             geode::WeakRef<AxisMobileMenu> self(this);
             b.addHeader("Speedhack");
             b.addToggle("Speedhack", "speedhack.enabled", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
+            b.addToggle("Gameplay Only", "speedhack.gameplay_only");
             b.addToggle("Speedhack Audio", "speedhack.audio");
             b.addToggle("Classic Mode", "speedhack.classic");
             b.addFloatSlider("Speed Multiplier", "speedhack.speed", 0.05f, 3.0f, 2, "x");

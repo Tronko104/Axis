@@ -1894,7 +1894,7 @@ static bool cbfCanAct(PlayerObject* p) {
 static void cbfAdvancePlayer(PlayLayer* pl, PlayerObject* p, float d, float stepDelta) {
     if (!pl || !p) return;
     p->update(d);
-    pl->checkCollisions(p, (p->m_isOnSlope && !p->m_isDart) ? stepDelta : 0.0f, true);
+    pl->checkCollisions(p, (p->m_isOnSlope && !p->m_isDart) ? stepDelta : d, true);
     p->updateRotation(d);
     if (p->m_collisionLogTop) p->m_collisionLogTop->removeAllObjects();
     if (p->m_collisionLogBottom) p->m_collisionLogBottom->removeAllObjects();
@@ -3485,7 +3485,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (cfg.getBool("level.respawn_time", false)) {
             int ms = std::clamp(cfg.getInt("level.respawn_time.ms", 500), 0, 10000);
             float delay = static_cast<float>(ms) / 1000.0f;
-            if (cfg.getBool("level.respawn_time.ignore_speedhack", false) && fast.speedhackEnabled && fast.speedhackSpeed > 0.01f) {
+            if (cfg.getBool("level.respawn_time.ignore_speedhack", false) &&
+                fast.speedhackEnabled && fast.speedhackSpeed > 0.01f &&
+                !fast.speedhackGameplayOnly) {
                 delay *= fast.speedhackSpeed;
             }
             if (auto* respawnSeq = this->getActionByTag(0x10)) {

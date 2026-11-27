@@ -803,19 +803,11 @@ static bool evaluateHorizonOutcome(PlayLayer* pl, ProbeJob const& job, int horiz
     if (horizonFrame >= 0 && static_cast<size_t>(horizonFrame) < s_fc.baselineTrail.size() &&
         s_fc.baselineTrail[static_cast<size_t>(horizonFrame)].valid) {
         auto const& bp = s_fc.baselineTrail[static_cast<size_t>(horizonFrame)];
-        uint32_t mask = encodePlayerModeMask(pl->m_player1, pl->m_gameState.m_isDualMode);
-        if (mask != bp.modeMask) {
-            return false;
-        }
-        if (std::abs(pl->m_player1->m_position.x - bp.x) > 95.0f) {
+        if (pl->m_player1->m_position.x < bp.x - 140.0f) {
             return false;
         }
     } else if (job.expectedModeMaskAtHorizon != 0) {
-        uint32_t mask = encodePlayerModeMask(pl->m_player1, pl->m_gameState.m_isDualMode);
-        if (mask != job.expectedModeMaskAtHorizon) {
-            return false;
-        }
-        if (std::abs(pl->m_player1->m_position.x - job.expectedXAtHorizon) > 95.0f) {
+        if (pl->m_player1->m_position.x < job.expectedXAtHorizon - 140.0f) {
             return false;
         }
     }
@@ -2339,12 +2331,19 @@ void startAnalysis() {
         }
 
         if (!job.forceExcluded) {
-            int nextSameFrame = job.eventFrame + 140;
-            if (i + 1 < evs.size()) {
-                nextSameFrame = std::max(job.eventFrame, evs[i + 1].frame);
+            int horizon = job.eventFrame + 120;
+            for (size_t n = i + 1; n < evs.size(); ++n) {
+                if (evs[n].down && evs[n].frame > job.eventFrame) {
+                    horizon = std::min(horizon, evs[n].frame + 16);
+                    break;
+                }
             }
-            job.horizonFrame = std::min(s_fc.baselineMaxTick, std::max(job.eventFrame + 110, nextSameFrame + 24));
-            job.horizonFrame = std::min(job.horizonFrame, job.eventFrame + kMaxHorizonTicks);
+            if (job.pairedReleaseOrigFrame > job.eventFrame) {
+                horizon = std::max(horizon, job.pairedReleaseOrigFrame + 12);
+            }
+            int minHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + 20);
+            int maxHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + std::min(120, kMaxHorizonTicks));
+            job.horizonFrame = std::clamp(horizon, minHorizon, std::max(minHorizon, maxHorizon));
 
             // Never shift before frame 1
             job.minDeltaAllowed = std::max(job.minDeltaAllowed, 1 - job.eventFrame);
