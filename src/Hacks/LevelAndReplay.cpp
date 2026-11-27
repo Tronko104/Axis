@@ -241,10 +241,6 @@ int getCurrentCPS() {
 }
 
 void showQuickToast(const std::string& message, ToastIcon icon, float duration) {
-    static geode::WeakRef<geode::Notification> s_activeToast;
-    if (auto prev = s_activeToast.lock()) {
-        prev->cancel();
-    }
     NotificationIcon nIcon = NotificationIcon::Info;
     switch (icon) {
         case ToastIcon::None:    nIcon = NotificationIcon::None; break;
@@ -256,7 +252,6 @@ void showQuickToast(const std::string& message, ToastIcon icon, float duration) 
     }
     float clamped = std::clamp(duration, 0.35f, 0.90f);
     if (auto* toast = Notification::create(message, nIcon, clamped)) {
-        s_activeToast = toast;
         toast->show();
     }
 }

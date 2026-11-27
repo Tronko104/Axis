@@ -337,6 +337,20 @@ static std::string getHackDescription(std::string const& key, std::string const&
     return fmt::format("Toggles {}.", label);
 }
 
+template <typename PopupT>
+static void safeClosePopupDeferred(PopupT* pop) {
+    if (!pop) return;
+    geode::WeakRef<PopupT> self(pop);
+    pop->setVisible(false);
+    pop->setTouchEnabled(false);
+    pop->setKeypadEnabled(false);
+    geode::Loader::get()->queueInMainThread([self]() {
+        if (auto p = self.lock()) {
+            p->onClose(nullptr);
+        }
+    });
+}
+
 class AxisInfoPopup : public geode::Popup {
 public:
     static AxisInfoPopup* create(std::string const& title, std::string const& description) {
@@ -437,7 +451,7 @@ protected:
         okLbl->setColor({20, 20, 34});
         okSpr->addChildAtPosition(okLbl, Anchor::Center);
         auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this](auto) {
-            this->onClose(nullptr);
+            safeClosePopupDeferred(this);
         });
         okMenu->addChildAtPosition(okBtn, Anchor::Center);
         m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 18.0f});
@@ -512,7 +526,7 @@ protected:
         cancelLbl->setColor({235, 238, 250});
         cancelSpr->addChildAtPosition(cancelLbl, Anchor::Center);
         auto* cancelBtn = CCMenuItemExt::createSpriteExtra(cancelSpr, [this](auto) {
-            this->onClose(nullptr);
+            safeClosePopupDeferred(this);
         });
         btnMenu->addChildAtPosition(cancelBtn, Anchor::Left, {52.0f, 0.0f});
 
@@ -881,8 +895,13 @@ protected:
                 auto* btn = CCMenuItemExt::createSpriteExtra(spr, [this, posKey, targetPos, onPicked](auto) {
                     Config::get().setInt(posKey, targetPos);
                     Config::get().markDirty();
-                    if (onPicked) onPicked(targetPos);
-                    this->onClose(nullptr);
+                    auto cb = onPicked;
+                    safeClosePopupDeferred(this);
+                    if (cb) {
+                        geode::Loader::get()->queueInMainThread([cb = std::move(cb), targetPos]() {
+                            cb(targetPos);
+                        });
+                    }
                 });
                 float cx = 90.0f + (c - 1) * (cellW + gap);
                 float cy = 59.0f + (1 - r) * (cellH + gap);
@@ -1124,13 +1143,14 @@ public:
         bg->setOpacity(curVal ? 215 : 170);
         menu->addChildAtPosition(bg, Anchor::Center);
 
-        auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.70f, [toggleKey, bg, onChanged](CCMenuItemToggler* sender) {
+        geode::WeakRef<NineSlice> weakBg(bg);
+        auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.70f, [toggleKey, weakBg, onChanged](CCMenuItemToggler* sender) {
             bool newVal = !sender->isToggled();
             Config::get().setBool(toggleKey, newVal);
             Config::get().markDirty();
-            if (bg) {
-                bg->setColor(getCardBgColor(newVal));
-                bg->setOpacity(newVal ? 215 : 170);
+            if (auto b = weakBg.lock()) {
+                b->setColor(getCardBgColor(newVal));
+                b->setOpacity(newVal ? 215 : 170);
             }
             if (onChanged) onChanged();
         });
@@ -1145,8 +1165,9 @@ public:
         // Wide invisible hit area over label so tapping the text also toggles!
         auto* tapHit = CCNode::create();
         tapHit->setContentSize({m_width - 84.0f, 28.0f});
-        auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapHit, [toggler](auto) {
-            if (toggler) toggler->activate();
+        geode::WeakRef<CCMenuItemToggler> weakTg(toggler);
+        auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapHit, [weakTg](auto) {
+            if (auto tg = weakTg.lock()) tg->activate();
         });
         tapBtn->m_scaleMultiplier = 1.0f;
         menu->addChildAtPosition(tapBtn, Anchor::Left, {(m_width - 84.0f) * 0.5f + 26.0f, 0.0f});
@@ -1164,15 +1185,16 @@ public:
         auto* swatch = ColorChannelSprite::create();
         swatch->setScale(0.60f);
         swatch->setColor(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
-        auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, swatch, onChanged](auto) {
+        geode::WeakRef<ColorChannelSprite> weakSwatch(swatch);
+        auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
             auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
             auto* picker = ColorPickPopup::create(to4B(c));
-            picker->setCallback([colorKey, swatch, onChanged](cocos2d::ccColor4B const& chosen) {
+            picker->setCallback([colorKey, weakSwatch, onChanged](cocos2d::ccColor4B const& chosen) {
                 Config::get().setColor(colorKey, {
                     chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
                 });
                 Config::get().markDirty();
-                if (swatch) swatch->setColor({chosen.r, chosen.g, chosen.b});
+                if (auto sw = weakSwatch.lock()) sw->setColor({chosen.r, chosen.g, chosen.b});
                 if (onChanged) onChanged();
             });
             picker->show();
@@ -1205,15 +1227,16 @@ public:
         auto* swatch = ColorChannelSprite::create();
         swatch->setScale(0.60f);
         swatch->setColor(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
-        auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, swatch, onChanged](auto) {
+        geode::WeakRef<ColorChannelSprite> weakSwatch(swatch);
+        auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
             auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
             auto* picker = ColorPickPopup::create(to4B(c));
-            picker->setCallback([colorKey, swatch, onChanged](cocos2d::ccColor4B const& chosen) {
+            picker->setCallback([colorKey, weakSwatch, onChanged](cocos2d::ccColor4B const& chosen) {
                 Config::get().setColor(colorKey, {
                     chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
                 });
                 Config::get().markDirty();
-                if (swatch) swatch->setColor({chosen.r, chosen.g, chosen.b});
+                if (auto sw = weakSwatch.lock()) sw->setColor({chosen.r, chosen.g, chosen.b});
                 if (onChanged) onChanged();
             });
             picker->show();
@@ -1262,15 +1285,15 @@ public:
         valLbl->setColor({20, 20, 34});
         valBadgeBg->addChildAtPosition(valLbl, Anchor::Center);
 
-        AxisTouchSlider* slider = nullptr;
-        slider = AxisTouchSlider::create(
+        geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
+        AxisTouchSlider* slider = AxisTouchSlider::create(
             m_width - 14.0f, minVal, maxVal, initVal,
-            [key, decimals, suffix, valLbl, onChanged, fmtVal](float val) {
+            [key, decimals, suffix, weakLbl, onChanged, fmtVal](float val) {
                 Config::get().setFloat(key, val);
                 Config::get().syncFastCache();
-                if (valLbl) {
-                    valLbl->setString(fmtVal(val).c_str());
-                    valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+                if (auto l = weakLbl.lock()) {
+                    l->setString(fmtVal(val).c_str());
+                    l->limitLabelWidth(58.0f, 0.31f, 0.16f);
                 }
                 if (onChanged) onChanged(val);
             },
@@ -1283,17 +1306,18 @@ public:
 
         auto* badgeMenu = CCMenu::create();
         badgeMenu->setContentSize({68.0f, 17.0f});
-        auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, decimals, fmtVal, valLbl, slider, onChanged](auto) {
+        geode::WeakRef<AxisTouchSlider> weakSlider(slider);
+        auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, decimals, fmtVal, weakLbl, weakSlider, onChanged](auto) {
             float cur = Config::get().getFloat(key, minVal);
             auto* pop = AxisValueEditPopup::create(label, cur, minVal, maxVal, false, decimals,
-                [key, fmtVal, valLbl, slider, onChanged](float v) {
+                [key, fmtVal, weakLbl, weakSlider, onChanged](float v) {
                     Config::get().setFloat(key, v);
                     Config::get().markDirty();
-                    if (valLbl) {
-                        valLbl->setString(fmtVal(v).c_str());
-                        valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+                    if (auto l = weakLbl.lock()) {
+                        l->setString(fmtVal(v).c_str());
+                        l->limitLabelWidth(58.0f, 0.31f, 0.16f);
                     }
-                    if (slider) slider->setRangedValue(v);
+                    if (auto s = weakSlider.lock()) s->setRangedValue(v);
                     if (onChanged) onChanged(v);
                 });
             if (pop) pop->show();
@@ -1341,16 +1365,16 @@ public:
         valLbl->setColor({20, 20, 34});
         valBadgeBg->addChildAtPosition(valLbl, Anchor::Center);
 
-        AxisTouchSlider* slider = nullptr;
-        slider = AxisTouchSlider::create(
+        geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
+        AxisTouchSlider* slider = AxisTouchSlider::create(
             m_width - 14.0f, static_cast<float>(minVal), static_cast<float>(maxVal), static_cast<float>(initVal),
-            [key, minVal, maxVal, valLbl, onChanged, fmtVal](float val) {
+            [key, minVal, maxVal, weakLbl, onChanged, fmtVal](float val) {
                 int iv = std::clamp(static_cast<int>(std::lround(val)), minVal, maxVal);
                 Config::get().setInt(key, iv);
                 Config::get().syncFastCache();
-                if (valLbl) {
-                    valLbl->setString(fmtVal(iv).c_str());
-                    valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+                if (auto l = weakLbl.lock()) {
+                    l->setString(fmtVal(iv).c_str());
+                    l->limitLabelWidth(58.0f, 0.31f, 0.16f);
                 }
                 if (onChanged) onChanged(iv);
             },
@@ -1364,19 +1388,20 @@ public:
 
         auto* badgeMenu = CCMenu::create();
         badgeMenu->setContentSize({68.0f, 17.0f});
-        auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, fmtVal, valLbl, slider, onChanged](auto) {
+        geode::WeakRef<AxisTouchSlider> weakSlider(slider);
+        auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, fmtVal, weakLbl, weakSlider, onChanged](auto) {
             int cur = Config::get().getInt(key, minVal);
             auto* pop = AxisValueEditPopup::create(label, static_cast<float>(cur),
                 static_cast<float>(minVal), static_cast<float>(maxVal), true, 0,
-                [key, minVal, maxVal, fmtVal, valLbl, slider, onChanged](float v) {
+                [key, minVal, maxVal, fmtVal, weakLbl, weakSlider, onChanged](float v) {
                     int iv = std::clamp(static_cast<int>(std::lround(v)), minVal, maxVal);
                     Config::get().setInt(key, iv);
                     Config::get().markDirty();
-                    if (valLbl) {
-                        valLbl->setString(fmtVal(iv).c_str());
-                        valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
+                    if (auto l = weakLbl.lock()) {
+                        l->setString(fmtVal(iv).c_str());
+                        l->limitLabelWidth(58.0f, 0.31f, 0.16f);
                     }
-                    if (slider) slider->setRangedValue(static_cast<float>(iv));
+                    if (auto s = weakSlider.lock()) s->setRangedValue(static_cast<float>(iv));
                     if (onChanged) onChanged(iv);
                 });
             if (pop) pop->show();
@@ -1415,16 +1440,17 @@ public:
         valLbl->setColor(getAccentColor());
         menu->addChildAtPosition(valLbl, Anchor::Right, {-68.0f, 0.0f});
 
+        geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
         auto* leftSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
         leftSpr->setScale(0.46f);
-        auto* leftBtn = CCMenuItemExt::createSpriteExtra(leftSpr, [key, options, valLbl, onChanged](auto) {
+        auto* leftBtn = CCMenuItemExt::createSpriteExtra(leftSpr, [key, options, weakLbl, onChanged](auto) {
             int count = static_cast<int>(options.size());
             int idx = (Config::get().getInt(key, 0) - 1 + count) % count;
             Config::get().setInt(key, idx);
             Config::get().markDirty();
-            if (valLbl) {
-                valLbl->setString(options[idx].c_str());
-                valLbl->limitLabelWidth(90.0f, 0.37f, 0.18f);
+            if (auto l = weakLbl.lock()) {
+                l->setString(options[idx].c_str());
+                l->limitLabelWidth(90.0f, 0.37f, 0.18f);
             }
             if (onChanged) onChanged(idx);
         });
@@ -1433,14 +1459,14 @@ public:
         auto* rightSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
         rightSpr->setScale(0.46f);
         rightSpr->setFlipX(true);
-        auto* rightBtn = CCMenuItemExt::createSpriteExtra(rightSpr, [key, options, valLbl, onChanged](auto) {
+        auto* rightBtn = CCMenuItemExt::createSpriteExtra(rightSpr, [key, options, weakLbl, onChanged](auto) {
             int count = static_cast<int>(options.size());
             int idx = (Config::get().getInt(key, 0) + 1) % count;
             Config::get().setInt(key, idx);
             Config::get().markDirty();
-            if (valLbl) {
-                valLbl->setString(options[idx].c_str());
-                valLbl->limitLabelWidth(90.0f, 0.37f, 0.18f);
+            if (auto l = weakLbl.lock()) {
+                l->setString(options[idx].c_str());
+                l->limitLabelWidth(90.0f, 0.37f, 0.18f);
             }
             if (onChanged) onChanged(idx);
         });
@@ -1511,7 +1537,9 @@ public:
         spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 7.0f : 0.0f, 0.0f});
 
         auto* btn = CCMenuItemExt::createSpriteExtra(spr, [onClick](auto) {
-            if (onClick) onClick();
+            if (onClick) {
+                geode::Loader::get()->queueInMainThread([onClick]() { onClick(); });
+            }
         });
         menu->addChildAtPosition(btn, Anchor::Center);
         m_parent->addChild(menu);
@@ -1549,7 +1577,9 @@ public:
             spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 6.0f : 0.0f, 0.0f});
 
             auto* btn = CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
-                if (cb) cb();
+                if (cb) {
+                    geode::Loader::get()->queueInMainThread([cb]() { cb(); });
+                }
             });
             menu->addChildAtPosition(btn, anchor, {xOff, 0.0f});
         };
@@ -1579,7 +1609,9 @@ public:
 
             auto cb = items[i].second;
             auto* btn = CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
-                if (cb) cb();
+                if (cb) {
+                    geode::Loader::get()->queueInMainThread([cb]() { cb(); });
+                }
             });
             float cx = 1.0f + btnW * 0.5f + static_cast<float>(i) * (btnW + gap);
             btn->setPosition({cx, 14.0f});
@@ -1629,9 +1661,9 @@ public:
         menu->addChildAtPosition(subLbl, Anchor::Left, {12.0f, -10.0f});
 
         struct GridRefs {
-            std::array<NineSlice*, 9> bgs{};
-            std::array<CCLabelBMFont*, 9> lbls{};
-            CCLabelBMFont* sub = nullptr;
+            std::array<geode::WeakRef<NineSlice>, 9> bgs{};
+            std::array<geode::WeakRef<CCLabelBMFont>, 9> lbls{};
+            geode::WeakRef<CCLabelBMFont> sub;
         };
         auto refs = std::make_shared<GridRefs>();
         refs->sub = subLbl;
@@ -1640,16 +1672,16 @@ public:
             auto acc = getAccentColor();
             for (int cell = 0; cell < 9; ++cell) {
                 bool on = (kGridPos[cell] == selPos);
-                if (refs->bgs[cell]) {
-                    refs->bgs[cell]->setColor(on ? acc : ccColor3B{34, 35, 52});
-                    refs->bgs[cell]->setOpacity(on ? 245 : 210);
+                if (auto b = refs->bgs[cell].lock()) {
+                    b->setColor(on ? acc : ccColor3B{34, 35, 52});
+                    b->setOpacity(on ? 245 : 210);
                 }
-                if (refs->lbls[cell]) {
-                    refs->lbls[cell]->setColor(on ? ccColor3B{20, 20, 34} : ccColor3B{215, 218, 236});
+                if (auto l = refs->lbls[cell].lock()) {
+                    l->setColor(on ? ccColor3B{20, 20, 34} : ccColor3B{215, 218, 236});
                 }
             }
-            if (refs->sub && selPos >= 0 && selPos < 9) {
-                refs->sub->setString(kNames[selPos]);
+            if (auto s = refs->sub.lock(); s && selPos >= 0 && selPos < 9) {
+                s->setString(kNames[selPos]);
             }
         };
 
@@ -1842,13 +1874,14 @@ CCNode* MobileContentBuilder::makeToggleCard(
     lbl->setColor(isCheating ? ccColor3B{243, 165, 188} : ccColor3B{245, 246, 252});
     menu->addChildAtPosition(lbl, Anchor::Left, {25.0f, 0.0f});
 
-    auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.62f, [key, bg, onChanged](CCMenuItemToggler* sender) {
+    geode::WeakRef<NineSlice> weakBg(bg);
+    auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.62f, [key, weakBg, onChanged](CCMenuItemToggler* sender) {
         bool newVal = !sender->isToggled();
         Config::get().setBool(key, newVal);
         Config::get().markDirty();
-        if (bg) {
-            bg->setColor(getCardBgColor(newVal));
-            bg->setOpacity(newVal ? 225 : 170);
+        if (auto b = weakBg.lock()) {
+            b->setColor(getCardBgColor(newVal));
+            b->setOpacity(newVal ? 225 : 170);
         }
         if (onChanged) onChanged(newVal);
     });
@@ -1859,8 +1892,9 @@ CCNode* MobileContentBuilder::makeToggleCard(
     float tapW = std::max(40.0f, colW - rightReserve);
     auto* tapZone = CCNode::create();
     tapZone->setContentSize({tapW, 27.0f});
-    auto* rowTapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [toggler](auto) {
-        if (toggler) toggler->activate();
+    geode::WeakRef<CCMenuItemToggler> weakTg(toggler);
+    auto* rowTapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [weakTg](auto) {
+        if (auto tg = weakTg.lock()) tg->activate();
     });
     rowTapBtn->m_scaleMultiplier = 1.0f;
     menu->addChildAtPosition(rowTapBtn, Anchor::Left, {tapW * 0.5f + 1.0f, 0.0f});
@@ -2399,14 +2433,17 @@ protected:
             menu->addChild(gripContainer, 2);
 
             // Square checkbox on left
-            auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.58f, [this, key](CCMenuItemToggler* sender) {
+            geode::WeakRef<AxisLabelsReorderList> self(this);
+            auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.58f, [self, key](CCMenuItemToggler* sender) {
                 bool newVal = !sender->isToggled();
                 Config::get().setBool(key, newVal);
                 Config::get().markDirty();
-                for (auto& r : m_rows) {
-                    if (r.spec.key == key) {
-                        updateRowBadges(r);
-                        break;
+                if (auto list = self.lock()) {
+                    for (auto& r : list->m_rows) {
+                        if (r.spec.key == key) {
+                            list->updateRowBadges(r);
+                            break;
+                        }
                     }
                 }
             });
@@ -2426,8 +2463,9 @@ protected:
             // Tap zone over label name toggles checkbox cleanly
             auto* tapZone = CCNode::create();
             tapZone->setContentSize({108.0f, kRowH - 4.0f});
-            auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [toggler](auto) {
-                if (toggler) toggler->activate();
+            geode::WeakRef<CCMenuItemToggler> weakTg(toggler);
+            auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [weakTg](auto) {
+                if (auto t = weakTg.lock()) t->activate();
             });
             tapBtn->m_scaleMultiplier = 1.0f;
             tapBtn->setPosition({98.0f, kRowH * 0.5f});
@@ -2486,9 +2524,9 @@ protected:
             posBg->addChildAtPosition(posLbl, Anchor::Center);
             row.posBg = posBg;
             row.posLbl = posLbl;
-            auto* posBtn = CCMenuItemExt::createSpriteExtra(posBg, [this, label, key](auto) {
-                if (auto* pop = AxisPositionPickerPopup::create(label, key + ".pos", [this](int) {
-                    refreshAllBadges();
+            auto* posBtn = CCMenuItemExt::createSpriteExtra(posBg, [self, label, key](auto) {
+                if (auto* pop = AxisPositionPickerPopup::create(label, key + ".pos", [self](int) {
+                    if (auto list = self.lock()) list->refreshAllBadges();
                 })) {
                     pop->show();
                 }
@@ -2507,11 +2545,11 @@ protected:
             alignBg->addChildAtPosition(alignLbl, Anchor::Center);
             row.alignBg = alignBg;
             row.alignLbl = alignLbl;
-            auto* alignBtn = CCMenuItemExt::createSpriteExtra(alignBg, [this, key](auto) {
+            auto* alignBtn = CCMenuItemExt::createSpriteExtra(alignBg, [self, key](auto) {
                 int nextAl = (Config::get().getInt(key + ".align", 0) + 1) % 4;
                 Config::get().setInt(key + ".align", nextAl);
                 Config::get().markDirty();
-                refreshAllBadges();
+                if (auto list = self.lock()) list->refreshAllBadges();
             });
             alignBtn->setPosition({width - 99.0f, kRowH * 0.5f});
             menu->addChild(alignBtn, 2);
@@ -2527,29 +2565,29 @@ protected:
                 row.quickLbl = qLbl;
 
                 StatusQuickKind qKind = row.spec.quick;
-                auto* qBtn = CCMenuItemExt::createSpriteExtra(qBg, [this, key, qKind](auto) {
+                auto* qBtn = CCMenuItemExt::createSpriteExtra(qBg, [self, key, qKind](auto) {
                     auto& c = Config::get();
                     if (qKind == StatusQuickKind::Units) {
                         bool nv = !c.getBool(key + ".units", true);
                         c.setBool(key + ".units", nv);
                         c.markDirty();
-                        refreshAllBadges();
+                        if (auto list = self.lock()) list->refreshAllBadges();
                     } else if (qKind == StatusQuickKind::CheatHideLegit) {
                         bool nv = !c.getBool("status.cheat_indicator.hide_legit", false);
                         c.setBool("status.cheat_indicator.hide_legit", nv);
                         c.markDirty();
-                        refreshAllBadges();
+                        if (auto list = self.lock()) list->refreshAllBadges();
                     } else if (qKind == StatusQuickKind::Clock12h) {
                         bool nv = !c.getBool("status.clock.twelve_hour", false);
                         c.setBool("status.clock.twelve_hour", nv);
                         c.markDirty();
-                        refreshAllBadges();
+                        if (auto list = self.lock()) list->refreshAllBadges();
                     } else if (qKind == StatusQuickKind::MessageText) {
                         std::string cur = c.getString("status.message.text", "Axis");
-                        if (auto* pop = AxisTextEditPopup::create("Message Text", cur, "Axis", [this](std::string const& txt) {
+                        if (auto* pop = AxisTextEditPopup::create("Message Text", cur, "Axis", [self](std::string const& txt) {
                             Config::get().setString("status.message.text", txt);
                             Config::get().markDirty();
-                            refreshAllBadges();
+                            if (auto list = self.lock()) list->refreshAllBadges();
                         })) {
                             pop->show();
                         }
@@ -2904,7 +2942,13 @@ public:
     }
 
     void closeNow() {
-        this->onClose(nullptr);
+        if (auto inp = m_searchInput.lock()) {
+            inp->unfocus();
+            inp->setCallback(nullptr);
+        }
+        m_searchInput = {};
+        if (s_activeMenu == this) s_activeMenu = nullptr;
+        safeClosePopupDeferred(this);
     }
 
 protected:
@@ -2928,6 +2972,7 @@ protected:
     NineSlice* m_contentBg = nullptr;
     bool m_searchMode = false;
     std::string m_searchQuery;
+    geode::WeakRef<TextInput> m_searchInput;
 
     ~AxisMobileMenu() override {
         if (s_activeMenu == this) {
@@ -3028,10 +3073,13 @@ protected:
 
         // 0. Favorites (pinned hacks with 1-tap star on any card)
         m_tabs.push_back({"Favorites", "axis_ic_star_fill.png"_spr, [this](MobileContentBuilder& b) {
-            b.setFavoriteCallback([this] {
-                if (!m_searchMode && s_selectedTabIndex == 0) {
-                    selectTab(0);
-                }
+            geode::WeakRef<AxisMobileMenu> self(this);
+            b.setFavoriteCallback([self] {
+                geode::Loader::get()->queueInMainThread([self] {
+                    if (auto p = self.lock(); p && !p->m_searchMode && s_selectedTabIndex == 0) {
+                        p->selectTab(0);
+                    }
+                });
             });
             b.addHeader("Saved Favorites");
             auto favs = Config::get().getFavorites();
@@ -3049,13 +3097,14 @@ protected:
                     }
                 }
                 if (match) {
-                    b.addToggle(match->label, match->key, match->optionsFn, [this, match](bool v) {
-                        if (match->onChanged) match->onChanged(v);
-                        updateStatusBadge();
+                    auto onChg = match->onChanged;
+                    b.addToggle(match->label, match->key, match->optionsFn, [self, onChg](bool v) {
+                        if (onChg) onChg(v);
+                        if (auto p = self.lock()) p->updateStatusBadge();
                     });
                 } else {
-                    b.addToggle(fav.label, fav.key, nullptr, [this](bool) {
-                        updateStatusBadge();
+                    b.addToggle(fav.label, fav.key, nullptr, [self](bool) {
+                        if (auto p = self.lock()) p->updateStatusBadge();
                     });
                 }
             }
@@ -3063,27 +3112,30 @@ protected:
 
         // 1. Level (most used on Android — opened by default in 2-column QOLMod grid!)
         m_tabs.push_back({"Level", "axis_ic_gamepad_2.png"_spr, [this](MobileContentBuilder& b) {
+            geode::WeakRef<AxisMobileMenu> self(this);
             b.addHeader("Gameplay");
-            b.addToggle("Noclip", "level.noclip", makeNoclipOptions(), [this](bool) { updateStatusBadge(); });
-            b.addToggle("Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions(), [this](bool) { updateStatusBadge(); });
+            b.addToggle("Noclip", "level.noclip", makeNoclipOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
+            b.addToggle("Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
             b.addToggle("Noclip Limits", "level.noclip_limits", makeNoclipLimitsOptions());
             b.addToggle("Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions());
             b.addToggle("Show Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions());
             b.addToggle("No Collision", "level.no_collision", makeNoCollisionOptions());
-            b.addToggle("Click Between Frames", "level.cbf", makeCbfOptions(), [this](bool) {
+            b.addToggle("Click Between Frames", "level.cbf", makeCbfOptions(), [self](bool) {
                 hacks::syncCBFSettings();
                 if (!Config::get().getBool("level.cbf", false)) {
-                    selectTab(s_selectedTabIndex);
+                    geode::Loader::get()->queueInMainThread([self] {
+                        if (auto p = self.lock()) p->selectTab(s_selectedTabIndex);
+                    });
                 }
-                updateStatusBadge();
+                if (auto p = self.lock()) p->updateStatusBadge();
             });
             b.addToggle("StartPos Switcher", "level.startpos_switcher", makeStartPosOptions());
             b.addToggle("Smart StartPos", "level.smart_startpos", makeSmartStartPosOptions());
-            b.addToggle("Jump Hack", "level.jump_hack", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addToggle("Instant Complete", "level.instant_complete", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addToggle("Hitbox Multiplier", "level.hitbox_multiplier", makeHitboxMultOptions(), [this](bool) { updateStatusBadge(); });
-            b.addToggle("Frame Stepper", "level.frame_stepper", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addToggle("Auto Clicker", "level.auto_clicker", makeAutoClickerOptions(), [this](bool) { updateStatusBadge(); });
+            b.addToggle("Jump Hack", "level.jump_hack", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
+            b.addToggle("Instant Complete", "level.instant_complete", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
+            b.addToggle("Hitbox Multiplier", "level.hitbox_multiplier", makeHitboxMultOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
+            b.addToggle("Frame Stepper", "level.frame_stepper", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
+            b.addToggle("Auto Clicker", "level.auto_clicker", makeAutoClickerOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
             b.addToggle("Auto Kill", "level.auto_kill", makeAutoKillOptions());
             b.addToggle("Auto Pickup Coins", "level.auto_pickup_coins", makeAutoCoinsOptions());
             b.addToggle("Auto Song Download", "level.auto_song_download");
@@ -3096,7 +3148,7 @@ protected:
             b.addToggle("All Modes Platformer", "level.all_modes_platformer");
             b.addToggle("Force Platformer", "level.force_platformer");
             b.addToggle("Show Layout", "level.show_layout", makeShowLayoutOptions());
-            b.addToggle("Show Trajectory", "level.show_trajectory", makeShowTrajectoryOptions(), [this](bool) { updateStatusBadge(); });
+            b.addToggle("Show Trajectory", "level.show_trajectory", makeShowTrajectoryOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
             b.addToggle("Show Triggers", "level.show_triggers");
             b.addToggle("Respawn Time", "level.respawn_time", makeRespawnTimeOptions());
             b.addToggle("Random Seed", "level.random_seed", makeRandomSeedOptions());
@@ -3160,21 +3212,22 @@ protected:
 
         // 3. Speed / TPS (Speedhack + Physics TPS, no desktop-only FPS unlocker on mobile)
         m_tabs.push_back({"Speed / TPS", "axis_ic_gauge.png"_spr, [this](MobileContentBuilder& b) {
+            geode::WeakRef<AxisMobileMenu> self(this);
             b.addHeader("Speedhack");
-            b.addToggle("Speedhack", "speedhack.enabled", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Speedhack", "speedhack.enabled", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
             b.addToggle("Speedhack Audio", "speedhack.audio");
             b.addToggle("Classic Mode", "speedhack.classic");
             b.addFloatSlider("Speed Multiplier", "speedhack.speed", 0.05f, 3.0f, 2, "x");
             b.addButtonRow({
-                {"0.25x", [this] { Config::get().setFloat("speedhack.speed", 0.25f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }},
-                {"0.5x",  [this] { Config::get().setFloat("speedhack.speed", 0.50f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }},
-                {"0.75x", [this] { Config::get().setFloat("speedhack.speed", 0.75f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }},
-                {"1.0x",  [this] { Config::get().setFloat("speedhack.speed", 1.00f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }},
-                {"1.5x",  [this] { Config::get().setFloat("speedhack.speed", 1.50f); Config::get().markDirty(); selectTab(s_selectedTabIndex); }}
+                {"0.25x", [self] { Config::get().setFloat("speedhack.speed", 0.25f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }},
+                {"0.5x",  [self] { Config::get().setFloat("speedhack.speed", 0.50f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }},
+                {"0.75x", [self] { Config::get().setFloat("speedhack.speed", 0.75f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }},
+                {"1.0x",  [self] { Config::get().setFloat("speedhack.speed", 1.00f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }},
+                {"1.5x",  [self] { Config::get().setFloat("speedhack.speed", 1.50f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }}
             });
 
             b.addHeader("Physics");
-            b.addToggle("Physics TPS", "display.physics_tps", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Physics TPS", "display.physics_tps", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
             b.addIntSlider("Physics TPS", "display.tps", 60, 480, " Hz");
         }});
 
@@ -3226,33 +3279,34 @@ protected:
 
         // 7. Settings (Cheat Safety + Universal Audio/Visual + Floating Ball + Theme + Quick Actions)
         m_tabs.push_back({"Settings", "axis_ic_settings.png"_spr, [this](MobileContentBuilder& b) {
+            geode::WeakRef<AxisMobileMenu> self(this);
             b.addHeader("Cheat Safety");
-            b.addToggle("Safe Mode", "cheat_safety.safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
-            b.addToggle("Auto Safe Mode", "cheat_safety.auto_safe_mode", nullptr, [this](bool) { updateStatusBadge(); });
+            b.addToggle("Safe Mode", "cheat_safety.safe_mode", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
+            b.addToggle("Auto Safe Mode", "cheat_safety.auto_safe_mode", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
             b.addToggle("Safe Mode Popup", "cheat_safety.safe_mode_popup");
             b.addToggle("Hide Endscreen Cheats", "interface.hide_endscreen_cheats");
-            b.addCycle("Ruleset", "cheat_safety.ruleset", {"Axis", "Demon List", "Leaderboards", "None"}, [this](int) {
-                updateStatusBadge();
+            b.addCycle("Ruleset", "cheat_safety.ruleset", {"Axis", "Demon List", "Leaderboards", "None"}, [self](int) {
+                if (auto p = self.lock()) p->updateStatusBadge();
             });
-            b.addButton("Disable All Flagged Cheats", [this] {
+            b.addButton("Disable All Flagged Cheats", [self] {
                 Config::get().disableAllFlaggedCheats();
-                updateStatusBadge();
+                if (auto p = self.lock()) p->updateStatusBadge();
                 hacks::showQuickToast("Disabled all flagged cheats", hacks::ToastIcon::Success, 0.75f);
             }, true, "axis_ic_shield.png"_spr);
 
             b.addHeader("Quick Actions");
             b.addButtonRow({
-                {"Restart", [this] { closeNow(); hacks::restartCurrentLevel(); }},
-                {"Practice", [this] { closeNow(); hacks::togglePracticeMode(); }},
-                {"Screenshot", [this] {
+                {"Restart", [self] { if (auto p = self.lock()) p->closeNow(); hacks::restartCurrentLevel(); }},
+                {"Practice", [self] { if (auto p = self.lock()) p->closeNow(); hacks::togglePracticeMode(); }},
+                {"Screenshot", [self] {
                     Config::get().setInt("screenshot.mode", 2);
-                    closeNow();
+                    if (auto p = self.lock()) p->closeNow();
                     Loader::get()->queueInMainThread([] { hacks::takeScreenshot(); });
                 }}
             });
             b.addSplitButtons(
                 "Uncomplete Level", [] { hacks::uncompleteCurrentLevel(); },
-                "GD Settings", [this] { closeNow(); hacks::openGameSettings(); },
+                "GD Settings", [self] { if (auto p = self.lock()) p->closeNow(); hacks::openGameSettings(); },
                 false, false,
                 "axis_ic_trash_2.png"_spr, "axis_ic_settings.png"_spr
             );
@@ -3296,13 +3350,13 @@ protected:
             b.addHeader("Theme");
             b.addCycle("Preset", "home.theme", {
                 "Mauve v9", "Pink", "Teal v8", "Classic Dark", "Crimson", "Royal Blue"
-            }, [this](int p) { applyThemePreset(p); });
-            b.addColor("Accent Color", "home.theme.accent", [this] {
-                refreshChromeColors();
+            }, [self](int preset) { if (auto p = self.lock()) p->applyThemePreset(preset); });
+            b.addColor("Accent Color", "home.theme.accent", [self] {
+                if (auto p = self.lock()) p->refreshChromeColors();
                 MobileUI::get().refreshFloatingButton();
             });
-            b.addColor("Background", "home.theme.background", [this] {
-                refreshChromeColors();
+            b.addColor("Background", "home.theme.background", [self] {
+                if (auto p = self.lock()) p->refreshChromeColors();
             });
         }});
     }
@@ -3312,6 +3366,11 @@ protected:
         updateTabHighlights();
         if (m_headerSubtitle) m_headerSubtitle->setString("Search");
         if (!m_contentHost) return;
+        if (auto oldInp = m_searchInput.lock()) {
+            oldInp->unfocus();
+            oldInp->setCallback(nullptr);
+        }
+        m_searchInput = {};
         m_contentHost->removeAllChildren();
 
         CCSize hostSize = m_contentHost->getContentSize();
@@ -3320,6 +3379,7 @@ protected:
         searchInput->setString(m_searchQuery);
         searchInput->setPosition({hostSize.width * 0.5f, hostSize.height - 17.0f});
         m_contentHost->addChild(searchInput, 4);
+        m_searchInput = searchInput;
 
         CCSize listSize{hostSize.width - 10.0f, hostSize.height - 38.0f};
         auto* scroll = ScrollLayer::create(listSize);
@@ -3333,10 +3393,15 @@ protected:
         scrollbar->setPosition({hostSize.width - 4.0f, 2.0f + listSize.height * 0.5f});
         m_contentHost->addChild(scrollbar, 3);
 
-        auto populateResults = [this, scroll, listSize](std::string const& query) {
-            scroll->m_contentLayer->removeAllChildren();
+        geode::WeakRef<AxisMobileMenu> self(this);
+        geode::WeakRef<ScrollLayer> weakScroll(scroll);
+        auto populateResults = [self, weakScroll, listSize](std::string const& query) {
+            auto p = self.lock();
+            auto sc = weakScroll.lock();
+            if (!p || !sc || !sc->m_contentLayer) return;
+            sc->m_contentLayer->removeAllChildren();
             {
-                MobileContentBuilder builder(scroll->m_contentLayer, listSize.width - 6.0f);
+                MobileContentBuilder builder(sc->m_contentLayer, listSize.width - 6.0f);
                 std::string needle = toLowerAscii(query);
 
                 int shown = 0;
@@ -3345,9 +3410,10 @@ protected:
                         std::string hay = toLowerAscii(h.label + " " + h.category);
                         if (hay.find(needle) == std::string::npos) continue;
                     }
-                    builder.addToggle(h.label, h.key, h.optionsFn, [this, h](bool v) {
-                        if (h.onChanged) h.onChanged(v);
-                        updateStatusBadge();
+                    auto onChg = h.onChanged;
+                    builder.addToggle(h.label, h.key, h.optionsFn, [self, onChg](bool v) {
+                        if (onChg) onChg(v);
+                        if (auto menuPtr = self.lock()) menuPtr->updateStatusBadge();
                     });
                     shown++;
                     if (needle.empty() && shown >= 24) break;
@@ -3357,14 +3423,16 @@ protected:
                 }
                 builder.finalize();
             }
-            scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
-            scroll->scrollToTop();
+            sc->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
+            sc->scrollToTop();
         };
 
         populateResults(m_searchQuery);
 
-        searchInput->setCallback([this, populateResults](std::string const& text) {
-            m_searchQuery = text;
+        searchInput->setCallback([self, populateResults](std::string const& text) {
+            if (auto p = self.lock()) {
+                p->m_searchQuery = text;
+            }
             populateResults(text);
         });
     }
@@ -3382,6 +3450,11 @@ protected:
         }
         if (!m_contentHost) return;
 
+        if (auto oldInp = m_searchInput.lock()) {
+            oldInp->unfocus();
+            oldInp->setCallback(nullptr);
+        }
+        m_searchInput = {};
         m_contentHost->removeAllChildren();
         CCSize hostSize = m_contentHost->getContentSize();
         CCSize listSize{hostSize.width - 10.0f, hostSize.height - 6.0f};
@@ -3453,8 +3526,11 @@ protected:
         auto* searchLbl = CCLabelBMFont::create("Search", "bigFont.fnt");
         searchLbl->setScale(0.32f);
         searchBg->addChildAtPosition(searchLbl, Anchor::Center, {7.0f, 0.0f});
-        auto* searchBtn = CCMenuItemExt::createSpriteExtra(searchBg, [this](auto) {
-            openSearchView();
+        geode::WeakRef<AxisMobileMenu> self(this);
+        auto* searchBtn = CCMenuItemExt::createSpriteExtra(searchBg, [self](auto) {
+            geode::Loader::get()->queueInMainThread([self] {
+                if (auto p = self.lock()) p->openSearchView();
+            });
         });
         headerMenu->addChildAtPosition(searchBtn, Anchor::Right, {-150.0f, 0.0f});
 
@@ -3467,8 +3543,10 @@ protected:
         m_statusBadgeLbl = CCLabelBMFont::create("Legit", "bigFont.fnt");
         m_statusBadgeLbl->setScale(0.29f);
         m_statusBadgeBg->addChildAtPosition(m_statusBadgeLbl, Anchor::Center, {6.0f, 0.0f});
-        auto* badgeBtn = CCMenuItemExt::createSpriteExtra(m_statusBadgeBg, [this](auto) {
-            selectTab(7); // Settings / Safety tab
+        auto* badgeBtn = CCMenuItemExt::createSpriteExtra(m_statusBadgeBg, [self](auto) {
+            geode::Loader::get()->queueInMainThread([self] {
+                if (auto p = self.lock()) p->selectTab(7); // Settings / Safety tab
+            });
         });
         headerMenu->addChildAtPosition(badgeBtn, Anchor::Right, {-69.0f, 0.0f});
 
@@ -3479,8 +3557,8 @@ protected:
         if (auto* xIcon = makeIconSprite("axis_ic_x.png"_spr, 12.0f, {255, 255, 255})) {
             closeBg->addChildAtPosition(xIcon, Anchor::Center);
         }
-        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [this](auto) {
-            this->onClose(nullptr);
+        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [self](auto) {
+            if (auto p = self.lock()) p->closeNow();
         });
         headerMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
 
@@ -3520,8 +3598,10 @@ protected:
             m_tabLabels.push_back(tLbl);
             m_tabIcons.push_back(tIcon);
 
-            auto* btn = CCMenuItemExt::createSpriteExtra(tBg, [this, i](auto) {
-                this->selectTab(i);
+            auto* btn = CCMenuItemExt::createSpriteExtra(tBg, [self, i](auto) {
+                geode::Loader::get()->queueInMainThread([self, i] {
+                    if (auto p = self.lock()) p->selectTab(i);
+                });
             });
             btn->m_scaleMultiplier = 1.04f;
             float cy = sideSize.height - 6.0f - (static_cast<float>(i) + 0.5f) * slotH;
@@ -3545,7 +3625,13 @@ protected:
         return true;
     }
 
+public:
     void onClose(CCObject* sender) override {
+        if (auto inp = m_searchInput.lock()) {
+            inp->unfocus();
+            inp->setCallback(nullptr);
+        }
+        m_searchInput = {};
         Config::get().flushSave(true);
         if (s_activeMenu == this) {
             s_activeMenu = nullptr;
@@ -3614,7 +3700,9 @@ protected:
         spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 6.0f : 0.0f, 0.0f});
 
         return CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
-            if (cb) cb();
+            geode::Loader::get()->queueInMainThread([cb]() {
+                if (cb) cb();
+            });
         });
     }
 
@@ -3627,13 +3715,14 @@ protected:
         bg->setPosition({cx, cy});
         parentMenu->addChild(bg, -1);
 
-        auto* tg = CCMenuItemExt::createTogglerWithStandardSprites(0.52f, [key, bg](CCMenuItemToggler* s) {
+        geode::WeakRef<NineSlice> weakBg(bg);
+        auto* tg = CCMenuItemExt::createTogglerWithStandardSprites(0.52f, [key, weakBg](CCMenuItemToggler* s) {
             bool nv = !s->isToggled();
             Config::get().setBool(key, nv);
             Config::get().markDirty();
-            if (bg) {
-                bg->setColor(getCardBgColor(nv));
-                bg->setOpacity(nv ? 225 : 165);
+            if (auto b = weakBg.lock()) {
+                b->setColor(getCardBgColor(nv));
+                b->setOpacity(nv ? 225 : 165);
             }
         });
         tg->toggle(cur);
@@ -3649,8 +3738,9 @@ protected:
 
         auto* hit = CCNode::create();
         hit->setContentSize({w - 4.0f, h});
-        auto* tap = CCMenuItemExt::createSpriteExtra(hit, [tg](auto) {
-            if (tg) tg->activate();
+        geode::WeakRef<CCMenuItemToggler> weakTg(tg);
+        auto* tap = CCMenuItemExt::createSpriteExtra(hit, [weakTg](auto) {
+            if (auto t = weakTg.lock()) t->activate();
         });
         tap->m_scaleMultiplier = 1.0f;
         tap->setPosition({cx, cy});
@@ -3911,9 +4001,15 @@ protected:
         m_actionsLbl->setColor({180, 185, 208});
         topMenu->addChildAtPosition(m_actionsLbl, Anchor::Left, {162.0f, 0.0f});
 
-        auto* showBtn = makeFlatBtn(86.0f, 20.0f, "Showcases", "axis_ic_timer.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [this] {
-            this->onClose(nullptr);
-            MobileUI::get().openPlaybackPopup();
+        geode::WeakRef<AxisMacroPopup> self(this);
+        auto* showBtn = makeFlatBtn(86.0f, 20.0f, "Showcases", "axis_ic_timer.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [self] {
+            if (auto p = self.lock()) {
+                if (s_activeMacroPopup == p.data()) s_activeMacroPopup = nullptr;
+                safeClosePopupDeferred(p.data());
+            }
+            geode::Loader::get()->queueInMainThread([] {
+                MobileUI::get().openPlaybackPopup();
+            });
         });
         topMenu->addChildAtPosition(showBtn, Anchor::Right, {-74.0f, 0.0f});
 
@@ -3923,8 +4019,11 @@ protected:
         if (auto* xIc = makeIconSprite("axis_ic_x.png"_spr, 12.0f, {255, 255, 255})) {
             closeBg->addChildAtPosition(xIc, Anchor::Center);
         }
-        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [this](auto) {
-            this->onClose(nullptr);
+        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [self](auto) {
+            if (auto p = self.lock()) {
+                if (s_activeMacroPopup == p.data()) s_activeMacroPopup = nullptr;
+                safeClosePopupDeferred(p.data());
+            }
         });
         topMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
 
@@ -3972,8 +4071,8 @@ protected:
             m_segIcon[stVal] = sIc;
             m_segLbl[stVal] = sLbl;
 
-            auto* btn = CCMenuItemExt::createSpriteExtra(sBg, [this, stVal](auto) {
-                setReplayMode(stVal);
+            auto* btn = CCMenuItemExt::createSpriteExtra(sBg, [self, stVal](auto) {
+                if (auto p = self.lock()) p->setReplayMode(stVal);
             });
             float cx = kLeftW * 0.5f + static_cast<float>(idx - 1) * (segW + 3.0f);
             btn->setPosition({cx, kBodyH - 23.0f});
@@ -3992,8 +4091,7 @@ protected:
         m_fileLbl->limitLabelWidth(148.0f, 0.33f, 0.15f);
         fnBg->addChildAtPosition(m_fileLbl, Anchor::Left, {24.0f, 0.0f});
 
-        auto* fnBtn = CCMenuItemExt::createSpriteExtra(fnBg, [this](auto) {
-            geode::WeakRef<AxisMacroPopup> self(this);
+        auto* fnBtn = CCMenuItemExt::createSpriteExtra(fnBg, [self](auto) {
             std::string cur = Config::get().getString("replay.filename", "axis_replay");
             if (auto* pop = AxisTextEditPopup::create("Macro Name", cur, "axis_replay", [self](std::string const& s) {
                 Config::get().setString("replay.filename", s);
@@ -4008,7 +4106,7 @@ protected:
 
         // 3) Save | Continue | Clear Primary Row
         float triW = (kLeftW - 20.0f) / 3.0f;
-        auto* saveBtn = makeFlatBtn(triW, 25.0f, "Save", "axis_ic_save.png"_spr, acc, {20, 20, 34}, {20, 20, 34}, [this] {
+        auto* saveBtn = makeFlatBtn(triW, 25.0f, "Save", "axis_ic_save.png"_spr, acc, {20, 20, 34}, {20, 20, 34}, [self] {
             if (Config::get().getString("replay.filename", "").empty()) {
                 if (auto* pl = PlayLayer::get(); pl && pl->m_level) {
                     Config::get().setString("replay.filename", pl->m_level->m_levelName);
@@ -4017,21 +4115,21 @@ protected:
                 }
             }
             hacks::saveCurrentReplay();
-            refreshAll();
+            if (auto p = self.lock()) p->refreshAll();
         });
         saveBtn->setPosition({kLeftW * 0.5f - triW - 4.0f, kBodyH - 94.0f});
         leftMenu->addChild(saveBtn);
 
-        auto* contBtn = makeFlatBtn(triW, 25.0f, "Cont.", "axis_ic_play.png"_spr, getCardBgColor(false), {242, 244, 252}, {235, 165, 58}, [this] {
+        auto* contBtn = makeFlatBtn(triW, 25.0f, "Cont.", "axis_ic_play.png"_spr, getCardBgColor(false), {242, 244, 252}, {235, 165, 58}, [self] {
             hacks::continueSavedReplay();
-            refreshAll();
+            if (auto p = self.lock()) p->refreshAll();
         });
         contBtn->setPosition({kLeftW * 0.5f, kBodyH - 94.0f});
         leftMenu->addChild(contBtn);
 
-        auto* clearBtn = makeFlatBtn(triW, 25.0f, "Clear", "axis_ic_eraser.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [this] {
+        auto* clearBtn = makeFlatBtn(triW, 25.0f, "Clear", "axis_ic_eraser.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [self] {
             hacks::clearCurrentReplay();
-            refreshAll();
+            if (auto p = self.lock()) p->refreshAll();
         });
         clearBtn->setPosition({kLeftW * 0.5f + triW + 4.0f, kBodyH - 94.0f});
         leftMenu->addChild(clearBtn);
@@ -4095,6 +4193,7 @@ protected:
         return true;
     }
 
+public:
     void onClose(CCObject* sender) override {
         Config::get().flushSave(true);
         if (s_activeMacroPopup == this) {
@@ -4169,7 +4268,9 @@ private:
         spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 6.0f : 0.0f, 0.0f});
 
         return CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
-            if (cb) cb();
+            geode::Loader::get()->queueInMainThread([cb]() {
+                if (cb) cb();
+            });
         });
     }
 
@@ -4182,13 +4283,14 @@ private:
         bg->setPosition({cx, cy});
         parentMenu->addChild(bg, -1);
 
-        auto* tg = CCMenuItemExt::createTogglerWithStandardSprites(0.50f, [key, bg](CCMenuItemToggler* s) {
+        geode::WeakRef<NineSlice> weakBg(bg);
+        auto* tg = CCMenuItemExt::createTogglerWithStandardSprites(0.50f, [key, weakBg](CCMenuItemToggler* s) {
             bool nv = !s->isToggled();
             Config::get().setBool(key, nv);
             Config::get().markDirty();
-            if (bg) {
-                bg->setColor(getCardBgColor(nv));
-                bg->setOpacity(nv ? 225 : 165);
+            if (auto b = weakBg.lock()) {
+                b->setColor(getCardBgColor(nv));
+                b->setOpacity(nv ? 225 : 165);
             }
         });
         tg->toggle(cur);
@@ -4204,8 +4306,9 @@ private:
 
         auto* hit = CCNode::create();
         hit->setContentSize({w - 4.0f, h});
-        auto* tap = CCMenuItemExt::createSpriteExtra(hit, [tg](auto) {
-            if (tg) tg->activate();
+        geode::WeakRef<CCMenuItemToggler> weakTg(tg);
+        auto* tap = CCMenuItemExt::createSpriteExtra(hit, [weakTg](auto) {
+            if (auto t = weakTg.lock()) t->activate();
         });
         tap->m_scaleMultiplier = 1.0f;
         tap->setPosition({cx, cy});
@@ -4384,9 +4487,9 @@ private:
                 loadLbl->setScale(0.26f);
                 loadLbl->setColor(sel ? ccColor3B{20, 20, 34} : ccColor3B{240, 242, 252});
                 loadBg->addChildAtPosition(loadLbl, Anchor::Center);
-                auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [this, pb](auto) {
-                    geode::WeakRef<AxisPlaybackPopup> self(this);
-                    std::string pbName = pb.name;
+                geode::WeakRef<AxisPlaybackPopup> self(this);
+                std::string pbName = pb.name;
+                auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [self, pbName](auto) {
                     geode::Loader::get()->queueInMainThread([self, pbName]() {
                         hacks::frame_counter::loadPlayback(pbName, true, true);
                         if (auto p = self.lock()) p->refreshAll();
@@ -4401,9 +4504,7 @@ private:
                     if (auto* sIc = makeIconSprite("axis_ic_save.png"_spr, 10.0f, {255, 255, 255})) {
                         saveBg->addChildAtPosition(sIc, Anchor::Center);
                     }
-                    auto* saveBtn = CCMenuItemExt::createSpriteExtra(saveBg, [this, pb](auto) {
-                        geode::WeakRef<AxisPlaybackPopup> self(this);
-                        std::string pbName = pb.name;
+                    auto* saveBtn = CCMenuItemExt::createSpriteExtra(saveBg, [self, pbName](auto) {
                         if (auto* pop = AxisTextEditPopup::create(
                             "Save Showcase",
                             pbName,
@@ -4425,9 +4526,7 @@ private:
                 if (auto* pIc = makeIconSprite("axis_ic_pencil.png"_spr, 10.0f, acc)) {
                     renBg->addChildAtPosition(pIc, Anchor::Center);
                 }
-                auto* renBtn = CCMenuItemExt::createSpriteExtra(renBg, [this, pb](auto) {
-                    geode::WeakRef<AxisPlaybackPopup> self(this);
-                    std::string pbName = pb.name;
+                auto* renBtn = CCMenuItemExt::createSpriteExtra(renBg, [self, pbName](auto) {
                     if (auto* pop = AxisTextEditPopup::create(
                         "Rename Showcase",
                         pbName,
@@ -4448,9 +4547,7 @@ private:
                 if (auto* tIc = makeIconSprite("axis_ic_trash_2.png"_spr, 10.5f, {255, 255, 255})) {
                     delBg->addChildAtPosition(tIc, Anchor::Center);
                 }
-                auto* delBtn = CCMenuItemExt::createSpriteExtra(delBg, [this, pb](auto) {
-                    geode::WeakRef<AxisPlaybackPopup> self(this);
-                    std::string pbName = pb.name;
+                auto* delBtn = CCMenuItemExt::createSpriteExtra(delBg, [self, pbName](auto) {
                     if (auto* pop = AxisConfirmPopup::create(
                         "Delete Showcase",
                         fmt::format("Are you sure you want to delete showcase \"{}\"?", pbName),
@@ -4555,8 +4652,9 @@ private:
         if (auto* sIc = makeIconSprite("axis_ic_settings.png"_spr, 12.0f, acc)) {
             cfgBg->addChildAtPosition(sIc, Anchor::Center);
         }
-        auto* cfgBtn = CCMenuItemExt::createSpriteExtra(cfgBg, [this](auto) {
-            openShowcaseSettings();
+        geode::WeakRef<AxisPlaybackPopup> self(this);
+        auto* cfgBtn = CCMenuItemExt::createSpriteExtra(cfgBg, [self](auto) {
+            if (auto p = self.lock()) p->openShowcaseSettings();
         });
         topMenu->addChildAtPosition(cfgBtn, Anchor::Right, {-40.0f, 0.0f});
 
@@ -4566,8 +4664,12 @@ private:
         if (auto* xIc = makeIconSprite("axis_ic_x.png"_spr, 12.0f, {255, 255, 255})) {
             closeBg->addChildAtPosition(xIc, Anchor::Center);
         }
-        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [this](auto) {
-            this->onClose(nullptr);
+        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [self](auto) {
+            if (auto p = self.lock()) {
+                p->unscheduleUpdate();
+                if (s_activePlaybackPopup == p.data()) s_activePlaybackPopup = nullptr;
+                safeClosePopupDeferred(p.data());
+            }
         });
         topMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
 
@@ -4614,26 +4716,31 @@ private:
         m_analyzeBtnLbl->setScale(0.32f);
         m_analyzeBtnLbl->setColor({20, 20, 34});
         m_analyzeBtnBg->addChildAtPosition(m_analyzeBtnLbl, Anchor::Center);
-        auto* analyzeBtn = CCMenuItemExt::createSpriteExtra(m_analyzeBtnBg, [this](auto) {
-            if (hacks::frame_counter::getStatus().analyzing) {
-                hacks::frame_counter::cancelAnalysis();
-            } else {
-                hacks::frame_counter::analyzeMacroByName(m_selectedMacro);
-            }
-            refreshHeaderAndControls();
+        auto* analyzeBtn = CCMenuItemExt::createSpriteExtra(m_analyzeBtnBg, [self](auto) {
+            geode::Loader::get()->queueInMainThread([self] {
+                auto p = self.lock();
+                if (!p) return;
+                if (hacks::frame_counter::getStatus().analyzing) {
+                    hacks::frame_counter::cancelAnalysis();
+                } else {
+                    hacks::frame_counter::analyzeMacroByName(p->m_selectedMacro);
+                }
+                p->refreshHeaderAndControls();
+            });
         });
         analyzeBtn->setPosition({kLeftW * 0.5f, kBodyH - 148.0f});
         leftMenu->addChild(analyzeBtn);
 
         // Save As | Play/Stop row
         float halfW = (kLeftW - 18.0f) * 0.5f;
-        auto* saveAsBtn = makeFlatBtn(halfW, 24.0f, "Save...", "axis_ic_save.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [this] {
-            geode::WeakRef<AxisPlaybackPopup> self(this);
+        auto* saveAsBtn = makeFlatBtn(halfW, 24.0f, "Save...", "axis_ic_save.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [self] {
+            auto p = self.lock();
+            if (!p) return;
             std::string defName = hacks::frame_counter::getActivePlaybackName();
-            if (defName.empty()) defName = m_selectedMacro.empty() ? "showcase" : m_selectedMacro;
+            if (defName.empty()) defName = p->m_selectedMacro.empty() ? "showcase" : p->m_selectedMacro;
             if (auto* pop = AxisTextEditPopup::create("Save Showcase", defName, defName, [self](std::string const& nn) {
                 hacks::frame_counter::saveCurrentPlayback(nn, true);
-                if (auto p = self.lock()) p->refreshAll();
+                if (auto pp = self.lock()) pp->refreshAll();
             })) {
                 pop->show();
             }
@@ -4648,24 +4755,26 @@ private:
         m_playToggleLbl->setScale(0.32f);
         m_playToggleLbl->setColor({242, 244, 252});
         m_playToggleBg->addChildAtPosition(m_playToggleLbl, Anchor::Center);
-        auto* playBtn = CCMenuItemExt::createSpriteExtra(m_playToggleBg, [this](auto) {
-            auto st = hacks::frame_counter::getStatus();
-            int curState = Config::get().getInt("replay.state", 0);
-            if (st.playbackActive && curState == 2) {
-                Config::get().setInt("replay.state", 0);
-                Config::get().markDirty();
-                hacks::frame_counter::stopPlaybackCounter();
-            } else if (st.ready || !st.activePlaybackName.empty()) {
-                if (!st.activePlaybackName.empty()) {
-                    hacks::frame_counter::loadPlayback(st.activePlaybackName, true, false);
-                } else {
-                    Config::get().setInt("replay.state", 2);
+        auto* playBtn = CCMenuItemExt::createSpriteExtra(m_playToggleBg, [self](auto) {
+            geode::Loader::get()->queueInMainThread([self] {
+                auto st = hacks::frame_counter::getStatus();
+                int curState = Config::get().getInt("replay.state", 0);
+                if (st.playbackActive && curState == 2) {
+                    Config::get().setInt("replay.state", 0);
                     Config::get().markDirty();
+                    hacks::frame_counter::stopPlaybackCounter();
+                } else if (st.ready || !st.activePlaybackName.empty()) {
+                    if (!st.activePlaybackName.empty()) {
+                        hacks::frame_counter::loadPlayback(st.activePlaybackName, true, false);
+                    } else {
+                        Config::get().setInt("replay.state", 2);
+                        Config::get().markDirty();
+                    }
+                } else {
+                    hacks::showQuickToast("Create or Play a Showcase first", hacks::ToastIcon::Info, 0.8f);
                 }
-            } else {
-                hacks::showQuickToast("Create or Play a Showcase first", hacks::ToastIcon::Info, 0.8f);
-            }
-            refreshAll();
+                if (auto p = self.lock()) p->refreshAll();
+            });
         });
         playBtn->setPosition({kLeftW * 0.5f + halfW * 0.5f + 2.0f, kBodyH - 178.0f});
         leftMenu->addChild(playBtn);
@@ -4722,6 +4831,7 @@ private:
         }
     }
 
+public:
     void onClose(CCObject* sender) override {
         this->unscheduleUpdate();
         Config::get().flushSave(true);
@@ -5103,7 +5213,9 @@ class $modify(AxisMacroPauseHook, PauseLayer) {
         }
         if (btnSpr) {
             auto* macroBtn = CCMenuItemExt::createSpriteExtra(btnSpr, [](auto) {
-                MobileUI::get().openXdBotPopup();
+                geode::Loader::get()->queueInMainThread([] {
+                    MobileUI::get().openXdBotPopup();
+                });
             });
             macroBtn->setID("axis-macro-pause-button"_spr);
             macroBtn->setPosition({0.0f, 18.0f});
@@ -5122,7 +5234,9 @@ class $modify(AxisMacroPauseHook, PauseLayer) {
         }
         if (pbSpr) {
             auto* playbackBtn = CCMenuItemExt::createSpriteExtra(pbSpr, [](auto) {
-                MobileUI::get().openPlaybackPopup();
+                geode::Loader::get()->queueInMainThread([] {
+                    MobileUI::get().openPlaybackPopup();
+                });
             });
             playbackBtn->setID("axis-playback-pause-button"_spr);
             playbackBtn->setPosition({0.0f, -18.0f});
@@ -5141,7 +5255,9 @@ class $modify(AxisMacroPauseHook, PauseLayer) {
                 }
                 if (spr) {
                     auto* btn = CCMenuItemExt::createSpriteExtra(spr, [](auto) {
-                        MobileUI::get().toggle();
+                        geode::Loader::get()->queueInMainThread([] {
+                            MobileUI::get().toggle();
+                        });
                     });
                     btn->setID("axis-pause-button"_spr);
                     leftMenu->addChild(btn);

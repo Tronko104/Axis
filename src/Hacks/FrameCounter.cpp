@@ -717,7 +717,7 @@ static bool ensureSimPlayers(PlayLayer* pl) {
                 created->m_isPlatformer = tmpl->m_isPlatformer;
                 hideSimEffects(created);
                 pl->m_objectLayer->addChild(created, tmpl->getZOrder());
-                slot = created;
+                slot = WeakRef<PlayerObject>(created);
                 return true;
             }
             return false;
