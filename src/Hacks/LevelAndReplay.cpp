@@ -1950,11 +1950,54 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         PlayerObject::toggleGhostEffect(type);
     }
 
+    void ringJump(RingObject* object, bool skipCheck) {
+        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(this)) {
+            bool before = this->m_usedRingThisStep || this->m_ringJumpedSincePress;
+            PlayerObject::ringJump(object, skipCheck);
+            (void)before;
+            frame_counter::onSimJumpActivated(this, object);
+            return;
+        }
+        PlayerObject::ringJump(object, skipCheck);
+    }
+
     void incrementJumps() {
+        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(this)) {
+            frame_counter::onSimJumpActivated(this, nullptr);
+            return;
+        }
         if (isTrajectorySimulating() || isSafeModeEnforced()) {
             return;
         }
         PlayerObject::incrementJumps();
+    }
+
+    void activateStreak() {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayerObject::activateStreak();
+    }
+
+    void spawnCircle() {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayerObject::spawnCircle();
+    }
+
+    void spawnDualCircle() {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayerObject::spawnDualCircle();
+    }
+
+    void playBumpEffect(int objectType, GameObject* object) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayerObject::playBumpEffect(objectType, object);
     }
 
     void playerDestroyed(bool noEffects) {
@@ -1983,6 +2026,10 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void update(float dt) {
+        if (frame_counter::isSimulating()) {
+            PlayerObject::update(dt);
+            return;
+        }
         auto const& fast = Config::get().fast();
 
         if (fast.jumpHack) {
@@ -1995,9 +2042,9 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
             this->togglePlatformerMode(true);
         }
 
-        if (s_trajectorySimulating || frame_counter::isSimulating()) {
+        if (s_trajectorySimulating) {
             PlayerObject::update(dt);
-            if (s_trajectorySimulating && isTrajectorySimPlayer(this)) {
+            if (isTrajectorySimPlayer(this)) {
                 hideSimPlayerEffects(this);
             }
             return;
@@ -2068,7 +2115,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void updateRotation(float t) {
-        if (s_trajectorySimulating) {
+        if (isTrajectorySimulating()) {
             PlayerObject::updateRotation(t);
             return;
         }
@@ -2087,7 +2134,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     bool pushButton(PlayerButton btn) {
-        if (!s_trajectorySimulating && Config::get().getBool("level.shipcopter", false) && m_isShip) {
+        if (!isTrajectorySimulating() && Config::get().getBool("level.shipcopter", false) && m_isShip) {
             this->flipGravity(!m_isUpsideDown, true);
         }
         return PlayerObject::pushButton(btn);
@@ -2515,7 +2562,10 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
         if (frame_counter::isSimulating()) {
-            return !frame_counter::isSimObjectActivated(object);
+            if (frame_counter::isSimObjectActivated(object)) {
+                return false;
+            }
+            return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
         }
         if (s_trajectorySimulating) {
             return false;
@@ -2532,6 +2582,20 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             return;
         }
         GJBaseGameLayer::playerTouchedRing(player, object);
+    }
+
+    void gameEventTriggered(GJGameEvent event, int material, int playerID) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        GJBaseGameLayer::gameEventTriggered(event, material, playerID);
+    }
+
+    void playExitDualEffect(PlayerObject* player) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        GJBaseGameLayer::playExitDualEffect(player);
     }
 
     void activateSFXTrigger(SFXTriggerGameObject* object) {
@@ -3398,7 +3462,25 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
     }
 
+    void playGravityEffect(bool flip) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayLayer::playGravityEffect(flip);
+    }
+
+    void spawnCircle() {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayLayer::spawnCircle();
+    }
+
     void playEndAnimationToPos(cocos2d::CCPoint position) {
+        if (frame_counter::isSimulating()) {
+            frame_counter::onSimReachedEnd();
+            return;
+        }
         if (s_trajectorySimulating) {
             s_trajectoryDead = true;
             return;
@@ -3407,6 +3489,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void playPlatformerEndAnimationToPos(cocos2d::CCPoint position, bool instant) {
+        if (frame_counter::isSimulating()) {
+            frame_counter::onSimReachedEnd();
+            return;
+        }
         if (s_trajectorySimulating) {
             s_trajectoryDead = true;
             return;
@@ -3687,6 +3773,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void levelComplete() {
+        if (frame_counter::isSimulating()) {
+            frame_counter::onSimReachedEnd();
+            return;
+        }
+        if (s_trajectorySimulating) {
+            s_trajectoryDead = true;
+            return;
+        }
         auto& cfg = Config::get();
 
         m_fields->m_completedRun = true;

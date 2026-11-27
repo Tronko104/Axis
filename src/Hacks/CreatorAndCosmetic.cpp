@@ -759,9 +759,16 @@ class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
             std::vector<GameObject*> filtered;
             if (frame_counter::isSimulating()) {
                 frame_counter::filterCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
-            } else {
-                filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
+                GJBaseGameLayer::collisionCheckObjects(
+                    player,
+                    &filtered,
+                    static_cast<int>(filtered.size()),
+                    dt
+                );
+                frame_counter::postCollisionCheckObjects(this, player);
+                return;
             }
+            filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
             GJBaseGameLayer::collisionCheckObjects(
                 player,
                 &filtered,

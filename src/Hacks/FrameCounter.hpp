@@ -121,9 +121,12 @@ void previewBucketSfx(int bucketIdx);
 bool isSimulating();
 bool isSimPlayer(void* playerPtr);
 void onSimPlayerDestroyed(void* playerPtr);
+void onSimJumpActivated(void* playerPtr, void* ringPtr);
+void onSimReachedEnd();
 bool isSimObjectActivated(void* objPtr);
 void markSimObjectActivated(void* objPtr);
 void filterCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr);
+void postCollisionCheckObjects(void* bglPtr, void* playerPtr);
 
 // Read-only snapshots for UI (Dedicated Showcase Studio)
 FrameCounterStatus getStatus();

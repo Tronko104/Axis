@@ -67,7 +67,7 @@ constexpr std::array<BucketVisualMeta, kBucketCount> kBuckets = {{
     {"0-1",  "0-1f",  "1f.wav",    {255, 77,  136}, 1.00f, 1567.98f, 300.0f}, // G6
 }};
 
-// Full copyable player physics snapshot
+// Full copyable player physics snapshot (mirrors GD 2.2091 PlayerCheckpoint + live orb/slope/timer state)
 struct PlayerSnap {
     cocos2d::CCPoint nodePos{0.f, 0.f};
     cocos2d::CCPoint lastPos{0.f, 0.f};
@@ -79,13 +79,17 @@ struct PlayerSnap {
 
     cocos2d::CCPoint m_position{0.f, 0.f};
     double m_yVelocity = 0.0;
+    double m_fallSpeed = 0.0;
     double m_yVelocityBeforeSlope = 0.0;
     double m_yStart = 0.0;
     double m_gravity = 0.0;
     float m_gravityMod = 1.0f;
     float m_playerSpeed = 0.9f;
-    float m_speedMultiplier = 1.0f;
+    double m_speedMultiplier = 1.0;
     float m_vehicleSize = 1.0f;
+    double m_accelerationOrSpeed = 0.0;
+    double m_snapDistance = 0.0;
+    GameObject* m_objectSnappedTo = nullptr;
 
     bool m_isShip = false;
     bool m_isBird = false;
@@ -95,28 +99,58 @@ struct PlayerSnap {
     bool m_isSpider = false;
     bool m_isSwing = false;
     bool m_isUpsideDown = false;
+    bool m_isSecondPlayer = false;
 
     bool m_isOnGround = false;
-    bool m_isOnGround2 = false;
-    bool m_isOnGround3 = false;
+    bool m_touchingGround = false;
+    bool m_landedSinceFlip = false;
     bool m_isOnGround4 = false;
+    int m_stateOnGround = 0;
+    GameObject* m_lastGroundObject = nullptr;
+    GameObject* m_maybeLastGroundObject = nullptr;
+    GameObject* m_preLastGroundObject = nullptr;
+    int m_groundObjectMaterial = 0;
+    double m_groundYVelocity = 0.0;
+    double m_yVelocityRelated = 0.0;
+    float m_diagonalYStep = 0.0f;
 
     bool m_isOnSlope = false;
     bool m_wasOnSlope = false;
+    bool m_isCollidingWithSlope = false;
+    bool m_slopeResnapped = false;
     GameObject* m_currentSlope = nullptr;
     GameObject* m_currentSlope2 = nullptr;
     GameObject* m_currentPotentialSlope = nullptr;
+    int m_collidingWithSlopeId = 0;
     float m_slopeAngle = 0.0f;
     float m_slopeAngleRadians = 0.0f;
-    double m_slopeVelocity = 0.0;
+    float m_slopeVelocity = 0.0f;
     double m_currentSlopeYVelocity = 0.0;
+    double m_slopeRotation = 0.0;
+    double m_slopeCenterOffset = 0.0;
+    double m_slopeStartTime = 0.0;
+    bool m_slopeIsDownhill = false;
+    double m_lastSlopeSnapY = 0.0;
+    double m_lastSlopeSnapOffset = 0.0;
+    bool m_lastSlopeSnapAtFarEdge = false;
+    bool m_lastSlopeSnapAtNearEdge = false;
 
     bool m_isDashing = false;
+    int m_dashFireFrame = 0;
     float m_dashX = 0.0f;
     float m_dashY = 0.0f;
     float m_dashAngle = 0.0f;
     double m_dashStartTime = 0.0;
     DashRingObject* m_dashRing = nullptr;
+
+    std::vector<RingObject*> touchingRings;
+    std::unordered_set<int> touchedRings;
+    std::unordered_set<int> usedRings;
+    bool m_touchedRing = false;
+    bool m_touchedCustomRing = false;
+    bool m_touchedGravityPortal = false;
+    bool m_touchedPad = false;
+    GameObject* m_lastActivatedPortal = nullptr;
 
     bool m_isGoingLeft = false;
     bool m_isSideways = false;
@@ -124,19 +158,131 @@ struct PlayerSnap {
     double m_platformerXVelocity = 0.0;
     bool m_holdingLeft = false;
     bool m_holdingRight = false;
+    bool m_leftPressedFirst = false;
+    int m_reverseCooldown = 0;
+    double m_maybeReverseSpeed = 0.0;
+    double m_reverseSyncStep = 0.0;
+    bool m_reverseSync = false;
+    bool m_wasTeleported = false;
+    bool m_fixGravityBug = false;
+
     std::vector<std::pair<int, bool>> holdingButtons;
     bool m_jumpBuffered = false;
     bool m_wasJumpBuffered = false;
+    unsigned char m_stateJumpBuffered = 0;
     bool m_wasRobotJump = false;
     bool m_stateNoAutoJump = false;
+    bool m_stateRingJump = false;
+    bool m_statePreJump = false;
+    bool m_ringJumpedSincePress = false;
+    bool m_usedRingThisStep = false;
+    bool m_isRising = false;
+    bool m_hasStartedFalling = false;
+    bool m_decreaseBoostSlide = false;
+
+    double m_totalTime = 0.0;
+    double m_lastJumpTime = 0.0;
+    double m_lastFlipTime = 0.0;
+    double m_lastSpiderFlipTime = 0.0;
+    double m_lastLandTime = 0.0;
+    double m_lastGroundXDeltaTime = 0.0;
+    double m_slopeJumpResetTime = 0.0;
+    double m_gameModeChangedTime = 0.0;
+
     float m_rotationSpeed = 0.0f;
     float m_rotateSpeed = 0.0f;
     bool m_isRotating = false;
+    bool m_ballSpinning = false;
+
+    double m_collidedTopMinY = 0.0;
+    double m_collidedBottomMaxY = 0.0;
+    double m_collidedLeftMaxX = 0.0;
+    double m_collidedRightMinX = 0.0;
+    int m_prevCollisionBottom = -1;
+    int m_prevCollisionTop = -1;
+};
+
+struct SimGameStateBackup {
+    float middleGroundOffsetY = 0.0f;
+    float middleGroundOffsetYTarget = 0.0f;
+    float middleGroundOffsetYDuration = 0.0f;
+    float portalY = 0.0f;
+    bool portalYDuringZoom = false;
+    bool gravityRelated = false;
+    float flyCameraY = 0.0f;
+    float flyCameraTargetY = 0.0f;
+    bool flyGroundActive = false;
+    bool isFreeMode = false;
+    bool isDualMode = false;
+    float levelFlipping = 0.0f;
+    float cameraZoom = 1.0f;
+    float targetCameraZoom = 1.0f;
+    cocos2d::CCPoint cameraOffset{0.f, 0.f};
+    cocos2d::CCPoint cameraOffsetTarget{0.f, 0.f};
+    cocos2d::CCPoint cameraPosition{0.f, 0.f};
+    cocos2d::CCPoint cameraStepDiff{0.f, 0.f};
+    float cameraAngle = 0.0f;
+    float targetCameraAngle = 0.0f;
+    GameObject* lastPortal1 = nullptr;
+    GameObject* lastPortal2 = nullptr;
+
+    static SimGameStateBackup capture(GJGameState const& st) {
+        SimGameStateBackup b;
+        b.middleGroundOffsetY = st.m_middleGroundOffsetY;
+        b.middleGroundOffsetYTarget = st.m_middleGroundOffsetYTarget;
+        b.middleGroundOffsetYDuration = st.m_middleGroundOffsetYDuration;
+        b.portalY = st.m_portalY;
+        b.portalYDuringZoom = st.m_portalYDuringZoom;
+        b.gravityRelated = st.m_gravityRelated;
+        b.flyCameraY = st.m_flyCameraY;
+        b.flyCameraTargetY = st.m_flyCameraTargetY;
+        b.flyGroundActive = st.m_flyGroundActive;
+        b.isFreeMode = st.m_isFreeMode;
+        b.isDualMode = st.m_isDualMode;
+        b.levelFlipping = st.m_levelFlipProgress;
+        b.cameraZoom = st.m_cameraZoom;
+        b.targetCameraZoom = st.m_targetCameraZoom;
+        b.cameraOffset = st.m_cameraOffset;
+        b.cameraOffsetTarget = st.m_cameraOffsetTarget;
+        b.cameraPosition = st.m_cameraPosition;
+        b.cameraStepDiff = st.m_cameraStepDiff;
+        b.cameraAngle = st.m_cameraAngle;
+        b.targetCameraAngle = st.m_targetCameraAngle;
+        b.lastPortal1 = st.m_lastActivatedPortal1;
+        b.lastPortal2 = st.m_lastActivatedPortal2;
+        return b;
+    }
+
+    void restore(GJGameState& st) const {
+        st.m_middleGroundOffsetY = middleGroundOffsetY;
+        st.m_middleGroundOffsetYTarget = middleGroundOffsetYTarget;
+        st.m_middleGroundOffsetYDuration = middleGroundOffsetYDuration;
+        st.m_portalY = portalY;
+        st.m_portalYDuringZoom = portalYDuringZoom;
+        st.m_gravityRelated = gravityRelated;
+        st.m_flyCameraY = flyCameraY;
+        st.m_flyCameraTargetY = flyCameraTargetY;
+        st.m_flyGroundActive = flyGroundActive;
+        st.m_isFreeMode = isFreeMode;
+        st.m_isDualMode = isDualMode;
+        st.m_levelFlipProgress = levelFlipping;
+        st.m_cameraZoom = cameraZoom;
+        st.m_targetCameraZoom = targetCameraZoom;
+        st.m_cameraOffset = cameraOffset;
+        st.m_cameraOffsetTarget = cameraOffsetTarget;
+        st.m_cameraPosition = cameraPosition;
+        st.m_cameraStepDiff = cameraStepDiff;
+        st.m_cameraAngle = cameraAngle;
+        st.m_targetCameraAngle = targetCameraAngle;
+        st.m_lastActivatedPortal1 = lastPortal1;
+        st.m_lastActivatedPortal2 = lastPortal2;
+    }
 };
 
 struct WorldSimSnap {
     int frame = 0;
     bool isDual = false;
+    SimGameStateBackup gameState;
     PlayerSnap p1;
     PlayerSnap p2;
     std::vector<GameObject*> touchedObjects;
@@ -149,6 +295,7 @@ struct BaselinePoint {
     float yVel = 0.0f;
     uint32_t modeMask = 0;
     bool onGround = false;
+    bool holdingJump = false;
     bool valid = false;
 };
 
@@ -167,10 +314,15 @@ struct ProbeJob {
     int pairedReleaseOrigFrame = -1;
     float percentAtEvent = 0.0f;
     bool forceExcluded = false;
+    bool capturedAnchor = false;
+    bool capturedEvent = false;
     WorldSimSnap anchorSnap;
     WorldSimSnap eventSnap;
-    bool hasEventSnap = false;
     int firstDivergeTick = 0x3fffffff;
+    bool baseActivated = false;
+    bool baseFromRing = false;
+    RingObject* baseRing = nullptr;
+    int baseActivationFrame = -1;
     std::vector<GameObject*> requiredOrbsNearEvent;
     uint32_t expectedModeMaskAtHorizon = 0;
     float expectedXAtHorizon = 0.0f;
@@ -299,15 +451,34 @@ struct RuntimeEngineState {
     // Simulation state guards
     bool simulating = false;
     bool simDead = false;
+    bool simReachedEnd = false;
     bool simIsDual = false;
     PlayLayer* simPlPtr = nullptr;
     WeakRef<PlayerObject> simP1;
     WeakRef<PlayerObject> simP2;
+    Ref<cocos2d::CCNode> simScratchLayer = nullptr;
+    Ref<GJGroundLayer> simGround1 = nullptr;
+    Ref<GJGroundLayer> simGround2 = nullptr;
     std::unordered_set<GameObject*> simTouchedObjects;
     std::unordered_set<GameObject*> simActivatedOrbs;
     std::vector<std::pair<RingObject*, bool>> savedRingStates;
     std::vector<RingObject*> stepCandidateRings;
     std::vector<GameObject*> stepActivatedOrbs;
+
+    struct ActiveEffectBackup {
+        EffectGameObject* obj = nullptr;
+        bool activated = false;
+        bool p1 = false;
+        bool p2 = false;
+        bool isPortal = false;
+    };
+    std::vector<ActiveEffectBackup> stepEffectBackups;
+
+    // Per-step jump/orb activation capture
+    bool simJumpRecorded = false;
+    bool simJumpPlayer1 = true;
+    bool simJumpFromRing = false;
+    RingObject* simJumpRing = nullptr;
 
     // Live run state
     FrameCounterStats liveStats;
@@ -513,6 +684,7 @@ static PlayerSnap capturePlayerSnap(PlayerObject* p) {
 
     s.m_position = p->m_position;
     s.m_yVelocity = p->m_yVelocity;
+    s.m_fallSpeed = p->m_fallSpeed;
     s.m_yVelocityBeforeSlope = p->m_yVelocityBeforeSlope;
     s.m_yStart = p->m_yStart;
     s.m_gravity = p->m_gravity;
@@ -520,6 +692,9 @@ static PlayerSnap capturePlayerSnap(PlayerObject* p) {
     s.m_playerSpeed = p->m_playerSpeed;
     s.m_speedMultiplier = p->m_speedMultiplier;
     s.m_vehicleSize = p->m_vehicleSize;
+    s.m_accelerationOrSpeed = p->m_accelerationOrSpeed;
+    s.m_snapDistance = p->m_snapDistance;
+    s.m_objectSnappedTo = p->m_objectSnappedTo;
 
     s.m_isShip = p->m_isShip;
     s.m_isBird = p->m_isBird;
@@ -529,28 +704,66 @@ static PlayerSnap capturePlayerSnap(PlayerObject* p) {
     s.m_isSpider = p->m_isSpider;
     s.m_isSwing = p->m_isSwing;
     s.m_isUpsideDown = p->m_isUpsideDown;
+    s.m_isSecondPlayer = p->m_isSecondPlayer;
 
     s.m_isOnGround = p->m_isOnGround;
-    s.m_isOnGround2 = p->m_isOnGround2;
-    s.m_isOnGround3 = p->m_isOnGround3;
+    s.m_touchingGround = p->m_touchingGround;
+    s.m_landedSinceFlip = p->m_landedSinceFlip;
     s.m_isOnGround4 = p->m_isOnGround4;
+    s.m_stateOnGround = p->m_stateOnGround;
+    s.m_lastGroundObject = p->m_lastGroundObject;
+    s.m_maybeLastGroundObject = p->m_maybeLastGroundObject;
+    s.m_preLastGroundObject = p->m_preLastGroundObject;
+    s.m_groundObjectMaterial = p->m_groundObjectMaterial;
+    s.m_groundYVelocity = p->m_groundYVelocity;
+    s.m_yVelocityRelated = p->m_yVelocityRelated;
+    s.m_diagonalYStep = p->m_diagonalYStep;
 
     s.m_isOnSlope = p->m_isOnSlope;
     s.m_wasOnSlope = p->m_wasOnSlope;
+    s.m_isCollidingWithSlope = p->m_isCollidingWithSlope;
+    s.m_slopeResnapped = p->m_slopeResnapped;
     s.m_currentSlope = p->m_currentSlope;
     s.m_currentSlope2 = p->m_currentSlope2;
     s.m_currentPotentialSlope = p->m_currentPotentialSlope;
+    s.m_collidingWithSlopeId = p->m_collidingWithSlopeId;
     s.m_slopeAngle = p->m_slopeAngle;
     s.m_slopeAngleRadians = p->m_slopeAngleRadians;
     s.m_slopeVelocity = p->m_slopeVelocity;
     s.m_currentSlopeYVelocity = p->m_currentSlopeYVelocity;
+    s.m_slopeRotation = p->m_slopeRotation;
+    s.m_slopeCenterOffset = p->m_slopeCenterOffset;
+    s.m_slopeStartTime = p->m_slopeStartTime;
+    s.m_slopeIsDownhill = p->m_slopeIsDownhill;
+    s.m_lastSlopeSnapY = p->m_lastSlopeSnapY;
+    s.m_lastSlopeSnapOffset = p->m_lastSlopeSnapOffset;
+    s.m_lastSlopeSnapAtFarEdge = p->m_lastSlopeSnapAtFarEdge;
+    s.m_lastSlopeSnapAtNearEdge = p->m_lastSlopeSnapAtNearEdge;
 
     s.m_isDashing = p->m_isDashing;
+    s.m_dashFireFrame = p->m_dashFireFrame;
     s.m_dashX = p->m_dashX;
     s.m_dashY = p->m_dashY;
     s.m_dashAngle = p->m_dashAngle;
     s.m_dashStartTime = p->m_dashStartTime;
     s.m_dashRing = p->m_dashRing;
+
+    s.touchingRings.clear();
+    if (p->m_touchingRings && p->m_touchingRings->count() > 0) {
+        s.touchingRings.reserve(p->m_touchingRings->count());
+        for (unsigned int i = 0; i < p->m_touchingRings->count(); ++i) {
+            if (auto* ring = typeinfo_cast<RingObject*>(p->m_touchingRings->objectAtIndex(i))) {
+                s.touchingRings.push_back(ring);
+            }
+        }
+    }
+    s.touchedRings = p->m_touchedRings;
+    s.usedRings = p->m_usedRings;
+    s.m_touchedRing = p->m_touchedRing;
+    s.m_touchedCustomRing = p->m_touchedCustomRing;
+    s.m_touchedGravityPortal = p->m_touchedGravityPortal;
+    s.m_touchedPad = p->m_touchedPad;
+    s.m_lastActivatedPortal = p->m_lastActivatedPortal;
 
     s.m_isGoingLeft = p->m_isGoingLeft;
     s.m_isSideways = p->m_isSideways;
@@ -558,17 +771,51 @@ static PlayerSnap capturePlayerSnap(PlayerObject* p) {
     s.m_platformerXVelocity = p->m_platformerXVelocity;
     s.m_holdingLeft = p->m_holdingLeft;
     s.m_holdingRight = p->m_holdingRight;
+    s.m_leftPressedFirst = p->m_leftPressedFirst;
+    s.m_reverseCooldown = p->m_reverseCooldown;
+    s.m_maybeReverseSpeed = p->m_maybeReverseSpeed;
+    s.m_reverseSyncStep = p->m_reverseSyncStep;
+    s.m_reverseSync = p->m_reverseSync;
+    s.m_wasTeleported = p->m_wasTeleported;
+    s.m_fixGravityBug = p->m_fixGravityBug;
+
     s.holdingButtons.clear();
     for (auto const& kv : p->m_holdingButtons) {
         s.holdingButtons.emplace_back(kv.first, kv.second);
     }
     s.m_jumpBuffered = p->m_jumpBuffered;
     s.m_wasJumpBuffered = p->m_wasJumpBuffered;
+    s.m_stateJumpBuffered = p->m_stateJumpBuffered;
     s.m_wasRobotJump = p->m_wasRobotJump;
     s.m_stateNoAutoJump = p->m_stateNoAutoJump;
+    s.m_stateRingJump = p->m_stateRingJump;
+    s.m_statePreJump = p->m_statePreJump;
+    s.m_ringJumpedSincePress = p->m_ringJumpedSincePress;
+    s.m_usedRingThisStep = p->m_usedRingThisStep;
+    s.m_isRising = p->m_isRising;
+    s.m_hasStartedFalling = p->m_hasStartedFalling;
+    s.m_decreaseBoostSlide = p->m_decreaseBoostSlide;
+
+    s.m_totalTime = p->m_totalTime;
+    s.m_lastJumpTime = p->m_lastJumpTime;
+    s.m_lastFlipTime = p->m_lastFlipTime;
+    s.m_lastSpiderFlipTime = p->m_lastSpiderFlipTime;
+    s.m_lastLandTime = p->m_lastLandTime;
+    s.m_lastGroundXDeltaTime = p->m_lastGroundXDeltaTime;
+    s.m_slopeJumpResetTime = p->m_slopeJumpResetTime;
+    s.m_gameModeChangedTime = p->m_gameModeChangedTime;
+
     s.m_rotationSpeed = p->m_rotationSpeed;
     s.m_rotateSpeed = p->m_rotateSpeed;
     s.m_isRotating = p->m_isRotating;
+    s.m_ballSpinning = p->m_ballSpinning;
+
+    s.m_collidedTopMinY = p->m_collidedTopMinY;
+    s.m_collidedBottomMaxY = p->m_collidedBottomMaxY;
+    s.m_collidedLeftMaxX = p->m_collidedLeftMaxX;
+    s.m_collidedRightMinX = p->m_collidedRightMinX;
+    s.m_prevCollisionBottom = p->m_prevCollisionBottom;
+    s.m_prevCollisionTop = p->m_prevCollisionTop;
     return s;
 }
 
@@ -584,6 +831,7 @@ static void applyPlayerSnap(PlayerObject* dst, PlayerSnap const& s) {
 
     dst->m_position = s.m_position;
     dst->m_yVelocity = s.m_yVelocity;
+    dst->m_fallSpeed = s.m_fallSpeed;
     dst->m_yVelocityBeforeSlope = s.m_yVelocityBeforeSlope;
     dst->m_yStart = s.m_yStart;
     dst->m_gravity = s.m_gravity;
@@ -591,6 +839,9 @@ static void applyPlayerSnap(PlayerObject* dst, PlayerSnap const& s) {
     dst->m_playerSpeed = s.m_playerSpeed;
     dst->m_speedMultiplier = s.m_speedMultiplier;
     dst->m_vehicleSize = s.m_vehicleSize;
+    dst->m_accelerationOrSpeed = s.m_accelerationOrSpeed;
+    dst->m_snapDistance = s.m_snapDistance;
+    dst->m_objectSnappedTo = s.m_objectSnappedTo;
 
     dst->m_isShip = s.m_isShip;
     dst->m_isBird = s.m_isBird;
@@ -600,28 +851,65 @@ static void applyPlayerSnap(PlayerObject* dst, PlayerSnap const& s) {
     dst->m_isSpider = s.m_isSpider;
     dst->m_isSwing = s.m_isSwing;
     dst->m_isUpsideDown = s.m_isUpsideDown;
+    dst->m_isSecondPlayer = s.m_isSecondPlayer;
 
     dst->m_isOnGround = s.m_isOnGround;
-    dst->m_isOnGround2 = s.m_isOnGround2;
-    dst->m_isOnGround3 = s.m_isOnGround3;
+    dst->m_touchingGround = s.m_touchingGround;
+    dst->m_landedSinceFlip = s.m_landedSinceFlip;
     dst->m_isOnGround4 = s.m_isOnGround4;
+    dst->m_stateOnGround = s.m_stateOnGround;
+    dst->m_lastGroundObject = s.m_lastGroundObject;
+    dst->m_maybeLastGroundObject = s.m_maybeLastGroundObject;
+    dst->m_preLastGroundObject = s.m_preLastGroundObject;
+    dst->m_groundObjectMaterial = s.m_groundObjectMaterial;
+    dst->m_groundYVelocity = s.m_groundYVelocity;
+    dst->m_yVelocityRelated = s.m_yVelocityRelated;
+    dst->m_diagonalYStep = s.m_diagonalYStep;
 
     dst->m_isOnSlope = s.m_isOnSlope;
     dst->m_wasOnSlope = s.m_wasOnSlope;
+    dst->m_isCollidingWithSlope = s.m_isCollidingWithSlope;
+    dst->m_slopeResnapped = s.m_slopeResnapped;
     dst->m_currentSlope = s.m_currentSlope;
     dst->m_currentSlope2 = s.m_currentSlope2;
     dst->m_currentPotentialSlope = s.m_currentPotentialSlope;
+    dst->m_collidingWithSlopeId = s.m_collidingWithSlopeId;
     dst->m_slopeAngle = s.m_slopeAngle;
     dst->m_slopeAngleRadians = s.m_slopeAngleRadians;
     dst->m_slopeVelocity = s.m_slopeVelocity;
     dst->m_currentSlopeYVelocity = s.m_currentSlopeYVelocity;
+    dst->m_slopeRotation = s.m_slopeRotation;
+    dst->m_slopeCenterOffset = s.m_slopeCenterOffset;
+    dst->m_slopeStartTime = s.m_slopeStartTime;
+    dst->m_slopeIsDownhill = s.m_slopeIsDownhill;
+    dst->m_lastSlopeSnapY = s.m_lastSlopeSnapY;
+    dst->m_lastSlopeSnapOffset = s.m_lastSlopeSnapOffset;
+    dst->m_lastSlopeSnapAtFarEdge = s.m_lastSlopeSnapAtFarEdge;
+    dst->m_lastSlopeSnapAtNearEdge = s.m_lastSlopeSnapAtNearEdge;
 
     dst->m_isDashing = s.m_isDashing;
+    dst->m_dashFireFrame = s.m_dashFireFrame;
     dst->m_dashX = s.m_dashX;
     dst->m_dashY = s.m_dashY;
     dst->m_dashAngle = s.m_dashAngle;
     dst->m_dashStartTime = s.m_dashStartTime;
     dst->m_dashRing = s.m_dashRing;
+
+    if (dst->m_touchingRings) {
+        dst->m_touchingRings->removeAllObjects();
+        for (auto* ring : s.touchingRings) {
+            if (ring && reinterpret_cast<std::uintptr_t>(ring) >= 0x10000) {
+                dst->m_touchingRings->addObject(ring);
+            }
+        }
+    }
+    dst->m_touchedRings = s.touchedRings;
+    dst->m_usedRings = s.usedRings;
+    dst->m_touchedRing = s.m_touchedRing;
+    dst->m_touchedCustomRing = s.m_touchedCustomRing;
+    dst->m_touchedGravityPortal = s.m_touchedGravityPortal;
+    dst->m_touchedPad = s.m_touchedPad;
+    dst->m_lastActivatedPortal = s.m_lastActivatedPortal;
 
     dst->m_isGoingLeft = s.m_isGoingLeft;
     dst->m_isSideways = s.m_isSideways;
@@ -629,19 +917,52 @@ static void applyPlayerSnap(PlayerObject* dst, PlayerSnap const& s) {
     dst->m_platformerXVelocity = s.m_platformerXVelocity;
     dst->m_holdingLeft = s.m_holdingLeft;
     dst->m_holdingRight = s.m_holdingRight;
+    dst->m_leftPressedFirst = s.m_leftPressedFirst;
+    dst->m_reverseCooldown = s.m_reverseCooldown;
+    dst->m_maybeReverseSpeed = s.m_maybeReverseSpeed;
+    dst->m_reverseSyncStep = s.m_reverseSyncStep;
+    dst->m_reverseSync = s.m_reverseSync;
+    dst->m_wasTeleported = s.m_wasTeleported;
+    dst->m_fixGravityBug = s.m_fixGravityBug;
+
     dst->m_holdingButtons.clear();
     for (auto const& kv : s.holdingButtons) {
         dst->m_holdingButtons[kv.first] = kv.second;
     }
     dst->m_jumpBuffered = s.m_jumpBuffered;
     dst->m_wasJumpBuffered = s.m_wasJumpBuffered;
+    dst->m_stateJumpBuffered = s.m_stateJumpBuffered;
     dst->m_wasRobotJump = s.m_wasRobotJump;
     dst->m_stateNoAutoJump = s.m_stateNoAutoJump;
+    dst->m_stateRingJump = s.m_stateRingJump;
+    dst->m_statePreJump = s.m_statePreJump;
+    dst->m_ringJumpedSincePress = s.m_ringJumpedSincePress;
+    dst->m_usedRingThisStep = s.m_usedRingThisStep;
+    dst->m_isRising = s.m_isRising;
+    dst->m_hasStartedFalling = s.m_hasStartedFalling;
+    dst->m_decreaseBoostSlide = s.m_decreaseBoostSlide;
+
+    dst->m_totalTime = s.m_totalTime;
+    dst->m_lastJumpTime = s.m_lastJumpTime;
+    dst->m_lastFlipTime = s.m_lastFlipTime;
+    dst->m_lastSpiderFlipTime = s.m_lastSpiderFlipTime;
+    dst->m_lastLandTime = s.m_lastLandTime;
+    dst->m_lastGroundXDeltaTime = s.m_lastGroundXDeltaTime;
+    dst->m_slopeJumpResetTime = s.m_slopeJumpResetTime;
+    dst->m_gameModeChangedTime = s.m_gameModeChangedTime;
+
     dst->m_rotationSpeed = s.m_rotationSpeed;
     dst->m_rotateSpeed = s.m_rotateSpeed;
     dst->m_isRotating = s.m_isRotating;
+    dst->m_ballSpinning = s.m_ballSpinning;
 
-    if (dst->m_touchingRings) dst->m_touchingRings->removeAllObjects();
+    dst->m_collidedTopMinY = s.m_collidedTopMinY;
+    dst->m_collidedBottomMaxY = s.m_collidedBottomMaxY;
+    dst->m_collidedLeftMaxX = s.m_collidedLeftMaxX;
+    dst->m_collidedRightMinX = s.m_collidedRightMinX;
+    dst->m_prevCollisionBottom = s.m_prevCollisionBottom;
+    dst->m_prevCollisionTop = s.m_prevCollisionTop;
+
     if (dst->m_collisionLogTop) dst->m_collisionLogTop->removeAllObjects();
     if (dst->m_collisionLogBottom) dst->m_collisionLogBottom->removeAllObjects();
     if (dst->m_collisionLogLeft) dst->m_collisionLogLeft->removeAllObjects();
@@ -660,26 +981,30 @@ static WorldSimSnap captureWorldSnap(int frame, PlayLayer* pl, PlayerObject* p1,
     WorldSimSnap snap;
     snap.frame = frame;
     snap.isDual = isDual;
+    if (pl) snap.gameState = SimGameStateBackup::capture(pl->m_gameState);
     snap.p1 = capturePlayerSnap(p1);
     if (p2) snap.p2 = capturePlayerSnap(p2);
     snap.touchedObjects.assign(s_fc.simTouchedObjects.begin(), s_fc.simTouchedObjects.end());
     snap.activatedOrbs.assign(s_fc.simActivatedOrbs.begin(), s_fc.simActivatedOrbs.end());
-    (void)pl;
     return snap;
 }
 
 static void restoreWorldSnap(PlayLayer* pl, WorldSimSnap const& snap) {
     if (!pl) return;
+    snap.gameState.restore(pl->m_gameState);
     if (auto p1 = s_fc.simP1.lock(); p1 && p1->getParent()) {
         applyPlayerSnap(p1.data(), snap.p1);
+        p1->m_isSecondPlayer = false;
         hideSimEffects(p1.data());
     }
     if (auto p2 = s_fc.simP2.lock(); p2 && p2->getParent()) {
         applyPlayerSnap(p2.data(), snap.p2);
+        p2->m_isSecondPlayer = true;
         hideSimEffects(p2.data());
     }
     s_fc.simIsDual = snap.isDual;
     s_fc.simDead = false;
+    s_fc.simReachedEnd = false;
     s_fc.simTouchedObjects.clear();
     s_fc.simTouchedObjects.insert(snap.touchedObjects.begin(), snap.touchedObjects.end());
     s_fc.simActivatedOrbs.clear();
@@ -695,6 +1020,12 @@ static void cleanupSimPlayers() {
         if (p2->getParent()) p2->removeFromParent();
     }
     s_fc.simP2 = {};
+    if (s_fc.simScratchLayer) {
+        if (s_fc.simScratchLayer->getParent()) s_fc.simScratchLayer->removeFromParentAndCleanup(true);
+        s_fc.simScratchLayer = nullptr;
+    }
+    s_fc.simGround1 = nullptr;
+    s_fc.simGround2 = nullptr;
     s_fc.simPlPtr = nullptr;
 }
 
@@ -706,7 +1037,26 @@ static bool ensureSimPlayers(PlayLayer* pl) {
         cleanupSimPlayers();
         s_fc.simPlPtr = pl;
     }
-    auto checkSlot = [&](WeakRef<PlayerObject>& slot, PlayerObject* tmpl) -> bool {
+    if (!s_fc.simScratchLayer || !s_fc.simScratchLayer->getParent()) {
+        auto* scratch = cocos2d::CCNode::create();
+        if (scratch) {
+            scratch->setVisible(false);
+            scratch->setID("axis-fc-sim-scratch");
+            pl->m_objectLayer->addChild(scratch, -1000000);
+            s_fc.simScratchLayer = scratch;
+            if (auto* g1 = GJGroundLayer::create(1, 0)) {
+                g1->setVisible(false);
+                scratch->addChild(g1);
+                s_fc.simGround1 = g1;
+            }
+            if (auto* g2 = GJGroundLayer::create(1, 0)) {
+                g2->setVisible(false);
+                scratch->addChild(g2);
+                s_fc.simGround2 = g2;
+            }
+        }
+    }
+    auto checkSlot = [&](WeakRef<PlayerObject>& slot, PlayerObject* tmpl, bool isP2) -> bool {
         auto locked = slot.lock();
         if (locked && locked->getParent() != pl->m_objectLayer) {
             if (locked->getParent()) locked->removeFromParent();
@@ -716,8 +1066,9 @@ static bool ensureSimPlayers(PlayLayer* pl) {
         if (!locked && tmpl) {
             auto* created = PlayerObject::create(1, 1, pl, pl->m_objectLayer, !pl->m_isEditor);
             if (created) {
-                created->setID("axis-fc-sim-player");
+                created->setID(isP2 ? "axis-fc-sim-player2" : "axis-fc-sim-player1");
                 created->copyAttributes(tmpl);
+                created->m_isSecondPlayer = isP2;
                 created->setVisible(false);
                 created->m_isPlatformer = tmpl->m_isPlatformer;
                 hideSimEffects(created);
@@ -729,9 +1080,9 @@ static bool ensureSimPlayers(PlayLayer* pl) {
         }
         return locked != nullptr;
     };
-    bool ok1 = checkSlot(s_fc.simP1, pl->m_player1);
+    bool ok1 = checkSlot(s_fc.simP1, pl->m_player1, false);
     if (pl->m_player2) {
-        checkSlot(s_fc.simP2, pl->m_player2);
+        checkSlot(s_fc.simP2, pl->m_player2, true);
     }
     return ok1;
 }
@@ -752,6 +1103,78 @@ static void restoreSavedRingStates() {
     }
     s_fc.savedRingStates.clear();
 }
+
+struct SimLiveGuard {
+    PlayLayer* pl = nullptr;
+    SimGameStateBackup savedState;
+    GJGroundLayer* origG1 = nullptr;
+    GJGroundLayer* origG2 = nullptr;
+    bool origHideGround = false;
+    cocos2d::CCNode* objLayer = nullptr;
+    cocos2d::CCPoint origLayerPos{0.f, 0.f};
+    float origScaleX = 1.0f;
+    float origScaleY = 1.0f;
+    float origAngle = 0.0f;
+    bool origLayerVis = true;
+    bool origDebugDraw = false;
+    bool origDisableHitbox = false;
+    bool origHitboxesOnDeath = false;
+    bool origPlayerDied = false;
+    bool origDebugVisible = false;
+
+    explicit SimLiveGuard(PlayLayer* layer) : pl(layer) {
+        s_fc.simulating = true;
+        if (!pl) return;
+        savedState = SimGameStateBackup::capture(pl->m_gameState);
+        origG1 = pl->m_groundLayer;
+        origG2 = pl->m_groundLayer2;
+        origHideGround = pl->m_hideGround;
+        if (s_fc.simGround1) pl->m_groundLayer = s_fc.simGround1.data();
+        if (s_fc.simGround2) pl->m_groundLayer2 = s_fc.simGround2.data();
+        objLayer = pl->m_objectLayer;
+        if (objLayer) {
+            origLayerPos = objLayer->getPosition();
+            origScaleX = objLayer->getScaleX();
+            origScaleY = objLayer->getScaleY();
+            origAngle = objLayer->getRotation();
+            origLayerVis = objLayer->isVisible();
+        }
+        origDebugDraw = pl->m_isDebugDrawEnabled;
+        origDisableHitbox = pl->m_disablePlayerHitbox;
+        origHitboxesOnDeath = pl->m_hitboxesOnDeath;
+        origPlayerDied = pl->m_playerDied;
+        origDebugVisible = pl->m_debugDrawNode ? pl->m_debugDrawNode->isVisible() : false;
+
+        pl->m_isDebugDrawEnabled = false;
+        pl->m_hitboxesOnDeath = false;
+        pl->m_playerDied = false;
+    }
+
+    ~SimLiveGuard() {
+        restoreSavedRingStates();
+        if (pl) {
+            pl->m_groundLayer = origG1;
+            pl->m_groundLayer2 = origG2;
+            savedState.restore(pl->m_gameState);
+            pl->m_hideGround = origHideGround;
+            if (objLayer) {
+                objLayer->setPosition(origLayerPos);
+                objLayer->setScaleX(origScaleX);
+                objLayer->setScaleY(origScaleY);
+                objLayer->setRotation(origAngle);
+                objLayer->setVisible(origLayerVis);
+            }
+            pl->m_isDebugDrawEnabled = origDebugDraw;
+            pl->m_disablePlayerHitbox = origDisableHitbox;
+            pl->m_hitboxesOnDeath = origHitboxesOnDeath;
+            pl->m_playerDied = origPlayerDied;
+            if (pl->m_debugDrawNode) {
+                pl->m_debugDrawNode->setVisible(origDebugVisible);
+            }
+        }
+        s_fc.simulating = false;
+    }
+};
 
 static float getEffectiveSimDt(PlayLayer* pl) {
     auto const& fast = Config::get().fast();
@@ -796,78 +1219,54 @@ static void applySimSpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player,
         default: break;
     }
 
+    auto setSimMode = [&](int targetMode) {
+        if (player->m_isShip) player->toggleFlyMode(false, true);
+        if (player->m_isBall) player->toggleRollMode(false, true);
+        if (player->m_isBird) player->toggleBirdMode(false, true);
+        if (player->m_isDart) player->toggleDartMode(false, true);
+        if (player->m_isRobot) player->toggleRobotMode(false, true);
+        if (player->m_isSpider) player->toggleSpiderMode(false, true);
+        if (player->m_isSwing) player->toggleSwingMode(false, true);
+        switch (targetMode) {
+            case 1: player->toggleFlyMode(true, true); break;
+            case 2: player->toggleRollMode(true, true); break;
+            case 3: player->toggleBirdMode(true, true); break;
+            case 4: player->toggleDartMode(true, true); break;
+            case 5: player->toggleRobotMode(true, true); break;
+            case 6: player->toggleSpiderMode(true, true); break;
+            case 7: player->toggleSwingMode(true, true); break;
+            default: break;
+        }
+        player->m_isDead = false;
+    };
+
     switch (obj->m_objectType) {
-        case GameObjectType::CubePortal:
-            player->toggleFlyMode(false, false);
-            player->toggleRollMode(false, false);
-            player->toggleBirdMode(false, false);
-            player->toggleDartMode(false, false);
-            player->toggleRobotMode(false, false);
-            player->toggleSpiderMode(false, false);
-            player->toggleSwingMode(false, false);
-            break;
-        case GameObjectType::ShipPortal:
-            player->toggleFlyMode(true, true);
-            break;
-        case GameObjectType::BallPortal:
-            player->toggleRollMode(true, true);
-            break;
-        case GameObjectType::UfoPortal:
-            player->toggleBirdMode(true, true);
-            break;
-        case GameObjectType::WavePortal:
-            player->toggleDartMode(true, true);
-            break;
-        case GameObjectType::RobotPortal:
-            player->toggleRobotMode(true, true);
-            break;
-        case GameObjectType::SpiderPortal:
-            player->toggleSpiderMode(true, true);
-            break;
-        case GameObjectType::SwingPortal:
-            player->toggleSwingMode(true, true);
-            break;
-        case GameObjectType::RegularSizePortal:
-            player->togglePlayerScale(false, true);
-            break;
-        case GameObjectType::MiniSizePortal:
-            player->togglePlayerScale(true, true);
-            break;
-        case GameObjectType::NormalGravityPortal:
-            player->flipGravity(false, true);
-            break;
-        case GameObjectType::InverseGravityPortal:
-            player->flipGravity(true, true);
-            break;
-        case GameObjectType::GravityTogglePortal:
-            player->flipGravity(!player->m_isUpsideDown, true);
-            break;
+        case GameObjectType::CubePortal:   setSimMode(0); break;
+        case GameObjectType::ShipPortal:   setSimMode(1); break;
+        case GameObjectType::BallPortal:   setSimMode(2); break;
+        case GameObjectType::UfoPortal:    setSimMode(3); break;
+        case GameObjectType::WavePortal:   setSimMode(4); break;
+        case GameObjectType::RobotPortal:  setSimMode(5); break;
+        case GameObjectType::SpiderPortal: setSimMode(6); break;
+        case GameObjectType::SwingPortal:  setSimMode(7); break;
         case GameObjectType::DualPortal:
             if (!s_fc.simIsDual) {
                 auto sim1 = s_fc.simP1.lock();
                 auto sim2 = s_fc.simP2.lock();
                 if (sim1 && sim2) {
                     applyPlayerSnap(sim2.data(), capturePlayerSnap(sim1.data()));
+                    sim2->m_isSecondPlayer = true;
                     sim2->flipGravity(!sim1->m_isUpsideDown, true);
                     hideSimEffects(sim2.data());
                 }
             }
             s_fc.simIsDual = true;
+            bgl->m_gameState.m_isDualMode = true;
             break;
         case GameObjectType::SoloPortal:
             s_fc.simIsDual = false;
+            bgl->m_gameState.m_isDualMode = false;
             break;
-        case GameObjectType::YellowJumpPad:
-        case GameObjectType::PinkJumpPad:
-        case GameObjectType::RedJumpPad:
-        case GameObjectType::SpiderPad: {
-            if (auto* eff = typeinfo_cast<EffectGameObject*>(obj); eff && eff->m_isReverse) {
-                player->reversePlayer(eff);
-            }
-            float bumpMod = (player->m_isShip || player->m_isBird || player->m_isSwing) ? 0.8f : 1.0f;
-            player->bumpPlayer(bumpMod, static_cast<int>(obj->m_objectType), true, nullptr);
-            break;
-        }
         default:
             break;
     }
@@ -892,13 +1291,49 @@ static bool isRingObjectType(GameObjectType t) {
     }
 }
 
+static bool isPadOrGravityOrSizeObject(GameObject* obj) {
+    if (!obj) return false;
+    if (obj->m_objectID == 99 || obj->m_objectID == 101) return true;
+    switch (obj->m_objectType) {
+        case GameObjectType::YellowJumpPad:
+        case GameObjectType::PinkJumpPad:
+        case GameObjectType::RedJumpPad:
+        case GameObjectType::GravityPad:
+        case GameObjectType::SpiderPad:
+        case GameObjectType::RegularSizePortal:
+        case GameObjectType::MiniSizePortal:
+        case GameObjectType::NormalGravityPortal:
+        case GameObjectType::InverseGravityPortal:
+        case GameObjectType::GravityTogglePortal:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool isSimPortalType(GameObject* obj) {
+    if (!obj) return false;
+    if (obj->m_objectID == 99 || obj->m_objectID == 101) return true;
+    switch (obj->m_objectType) {
+        case GameObjectType::RegularSizePortal:
+        case GameObjectType::MiniSizePortal:
+        case GameObjectType::NormalGravityPortal:
+        case GameObjectType::InverseGravityPortal:
+        case GameObjectType::GravityTogglePortal:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static bool isPhysicsModifierBlockId(int objectID) {
     return objectID == 1755 || objectID == 1813 || objectID == 1814 ||
            objectID == 1829 || objectID == 1859;
 }
 
 static void stepSingleSimPlayer(GJBaseGameLayer* bgl, PlayerObject* p, float stepDt) {
-    if (!bgl || !p || s_fc.simDead || stepDt <= 1e-6f) return;
+    if (!bgl || !p || s_fc.simDead || s_fc.simReachedEnd || stepDt <= 1e-6f) return;
+    p->resetTouchedRings(false);
     if (p->m_collisionLogTop) p->m_collisionLogTop->removeAllObjects();
     if (p->m_collisionLogBottom) p->m_collisionLogBottom->removeAllObjects();
     if (p->m_collisionLogLeft) p->m_collisionLogLeft->removeAllObjects();
@@ -908,11 +1343,16 @@ static void stepSingleSimPlayer(GJBaseGameLayer* bgl, PlayerObject* p, float ste
     p->m_lastCollisionBottom = -1;
     p->m_lastCollisionTop = -1;
 
+    float timeStep = stepDt / 60.0f;
+    p->m_totalTime += static_cast<double>(timeStep);
+    p->updateInternalActions(timeStep);
     p->m_lastPosition = p->getPosition();
 
     s_fc.stepCandidateRings.clear();
     p->update(stepDt);
-    bgl->checkCollisions(p, stepDt, false);
+    if (!s_fc.simDead && !s_fc.simReachedEnd && !p->m_isDead) {
+        bgl->checkCollisions(p, stepDt, false);
+    }
     for (auto* ring : s_fc.stepCandidateRings) {
         if (ring && reinterpret_cast<std::uintptr_t>(ring) >= 0x10000 && ring->m_isActivated) {
             markSimObjectActivated(ring);
@@ -920,7 +1360,9 @@ static void stepSingleSimPlayer(GJBaseGameLayer* bgl, PlayerObject* p, float ste
     }
     s_fc.stepCandidateRings.clear();
 
-    p->updateRotation(stepDt);
+    if (!s_fc.simDead && !s_fc.simReachedEnd && !p->m_isDead) {
+        p->updateRotation(stepDt);
+    }
     hideSimEffects(p);
     if (p->m_isDead) {
         s_fc.simDead = true;
@@ -947,6 +1389,13 @@ static void applySimButton(GJBaseGameLayer* bgl, bool down, int button, bool pla
                 markSimObjectActivated(ring);
             }
         }
+        if (button == 1 && !s_fc.simJumpRecorded &&
+            (target->m_isShip || target->m_isDart || target->m_isBird || target->m_isSwing)) {
+            s_fc.simJumpRecorded = true;
+            s_fc.simJumpPlayer1 = p1;
+            s_fc.simJumpFromRing = false;
+            s_fc.simJumpRing = nullptr;
+        }
     } else {
         target->releaseButton(static_cast<PlayerButton>(button));
     }
@@ -954,14 +1403,14 @@ static void applySimButton(GJBaseGameLayer* bgl, bool down, int button, bool pla
 
 static void stepSimWorldTick(PlayLayer* pl, float stepDt = kSimDt) {
     s_fc.stepActivatedOrbs.clear();
-    if (!pl || s_fc.simDead || stepDt <= 1e-6f) return;
+    if (!pl || s_fc.simDead || s_fc.simReachedEnd || stepDt <= 1e-6f) return;
     if (auto p1 = s_fc.simP1.lock()) {
         stepSingleSimPlayer(pl, p1.data(), stepDt);
     } else {
         s_fc.simDead = true;
         return;
     }
-    if (s_fc.simIsDual && !s_fc.simDead) {
+    if (s_fc.simIsDual && !s_fc.simDead && !s_fc.simReachedEnd) {
         if (auto p2 = s_fc.simP2.lock()) {
             stepSingleSimPlayer(pl, p2.data(), stepDt);
         }
@@ -1678,14 +2127,54 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
     });
 
     size_t cursor = 0;
-    int settleCheckStart = std::max(job.eventFrame, shiftedFrame) + 14;
+    bool targetPressExecuted = false;
+    bool targetReleaseExecuted = (job.pairedReleaseIdx < 0 || job.pairedReleaseOrigFrame < job.anchorFrame || job.pairedReleaseOrigFrame > job.horizonFrame);
+    bool testActivatedBaseRing = false;
+    bool testActivatedAnyJump = false;
+    int settleCheckStart = std::max(job.eventFrame, shiftedFrame) + 6;
+
+    auto dispatchScheduled = [&](ScheduledInput const& sc) {
+        bool p2 = sc.player2;
+        if (!pl->m_levelSettings || !pl->m_levelSettings->m_twoPlayerMode) p2 = false;
+        if (sc.origIdx == job.eventIndex) {
+            s_fc.simJumpRecorded = false;
+            targetPressExecuted = true;
+        }
+        if (static_cast<int>(sc.origIdx) == job.pairedReleaseIdx) {
+            targetReleaseExecuted = true;
+        }
+        applySimButton(pl, sc.down, sc.button, p2);
+        if (sc.origIdx == job.eventIndex && s_fc.simJumpRecorded) {
+            testActivatedAnyJump = true;
+            if (s_fc.simJumpFromRing && job.baseRing && s_fc.simJumpRing == job.baseRing) {
+                testActivatedBaseRing = true;
+            }
+        }
+    };
+
+    auto checkOrbsOk = [&]() -> bool {
+        if (job.down && job.baseFromRing && job.baseRing) {
+            bool hit = testActivatedBaseRing || (s_fc.simActivatedOrbs.count(job.baseRing) > 0);
+            if (!hit) return false;
+        }
+        for (auto* reqOrb : job.requiredOrbsNearEvent) {
+            bool found = (std::find(orbsActivatedThisRun.begin(), orbsActivatedThisRun.end(), reqOrb) != orbsActivatedThisRun.end()) ||
+                         (s_fc.simActivatedOrbs.count(reqOrb) > 0);
+            if (!found) return false;
+        }
+        return true;
+    };
 
     for (int t = job.anchorFrame; t <= job.horizonFrame; ++t) {
+        s_fc.simJumpRecorded = false;
         while (cursor < sched.size() && sched[cursor].frame <= t && sched[cursor].subAlpha <= 0.001f) {
-            bool p2 = sched[cursor].player2;
-            if (!pl->m_levelSettings || !pl->m_levelSettings->m_twoPlayerMode) p2 = false;
-            applySimButton(pl, sched[cursor].down, sched[cursor].button, p2);
+            dispatchScheduled(sched[cursor]);
             cursor++;
+        }
+
+        if (t == 0) {
+            // Tick 0 never steps world physics (matches baseline t==0 exactly)
+            continue;
         }
 
         if (cursor < sched.size() && sched[cursor].frame == t && sched[cursor].subAlpha > 0.001f) {
@@ -1696,15 +2185,14 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
                 if (partDt > 1e-5f) {
                     stepSimWorldTick(pl, partDt);
                     for (auto* orb : s_fc.stepActivatedOrbs) orbsActivatedThisRun.push_back(orb);
+                    if (s_fc.simReachedEnd) return checkOrbsOk();
                     auto s1 = s_fc.simP1.lock();
                     auto s2 = s_fc.simP2.lock();
                     if (s_fc.simDead || (s1 && s1->m_isDead) || (s_fc.simIsDual && s2 && s2->m_isDead)) {
                         return false;
                     }
                 }
-                bool p2 = sched[cursor].player2;
-                if (!pl->m_levelSettings || !pl->m_levelSettings->m_twoPlayerMode) p2 = false;
-                applySimButton(pl, sched[cursor].down, sched[cursor].button, p2);
+                dispatchScheduled(sched[cursor]);
                 prevA = a;
                 cursor++;
             }
@@ -1718,43 +2206,47 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
             for (auto* orb : s_fc.stepActivatedOrbs) orbsActivatedThisRun.push_back(orb);
         }
 
+        if (s_fc.simJumpRecorded) {
+            testActivatedAnyJump = true;
+            if (s_fc.simJumpFromRing && job.baseRing && s_fc.simJumpRing == job.baseRing) {
+                testActivatedBaseRing = true;
+            }
+        }
+
+        if (s_fc.simReachedEnd) {
+            return checkOrbsOk();
+        }
+
         auto sim1 = s_fc.simP1.lock();
         auto sim2 = s_fc.simP2.lock();
         if (s_fc.simDead || (sim1 && sim1->m_isDead) || (s_fc.simIsDual && sim2 && sim2->m_isDead)) {
             return false;
         }
 
-        if (t >= settleCheckStart && cursor >= sched.size() && sim1 &&
+        // Fast convergence: once target click & release have run and the remaining scheduled inputs
+        // are identical to baseline, matching baseline state means the rest of the level matches too.
+        if (t >= settleCheckStart && targetPressExecuted && targetReleaseExecuted && sim1 &&
             t >= 0 && static_cast<size_t>(t) < s_fc.baselineTrail.size()) {
             auto const& bp = s_fc.baselineTrail[static_cast<size_t>(t)];
             if (bp.valid) {
-                bool allOrbsOk = true;
-                for (auto* reqOrb : job.requiredOrbsNearEvent) {
-                    bool found = (std::find(orbsActivatedThisRun.begin(), orbsActivatedThisRun.end(), reqOrb) != orbsActivatedThisRun.end()) ||
-                                 (s_fc.simActivatedOrbs.count(reqOrb) > 0);
-                    if (!found) {
-                        allOrbsOk = false;
-                        break;
-                    }
-                }
-                if (allOrbsOk &&
+                auto holdIt = sim1->m_holdingButtons.find(1);
+                bool curHold = (holdIt != sim1->m_holdingButtons.end() && holdIt->second);
+                if (curHold == bp.holdingJump &&
+                    checkOrbsOk() &&
                     encodePlayerModeMask(sim1.data(), s_fc.simIsDual) == bp.modeMask &&
                     sim1->m_isOnGround == bp.onGround &&
-                    std::abs(sim1->getPositionX() - bp.x) < 0.35f &&
-                    std::abs(sim1->getPositionY() - bp.y) < 0.35f &&
-                    std::abs(static_cast<float>(sim1->m_yVelocity) - bp.yVel) < 0.10f) {
+                    std::abs(sim1->getPositionX() - bp.x) < 0.25f &&
+                    std::abs(sim1->getPositionY() - bp.y) < 0.25f &&
+                    std::abs(static_cast<float>(sim1->m_yVelocity) - bp.yVel) < 0.08f) {
                     return true;
                 }
             }
         }
     }
 
-    for (auto* reqOrb : job.requiredOrbsNearEvent) {
-        bool found = (std::find(orbsActivatedThisRun.begin(), orbsActivatedThisRun.end(), reqOrb) != orbsActivatedThisRun.end()) ||
-                     (s_fc.simActivatedOrbs.count(reqOrb) > 0);
-        if (!found) {
-            return false;
-        }
+    (void)testActivatedAnyJump;
+    if (!checkOrbsOk()) {
+        return false;
     }
 
     if (auto sim1 = s_fc.simP1.lock()) {
@@ -1990,9 +2482,10 @@ void startAnalysis() {
         s_fc.probeJobs.push_back(std::move(job));
     }
 
-    s_fc.simulating = true;
-    restoreWorldSnap(pl, s_fc.levelStartSnap);
-    s_fc.simulating = false;
+    {
+        SimLiveGuard guard(pl);
+        restoreWorldSnap(pl, s_fc.levelStartSnap);
+    }
     refreshHudNumbersAndStyle();
 }
 
@@ -2063,8 +2556,12 @@ static void inferSimStateAtX(PlayLayer* pl, PlayerObject* p, float targetX) {
     GameObjectType bestMode = GameObjectType::Modifier;
     float bestSizeX = -1e9f;
     bool bestMini = (p->m_vehicleSize < 0.85f);
-    float bestGravX = -1e9f;
-    bool bestUpsideDown = p->m_isUpsideDown;
+
+    struct GravEv {
+        float x;
+        int kind; // 0 = normal, 1 = inverse, 2 = toggle
+    };
+    std::vector<GravEv> gravEvs;
 
     for (unsigned int i = 0; i < pl->m_objects->count(); ++i) {
         auto* obj = static_cast<GameObject*>(pl->m_objects->objectAtIndex(i));
@@ -2079,6 +2576,8 @@ static void inferSimStateAtX(PlayLayer* pl, PlayerObject* p, float targetX) {
             case 202:  if (ox > bestSpeedX) { bestSpeedX = ox; bestSpeed = 1.1f; } break;
             case 203:  if (ox > bestSpeedX) { bestSpeedX = ox; bestSpeed = 1.3f; } break;
             case 1334: if (ox > bestSpeedX) { bestSpeedX = ox; bestSpeed = 1.6f; } break;
+            case 99:   if (ox > bestSizeX) { bestSizeX = ox; bestMini = false; } break;
+            case 101:  if (ox > bestSizeX) { bestSizeX = ox; bestMini = true; } break;
             default: break;
         }
         switch (obj->m_objectType) {
@@ -2102,10 +2601,13 @@ static void inferSimStateAtX(PlayLayer* pl, PlayerObject* p, float targetX) {
                 if (ox > bestSizeX) { bestSizeX = ox; bestMini = true; }
                 break;
             case GameObjectType::NormalGravityPortal:
-                if (ox > bestGravX) { bestGravX = ox; bestUpsideDown = false; }
+                gravEvs.push_back({ox, 0});
                 break;
             case GameObjectType::InverseGravityPortal:
-                if (ox > bestGravX) { bestGravX = ox; bestUpsideDown = true; }
+                gravEvs.push_back({ox, 1});
+                break;
+            case GameObjectType::GravityTogglePortal:
+                gravEvs.push_back({ox, 2});
                 break;
             default:
                 break;
@@ -2114,13 +2616,13 @@ static void inferSimStateAtX(PlayLayer* pl, PlayerObject* p, float targetX) {
 
     if (bestSpeedX > -1e8f) p->m_playerSpeed = bestSpeed;
     if (bestModeX > -1e8f) {
-        p->toggleFlyMode(false, false);
-        p->toggleRollMode(false, false);
-        p->toggleBirdMode(false, false);
-        p->toggleDartMode(false, false);
-        p->toggleRobotMode(false, false);
-        p->toggleSpiderMode(false, false);
-        p->toggleSwingMode(false, false);
+        p->toggleFlyMode(false, true);
+        p->toggleRollMode(false, true);
+        p->toggleBirdMode(false, true);
+        p->toggleDartMode(false, true);
+        p->toggleRobotMode(false, true);
+        p->toggleSpiderMode(false, true);
+        p->toggleSwingMode(false, true);
         switch (bestMode) {
             case GameObjectType::ShipPortal:   p->toggleFlyMode(true, true); break;
             case GameObjectType::BallPortal:   p->toggleRollMode(true, true); break;
@@ -2133,7 +2635,18 @@ static void inferSimStateAtX(PlayLayer* pl, PlayerObject* p, float targetX) {
         }
     }
     if (bestSizeX > -1e8f) p->togglePlayerScale(bestMini, true);
-    if (bestGravX > -1e8f) p->flipGravity(bestUpsideDown, true);
+    if (!gravEvs.empty()) {
+        std::stable_sort(gravEvs.begin(), gravEvs.end(), [](GravEv const& a, GravEv const& b) {
+            return a.x < b.x;
+        });
+        bool upside = s_fc.levelStartSnap.p1.m_isUpsideDown;
+        for (auto const& ge : gravEvs) {
+            if (ge.kind == 0) upside = false;
+            else if (ge.kind == 1) upside = true;
+            else upside = !upside;
+        }
+        p->flipGravity(upside, true);
+    }
 }
 
 void stepAnalysis() {
@@ -2157,13 +2670,7 @@ void stepAnalysis() {
         return std::chrono::duration<double, std::milli>(Clock::now() - tStart).count();
     };
 
-    struct SimGuard {
-        SimGuard() { s_fc.simulating = true; }
-        ~SimGuard() {
-            s_fc.simulating = false;
-            restoreSavedRingStates();
-        }
-    } guard;
+    SimLiveGuard guard(pl);
 
     float simDt = getEffectiveSimDt(pl);
 
@@ -2183,9 +2690,10 @@ void stepAnalysis() {
             auto bSim2 = s_fc.simP2.lock();
 
             for (auto& job : s_fc.probeJobs) {
-                if (!job.forceExcluded && job.anchorFrame == t) {
+                if (!job.forceExcluded && job.anchorFrame == t && !s_fc.baselineDead) {
                     job.anchorSnap = captureWorldSnap(t, pl, bSim1.data(), bSim2.data(), s_fc.simIsDual);
-                    job.baselineValid = !s_fc.baselineDead;
+                    job.capturedAnchor = true;
+                    job.baselineValid = true;
                 }
             }
 
@@ -2207,12 +2715,14 @@ void stepAnalysis() {
                 if (!pl->m_levelSettings || !pl->m_levelSettings->m_twoPlayerMode) {
                     p2 = false;
                 }
-                if (!p2 && bSim1 && ev.x > 5.0f && !resyncedThisTick) {
+                if (!p2 && bSim1 && ev.x > 5.0f && !resyncedThisTick && !s_fc.simReachedEnd) {
                     float dx = std::abs(bSim1->getPositionX() - ev.x);
                     float dy = std::abs(bSim1->getPositionY() - ev.y);
-                    if (s_fc.baselineDead || dx > 20.0f || dy > 36.0f) {
-                        markDivergeAtTick(t);
-                        if (s_fc.baselineDead) {
+                    if (s_fc.baselineDead || dx > 16.0f || dy > 28.0f) {
+                        if (s_fc.baselineDead || dx > 20.0f || dy > 36.0f) {
+                            markDivergeAtTick(t);
+                        }
+                        if (s_fc.baselineDead || dx > 24.0f || dy > 42.0f) {
                             inferSimStateAtX(pl, bSim1.data(), ev.x);
                         }
                         cocos2d::CCPoint evPt{ev.x, ev.y};
@@ -2221,6 +2731,9 @@ void stepAnalysis() {
                         bSim1->m_lastPosition = evPt;
                         bSim1->setRotation(ev.rotation);
                         bSim1->m_yVelocity = ev.yVel;
+                        if (std::abs(ev.yVel) < 0.01 && !bSim1->m_isShip && !bSim1->m_isDart && !bSim1->m_isSwing) {
+                            bSim1->m_isOnGround = true;
+                        }
                         bSim1->m_isDead = false;
                         bSim1->m_isObjectRectDirty = true;
                         hideSimEffects(bSim1.data());
@@ -2243,7 +2756,7 @@ void stepAnalysis() {
             for (auto& job : s_fc.probeJobs) {
                 if (!job.forceExcluded && job.eventFrame == t && !s_fc.baselineDead) {
                     job.eventSnap = captureWorldSnap(t, pl, bSim1.data(), bSim2.data(), s_fc.simIsDual);
-                    job.hasEventSnap = true;
+                    job.capturedEvent = true;
                 }
             }
 
@@ -2255,17 +2768,18 @@ void stepAnalysis() {
                 }
             }
 
+            s_fc.simJumpRecorded = false;
             if (t == 0) {
                 for (auto const& te : tickEvents) {
                     applySimButton(pl, te.down, te.button, te.player2);
                 }
-            } else if (!s_fc.baselineDead) {
+            } else if (!s_fc.baselineDead && !s_fc.simReachedEnd) {
                 if (hasMidStep) {
                     float prevA = 0.0f;
                     for (auto const& te : tickEvents) {
                         float a = std::clamp(te.subAlpha, prevA, 0.999f);
                         float partDt = simDt * (a - prevA);
-                        if (partDt > 1e-5f && !s_fc.baselineDead) {
+                        if (partDt > 1e-5f && !s_fc.baselineDead && !s_fc.simReachedEnd) {
                             stepSimWorldTick(pl, partDt);
                             bSim1 = s_fc.simP1.lock();
                             if (s_fc.simDead || (bSim1 && bSim1->m_isDead)) {
@@ -2273,13 +2787,13 @@ void stepAnalysis() {
                                 markDivergeAtTick(t);
                             }
                         }
-                        if (!s_fc.baselineDead) {
+                        if (!s_fc.baselineDead && !s_fc.simReachedEnd) {
                             applySimButton(pl, te.down, te.button, te.player2);
                         }
                         prevA = a;
                     }
                     float remDt = simDt * std::max(0.0f, 1.0f - prevA);
-                    if (remDt > 1e-5f && !s_fc.baselineDead) {
+                    if (remDt > 1e-5f && !s_fc.baselineDead && !s_fc.simReachedEnd) {
                         stepSimWorldTick(pl, remDt);
                         bSim1 = s_fc.simP1.lock();
                         if (s_fc.simDead || (bSim1 && bSim1->m_isDead)) {
@@ -2308,6 +2822,8 @@ void stepAnalysis() {
                 bp.yVel = static_cast<float>(bSim1->m_yVelocity);
                 bp.modeMask = encodePlayerModeMask(bSim1.data(), s_fc.simIsDual);
                 bp.onGround = bSim1->m_isOnGround;
+                auto hIt = bSim1->m_holdingButtons.find(1);
+                bp.holdingJump = (hIt != bSim1->m_holdingButtons.end() && hIt->second);
                 bp.valid = !s_fc.baselineDead;
             }
 
@@ -2320,6 +2836,16 @@ void stepAnalysis() {
                         100.0f
                     );
                 }
+                if (job.down && !job.baseActivated && !s_fc.baselineDead &&
+                    t >= job.eventFrame && t <= job.eventFrame + 16 && s_fc.simJumpRecorded) {
+                    bool matchP1 = (!job.player2 || !s_fc.simIsDual);
+                    if (s_fc.simJumpPlayer1 == matchP1) {
+                        job.baseActivated = true;
+                        job.baseFromRing = s_fc.simJumpFromRing;
+                        job.baseRing = s_fc.simJumpRing;
+                        job.baseActivationFrame = t;
+                    }
+                }
                 if (std::abs(t - job.eventFrame) <= 3 && !s_fc.baselineDead) {
                     for (auto* orb : s_fc.stepActivatedOrbs) {
                         if (std::find(job.requiredOrbsNearEvent.begin(), job.requiredOrbsNearEvent.end(), orb) == job.requiredOrbsNearEvent.end()) {
@@ -2327,43 +2853,48 @@ void stepAnalysis() {
                         }
                     }
                 }
-                if (t == job.horizonFrame) {
-                    if (s_fc.baselineDead) {
-                        job.baselineValid = false;
-                    } else if (bSim1) {
-                        job.expectedModeMaskAtHorizon = encodePlayerModeMask(bSim1.data(), s_fc.simIsDual);
-                        job.expectedXAtHorizon = bSim1->getPositionX();
-                    }
+                if (t == job.horizonFrame && bSim1 && !s_fc.baselineDead) {
+                    job.expectedModeMaskAtHorizon = encodePlayerModeMask(bSim1.data(), s_fc.simIsDual);
+                    job.expectedXAtHorizon = bSim1->getPositionX();
                 }
             }
 
             s_fc.baselineTick++;
+            if (s_fc.simReachedEnd) {
+                break;
+            }
             if ((s_fc.baselineTick & 31) == 0 && elapsedMs() >= kStepBudgetMs) {
                 return;
             }
         }
 
-        // Recover jobs whose anchor died or whose horizon crossed a later death/resync
+        // Resolve valid anchor and horizon spans cleanly (never discard a job just because a downstream section diverged)
         for (auto& job : s_fc.probeJobs) {
             if (job.forceExcluded) continue;
-            if (!job.baselineValid && job.hasEventSnap) {
+            if (!job.capturedAnchor && job.capturedEvent) {
                 job.anchorFrame = job.eventFrame;
                 job.anchorSnap = job.eventSnap;
                 job.minDeltaAllowed = 0;
-                job.baselineValid = true;
+                job.capturedAnchor = true;
             }
-            if (job.baselineValid && job.firstDivergeTick <= job.horizonFrame) {
-                int safeHorizon = job.firstDivergeTick - 2;
-                if (safeHorizon >= job.eventFrame + 14 &&
-                    safeHorizon >= 0 &&
-                    static_cast<size_t>(safeHorizon) < s_fc.baselineTrail.size() &&
-                    s_fc.baselineTrail[static_cast<size_t>(safeHorizon)].valid) {
-                    job.horizonFrame = safeHorizon;
-                    job.expectedModeMaskAtHorizon = s_fc.baselineTrail[static_cast<size_t>(safeHorizon)].modeMask;
-                    job.expectedXAtHorizon = s_fc.baselineTrail[static_cast<size_t>(safeHorizon)].x;
-                } else {
-                    job.baselineValid = false;
-                }
+            job.baselineValid = job.capturedAnchor;
+            if (!job.baselineValid) continue;
+
+            int h = std::min(job.horizonFrame, static_cast<int>(s_fc.baselineTrail.size()) - 1);
+            if (job.firstDivergeTick <= h) {
+                h = job.firstDivergeTick - 1;
+            }
+            while (h >= job.eventFrame + 4 && !s_fc.baselineTrail[static_cast<size_t>(h)].valid) {
+                --h;
+            }
+            if (h >= job.eventFrame + 4 &&
+                static_cast<size_t>(h) < s_fc.baselineTrail.size() &&
+                s_fc.baselineTrail[static_cast<size_t>(h)].valid) {
+                job.horizonFrame = h;
+                job.expectedModeMaskAtHorizon = s_fc.baselineTrail[static_cast<size_t>(h)].modeMask;
+                job.expectedXAtHorizon = s_fc.baselineTrail[static_cast<size_t>(h)].x;
+            } else {
+                job.baselineValid = false;
             }
         }
 
@@ -2388,14 +2919,21 @@ void stepAnalysis() {
             bool baseOk = !activeJob.forceExcluded && activeJob.baselineValid && activeJob.eventFrame > 0 &&
                           runShiftedOffsetTest(pl, activeJob, 0, 0.0f, false);
             if (!baseOk && !activeJob.forceExcluded && activeJob.baselineValid && activeJob.eventFrame > 0) {
-                int shortH = std::min(activeJob.horizonFrame, activeJob.eventFrame + 36);
-                if (shortH >= activeJob.eventFrame + 14 &&
-                    shortH < static_cast<int>(s_fc.baselineTrail.size()) &&
-                    s_fc.baselineTrail[static_cast<size_t>(shortH)].valid) {
-                    activeJob.horizonFrame = shortH;
-                    activeJob.expectedModeMaskAtHorizon = s_fc.baselineTrail[static_cast<size_t>(shortH)].modeMask;
-                    activeJob.expectedXAtHorizon = s_fc.baselineTrail[static_cast<size_t>(shortH)].x;
-                    baseOk = runShiftedOffsetTest(pl, activeJob, 0, 0.0f, false);
+                int origH = activeJob.horizonFrame;
+                constexpr std::array<int, 4> kFallbackOffsets = {48, 24, 12, 6};
+                for (int off : kFallbackOffsets) {
+                    int shortH = std::min(origH, activeJob.eventFrame + off);
+                    if (shortH >= activeJob.eventFrame + 4 &&
+                        shortH < static_cast<int>(s_fc.baselineTrail.size()) &&
+                        s_fc.baselineTrail[static_cast<size_t>(shortH)].valid) {
+                        activeJob.horizonFrame = shortH;
+                        activeJob.expectedModeMaskAtHorizon = s_fc.baselineTrail[static_cast<size_t>(shortH)].modeMask;
+                        activeJob.expectedXAtHorizon = s_fc.baselineTrail[static_cast<size_t>(shortH)].x;
+                        if (runShiftedOffsetTest(pl, activeJob, 0, 0.0f, false)) {
+                            baseOk = true;
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -2422,6 +2960,9 @@ void stepAnalysis() {
                 for (int d = 1; d <= activeJob.maxDeltaAllowed; ++d) {
                     if (runShiftedOffsetTest(pl, activeJob, d, 0.0f, false)) {
                         late++;
+                        if (early + late + 1 > kMaxTrackedWindow + 1) {
+                            break;
+                        }
                     } else {
                         lateFailed = true;
                         break;
@@ -3012,6 +3553,7 @@ void onPlayLayerReset(void* playLayerPtr) {
     if (pl->m_player1) {
         s_fc.levelStartSnap.frame = 0;
         s_fc.levelStartSnap.isDual = pl->m_gameState.m_isDualMode;
+        s_fc.levelStartSnap.gameState = SimGameStateBackup::capture(pl->m_gameState);
         s_fc.levelStartSnap.p1 = capturePlayerSnap(pl->m_player1);
         if (pl->m_player2) {
             s_fc.levelStartSnap.p2 = capturePlayerSnap(pl->m_player2);
@@ -3203,6 +3745,36 @@ void onSimPlayerDestroyed(void* playerPtr) {
     }
 }
 
+void onSimJumpActivated(void* playerPtr, void* ringPtr) {
+    if (!s_fc.simulating || !playerPtr) return;
+    auto* p = static_cast<PlayerObject*>(playerPtr);
+    auto sim1 = s_fc.simP1.lock();
+    auto sim2 = s_fc.simP2.lock();
+    bool isP1 = (sim1 && p == sim1.data());
+    bool isP2 = (sim2 && p == sim2.data());
+    if (!isP1 && !isP2) return;
+
+    auto* ring = static_cast<RingObject*>(ringPtr);
+    if (!s_fc.simJumpRecorded) {
+        s_fc.simJumpRecorded = true;
+        s_fc.simJumpPlayer1 = isP1;
+        s_fc.simJumpFromRing = (ring != nullptr);
+        s_fc.simJumpRing = ring;
+    } else if (ring && s_fc.simJumpPlayer1 == isP1) {
+        s_fc.simJumpFromRing = true;
+        s_fc.simJumpRing = ring;
+    }
+    if (ring) {
+        markSimObjectActivated(ring);
+    }
+}
+
+void onSimReachedEnd() {
+    if (s_fc.simulating) {
+        s_fc.simReachedEnd = true;
+    }
+}
+
 bool isSimObjectActivated(void* objPtr) {
     auto* obj = static_cast<GameObject*>(objPtr);
     if (!obj) return true;
@@ -3225,6 +3797,7 @@ void filterCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int 
     auto* player = static_cast<PlayerObject*>(playerPtr);
     auto* src = static_cast<std::vector<GameObject*>*>(srcVecPtr);
     auto* out = static_cast<std::vector<GameObject*>*>(outVecPtr);
+    s_fc.stepEffectBackups.clear();
     if (!bgl || !player || !src || !out) return;
 
     int count = std::clamp(objectCount, 0, static_cast<int>(src->size()));
@@ -3232,19 +3805,45 @@ void filterCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int 
     for (int i = 0; i < count; ++i) {
         auto* obj = (*src)[i];
         if (!obj || reinterpret_cast<std::uintptr_t>(obj) < 0x10000) continue;
+
+        bool isRing = isRingObjectType(obj->m_objectType);
+        bool isPadOrGs = isPadOrGravityOrSizeObject(obj);
+        bool isPortal = isSimPortalType(obj);
+
+        if (isPortal && s_fc.simTouchedObjects.count(obj) > 0) {
+            continue;
+        }
+
         if (obj->m_objectType == GameObjectType::Solid ||
             obj->m_objectType == GameObjectType::Hazard ||
             obj->m_objectType == GameObjectType::AnimatedHazard ||
             obj->m_objectType == GameObjectType::Slope ||
-            isRingObjectType(obj->m_objectType) ||
-            isPhysicsModifierBlockId(obj->m_objectID)) {
-            if (isRingObjectType(obj->m_objectType)) {
-                if (auto* ring = typeinfo_cast<RingObject*>(obj)) {
-                    saveAndTrackRingState(ring);
-                    bool alreadyActivated = (s_fc.simActivatedOrbs.count(obj) > 0);
-                    ring->m_isActivated = alreadyActivated;
-                    if (!alreadyActivated) {
-                        s_fc.stepCandidateRings.push_back(ring);
+            obj->m_objectType == GameObjectType::Breakable ||
+            obj->m_objectType == GameObjectType::CollisionObject ||
+            isPhysicsModifierBlockId(obj->m_objectID) ||
+            isRing ||
+            isPadOrGs) {
+            if (isRing || isPadOrGs) {
+                bool alreadyActivated = (s_fc.simActivatedOrbs.count(obj) > 0);
+                if (auto* eff = typeinfo_cast<EffectGameObject*>(obj)) {
+                    s_fc.stepEffectBackups.push_back({
+                        eff,
+                        eff->m_activated,
+                        eff->m_activatedByPlayer1,
+                        eff->m_activatedByPlayer2,
+                        isPortal
+                    });
+                    eff->m_activated = alreadyActivated;
+                    eff->m_activatedByPlayer1 = alreadyActivated;
+                    eff->m_activatedByPlayer2 = alreadyActivated;
+                }
+                if (isRing) {
+                    if (auto* ring = typeinfo_cast<RingObject*>(obj)) {
+                        saveAndTrackRingState(ring);
+                        ring->m_isActivated = alreadyActivated;
+                        if (!alreadyActivated) {
+                            s_fc.stepCandidateRings.push_back(ring);
+                        }
                     }
                 }
             }
@@ -3252,6 +3851,27 @@ void filterCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int 
         } else {
             applySimSpecialCollision(bgl, player, obj);
         }
+    }
+}
+
+void postCollisionCheckObjects(void* bglPtr, void* playerPtr) {
+    (void)playerPtr;
+    for (auto const& bk : s_fc.stepEffectBackups) {
+        if (!bk.obj || reinterpret_cast<std::uintptr_t>(bk.obj) < 0x10000) continue;
+        bool nowUsed = bk.obj->m_activated || bk.obj->m_activatedByPlayer1 || bk.obj->m_activatedByPlayer2;
+        if (nowUsed) {
+            if (bk.isPortal) {
+                s_fc.simTouchedObjects.insert(bk.obj);
+            }
+            markSimObjectActivated(bk.obj);
+        }
+        bk.obj->m_activated = bk.activated;
+        bk.obj->m_activatedByPlayer1 = bk.p1;
+        bk.obj->m_activatedByPlayer2 = bk.p2;
+    }
+    s_fc.stepEffectBackups.clear();
+    if (auto* pl = PlayLayer::get(); pl && static_cast<GJBaseGameLayer*>(pl) == bglPtr) {
+        pl->m_playerDied = false;
     }
 }
 
