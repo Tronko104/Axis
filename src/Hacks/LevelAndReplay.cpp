@@ -2133,7 +2133,8 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     bool pushButton(PlayerButton btn) {
-        if (!isTrajectorySimulating() && Config::get().getBool("level.shipcopter", false) && m_isShip) {
+        if (!isTrajectorySimulating() && !frame_counter::isTrialStepping() &&
+            Config::get().getBool("level.shipcopter", false) && m_isShip) {
             this->flipGravity(!m_isUpsideDown, true);
         }
         return PlayerObject::pushButton(btn);
@@ -2504,8 +2505,13 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             GJBaseGameLayer::update(dt);
             return;
         }
-        auto const& fast = Config::get().fast();
         auto* pl = PlayLayer::get();
+        if (frame_counter::isAnalyzing() && pl) {
+            m_extraDelta = 0.0;
+            GJBaseGameLayer::update(0.0f);
+            return;
+        }
+        auto const& fast = Config::get().fast();
 
         // Stop Triggers on Death
         if (fast.stopTriggersOnDeath && pl) {
@@ -3398,6 +3404,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             frame_counter::onAnalysisPlayerDestroyed(player);
             return;
         }
+        if (frame_counter::isAnalyzing()) {
+            return;
+        }
         if (s_trajectorySimulating && isTrajectorySimPlayer(player)) {
             if (player) player->m_isDead = true;
             s_trajectoryDead = true;
@@ -4118,7 +4127,7 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
 
     cocos2d::CCRect getObjectRect(float x, float y) {
         auto const& fast = Config::get().fast();
-        if (fast.hitboxMultiplier) {
+        if (fast.hitboxMultiplier && !frame_counter::isTrialStepping()) {
             float mult = 1.0f;
             if (this->m_objectType == GameObjectType::Hazard) {
                 if (fast.hitboxMultHazards) mult = fast.hitboxMultHazardsVal;
@@ -4139,7 +4148,7 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
 #ifndef GEODE_IS_WINDOWS
 class $modify(AxisRandomSeedHook, GameToolbox) {
     static float fast_rand_0_1() {
-        if (Config::get().getBool("level.random_seed", false)) {
+        if (!frame_counter::isTrialStepping() && Config::get().getBool("level.random_seed", false)) {
             uint32_t seed = static_cast<uint32_t>(Config::get().getInt("level.random_seed.seed", 1));
             static uint32_t s_state = 1;
             if (Config::get().getBool("level.random_seed.lock_variance", false)) {

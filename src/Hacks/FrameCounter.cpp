@@ -284,6 +284,8 @@ struct RuntimeEngineState {
     uint64_t boundLevelId = 0;
     bool savedUserPaused = false;
     bool savedUserPractice = false;
+    bool analysisMutedAudio = false;
+    bool savedMasterMute = false;
 
     // Incremental analysis orchestration
     bool analyzing = false;
@@ -518,16 +520,42 @@ static uint8_t captureHeldButtonsMask(PlayLayer* pl) {
 // Live Engine Guard + CheckpointObject Savepoint Lifecycle (Tristi-inspired)
 // -----------------------------------------------------------------------------
 
+static bool isPauseLayerOpen();
+
+static void syncAnalysisMuteState(bool active) {
+    auto* fmod = FMODAudioEngine::sharedEngine();
+    if (!fmod || !fmod->m_system) return;
+    FMOD::ChannelGroup* masterGroup = nullptr;
+    if (fmod->m_system->getMasterChannelGroup(&masterGroup) != FMOD_OK || !masterGroup) return;
+
+    if (active) {
+        if (!s_fc.analysisMutedAudio) {
+            bool curMute = false;
+            if (masterGroup->getMute(&curMute) == FMOD_OK) {
+                s_fc.savedMasterMute = curMute;
+            } else {
+                s_fc.savedMasterMute = false;
+            }
+            s_fc.analysisMutedAudio = true;
+        }
+        masterGroup->setMute(true);
+        fmod->stopAllEffects();
+    } else if (s_fc.analysisMutedAudio) {
+        fmod->stopAllEffects();
+        masterGroup->setMute(s_fc.savedMasterMute);
+        s_fc.analysisMutedAudio = false;
+    }
+}
+
 struct AnalysisStepGuard {
     PlayLayer* pl = nullptr;
     bool prevPaused = false;
     bool prevTestMode = false;
     bool prevPractice = false;
-    FMOD::ChannelGroup* masterGroup = nullptr;
-    bool prevMute = false;
-    bool hasPrevMute = false;
+    bool muteAudio = true;
 
-    explicit AnalysisStepGuard(PlayLayer* layer) : pl(layer) {
+    explicit AnalysisStepGuard(PlayLayer* layer, bool mute = true)
+        : pl(layer), muteAudio(mute) {
         s_fc.trialSteppingNow = true;
         if (pl) {
             prevPaused = pl->m_isPaused;
@@ -536,19 +564,16 @@ struct AnalysisStepGuard {
             pl->m_isPaused = false;
             pl->m_isTestMode = true;
         }
-        if (auto* fmod = FMODAudioEngine::sharedEngine(); fmod && fmod->m_system) {
-            if (fmod->m_system->getMasterChannelGroup(&masterGroup) == FMOD_OK && masterGroup) {
-                if (masterGroup->getMute(&prevMute) == FMOD_OK) {
-                    hasPrevMute = true;
-                    masterGroup->setMute(true);
-                }
-            }
+        if (muteAudio) {
+            syncAnalysisMuteState(true);
         }
     }
 
     ~AnalysisStepGuard() {
-        if (hasPrevMute && masterGroup) {
-            masterGroup->setMute(prevMute);
+        if (muteAudio) {
+            if (auto* fmod = FMODAudioEngine::sharedEngine()) {
+                fmod->stopAllEffects();
+            }
         }
         if (pl && pl == PlayLayer::get()) {
             pl->m_isPaused = prevPaused;
@@ -562,13 +587,9 @@ struct AnalysisStepGuard {
 
 static void freeSavepoints() {
     if (auto* pl = PlayLayer::get(); pl && pl == s_fc.boundPlayLayer && pl->m_checkpointArray) {
-        if (s_fc.trialSteppingNow) {
-            pl->removeAllCheckpoints();
-        } else {
-            for (auto const& sp : s_fc.savepoints) {
-                if (sp.checkpoint) {
-                    pl->m_checkpointArray->removeObject(sp.checkpoint.data(), false);
-                }
+        for (auto const& sp : s_fc.savepoints) {
+            if (sp.checkpoint) {
+                pl->m_checkpointArray->removeObject(sp.checkpoint.data(), false);
             }
         }
     }
@@ -671,22 +692,26 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
     clearAnalysisCbfInputs();
 
     if (sp && sp->checkpoint) {
-        pl->removeAllCheckpoints();
         if (pl->m_checkpointArray) {
+            pl->m_checkpointArray->removeAllObjects();
             pl->m_checkpointArray->addObject(sp->checkpoint.data());
         }
         pl->m_isPracticeMode = true;
         pl->resetLevel();
-        pl->removeAllCheckpoints();
+        if (pl->m_checkpointArray) {
+            pl->m_checkpointArray->removeObject(sp->checkpoint.data(), false);
+        }
         pl->m_isPracticeMode = false;
 
         if (sp->checkpoint->m_physicalCheckpointObject) {
             sp->checkpoint->m_physicalCheckpointObject->setVisible(false);
         }
+        pl->m_started = true;
         pl->m_resumeTimer = 0;
         pl->m_extraDelta = 0.0;
 
         if (!pl->m_player1) return false;
+        pl->m_player1->m_isDead = false;
         float dx = std::abs(pl->m_player1->m_position.x - sp->p1X);
         float dy = std::abs(pl->m_player1->m_position.y - sp->p1Y);
         double dvy = std::abs(pl->m_player1->m_yVelocity - sp->p1YVel);
@@ -721,11 +746,17 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
         return true;
     }
 
-    pl->removeAllCheckpoints();
+    if (pl->m_checkpointArray) {
+        pl->m_checkpointArray->removeAllObjects();
+    }
     pl->m_isPracticeMode = false;
     pl->resetLevel();
+    pl->m_started = true;
     pl->m_resumeTimer = 0;
     pl->m_extraDelta = 0.0;
+    if (pl->m_player1) {
+        pl->m_player1->m_isDead = false;
+    }
     s_fc.trialFrame = 0;
     int curStep = static_cast<int>((pl->m_gameState.m_currentProgress + 1) / 2);
     s_fc.trialLastProgressStep = curStep - 1;
@@ -796,19 +827,26 @@ static void recordBaselineSnapshot(PlayLayer* pl, int frame) {
 }
 
 static void finishCleanupPlayLayer(PlayLayer* pl) {
+    freeSavepoints();
+    bool curPaused = (pl && pl == PlayLayer::get()) ? (pl->m_isPaused || isPauseLayerOpen()) : false;
+    syncAnalysisMuteState(false);
     if (pl && pl == PlayLayer::get()) {
-        bool wasPaused = s_fc.savedUserPaused;
         bool wasPractice = s_fc.savedUserPractice;
         {
-            AnalysisStepGuard guard(pl);
+            AnalysisStepGuard guard(pl, curPaused);
             pl->removeAllCheckpoints();
             pl->m_isPracticeMode = false;
             pl->resetLevel();
         }
+        if (curPaused) {
+            syncAnalysisMuteState(false);
+        }
         pl->m_isPracticeMode = wasPractice;
-        pl->m_isPaused = wasPaused;
+        pl->m_isPaused = curPaused;
+        if (!curPaused) {
+            pl->startMusic();
+        }
     }
-    freeSavepoints();
 }
 
 static void commitAnalysisCancellation() {
@@ -817,6 +855,7 @@ static void commitAnalysisCancellation() {
         finishCleanupPlayLayer(pl);
     } else {
         freeSavepoints();
+        syncAnalysisMuteState(false);
     }
     s_fc.analyzing = false;
     s_fc.progressStep = 0;
@@ -1166,11 +1205,30 @@ static void clearHudNodes() {
 static void refreshHudNumbersAndStyle() {
     auto* pl = PlayLayer::get();
     bool show = shouldShowCounterHud(pl);
-    syncVanillaPctLabelVisibility(pl, show);
+    bool showAnalyzing = !show && s_fc.analyzing && pl && !pl->m_isPaused && !isPauseLayerOpen();
+    syncVanillaPctLabelVisibility(pl, show || showAnalyzing);
 
     if (s_fc.hudContainer) s_fc.hudContainer->setVisible(show);
     if (s_fc.bottomHudContainer) s_fc.bottomHudContainer->setVisible(show);
-    if (s_fc.topCenterContainer) s_fc.topCenterContainer->setVisible(show);
+    if (s_fc.topCenterContainer) s_fc.topCenterContainer->setVisible(show || showAnalyzing);
+
+    if (showAnalyzing) {
+        auto winSize = cocos2d::CCDirector::sharedDirector()->getWinSize();
+        if (s_fc.topCenterContainer) {
+            s_fc.topCenterContainer->setPosition({winSize.width * 0.5f, winSize.height - 4.f});
+        }
+        if (s_fc.hudLevelPctLabel) {
+            if (s_fc.progressStep == 1) {
+                int maxT = std::max(1, s_fc.baselineMaxTick);
+                s_fc.hudLevelPctLabel->setString(fmt::format("Baseline {}/{}", s_fc.trialFrame, maxT).c_str());
+            } else {
+                s_fc.hudLevelPctLabel->setString(fmt::format("Analyzing {}/{}", s_fc.activeJobIdx, s_fc.probeJobs.size()).c_str());
+            }
+            s_fc.hudLevelPctLabel->setColor({255, 224, 102});
+        }
+        return;
+    }
+
     if (!show || !s_fc.hudContainer) return;
 
     auto const& cfg = Config::get();
@@ -2240,6 +2298,10 @@ void startAnalysis() {
     }
 
     refreshHudNumbersAndStyle();
+    if (pl->m_isPaused || isPauseLayerOpen()) {
+        syncAnalysisMuteState(false);
+        showQuickToast("Analysis armed - exit pause menu to start", ToastIcon::Info, 1.0f);
+    }
 }
 
 void analyzeMacroByName(const std::string& macroName) {
@@ -2304,6 +2366,11 @@ void stepAnalysis() {
         return;
     }
     if (!s_fc.analyzing) return;
+    if (pl->m_isPaused || isPauseLayerOpen()) {
+        syncAnalysisMuteState(false);
+        return;
+    }
+    syncAnalysisMuteState(true);
 
     auto const& evs = getRuntimeState().replayEvents;
     if (evs.empty()) {
@@ -2357,7 +2424,7 @@ void stepAnalysis() {
             int prevFrame = s_fc.trialFrame;
             pl->update(kSimUpdateDtSeconds);
             if (s_fc.trialFrame == prevFrame) {
-                if (++stuckCounter >= 12) break;
+                if (++stuckCounter >= 300) break;
             } else {
                 stuckCounter = 0;
             }
@@ -2441,7 +2508,7 @@ void stepAnalysis() {
                     int prevFrame = s_fc.trialFrame;
                     pl->update(kSimUpdateDtSeconds);
                     if (s_fc.trialFrame == prevFrame) {
-                        if (++stuckCounter >= 12) {
+                        if (++stuckCounter >= 300) {
                             s_fc.trialResult = evaluateHorizonOutcome(pl, activeJob, s_fc.trialHorizonFrame);
                             s_fc.trialFinished = true;
                         }
@@ -3022,6 +3089,9 @@ void onPlayLayerQuit(void* playLayerPtr) {
 
 void setPaused(bool paused) {
     s_fc.isPaused = paused;
+    if (paused) {
+        syncAnalysisMuteState(false);
+    }
     refreshHudNumbersAndStyle();
 }
 
@@ -3161,6 +3231,11 @@ void previewBucketSfx(int bucketIdx) {
 
 bool isAnalyzing() {
     return s_fc.analyzing;
+}
+
+bool isAnalysisActivelyStepping() {
+    auto* pl = PlayLayer::get();
+    return s_fc.analyzing && pl && !pl->m_isPaused && !isPauseLayerOpen();
 }
 
 bool isTrialStepping() {
@@ -3318,7 +3393,20 @@ FrameCounterStatus getStatus() {
     st.sourceMacroName = s_fc.sourceMacroName;
 
     if (s_fc.analyzing) {
-        if (s_fc.progressStep == 1) {
+        auto* pl = PlayLayer::get();
+        bool pausedNow = !pl || pl->m_isPaused || isPauseLayerOpen();
+        if (pausedNow) {
+            if (s_fc.progressStep == 1 && !s_fc.baselineStarted) {
+                st.currentIndex = 0;
+                st.statusText = "Armed - exit pause menu to analyze";
+            } else if (s_fc.progressStep == 1) {
+                st.currentIndex = s_fc.trialEventCursor;
+                st.statusText = fmt::format("Paused baseline ({}/{}) - resume to continue", s_fc.trialFrame, std::max(1, s_fc.baselineMaxTick));
+            } else {
+                st.currentIndex = s_fc.activeJobIdx;
+                st.statusText = fmt::format("Paused ({}/{}) - resume to continue", s_fc.activeJobIdx, s_fc.probeJobs.size());
+            }
+        } else if (s_fc.progressStep == 1) {
             st.currentIndex = s_fc.trialEventCursor;
             st.statusText = fmt::format("Analyzing baseline ({}/{})", s_fc.trialFrame, std::max(1, s_fc.baselineMaxTick));
         } else {

@@ -119,6 +119,7 @@ void previewBucketSfx(int bucketIdx);
 
 // Live-engine analysis bridges (called from LevelAndReplay / BypassAndUniversal)
 bool isAnalyzing();
+bool isAnalysisActivelyStepping();
 bool isTrialStepping();
 bool shouldAllowAnalysisButton();
 void onAnalysisProcessStep(void* bglPtr, int progressStep);

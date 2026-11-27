@@ -5007,8 +5007,6 @@ private:
         if (m_closing) return;
         auto st = hacks::frame_counter::getStatus();
         if (st.analyzing) {
-            // Drive incremental headless analysis cleanly even while paused in PauseLayer!
-            hacks::frame_counter::stepAnalysis();
             m_wasAnalyzing = true;
             refreshHeaderAndControls();
         } else if (m_wasAnalyzing) {
