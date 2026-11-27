@@ -155,6 +155,7 @@ struct BaselinePoint {
 struct ProbeJob {
     size_t eventIndex = 0;
     int eventFrame = 0;
+    double eventStepOffset = 0.0;
     bool down = true;
     bool player2 = false;
     int button = 1;
@@ -167,6 +168,9 @@ struct ProbeJob {
     float percentAtEvent = 0.0f;
     bool forceExcluded = false;
     WorldSimSnap anchorSnap;
+    WorldSimSnap eventSnap;
+    bool hasEventSnap = false;
+    int firstDivergeTick = 0x3fffffff;
     std::vector<GameObject*> requiredOrbsNearEvent;
     uint32_t expectedModeMaskAtHorizon = 0;
     float expectedXAtHorizon = 0.0f;
@@ -278,6 +282,7 @@ struct RuntimeEngineState {
     bool hasStartSnap = false;
     WorldSimSnap levelStartSnap;
     uint64_t startSnapLevelId = 0;
+    PlayLayer* startSnapPlPtr = nullptr;
 
     // Incremental analysis state
     bool analyzing = false;
@@ -748,15 +753,37 @@ static void restoreSavedRingStates() {
     s_fc.savedRingStates.clear();
 }
 
+static float getEffectiveSimDt(PlayLayer* pl) {
+    auto const& fast = Config::get().fast();
+    double tps = fast.physicsTpsEnabled ? static_cast<double>(std::max(60, fast.physicsTps)) : kSimTps;
+    float timeWarp = 1.0f;
+    if (pl && std::isfinite(pl->m_gameState.m_timeWarp)) {
+        timeWarp = std::clamp(pl->m_gameState.m_timeWarp, 0.05f, 4.0f);
+    }
+    return static_cast<float>((60.0 / tps) * timeWarp);
+}
+
 static void applySimSpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player, GameObject* obj) {
     if (!bgl || !player || !obj ||
         reinterpret_cast<std::uintptr_t>(player) < 0x10000 ||
         reinterpret_cast<std::uintptr_t>(obj) < 0x10000 ||
-        obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp) {
+        obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp || obj->m_shouldDeactivate) {
         return;
     }
 
-    if (!player->getObjectRect().intersectsRect(obj->getObjectRect())) {
+    bool overlaps = false;
+    if (obj->m_orientedBox && player->m_orientedBox &&
+        reinterpret_cast<std::uintptr_t>(obj->m_orientedBox) >= 0x10000 &&
+        reinterpret_cast<std::uintptr_t>(player->m_orientedBox) >= 0x10000) {
+        overlaps = obj->m_orientedBox->overlaps(player->m_orientedBox);
+    } else {
+        overlaps = player->getObjectRect().intersectsRect(obj->getObjectRect());
+    }
+    if (!overlaps) {
+        return;
+    }
+
+    if (!s_fc.simTouchedObjects.insert(obj).second) {
         return;
     }
 
@@ -767,10 +794,6 @@ static void applySimSpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player,
         case 203:  player->m_playerSpeed = 1.3f; return;
         case 1334: player->m_playerSpeed = 1.6f; return;
         default: break;
-    }
-
-    if (!s_fc.simTouchedObjects.insert(obj).second) {
-        return;
     }
 
     switch (obj->m_objectType) {
@@ -910,7 +933,20 @@ static void applySimButton(GJBaseGameLayer* bgl, bool down, int button, bool pla
     auto target = p1 ? s_fc.simP1.lock() : s_fc.simP2.lock();
     if (!target) return;
     if (down) {
+        std::vector<RingObject*> touchingBefore;
+        if (target->m_touchingRings && target->m_touchingRings->count() > 0) {
+            for (unsigned int i = 0; i < target->m_touchingRings->count(); ++i) {
+                if (auto* ring = typeinfo_cast<RingObject*>(target->m_touchingRings->objectAtIndex(i))) {
+                    touchingBefore.push_back(ring);
+                }
+            }
+        }
         target->pushButton(static_cast<PlayerButton>(button));
+        for (auto* ring : touchingBefore) {
+            if (ring && reinterpret_cast<std::uintptr_t>(ring) >= 0x10000 && ring->m_isActivated) {
+                markSimObjectActivated(ring);
+            }
+        }
     } else {
         target->releaseButton(static_cast<PlayerButton>(button));
     }
@@ -1590,12 +1626,15 @@ static void triggerHudPopAnimation(int bucketIdx) {
 // High-Accuracy 240 TPS + Sub-Frame (3840 Hz) Headless Prober
 // -----------------------------------------------------------------------------
 
-static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTicks, float subAlpha = 0.0f) {
+static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTicks, float subAlpha = 0.0f, bool isSubProbe = false) {
     auto const& evs = getRuntimeState().replayEvents;
     restoreWorldSnap(pl, job.anchorSnap);
 
+    float simDt = getEffectiveSimDt(pl);
     int shiftedFrame = job.eventFrame + deltaTicks;
-    subAlpha = std::clamp(subAlpha, 0.0f, 0.999f);
+    float effSubAlpha = isSubProbe
+        ? std::clamp(subAlpha, 0.0f, 0.999f)
+        : ((deltaTicks == 0) ? static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999)) : 0.0f);
     std::vector<GameObject*> orbsActivatedThisRun;
 
     struct ScheduledInput {
@@ -1621,14 +1660,16 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
     for (size_t k = 0; k < evs.size(); ++k) {
         if (k == job.eventIndex) continue;
         int ef = evs[k].frame;
+        float sa = static_cast<float>(std::clamp(evs[k].stepOffset, 0.0, 0.999));
         if (static_cast<int>(k) == job.pairedReleaseIdx) {
             ef = adjustedPairedReleaseFrame;
+            if (ef != job.pairedReleaseOrigFrame) sa = 0.0f;
         }
         if (ef >= job.anchorFrame && ef <= job.horizonFrame) {
-            sched.push_back({ef, 0.0f, evs[k].down, evs[k].button, evs[k].player2, k});
+            sched.push_back({ef, sa, evs[k].down, evs[k].button, evs[k].player2, k});
         }
     }
-    sched.push_back({shiftedFrame, subAlpha, job.down, job.button, job.player2, job.eventIndex});
+    sched.push_back({shiftedFrame, effSubAlpha, job.down, job.button, job.player2, job.eventIndex});
 
     std::sort(sched.begin(), sched.end(), [](ScheduledInput const& a, ScheduledInput const& b) {
         if (a.frame != b.frame) return a.frame < b.frame;
@@ -1651,7 +1692,7 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
             float prevA = 0.0f;
             while (cursor < sched.size() && sched[cursor].frame == t) {
                 float a = std::clamp(sched[cursor].subAlpha, prevA, 0.999f);
-                float partDt = kSimDt * (a - prevA);
+                float partDt = simDt * (a - prevA);
                 if (partDt > 1e-5f) {
                     stepSimWorldTick(pl, partDt);
                     for (auto* orb : s_fc.stepActivatedOrbs) orbsActivatedThisRun.push_back(orb);
@@ -1667,13 +1708,13 @@ static bool runShiftedOffsetTest(PlayLayer* pl, ProbeJob const& job, int deltaTi
                 prevA = a;
                 cursor++;
             }
-            float remDt = kSimDt * std::max(0.0f, 1.0f - prevA);
+            float remDt = simDt * std::max(0.0f, 1.0f - prevA);
             if (remDt > 1e-5f) {
                 stepSimWorldTick(pl, remDt);
                 for (auto* orb : s_fc.stepActivatedOrbs) orbsActivatedThisRun.push_back(orb);
             }
         } else {
-            stepSimWorldTick(pl, kSimDt);
+            stepSimWorldTick(pl, simDt);
             for (auto* orb : s_fc.stepActivatedOrbs) orbsActivatedThisRun.push_back(orb);
         }
 
@@ -1887,6 +1928,7 @@ void startAnalysis() {
         ProbeJob job;
         job.eventIndex = i;
         job.eventFrame = ev.frame;
+        job.eventStepOffset = ev.stepOffset;
         job.down = ev.down;
         job.player2 = ev.player2;
         job.button = btn;
@@ -2013,6 +2055,87 @@ void invalidateCache() {
     refreshHudNumbersAndStyle();
 }
 
+static void inferSimStateAtX(PlayLayer* pl, PlayerObject* p, float targetX) {
+    if (!pl || !p || !pl->m_objects || p->m_isGoingLeft) return;
+    float bestSpeedX = -1e9f;
+    float bestSpeed = p->m_playerSpeed;
+    float bestModeX = -1e9f;
+    GameObjectType bestMode = GameObjectType::Modifier;
+    float bestSizeX = -1e9f;
+    bool bestMini = (p->m_vehicleSize < 0.85f);
+    float bestGravX = -1e9f;
+    bool bestUpsideDown = p->m_isUpsideDown;
+
+    for (unsigned int i = 0; i < pl->m_objects->count(); ++i) {
+        auto* obj = static_cast<GameObject*>(pl->m_objects->objectAtIndex(i));
+        if (!obj || reinterpret_cast<std::uintptr_t>(obj) < 0x10000) continue;
+        if (obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp || obj->m_shouldDeactivate) continue;
+        float ox = obj->getPositionX();
+        if (ox > targetX) continue;
+
+        switch (obj->m_objectID) {
+            case 200:  if (ox > bestSpeedX) { bestSpeedX = ox; bestSpeed = 0.7f; } break;
+            case 201:  if (ox > bestSpeedX) { bestSpeedX = ox; bestSpeed = 0.9f; } break;
+            case 202:  if (ox > bestSpeedX) { bestSpeedX = ox; bestSpeed = 1.1f; } break;
+            case 203:  if (ox > bestSpeedX) { bestSpeedX = ox; bestSpeed = 1.3f; } break;
+            case 1334: if (ox > bestSpeedX) { bestSpeedX = ox; bestSpeed = 1.6f; } break;
+            default: break;
+        }
+        switch (obj->m_objectType) {
+            case GameObjectType::CubePortal:
+            case GameObjectType::ShipPortal:
+            case GameObjectType::BallPortal:
+            case GameObjectType::UfoPortal:
+            case GameObjectType::WavePortal:
+            case GameObjectType::RobotPortal:
+            case GameObjectType::SpiderPortal:
+            case GameObjectType::SwingPortal:
+                if (ox > bestModeX) {
+                    bestModeX = ox;
+                    bestMode = obj->m_objectType;
+                }
+                break;
+            case GameObjectType::RegularSizePortal:
+                if (ox > bestSizeX) { bestSizeX = ox; bestMini = false; }
+                break;
+            case GameObjectType::MiniSizePortal:
+                if (ox > bestSizeX) { bestSizeX = ox; bestMini = true; }
+                break;
+            case GameObjectType::NormalGravityPortal:
+                if (ox > bestGravX) { bestGravX = ox; bestUpsideDown = false; }
+                break;
+            case GameObjectType::InverseGravityPortal:
+                if (ox > bestGravX) { bestGravX = ox; bestUpsideDown = true; }
+                break;
+            default:
+                break;
+        }
+    }
+
+    if (bestSpeedX > -1e8f) p->m_playerSpeed = bestSpeed;
+    if (bestModeX > -1e8f) {
+        p->toggleFlyMode(false, false);
+        p->toggleRollMode(false, false);
+        p->toggleBirdMode(false, false);
+        p->toggleDartMode(false, false);
+        p->toggleRobotMode(false, false);
+        p->toggleSpiderMode(false, false);
+        p->toggleSwingMode(false, false);
+        switch (bestMode) {
+            case GameObjectType::ShipPortal:   p->toggleFlyMode(true, true); break;
+            case GameObjectType::BallPortal:   p->toggleRollMode(true, true); break;
+            case GameObjectType::UfoPortal:    p->toggleBirdMode(true, true); break;
+            case GameObjectType::WavePortal:   p->toggleDartMode(true, true); break;
+            case GameObjectType::RobotPortal:  p->toggleRobotMode(true, true); break;
+            case GameObjectType::SpiderPortal: p->toggleSpiderMode(true, true); break;
+            case GameObjectType::SwingPortal:  p->toggleSwingMode(true, true); break;
+            default: break;
+        }
+    }
+    if (bestSizeX > -1e8f) p->togglePlayerScale(bestMini, true);
+    if (bestGravX > -1e8f) p->flipGravity(bestUpsideDown, true);
+}
+
 void stepAnalysis() {
     auto* pl = PlayLayer::get();
     if (!pl) {
@@ -2042,7 +2165,17 @@ void stepAnalysis() {
         }
     } guard;
 
+    float simDt = getEffectiveSimDt(pl);
+
     if (s_fc.progressStep == 1) {
+        auto markDivergeAtTick = [&](int tick) {
+            for (auto& j : s_fc.probeJobs) {
+                if (!j.forceExcluded && tick > j.eventFrame && tick <= j.horizonFrame) {
+                    j.firstDivergeTick = std::min(j.firstDivergeTick, tick);
+                }
+            }
+        };
+
         while (s_fc.baselineTick <= s_fc.baselineMaxTick) {
             int t = s_fc.baselineTick;
 
@@ -2056,16 +2189,32 @@ void stepAnalysis() {
                 }
             }
 
+            // Collect events scheduled on tick t (preserving CBF stepOffset order)
+            struct TickEv {
+                size_t idx;
+                float subAlpha;
+                bool down;
+                int button;
+                bool player2;
+            };
+            std::vector<TickEv> tickEvents;
+            bool resyncedThisTick = false;
+
             while (s_fc.baselineEventCursor < evs.size() && evs[s_fc.baselineEventCursor].frame <= t) {
-                auto const& ev = evs[s_fc.baselineEventCursor];
+                size_t curIdx = s_fc.baselineEventCursor;
+                auto const& ev = evs[curIdx];
                 bool p2 = ev.player2;
                 if (!pl->m_levelSettings || !pl->m_levelSettings->m_twoPlayerMode) {
                     p2 = false;
                 }
-                if (!p2 && bSim1 && ev.x > 5.0f) {
+                if (!p2 && bSim1 && ev.x > 5.0f && !resyncedThisTick) {
                     float dx = std::abs(bSim1->getPositionX() - ev.x);
                     float dy = std::abs(bSim1->getPositionY() - ev.y);
-                    if (s_fc.baselineDead || dx > 28.0f || dy > 60.0f) {
+                    if (s_fc.baselineDead || dx > 20.0f || dy > 36.0f) {
+                        markDivergeAtTick(t);
+                        if (s_fc.baselineDead) {
+                            inferSimStateAtX(pl, bSim1.data(), ev.x);
+                        }
                         cocos2d::CCPoint evPt{ev.x, ev.y};
                         bSim1->setPosition(evPt);
                         bSim1->m_position = evPt;
@@ -2074,23 +2223,84 @@ void stepAnalysis() {
                         bSim1->m_yVelocity = ev.yVel;
                         bSim1->m_isDead = false;
                         bSim1->m_isObjectRectDirty = true;
+                        hideSimEffects(bSim1.data());
                         s_fc.simDead = false;
                         s_fc.baselineDead = false;
+                        resyncedThisTick = true;
                     }
                 }
-                applySimButton(pl, ev.down, ev.button, p2);
+                float sa = (ev.frame == t) ? static_cast<float>(std::clamp(ev.stepOffset, 0.0, 0.999)) : 0.0f;
+                tickEvents.push_back({curIdx, sa, ev.down, ev.button, p2});
                 s_fc.baselineEventCursor++;
             }
 
-            // Tick 0 is strictly pre-tick spawn anchor; step physics from tick 1 onward
-            if (t > 0 && !s_fc.baselineDead) {
-                stepSimWorldTick(pl, kSimDt);
-                bSim1 = s_fc.simP1.lock();
-                if (s_fc.simDead || (bSim1 && bSim1->m_isDead)) {
-                    s_fc.baselineDead = true;
+            if (tickEvents.size() > 1) {
+                std::stable_sort(tickEvents.begin(), tickEvents.end(), [](TickEv const& a, TickEv const& b) {
+                    return a.subAlpha < b.subAlpha;
+                });
+            }
+
+            for (auto& job : s_fc.probeJobs) {
+                if (!job.forceExcluded && job.eventFrame == t && !s_fc.baselineDead) {
+                    job.eventSnap = captureWorldSnap(t, pl, bSim1.data(), bSim2.data(), s_fc.simIsDual);
+                    job.hasEventSnap = true;
                 }
             }
 
+            bool hasMidStep = false;
+            for (auto const& te : tickEvents) {
+                if (te.subAlpha > 0.001f) {
+                    hasMidStep = true;
+                    break;
+                }
+            }
+
+            if (t == 0) {
+                for (auto const& te : tickEvents) {
+                    applySimButton(pl, te.down, te.button, te.player2);
+                }
+            } else if (!s_fc.baselineDead) {
+                if (hasMidStep) {
+                    float prevA = 0.0f;
+                    for (auto const& te : tickEvents) {
+                        float a = std::clamp(te.subAlpha, prevA, 0.999f);
+                        float partDt = simDt * (a - prevA);
+                        if (partDt > 1e-5f && !s_fc.baselineDead) {
+                            stepSimWorldTick(pl, partDt);
+                            bSim1 = s_fc.simP1.lock();
+                            if (s_fc.simDead || (bSim1 && bSim1->m_isDead)) {
+                                s_fc.baselineDead = true;
+                                markDivergeAtTick(t);
+                            }
+                        }
+                        if (!s_fc.baselineDead) {
+                            applySimButton(pl, te.down, te.button, te.player2);
+                        }
+                        prevA = a;
+                    }
+                    float remDt = simDt * std::max(0.0f, 1.0f - prevA);
+                    if (remDt > 1e-5f && !s_fc.baselineDead) {
+                        stepSimWorldTick(pl, remDt);
+                        bSim1 = s_fc.simP1.lock();
+                        if (s_fc.simDead || (bSim1 && bSim1->m_isDead)) {
+                            s_fc.baselineDead = true;
+                            markDivergeAtTick(t);
+                        }
+                    }
+                } else {
+                    for (auto const& te : tickEvents) {
+                        applySimButton(pl, te.down, te.button, te.player2);
+                    }
+                    stepSimWorldTick(pl, simDt);
+                    bSim1 = s_fc.simP1.lock();
+                    if (s_fc.simDead || (bSim1 && bSim1->m_isDead)) {
+                        s_fc.baselineDead = true;
+                        markDivergeAtTick(t);
+                    }
+                }
+            }
+
+            bSim1 = s_fc.simP1.lock();
             if (t >= 0 && static_cast<size_t>(t) < s_fc.baselineTrail.size() && bSim1) {
                 auto& bp = s_fc.baselineTrail[static_cast<size_t>(t)];
                 bp.x = bSim1->getPositionX();
@@ -2103,14 +2313,14 @@ void stepAnalysis() {
 
             for (auto& job : s_fc.probeJobs) {
                 if (job.forceExcluded) continue;
-                if (t == job.eventFrame && bSim1 && pl->m_levelLength > 0.0f) {
+                if (t == job.eventFrame && bSim1 && pl->m_levelLength > 0.0f && !s_fc.baselineDead) {
                     job.percentAtEvent = std::clamp(
                         (bSim1->getPositionX() / pl->m_levelLength) * 100.0f,
                         0.0f,
                         100.0f
                     );
                 }
-                if (std::abs(t - job.eventFrame) <= 3) {
+                if (std::abs(t - job.eventFrame) <= 3 && !s_fc.baselineDead) {
                     for (auto* orb : s_fc.stepActivatedOrbs) {
                         if (std::find(job.requiredOrbsNearEvent.begin(), job.requiredOrbsNearEvent.end(), orb) == job.requiredOrbsNearEvent.end()) {
                             job.requiredOrbsNearEvent.push_back(orb);
@@ -2133,6 +2343,30 @@ void stepAnalysis() {
             }
         }
 
+        // Recover jobs whose anchor died or whose horizon crossed a later death/resync
+        for (auto& job : s_fc.probeJobs) {
+            if (job.forceExcluded) continue;
+            if (!job.baselineValid && job.hasEventSnap) {
+                job.anchorFrame = job.eventFrame;
+                job.anchorSnap = job.eventSnap;
+                job.minDeltaAllowed = 0;
+                job.baselineValid = true;
+            }
+            if (job.baselineValid && job.firstDivergeTick <= job.horizonFrame) {
+                int safeHorizon = job.firstDivergeTick - 2;
+                if (safeHorizon >= job.eventFrame + 14 &&
+                    safeHorizon >= 0 &&
+                    static_cast<size_t>(safeHorizon) < s_fc.baselineTrail.size() &&
+                    s_fc.baselineTrail[static_cast<size_t>(safeHorizon)].valid) {
+                    job.horizonFrame = safeHorizon;
+                    job.expectedModeMaskAtHorizon = s_fc.baselineTrail[static_cast<size_t>(safeHorizon)].modeMask;
+                    job.expectedXAtHorizon = s_fc.baselineTrail[static_cast<size_t>(safeHorizon)].x;
+                } else {
+                    job.baselineValid = false;
+                }
+            }
+        }
+
         s_fc.progressStep = 2;
         s_fc.activeJobIdx = 0;
         s_fc.entries.clear();
@@ -2143,17 +2377,29 @@ void stepAnalysis() {
 
     if (s_fc.progressStep == 2) {
         while (s_fc.activeJobIdx < s_fc.probeJobs.size()) {
-            ProbeJob const& job = s_fc.probeJobs[s_fc.activeJobIdx];
+            ProbeJob activeJob = s_fc.probeJobs[s_fc.activeJobIdx];
             FrameWindowEntry entry;
-            entry.eventIndex = job.eventIndex;
-            entry.frame = job.eventFrame;
-            entry.down = job.down;
-            entry.player2 = job.player2;
-            entry.percent = job.percentAtEvent;
+            entry.eventIndex = activeJob.eventIndex;
+            entry.frame = activeJob.eventFrame;
+            entry.down = activeJob.down;
+            entry.player2 = activeJob.player2;
+            entry.percent = activeJob.percentAtEvent;
 
-            // Verify baseline delta=0 passes FIRST so a baseline simulation mismatch never clamps binary search to 0.1f
-            if (job.forceExcluded || !job.baselineValid || job.eventFrame <= 0 ||
-                !runShiftedOffsetTest(pl, job, 0, 0.0f)) {
+            bool baseOk = !activeJob.forceExcluded && activeJob.baselineValid && activeJob.eventFrame > 0 &&
+                          runShiftedOffsetTest(pl, activeJob, 0, 0.0f, false);
+            if (!baseOk && !activeJob.forceExcluded && activeJob.baselineValid && activeJob.eventFrame > 0) {
+                int shortH = std::min(activeJob.horizonFrame, activeJob.eventFrame + 36);
+                if (shortH >= activeJob.eventFrame + 14 &&
+                    shortH < static_cast<int>(s_fc.baselineTrail.size()) &&
+                    s_fc.baselineTrail[static_cast<size_t>(shortH)].valid) {
+                    activeJob.horizonFrame = shortH;
+                    activeJob.expectedModeMaskAtHorizon = s_fc.baselineTrail[static_cast<size_t>(shortH)].modeMask;
+                    activeJob.expectedXAtHorizon = s_fc.baselineTrail[static_cast<size_t>(shortH)].x;
+                    baseOk = runShiftedOffsetTest(pl, activeJob, 0, 0.0f, false);
+                }
+            }
+
+            if (!baseOk) {
                 entry.earlyFrames = 0;
                 entry.lateFrames = 0;
                 entry.window = 0;
@@ -2162,8 +2408,8 @@ void stepAnalysis() {
             } else {
                 int early = 0;
                 bool earlyFailed = false;
-                for (int d = -1; d >= job.minDeltaAllowed; --d) {
-                    if (runShiftedOffsetTest(pl, job, d, 0.0f)) {
+                for (int d = -1; d >= activeJob.minDeltaAllowed; --d) {
+                    if (runShiftedOffsetTest(pl, activeJob, d, 0.0f, false)) {
                         early++;
                     } else {
                         earlyFailed = true;
@@ -2173,8 +2419,8 @@ void stepAnalysis() {
 
                 int late = 0;
                 bool lateFailed = false;
-                for (int d = 1; d <= job.maxDeltaAllowed; ++d) {
-                    if (runShiftedOffsetTest(pl, job, d, 0.0f)) {
+                for (int d = 1; d <= activeJob.maxDeltaAllowed; ++d) {
+                    if (runShiftedOffsetTest(pl, activeJob, d, 0.0f, false)) {
                         late++;
                     } else {
                         lateFailed = true;
@@ -2191,14 +2437,14 @@ void stepAnalysis() {
                     entry.windowFloat = static_cast<float>(intWindow);
                     entry.excluded = true;
                 } else {
-                    float tEarly = -static_cast<float>(early);
+                    float tEarly = -static_cast<float>(early) - 0.5f;
                     if (earlyFailed) {
                         int failTick = -early - 1;
                         float lo = 0.0f;
                         float hi = 1.0f;
                         for (int step = 0; step < kSubframeBinarySteps; ++step) {
                             float mid = 0.5f * (lo + hi);
-                            if (runShiftedOffsetTest(pl, job, failTick, mid)) {
+                            if (runShiftedOffsetTest(pl, activeJob, failTick, mid, true)) {
                                 hi = mid;
                             } else {
                                 lo = mid;
@@ -2207,14 +2453,14 @@ void stepAnalysis() {
                         tEarly = static_cast<float>(failTick) + hi;
                     }
 
-                    float tLate = static_cast<float>(late);
+                    float tLate = static_cast<float>(late) + 0.5f;
                     if (lateFailed) {
                         int passTick = late;
                         float lo = 0.0f;
                         float hi = 1.0f;
                         for (int step = 0; step < kSubframeBinarySteps; ++step) {
                             float mid = 0.5f * (lo + hi);
-                            if (runShiftedOffsetTest(pl, job, passTick, mid)) {
+                            if (runShiftedOffsetTest(pl, activeJob, passTick, mid, true)) {
                                 lo = mid;
                             } else {
                                 hi = mid;
@@ -2715,8 +2961,11 @@ void onPlayLayerInit(void* playLayerPtr) {
     cleanupSimPlayers();
     s_fc.probeJobs.clear();
     s_fc.baselineTrail.clear();
-    s_fc.levelStartSnap = WorldSimSnap{};
-    s_fc.hasStartSnap = false;
+    if (s_fc.startSnapPlPtr != pl) {
+        s_fc.levelStartSnap = WorldSimSnap{};
+        s_fc.hasStartSnap = false;
+        s_fc.startSnapPlPtr = nullptr;
+    }
     clearHudNodes();
     clearWorldMarkers();
     s_fc.isPaused = false;
@@ -2770,6 +3019,7 @@ void onPlayLayerReset(void* playLayerPtr) {
         s_fc.levelStartSnap.touchedObjects.clear();
         s_fc.levelStartSnap.activatedOrbs.clear();
         s_fc.hasStartSnap = true;
+        s_fc.startSnapPlPtr = pl;
     }
 
     ensureHudBuilt(pl);
@@ -2786,6 +3036,7 @@ void onPlayLayerQuit(void* playLayerPtr) {
     s_fc.baselineTrail.clear();
     s_fc.levelStartSnap = WorldSimSnap{};
     s_fc.hasStartSnap = false;
+    s_fc.startSnapPlPtr = nullptr;
     clearHudNodes();
     s_fc.softGlowTex = nullptr;
 }
