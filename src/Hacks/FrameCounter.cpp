@@ -564,6 +564,8 @@ struct AnalysisStepGuard {
     bool prevPaused = false;
     bool prevTestMode = false;
     bool prevPractice = false;
+    bool prevCos = false;
+    bool prevCbs = false;
     bool muteAudio = true;
 
     explicit AnalysisStepGuard(PlayLayer* layer, bool mute = true)
@@ -576,6 +578,12 @@ struct AnalysisStepGuard {
             pl->m_isPaused = false;
             pl->m_isTestMode = true;
         }
+        if (auto* gm = GameManager::sharedState()) {
+            prevCos = gm->getGameVariable("0176");
+            prevCbs = gm->getGameVariable("0177");
+            if (prevCos) gm->setGameVariable("0176", false);
+            if (prevCbs) gm->setGameVariable("0177", false);
+        }
         if (muteAudio) {
             syncAnalysisMuteState(true);
         }
@@ -586,6 +594,10 @@ struct AnalysisStepGuard {
             if (auto* fmod = FMODAudioEngine::sharedEngine()) {
                 fmod->stopAllEffects();
             }
+        }
+        if (auto* gm = GameManager::sharedState()) {
+            gm->setGameVariable("0176", prevCos);
+            gm->setGameVariable("0177", prevCbs);
         }
         if (pl && pl == PlayLayer::get()) {
             pl->m_isPaused = prevPaused;
@@ -660,7 +672,7 @@ static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
 
     Savepoint sp;
     sp.frame = frame;
-    sp.progressStepAtCapture = static_cast<int>((pl->m_gameState.m_currentProgress + 1) / 2);
+    sp.progressStepAtCapture = static_cast<int>(pl->m_gameState.m_currentProgress / 2);
     sp.checkpoint = cpRef;
     sp.p1X = pl->m_player1->m_position.x;
     sp.p1Y = pl->m_player1->m_position.y;
@@ -767,7 +779,7 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
         }
 
         s_fc.trialFrame = sp->frame;
-        int curStep = static_cast<int>((pl->m_gameState.m_currentProgress + 1) / 2);
+        int curStep = static_cast<int>(pl->m_gameState.m_currentProgress / 2);
         s_fc.trialLastProgressStep = curStep - 1;
         return true;
     }
@@ -787,7 +799,7 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
         pl->m_player2->m_isDead = false;
     }
     s_fc.trialFrame = 0;
-    int curStep = static_cast<int>((pl->m_gameState.m_currentProgress + 1) / 2);
+    int curStep = static_cast<int>(pl->m_gameState.m_currentProgress / 2);
     s_fc.trialLastProgressStep = curStep - 1;
     return true;
 }
@@ -2331,20 +2343,6 @@ void startAnalysis() {
         }
 
         if (!job.forceExcluded) {
-            int horizon = job.eventFrame + 120;
-            for (size_t n = i + 1; n < evs.size(); ++n) {
-                if (evs[n].down && evs[n].frame > job.eventFrame) {
-                    horizon = std::min(horizon, evs[n].frame + 16);
-                    break;
-                }
-            }
-            if (job.pairedReleaseOrigFrame > job.eventFrame) {
-                horizon = std::max(horizon, job.pairedReleaseOrigFrame + 12);
-            }
-            int minHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + 20);
-            int maxHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + std::min(120, kMaxHorizonTicks));
-            job.horizonFrame = std::clamp(horizon, minHorizon, std::max(minHorizon, maxHorizon));
-
             // Never shift before frame 1
             job.minDeltaAllowed = std::max(job.minDeltaAllowed, 1 - job.eventFrame);
 
@@ -2380,6 +2378,20 @@ void startAnalysis() {
                     }
                 }
             }
+
+            int horizon = job.eventFrame + 120;
+            for (size_t n = i + 1; n < evs.size(); ++n) {
+                if (evs[n].down && evs[n].frame > job.eventFrame) {
+                    horizon = std::min(horizon, evs[n].frame + 16);
+                    break;
+                }
+            }
+            if (job.pairedReleaseOrigFrame > job.eventFrame) {
+                horizon = std::max(horizon, job.pairedReleaseOrigFrame + 12);
+            }
+            int minHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + 20);
+            int maxHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + std::min(120, kMaxHorizonTicks));
+            job.horizonFrame = std::clamp(horizon, minHorizon, std::max(minHorizon, maxHorizon));
         }
 
         s_fc.probeJobs.push_back(std::move(job));
@@ -2493,6 +2505,11 @@ void stepAnalysis() {
                     i
                 });
             }
+            std::stable_sort(s_fc.trialSchedule.begin(), s_fc.trialSchedule.end(), [](TrialEvent const& a, TrialEvent const& b) {
+                if (a.frame != b.frame) return a.frame < b.frame;
+                if (std::abs(a.subAlpha - b.subAlpha) > 1e-4f) return a.subAlpha < b.subAlpha;
+                return a.origIdx < b.origIdx;
+            });
 
             if (!restoreSavepointOrStart(pl, nullptr)) {
                 return;

@@ -954,12 +954,21 @@ void openReplaysFolder() {
     geode::utils::file::openFolder(getReplaysDir().string());
 }
 
-bool isCbfActive() {
+static bool isExternalCbfModActive() {
     if (auto* cbfMod = Loader::get()->getLoadedMod("syzzi.click_between_frames")) {
         bool softOff = cbfMod->hasSetting("soft-toggle") && cbfMod->getSettingValue<bool>("soft-toggle");
         return !softOff;
     }
-    return Config::get().getBool("level.cbf", false) || GameManager::sharedState()->getGameVariable("0171");
+    return Config::get().getBool("level.cbf", false);
+}
+
+static bool isVanillaCbsActive() {
+    auto* gm = GameManager::sharedState();
+    return gm && gm->getGameVariable("0177");
+}
+
+bool isCbfActive() {
+    return isExternalCbfModActive() || isVanillaCbsActive();
 }
 
 // ============================================================================
@@ -2049,8 +2058,8 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         } else if (!s_cbfMidStep && pl && (fast.replayState == 2 || trialStepping) && !s_cbfStepInputs.empty() &&
             this == pl->m_player1) {
             PlayerObject* p2 = pl->m_player2;
-            s_cbfP1Split = cbfCanAct(this);
-            s_cbfP2Split = pl->m_gameState.m_isDualMode && cbfCanAct(p2);
+            s_cbfP1Split = true;
+            s_cbfP2Split = pl->m_gameState.m_isDualMode && (p2 != nullptr);
             s_cbfP1Pos = this->getPosition();
             if (p2) s_cbfP2Pos = p2->getPosition();
 
@@ -2218,7 +2227,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             m_fields->m_playbackQueued.clear();
             m_queuedButtons.clear();
             GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
-            int curStep = static_cast<int>((m_gameState.m_currentProgress + 1) / 2);
+            int curStep = static_cast<int>(m_gameState.m_currentProgress / 2);
             frame_counter::onAnalysisProcessStep(this, curStep);
             return;
         }
@@ -2244,9 +2253,10 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                 std::memset(m_fields->m_lastRecordedDown, 0, sizeof(m_fields->m_lastRecordedDown));
             }
 
-            // Advance physics-step frame counter once per physics step using m_currentProgress
-            // (m_currentStep remains 0 during normal play in GD 2.2081!)
-            int curStep = static_cast<int>((m_gameState.m_currentProgress + 1) / 2);
+            // Advance physics-step frame counter once per full 240Hz physics step
+            // (half-ticks from vanilla Click Between Steps advance m_currentProgress by 1;
+            // integer division by 2 keeps both half-ticks mapped to the same 240Hz frame)
+            int curStep = static_cast<int>(m_gameState.m_currentProgress / 2);
             if (curStep != m_fields->m_lastProgressStep) {
                 m_fields->m_lastProgressStep = curStep;
                 s_runtime.totalFrames++;
@@ -2263,14 +2273,23 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
         // Capture live queued inputs for CPS (all live modes unless blocked by Ignore Inputs) and recording
         if (livePlay && !(isPlayingNow && fast.replayBlockInputs)) {
-            bool cbfOn = isRecordingNow && isCbfActive();
+            bool extCbfOn = isRecordingNow && isExternalCbfModActive();
+            bool vanillaCbsOn = isRecordingNow && !extCbfOn && isVanillaCbsActive();
+            bool oddHalfTick = ((m_gameState.m_currentProgress & 1) != 0);
             double denom = std::max(static_cast<double>(dt), 1e-6);
             for (auto const& cmd : m_queuedButtons) {
                 if (!clearInputQueue && cmd.m_timestamp >= m_timestamp + dt) {
                     break;
                 }
                 int btn = static_cast<int>(cmd.m_button);
-                double off = cbfOn ? std::clamp((cmd.m_timestamp - m_timestamp) / denom, 0.0, 0.9999) : 0.0;
+                double off = 0.0;
+                if (extCbfOn) {
+                    off = std::clamp((cmd.m_timestamp - m_timestamp) / denom, 0.0, 0.9999);
+                } else if (vanillaCbsOn) {
+                    if (oddHalfTick || (cmd.m_timestamp - m_timestamp) > (0.5 / 240.0)) {
+                        off = 0.5;
+                    }
+                }
                 m_fields->m_captureQueued.push_back({btn, cmd.m_isPush, cmd.m_isPlayer2, off});
             }
         }
@@ -2396,6 +2415,10 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                 off = it->stepOffset;
                 m_fields->m_captureQueued.erase(it);
             }
+        } else if (!s_runtime.isReplayingInput && !matchedQueuedMacro &&
+                   !isExternalCbfModActive() && isVanillaCbsActive() &&
+                   ((m_gameState.m_currentProgress & 1) != 0)) {
+            off = 0.5;
         }
 
         if (button == 1 && !matchedQueuedMacro && !s_runtime.isReplayingInput) {
@@ -3327,7 +3350,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         PlayLayer::loadFromCheckpoint(cp);
         if (cpFrame >= 0) {
             s_runtime.totalFrames = cpFrame;
-            s_checkpointTrackerStep = static_cast<int>((this->m_gameState.m_currentProgress + 1) / 2);
+            s_checkpointTrackerStep = static_cast<int>(this->m_gameState.m_currentProgress / 2);
             s_syncCheckpointTracker = true;
             int rState = Config::get().fast().replayState;
             if (rState == 1) {
