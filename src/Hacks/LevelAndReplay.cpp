@@ -2508,7 +2508,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         auto* pl = PlayLayer::get();
         if (frame_counter::isAnalyzing() && pl) {
             m_extraDelta = 0.0;
-            GJBaseGameLayer::update(0.0f);
+            frame_counter::updateVisuals(pl, dt);
             return;
         }
         auto const& fast = Config::get().fast();
@@ -3686,7 +3686,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             m_attemptLabel->setVisible(false);
         }
 
-        frame_counter::updateVisuals(this, dt);
+        if (!frame_counter::isAnalyzing()) {
+            frame_counter::updateVisuals(this, dt);
+        }
     }
 
     void resetLevel() {
