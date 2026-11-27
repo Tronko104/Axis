@@ -2331,7 +2331,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                     if (!m_levelSettings || !m_levelSettings->m_twoPlayerMode) {
                         p2 = false;
                     }
-                    if (cbfOn && ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
+                    if ((cbfOn || frame_counter::isPlaybackCounterActive()) &&
+                        ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
                         s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2, s_runtime.replayPlaybackCursor});
                     } else {
                         if (ev.button == 1) {

@@ -75,6 +75,12 @@ struct Savepoint {
     float p1X = 0.0f;
     float p1Y = 0.0f;
     double p1YVel = 0.0;
+    bool p1OnGround = false;
+    float p2X = 0.0f;
+    float p2Y = 0.0f;
+    double p2YVel = 0.0;
+    bool p2OnGround = false;
+    uint32_t modeMask = 0;
     uint8_t heldMask = 0;
     bool poisoned = false;
 };
@@ -171,11 +177,14 @@ struct ProbeRunnerState {
 
     // Sub-frame binary search [lo..hi]
     int subTickDelta = 0;
+    float subInitLo = 0.0f;
+    float subInitHi = 1.0f;
     float subLo = 0.0f;
     float subHi = 1.0f;
+    bool subEverChanged = false;
     int subStep = 0;
-    float tEarly = -0.5f;
-    float tLate = 0.5f;
+    float tEarly = 0.0f;
+    float tLate = 1.0f;
 };
 
 // Persistent world-space ring + 1-decimal window label
@@ -273,6 +282,7 @@ struct RuntimeEngineState {
     bool hasCachedData = false;
     bool playbackActive = false; // True only while an analyzed Showcase is armed/playing!
     bool isPaused = false;       // True while PauseLayer / PlayLayer pause is open
+    bool pendingShowcaseReset = false; // Cleanly reset PlayLayer from frame 0 when unpausing newly loaded Showcase
     std::string activePlaybackName;
     std::string sourceMacroName;
     std::string pendingAnalyzeMacroName;
@@ -300,12 +310,10 @@ struct RuntimeEngineState {
     size_t activeJobIdx = 0;
     ProbeRunnerState probeRunner;
 
-    // Savepoint pool (CheckpointObject snapshots during Baseline)
+    // Savepoint pool (deterministic CheckpointObject spacing captured during Baseline)
     std::vector<Savepoint> savepoints;
     int savepointStepFrames = 48;
     int lastSavepointFrame = -1000;
-    int savepointMeasureCount = 0;
-    int64_t savepointCreateAccumNs = 0;
     bool savepointsDisabled = false;
 
     // Active trial state (shared with LevelAndReplay physics hooks)
@@ -336,6 +344,8 @@ struct RuntimeEngineState {
 
     // Persistent world-space markers owned on PlayLayer::m_objectLayer
     std::vector<Ref<PersistentRingNode>> worldMarkers;
+    cocos2d::CCPoint lastMarkerPos{-1e9f, -1e9f};
+    int markerOverlapStack = 0;
 
     // Visual nodes owned on current PlayLayer (clean Frame Counter layout, NO background panel)
     Ref<cocos2d::CCTexture2D> softGlowTex = nullptr;
@@ -354,13 +364,15 @@ struct RuntimeEngineState {
     bool hidVanillaPct = false;
     bool origVanillaPctVisible = true;
 
-    // FMOD SFX state (9 ascending bell tiers + dedicated ChannelGroup + voice cap)
+    // FMOD SFX state (9 ascending bell tiers + dedicated ChannelGroup + voice cap + anti-spam cooldowns)
     std::array<FMOD::Sound*, kBucketCount> sfxSounds{};
     FMOD::ChannelGroup* sfxGroup = nullptr;
     std::vector<FMOD::Channel*> activeChannels;
     bool sfxLoaded = false;
     FMOD::System* sfxSystemPtr = nullptr;
     std::vector<double> recentSfxTimes;
+    double lastSfxPlayTime = 0.0;
+    std::array<double, kBucketCount> lastBucketSfxTime{};
 };
 
 static RuntimeEngineState s_fc;
@@ -596,8 +608,6 @@ static void freeSavepoints() {
     s_fc.savepoints.clear();
     s_fc.savepointStepFrames = 48;
     s_fc.lastSavepointFrame = -1000;
-    s_fc.savepointMeasureCount = 0;
-    s_fc.savepointCreateAccumNs = 0;
     s_fc.savepointsDisabled = false;
 }
 
@@ -617,31 +627,23 @@ static void manageSavepointsBeforeCreate(PlayLayer* pl) {
 
 static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
     if (!pl || !pl->m_player1 || s_fc.savepointsDisabled || frame <= 0) return;
-    if (frame - s_fc.lastSavepointFrame < s_fc.savepointStepFrames) return;
+    int deltaSinceLast = frame - s_fc.lastSavepointFrame;
+    if (deltaSinceLast < s_fc.savepointStepFrames) return;
+
+    // Prefer deterministic neutral-input non-dashing frames so GD CheckpointObject restores identically
+    uint8_t heldNow = captureHeldButtonsMask(pl);
+    bool dashingNow = pl->m_player1->m_isDashing ||
+        (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDashing);
+    if ((heldNow != 0 || dashingNow) && deltaSinceLast < s_fc.savepointStepFrames * 2) {
+        return;
+    }
 
     manageSavepointsBeforeCreate(pl);
 
     bool prevPractice = pl->m_isPracticeMode;
     pl->m_isPracticeMode = false;
-
-    auto t0 = std::chrono::steady_clock::now();
     CheckpointObject* cp = pl->createCheckpoint();
-    auto t1 = std::chrono::steady_clock::now();
-
     pl->m_isPracticeMode = prevPractice;
-
-    s_fc.savepointCreateAccumNs += std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
-    s_fc.savepointMeasureCount++;
-    if (s_fc.savepointMeasureCount >= 6) {
-        double avgMs = (static_cast<double>(s_fc.savepointCreateAccumNs) / 1e6) /
-                       static_cast<double>(s_fc.savepointMeasureCount);
-        if (avgMs > 6.0 && s_fc.savepointStepFrames < 192) {
-            int shift = (avgMs > 20.0) ? 2 : 1;
-            s_fc.savepointStepFrames = std::min(192, s_fc.savepointStepFrames << shift);
-        }
-        s_fc.savepointMeasureCount = 0;
-        s_fc.savepointCreateAccumNs = 0;
-    }
 
     if (!cp) {
         s_fc.savepointsDisabled = true;
@@ -663,7 +665,15 @@ static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
     sp.p1X = pl->m_player1->m_position.x;
     sp.p1Y = pl->m_player1->m_position.y;
     sp.p1YVel = pl->m_player1->m_yVelocity;
-    sp.heldMask = captureHeldButtonsMask(pl);
+    sp.p1OnGround = pl->m_player1->m_isOnGround;
+    if (pl->m_gameState.m_isDualMode && pl->m_player2) {
+        sp.p2X = pl->m_player2->m_position.x;
+        sp.p2Y = pl->m_player2->m_position.y;
+        sp.p2YVel = pl->m_player2->m_yVelocity;
+        sp.p2OnGround = pl->m_player2->m_isOnGround;
+    }
+    sp.modeMask = encodePlayerModeMask(pl->m_player1, pl->m_gameState.m_isDualMode);
+    sp.heldMask = heldNow;
     sp.poisoned = false;
 
     s_fc.savepoints.push_back(std::move(sp));
@@ -712,10 +722,26 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
 
         if (!pl->m_player1) return false;
         pl->m_player1->m_isDead = false;
+
+        // Strict deterministic verification (prevents drifted checkpoints from altering tight windows)
         float dx = std::abs(pl->m_player1->m_position.x - sp->p1X);
         float dy = std::abs(pl->m_player1->m_position.y - sp->p1Y);
         double dvy = std::abs(pl->m_player1->m_yVelocity - sp->p1YVel);
-        if (dx > 1.5f || dy > 1.5f || dvy > 0.15) {
+        uint32_t curMask = encodePlayerModeMask(pl->m_player1, pl->m_gameState.m_isDualMode);
+        bool mismatch = (dx > 0.005f || dy > 0.005f || dvy > 0.001 ||
+                         curMask != sp->modeMask ||
+                         pl->m_player1->m_isOnGround != sp->p1OnGround);
+        if (!mismatch && pl->m_gameState.m_isDualMode && pl->m_player2) {
+            pl->m_player2->m_isDead = false;
+            float dx2 = std::abs(pl->m_player2->m_position.x - sp->p2X);
+            float dy2 = std::abs(pl->m_player2->m_position.y - sp->p2Y);
+            double dvy2 = std::abs(pl->m_player2->m_yVelocity - sp->p2YVel);
+            if (dx2 > 0.005f || dy2 > 0.005f || dvy2 > 0.001 ||
+                pl->m_player2->m_isOnGround != sp->p2OnGround) {
+                mismatch = true;
+            }
+        }
+        if (mismatch) {
             sp->poisoned = true;
             return false;
         }
@@ -756,6 +782,9 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
     pl->m_extraDelta = 0.0;
     if (pl->m_player1) {
         pl->m_player1->m_isDead = false;
+    }
+    if (pl->m_player2) {
+        pl->m_player2->m_isDead = false;
     }
     s_fc.trialFrame = 0;
     int curStep = static_cast<int>((pl->m_gameState.m_currentProgress + 1) / 2);
@@ -826,12 +855,23 @@ static void recordBaselineSnapshot(PlayLayer* pl, int frame) {
     }
 }
 
-static void finishCleanupPlayLayer(PlayLayer* pl) {
+static void finishCleanupPlayLayer(PlayLayer* pl, bool triggerShowcaseStartReset = false) {
     freeSavepoints();
     bool curPaused = (pl && pl == PlayLayer::get()) ? (pl->m_isPaused || isPauseLayerOpen()) : false;
     syncAnalysisMuteState(false);
     if (pl && pl == PlayLayer::get()) {
         bool wasPractice = s_fc.savedUserPractice;
+        if (triggerShowcaseStartReset && !curPaused) {
+            // Run a real resetLevel() OUTSIDE AnalysisStepGuard so LevelAndReplay resets
+            // totalFrames=0, replayPlaybackCursor=0, progress tracker, HUD, markers, and music!
+            s_fc.trialSteppingNow = false;
+            s_fc.allowAnalysisButton = false;
+            pl->removeAllCheckpoints();
+            pl->m_isPracticeMode = false;
+            pl->m_isPaused = false;
+            pl->resetLevel();
+            return;
+        }
         {
             AnalysisStepGuard guard(pl, curPaused);
             pl->removeAllCheckpoints();
@@ -851,18 +891,19 @@ static void finishCleanupPlayLayer(PlayLayer* pl) {
 
 static void commitAnalysisCancellation() {
     auto* pl = PlayLayer::get();
-    if (s_fc.analyzing && pl && pl == s_fc.boundPlayLayer) {
-        finishCleanupPlayLayer(pl);
-    } else {
-        freeSavepoints();
-        syncAnalysisMuteState(false);
-    }
+    bool wasAnalyzing = s_fc.analyzing;
     s_fc.analyzing = false;
     s_fc.progressStep = 0;
     s_fc.trialSteppingNow = false;
     s_fc.allowAnalysisButton = false;
     s_fc.trialMode = TrialMode::None;
     s_fc.baselineStarted = false;
+    if (wasAnalyzing && pl && pl == s_fc.boundPlayLayer) {
+        finishCleanupPlayLayer(pl, false);
+    } else {
+        freeSavepoints();
+        syncAnalysisMuteState(false);
+    }
     s_fc.boundPlayLayer = nullptr;
     s_fc.pendingAnalyzeMacroName.clear();
 }
@@ -1046,7 +1087,17 @@ static bool loadSfxSoundsIfNeeded() {
     return s_fc.sfxLoaded;
 }
 
-static void playBucketSound(int bucketIdx) {
+static void stopActiveBellSfx() {
+    if (s_fc.sfxGroup) {
+        s_fc.sfxGroup->stop();
+    }
+    s_fc.activeChannels.clear();
+    s_fc.recentSfxTimes.clear();
+    s_fc.lastSfxPlayTime = 0.0;
+    s_fc.lastBucketSfxTime.fill(0.0);
+}
+
+static void playBucketSound(int bucketIdx, bool ignoreCooldown = false) {
     if (bucketIdx < 0 || bucketIdx >= kBucketCount) return;
     auto const& cfg = Config::get();
     if (!cfg.getBool("frame_counter.sfx_enabled", true)) return;
@@ -1058,6 +1109,15 @@ static void playBucketSound(int bucketIdx) {
     auto* engine = FMODAudioEngine::sharedEngine();
     if (!snd || !engine || !engine->m_system) return;
 
+    double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (!ignoreCooldown) {
+        // Prevent acoustic spam/clipping on simultaneous dual clicks or rapid 240Hz bursts
+        if ((now - s_fc.lastBucketSfxTime[static_cast<size_t>(bucketIdx)]) < 0.022 ||
+            (now - s_fc.lastSfxPlayTime) < 0.010) {
+            return;
+        }
+    }
+
     auto& chs = s_fc.activeChannels;
     chs.erase(
         std::remove_if(chs.begin(), chs.end(), [](FMOD::Channel* c) {
@@ -1066,12 +1126,11 @@ static void playBucketSound(int bucketIdx) {
         }),
         chs.end()
     );
-    while (chs.size() >= 16) {
+    while (chs.size() >= 12) {
         if (chs.front()) chs.front()->stop();
         chs.erase(chs.begin());
     }
 
-    double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     auto& times = s_fc.recentSfxTimes;
     times.erase(
         std::remove_if(times.begin(), times.end(), [now](double t) {
@@ -1081,6 +1140,8 @@ static void playBucketSound(int bucketIdx) {
     );
     int activeCount = static_cast<int>(times.size()) + 1;
     times.push_back(now);
+    s_fc.lastSfxPlayTime = now;
+    s_fc.lastBucketSfxTime[static_cast<size_t>(bucketIdx)] = now;
 
     float attenuation = 1.0f / std::sqrt(static_cast<float>(activeCount));
     float finalVol = std::clamp(masterVol * kBuckets[bucketIdx].baseSfxVol * attenuation, 0.0f, 1.0f);
@@ -1156,6 +1217,8 @@ static void clearWorldMarkers() {
         }
     }
     s_fc.worldMarkers.clear();
+    s_fc.lastMarkerPos = cocos2d::CCPoint{-1e9f, -1e9f};
+    s_fc.markerOverlapStack = 0;
 }
 
 static void syncVanillaPctLabelVisibility(PlayLayer* pl, bool hideForShowcase) {
@@ -1494,11 +1557,26 @@ static void spawnWorldClickMarker(PlayLayer* pl, PlayerObject* player, float win
     if (!Config::get().getBool("frame_counter.world_markers", true)) return;
 
     cocos2d::CCPoint pos = player->getPosition();
+    float distSq = (pos.x - s_fc.lastMarkerPos.x) * (pos.x - s_fc.lastMarkerPos.x) +
+                   (pos.y - s_fc.lastMarkerPos.y) * (pos.y - s_fc.lastMarkerPos.y);
+    if (distSq < 196.0f) { // Within 14 GD units of previous marker (e.g. micro-tap release or dual)
+        s_fc.markerOverlapStack = (s_fc.markerOverlapStack + 1) % 3;
+    } else {
+        s_fc.markerOverlapStack = 0;
+    }
+    s_fc.lastMarkerPos = pos;
+
+    cocos2d::CCPoint drawPos = pos;
+    if (s_fc.markerOverlapStack == 1) drawPos.y += 14.0f;
+    else if (s_fc.markerOverlapStack == 2) drawPos.y -= 14.0f;
+
     cocos2d::ccColor3B col = kBuckets[bucketIdx].color;
 
     if (auto* ring = PersistentRingNode::create(windowFloat, col)) {
-        ring->setPosition(pos);
+        ring->setPosition(drawPos);
         ring->setRotation(-pl->m_gameState.m_cameraAngle);
+        ring->setScale(0.76f);
+        ring->runAction(cocos2d::CCEaseBackOut::create(cocos2d::CCScaleTo::create(0.09f, 1.0f)));
         pl->m_objectLayer->addChild(ring, 900);
         s_fc.worldMarkers.push_back(ring);
     }
@@ -1690,7 +1768,9 @@ static void commitMeasuredJob(ProbeJob const& job, ProbeRunnerState const& r) {
     entry.percent = job.percentAtEvent;
 
     int intWindow = r.earlyPass + r.latePass + 1;
-    if ((!r.earlyFailed && !r.lateFailed && r.earlyPass >= kMaxProbeShift && r.latePass >= kMaxProbeShift) ||
+    // If an input never failed on EITHER side (even when clamped by adjacent inputs in rapid spam),
+    // it has no real timing window and must be excluded cleanly.
+    if ((!r.earlyFailed && !r.lateFailed) ||
         intWindow > kMaxTrackedWindow + 1) {
         entry.earlyFrames = r.earlyPass;
         entry.lateFrames = r.latePass;
@@ -1713,22 +1793,45 @@ static void commitMeasuredJob(ProbeJob const& job, ProbeRunnerState const& r) {
     s_fc.entries.push_back(entry);
 }
 
+static void startEarlySubPhase(ProbeJob const& job, ProbeRunnerState& r) {
+    r.phase = ProbePhase::EarlySub;
+    r.subTickDelta = r.earlyFailDelta;
+    r.subInitLo = 0.0f;
+    r.subInitHi = (r.earlyFailDelta == 0) ? static_cast<float>(std::clamp(job.eventStepOffset, 0.05, 0.999)) : 1.0f;
+    r.subLo = r.subInitLo;
+    r.subHi = r.subInitHi;
+    r.subEverChanged = false;
+    r.subStep = 0;
+    r.reqDelta = r.subTickDelta;
+    r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
+    r.reqUseSub = true;
+}
+
+static void startLateSubPhase(ProbeJob const& job, ProbeRunnerState& r) {
+    r.phase = ProbePhase::LateSub;
+    r.subTickDelta = r.latePassDelta;
+    r.subInitLo = (r.latePassDelta == 0 && job.eventStepOffset > 0.001)
+        ? static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.95))
+        : 0.0f;
+    r.subInitHi = 1.0f;
+    r.subLo = r.subInitLo;
+    r.subHi = r.subInitHi;
+    r.subEverChanged = false;
+    r.subStep = 0;
+    r.reqDelta = r.subTickDelta;
+    r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
+    r.reqUseSub = true;
+}
+
 static void enterLateSearchPhase(ProbeJob const& job, ProbeRunnerState& r) {
     if (job.maxDeltaAllowed < 1) {
         r.latePass = 0;
         r.lateFailed = false;
-        r.tLate = 0.5f;
+        r.tLate = 1.0f;
         if (r.earlyFailed && (r.earlyPass + r.latePass + 1 <= kMaxTrackedWindow + 1)) {
-            r.phase = ProbePhase::EarlySub;
-            r.subTickDelta = r.earlyFailDelta;
-            r.subLo = 0.0f;
-            r.subHi = (r.earlyFailDelta == 0) ? static_cast<float>(std::clamp(job.eventStepOffset, 0.05, 0.999)) : 1.0f;
-            r.subStep = 0;
-            r.reqDelta = r.subTickDelta;
-            r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
-            r.reqUseSub = true;
+            startEarlySubPhase(job, r);
         } else {
-            r.tEarly = -static_cast<float>(r.earlyPass) - 0.5f;
+            r.tEarly = -static_cast<float>(r.earlyPass);
             r.phase = ProbePhase::Commit;
         }
         return;
@@ -1742,40 +1845,24 @@ static void enterLateSearchPhase(ProbeJob const& job, ProbeRunnerState& r) {
 
 static void beginSubframeOrCommitPhase(ProbeJob const& job, ProbeRunnerState& r) {
     int intWindow = r.earlyPass + r.latePass + 1;
-    if ((!r.earlyFailed && !r.lateFailed && r.earlyPass >= kMaxProbeShift && r.latePass >= kMaxProbeShift) ||
+    if ((!r.earlyFailed && !r.lateFailed) ||
         intWindow > kMaxTrackedWindow + 1) {
         r.phase = ProbePhase::Commit;
         return;
     }
 
     if (r.earlyFailed) {
-        r.phase = ProbePhase::EarlySub;
-        r.subTickDelta = r.earlyFailDelta;
-        r.subLo = 0.0f;
-        r.subHi = (r.earlyFailDelta == 0) ? static_cast<float>(std::clamp(job.eventStepOffset, 0.05, 0.999)) : 1.0f;
-        r.subStep = 0;
-        r.reqDelta = r.subTickDelta;
-        r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
-        r.reqUseSub = true;
+        startEarlySubPhase(job, r);
         return;
     }
 
-    r.tEarly = -static_cast<float>(r.earlyPass) - 0.5f;
+    r.tEarly = -static_cast<float>(r.earlyPass);
     if (r.lateFailed) {
-        r.phase = ProbePhase::LateSub;
-        r.subTickDelta = r.latePassDelta;
-        r.subLo = (r.latePassDelta == 0 && job.eventStepOffset > 0.001)
-            ? static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.95))
-            : 0.0f;
-        r.subHi = 1.0f;
-        r.subStep = 0;
-        r.reqDelta = r.subTickDelta;
-        r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
-        r.reqUseSub = true;
+        startLateSubPhase(job, r);
         return;
     }
 
-    r.tLate = static_cast<float>(r.latePass) + 0.5f;
+    r.tLate = static_cast<float>(r.latePass) + 1.0f;
     r.phase = ProbePhase::Commit;
 }
 
@@ -2010,6 +2097,7 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
         case ProbePhase::EarlySub: {
             if (ok) {
                 r.subHi = r.reqSubAlpha;
+                r.subEverChanged = true;
             } else {
                 r.subLo = r.reqSubAlpha;
             }
@@ -2020,21 +2108,13 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                 r.reqUseSub = true;
                 return;
             }
-            r.tEarly = static_cast<float>(r.subTickDelta) + r.subHi;
+            float earlyEdge = r.subEverChanged ? (0.5f * (r.subLo + r.subHi)) : r.subInitHi;
+            r.tEarly = static_cast<float>(r.subTickDelta) + earlyEdge;
             if (r.lateFailed) {
-                r.phase = ProbePhase::LateSub;
-                r.subTickDelta = r.latePassDelta;
-                r.subLo = (r.latePassDelta == 0 && job.eventStepOffset > 0.001)
-                    ? static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.95))
-                    : 0.0f;
-                r.subHi = 1.0f;
-                r.subStep = 0;
-                r.reqDelta = r.subTickDelta;
-                r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
-                r.reqUseSub = true;
+                startLateSubPhase(job, r);
                 return;
             }
-            r.tLate = static_cast<float>(r.latePass) + 0.5f;
+            r.tLate = static_cast<float>(r.latePass) + 1.0f;
             commitMeasuredJob(job, r);
             s_fc.activeJobIdx++;
             r.initialized = false;
@@ -2046,6 +2126,7 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                 r.subLo = r.reqSubAlpha;
             } else {
                 r.subHi = r.reqSubAlpha;
+                r.subEverChanged = true;
             }
             r.subStep++;
             if (r.subStep < kSubframeBinarySteps) {
@@ -2054,7 +2135,8 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                 r.reqUseSub = true;
                 return;
             }
-            r.tLate = static_cast<float>(r.subTickDelta) + r.subLo;
+            float lateEdge = r.subEverChanged ? (0.5f * (r.subLo + r.subHi)) : r.subInitHi;
+            r.tLate = static_cast<float>(r.subTickDelta) + lateEdge;
             commitMeasuredJob(job, r);
             s_fc.activeJobIdx++;
             r.initialized = false;
@@ -2182,13 +2264,18 @@ void startAnalysis() {
 
     freeSavepoints();
     clearWorldMarkers();
+    stopActiveBellSfx();
     s_fc.entries.clear();
     s_fc.eventToEntryIdx.clear();
     s_fc.probeJobs.clear();
     s_fc.baselineTrail.clear();
     s_fc.hasCachedData = false;
     s_fc.playbackActive = false;
+    s_fc.pendingShowcaseReset = false;
     s_fc.cachedTotalRaw = 0.0f;
+    s_fc.liveStats = FrameCounterStats{};
+    s_fc.triggeredThisRun.clear();
+    std::memset(s_fc.hasPressedThisRun, 0, sizeof(s_fc.hasPressedThisRun));
 
     s_fc.boundPlayLayer = pl;
     s_fc.boundLevelId = (pl->m_level) ? static_cast<uint64_t>(pl->m_level->m_levelID.value()) : 0;
@@ -2221,6 +2308,8 @@ void startAnalysis() {
         if (e.frame > maxF) maxF = e.frame;
     }
     s_fc.baselineMaxTick = maxF + kMaxHorizonTicks + 4;
+    // Purely deterministic savepoint cadence derived solely from macro length (never CPU wall-clock!)
+    s_fc.savepointStepFrames = std::max(48, s_fc.baselineMaxTick / static_cast<int>(kMaxSavepoints - 2));
     s_fc.baselineTrail.resize(static_cast<size_t>(s_fc.baselineMaxTick + 4));
 
     bool hasDown[2][4]{};
@@ -2326,12 +2415,14 @@ void cancelAnalysis() {
 void clearAnalysis() {
     cancelAnalysis();
     clearWorldMarkers();
+    stopActiveBellSfx();
     s_fc.entries.clear();
     s_fc.eventToEntryIdx.clear();
     s_fc.probeJobs.clear();
     s_fc.baselineTrail.clear();
     s_fc.hasCachedData = false;
     s_fc.playbackActive = false;
+    s_fc.pendingShowcaseReset = false;
     s_fc.cachedTotalRaw = 0.0f;
     s_fc.activePlaybackName.clear();
     s_fc.analyzedFingerprint = 0;
@@ -2346,10 +2437,12 @@ void invalidateCache() {
         cancelAnalysis();
     }
     clearWorldMarkers();
+    stopActiveBellSfx();
     s_fc.entries.clear();
     s_fc.eventToEntryIdx.clear();
     s_fc.hasCachedData = false;
     s_fc.playbackActive = false;
+    s_fc.pendingShowcaseReset = false;
     s_fc.cachedTotalRaw = 0.0f;
     s_fc.activePlaybackName.clear();
     s_fc.analyzedFingerprint = 0;
@@ -2548,9 +2641,6 @@ void stepAnalysis() {
         s_fc.progressStep = 0;
         s_fc.trialMode = TrialMode::None;
         s_fc.baselineStarted = false;
-
-        finishCleanupPlayLayer(pl);
-        s_fc.boundPlayLayer = nullptr;
         s_fc.probeJobs.clear();
         s_fc.baselineTrail.clear();
         s_fc.trialSchedule.clear();
@@ -2560,6 +2650,7 @@ void stepAnalysis() {
 
         s_fc.hasCachedData = true;
         s_fc.playbackActive = true;
+        s_fc.pendingShowcaseReset = false;
         s_fc.liveStats = FrameCounterStats{};
         s_fc.liveStats.totalShowcaseRaw = s_fc.cachedTotalRaw;
         s_fc.triggeredThisRun.assign(evs.size(), false);
@@ -2592,6 +2683,11 @@ void stepAnalysis() {
 
         Config::get().setInt("replay.state", 2);
         Config::get().markDirty();
+
+        // Trigger a real PlayLayer::resetLevel() AFTER Showcase & replay.state=2 are armed so
+        // LevelAndReplay resets totalFrames=0, replayPlaybackCursor=0, HUD, markers, and music!
+        finishCleanupPlayLayer(pl, true);
+        s_fc.boundPlayLayer = nullptr;
         refreshHudNumbersAndStyle();
 
         auto stats = getCachedMacroStats();
@@ -2775,49 +2871,60 @@ bool loadPlayback(const std::string& name, bool armPlay, bool notify) {
         cancelAnalysis();
     }
     clearWorldMarkers();
+    stopActiveBellSfx();
+
+    auto finalizeLoadedShowcase = [&](std::string const& dispName, std::string const& srcMacro,
+                                      std::vector<ReplayInputEvent> events,
+                                      std::vector<FrameWindowEntry> entries,
+                                      bool showCount) {
+        auto& rt = getRuntimeState();
+        rt.replayEvents = std::move(events);
+        rt.replayPlaybackCursor = 0;
+        rt.replayDirty = false;
+        rt.continueAfterPlayback = false;
+
+        s_fc.analyzing = false;
+        s_fc.progressStep = 0;
+        s_fc.entries = std::move(entries);
+        recomputeRawTotalsForEntries(s_fc.entries, s_fc.cachedTotalRaw);
+        s_fc.eventToEntryIdx.clear();
+        for (size_t i = 0; i < s_fc.entries.size(); ++i) {
+            s_fc.eventToEntryIdx[s_fc.entries[i].eventIndex] = i;
+        }
+        s_fc.hasCachedData = true;
+        s_fc.playbackActive = armPlay;
+        s_fc.activePlaybackName = dispName;
+        s_fc.sourceMacroName = srcMacro;
+        s_fc.analyzedFingerprint = computeMacroFingerprint(PlayLayer::get());
+        s_fc.liveStats = FrameCounterStats{};
+        s_fc.liveStats.totalShowcaseRaw = s_fc.cachedTotalRaw;
+        s_fc.triggeredThisRun.assign(rt.replayEvents.size(), false);
+        std::memset(s_fc.hasPressedThisRun, 0, sizeof(s_fc.hasPressedThisRun));
+
+        if (armPlay) {
+            Config::get().setInt("replay.state", 2);
+            Config::get().setString("replay.filename", s_fc.sourceMacroName);
+            Config::get().markDirty();
+            auto* pl = PlayLayer::get();
+            s_fc.pendingShowcaseReset = (pl && rt.totalFrames > 0);
+        } else {
+            s_fc.pendingShowcaseReset = false;
+        }
+
+        refreshHudNumbersAndStyle();
+        if (notify) {
+            if (showCount) {
+                showQuickToast(fmt::format("Loaded showcase '{}' ({} inputs)", dispName, rt.replayEvents.size()), ToastIcon::Success, 0.85f);
+            } else {
+                showQuickToast(fmt::format("Loaded showcase '{}'", dispName), ToastIcon::Success, 0.85f);
+            }
+        }
+    };
 
     // 1. Check unsaved session Showcases first
     for (auto const& ss : s_fc.sessionShowcases) {
         if (ss.name == name) {
-            auto& rt = getRuntimeState();
-            rt.replayEvents = ss.events;
-            rt.replayPlaybackCursor = 0;
-            rt.replayDirty = false;
-            rt.continueAfterPlayback = false;
-            if (auto* pl = PlayLayer::get(); pl && pl->m_started && !pl->m_hasCompletedLevel && rt.totalFrames > 0) {
-                while (rt.replayPlaybackCursor < rt.replayEvents.size() &&
-                       rt.replayEvents[rt.replayPlaybackCursor].frame < rt.totalFrames) {
-                    rt.replayPlaybackCursor++;
-                }
-            }
-
-            s_fc.analyzing = false;
-            s_fc.progressStep = 0;
-            s_fc.entries = ss.entries;
-            recomputeRawTotalsForEntries(s_fc.entries, s_fc.cachedTotalRaw);
-            s_fc.eventToEntryIdx.clear();
-            for (size_t i = 0; i < s_fc.entries.size(); ++i) {
-                s_fc.eventToEntryIdx[s_fc.entries[i].eventIndex] = i;
-            }
-            s_fc.hasCachedData = true;
-            s_fc.playbackActive = armPlay;
-            s_fc.activePlaybackName = ss.name;
-            s_fc.sourceMacroName = ss.sourceMacro;
-            s_fc.analyzedFingerprint = computeMacroFingerprint(PlayLayer::get());
-            s_fc.liveStats = FrameCounterStats{};
-            s_fc.liveStats.totalShowcaseRaw = s_fc.cachedTotalRaw;
-            s_fc.triggeredThisRun.assign(rt.replayEvents.size(), false);
-            std::memset(s_fc.hasPressedThisRun, 0, sizeof(s_fc.hasPressedThisRun));
-
-            if (armPlay) {
-                Config::get().setInt("replay.state", 2);
-                Config::get().setString("replay.filename", s_fc.sourceMacroName);
-                Config::get().markDirty();
-            }
-            refreshHudNumbersAndStyle();
-            if (notify) {
-                showQuickToast(fmt::format("Loaded showcase '{}'", ss.name), ToastIcon::Success, 0.85f);
-            }
+            finalizeLoadedShowcase(ss.name, ss.sourceMacro, ss.events, ss.entries, false);
             return true;
         }
     }
@@ -2856,7 +2963,6 @@ bool loadPlayback(const std::string& name, bool armPlay, bool notify) {
         }
 
         std::vector<FrameWindowEntry> loadedEntries;
-        std::unordered_map<size_t, size_t> mapIdx;
         for (auto const& w : root["windows"].asArray().unwrap()) {
             if (!w.isObject()) continue;
             FrameWindowEntry e;
@@ -2872,48 +2978,11 @@ bool loadPlayback(const std::string& name, bool armPlay, bool notify) {
                 : static_cast<float>(e.window);
             e.percent = static_cast<float>(w["pct"].asDouble().unwrapOr(0.0));
             e.excluded = w["excluded"].asBool().unwrapOr(true);
-            mapIdx[e.eventIndex] = loadedEntries.size();
             loadedEntries.push_back(e);
         }
 
-        auto& rt = getRuntimeState();
-        rt.replayEvents = std::move(loadedEvents);
-        rt.replayPlaybackCursor = 0;
-        rt.replayDirty = false;
-        rt.continueAfterPlayback = false;
-        if (auto* pl = PlayLayer::get(); pl && pl->m_started && !pl->m_hasCompletedLevel && rt.totalFrames > 0) {
-            while (rt.replayPlaybackCursor < rt.replayEvents.size() &&
-                   rt.replayEvents[rt.replayPlaybackCursor].frame < rt.totalFrames) {
-                rt.replayPlaybackCursor++;
-            }
-        }
-
-        s_fc.analyzing = false;
-        s_fc.progressStep = 0;
-        s_fc.entries = std::move(loadedEntries);
-        recomputeRawTotalsForEntries(s_fc.entries, s_fc.cachedTotalRaw);
-        s_fc.eventToEntryIdx = std::move(mapIdx);
-        s_fc.hasCachedData = true;
-        s_fc.playbackActive = armPlay;
-        s_fc.activePlaybackName = clean;
-        s_fc.sourceMacroName = root.contains("sourceMacro") ? root["sourceMacro"].asString().unwrapOr(clean) : clean;
-        s_fc.analyzedFingerprint = computeMacroFingerprint(PlayLayer::get());
-        s_fc.liveStats = FrameCounterStats{};
-        s_fc.liveStats.totalShowcaseRaw = s_fc.cachedTotalRaw;
-        s_fc.triggeredThisRun.assign(rt.replayEvents.size(), false);
-        std::memset(s_fc.hasPressedThisRun, 0, sizeof(s_fc.hasPressedThisRun));
-
-        if (armPlay) {
-            Config::get().setInt("replay.state", 2);
-            Config::get().setString("replay.filename", s_fc.sourceMacroName);
-            Config::get().markDirty();
-        }
-
-        refreshHudNumbersAndStyle();
-
-        if (notify) {
-            showQuickToast(fmt::format("Loaded showcase '{}' ({} inputs)", clean, rt.replayEvents.size()), ToastIcon::Success, 0.85f);
-        }
+        std::string srcMacro = root.contains("sourceMacro") ? root["sourceMacro"].asString().unwrapOr(clean) : clean;
+        finalizeLoadedShowcase(clean, srcMacro, std::move(loadedEvents), std::move(loadedEntries), true);
         return true;
     } catch (...) {
         return false;
@@ -3002,6 +3071,8 @@ void stopPlaybackCounter() {
     s_fc.playbackActive = false;
     s_fc.activePlaybackName.clear();
     clearWorldMarkers();
+    s_fc.pendingShowcaseReset = false;
+    stopActiveBellSfx();
     if (Config::get().fast().replayState == 2) {
         Config::get().setInt("replay.state", 0);
         Config::get().markDirty();
@@ -3017,6 +3088,66 @@ bool isPlaybackCounterActive() {
     return s_fc.playbackActive;
 }
 
+static void resetLiveRunState(size_t eventCount) {
+    clearWorldMarkers();
+    stopActiveBellSfx();
+    s_fc.liveStats = FrameCounterStats{};
+    s_fc.liveStats.totalShowcaseRaw = s_fc.cachedTotalRaw;
+    s_fc.triggeredThisRun.assign(eventCount, false);
+    std::memset(s_fc.hasPressedThisRun, 0, sizeof(s_fc.hasPressedThisRun));
+
+    for (int i = 0; i < kBucketCount; ++i) {
+        if (auto* glow = s_fc.hudRowGlows[i]) {
+            glow->stopAllActions();
+            glow->setVisible(false);
+            glow->setOpacity(0);
+        }
+        if (auto* lbl = s_fc.hudCountLabels[i]) {
+            lbl->stopAllActions();
+            lbl->setScale(kHudBaseScale);
+            lbl->setColor(kBuckets[i].color);
+            lbl->setString("0");
+        }
+    }
+    if (s_fc.hudMsLabel) s_fc.hudMsLabel->setString("0.00ms");
+    if (s_fc.hudHzLabel) s_fc.hudHzLabel->setString("0Hz");
+    if (s_fc.hudPctLabel) s_fc.hudPctLabel->setString("0.00%");
+    if (s_fc.hudRawLabel) s_fc.hudRawLabel->setString("0.00");
+}
+
+static void rebuildLiveStatsFromTriggered() {
+    bool incRel = Config::get().getBool("frame_counter.include_releases", true);
+    recomputeRawTotalsForEntries(s_fc.entries, s_fc.cachedTotalRaw);
+
+    FrameCounterStats rebuilt{};
+    rebuilt.totalShowcaseRaw = s_fc.cachedTotalRaw;
+    for (size_t i = 0; i < s_fc.entries.size(); ++i) {
+        FrameWindowEntry const& entry = s_fc.entries[i];
+        if (entry.eventIndex >= s_fc.triggeredThisRun.size() || !s_fc.triggeredThisRun[entry.eventIndex]) {
+            continue;
+        }
+        if (!entry.down && !incRel) continue;
+        float wf = (entry.windowFloat > 0.001f) ? entry.windowFloat : static_cast<float>(entry.window);
+        if (entry.excluded || !std::isfinite(wf) || wf <= 0.0f || wf > static_cast<float>(kMaxTrackedWindow) + 0.001f) {
+            continue;
+        }
+        int bIdx = bucketIndexForWindow(wf);
+        if (bIdx < 0 || bIdx >= kBucketCount) continue;
+        rebuilt.bucketCounts[bIdx]++;
+        rebuilt.triggeredCount++;
+        rebuilt.lastWindowFloat = wf;
+        rebuilt.lastWindowMs = (wf / static_cast<float>(kSimTps)) * 1000.0f;
+        rebuilt.lastWindowHz = std::max(1, static_cast<int>(std::lround(kSimTps / std::max(0.05, static_cast<double>(wf)))));
+        float rawDelta = computeRawContribution(wf);
+        rebuilt.rawPrecision += rawDelta;
+        rebuilt.withNerves += rawDelta * computeNervesMultiplier(entry.percent);
+    }
+    rebuilt.precisionProgressPct = (s_fc.cachedTotalRaw > 1e-5f)
+        ? std::clamp((rebuilt.rawPrecision / s_fc.cachedTotalRaw) * 100.0f, 0.0f, 100.0f)
+        : 0.0f;
+    s_fc.liveStats = rebuilt;
+}
+
 void onPlayLayerInit(void* playLayerPtr) {
     auto* pl = static_cast<PlayLayer*>(playLayerPtr);
     cancelAnalysis();
@@ -3024,11 +3155,9 @@ void onPlayLayerInit(void* playLayerPtr) {
     s_fc.baselineTrail.clear();
     s_fc.trialSchedule.clear();
     clearHudNodes();
-    clearWorldMarkers();
     s_fc.isPaused = false;
-    s_fc.liveStats = FrameCounterStats{};
-    s_fc.triggeredThisRun.clear();
-    std::memset(s_fc.hasPressedThisRun, 0, sizeof(s_fc.hasPressedThisRun));
+    s_fc.pendingShowcaseReset = false;
+    resetLiveRunState(0);
 
     // Never auto-start a Showcase when entering/re-entering a level!
     stopPlaybackCounter();
@@ -3051,24 +3180,12 @@ void onPlayLayerReset(void* playLayerPtr) {
         cancelAnalysis();
     }
 
-    clearWorldMarkers();
     s_fc.isPaused = false;
-    s_fc.liveStats = FrameCounterStats{};
-    s_fc.liveStats.totalShowcaseRaw = s_fc.cachedTotalRaw;
-    s_fc.triggeredThisRun.assign(getRuntimeState().replayEvents.size(), false);
-    std::memset(s_fc.hasPressedThisRun, 0, sizeof(s_fc.hasPressedThisRun));
-
-    for (int i = 0; i < kBucketCount; ++i) {
-        if (auto* glow = s_fc.hudRowGlows[i]) {
-            glow->stopAllActions();
-            glow->setVisible(false);
-        }
-        if (auto* lbl = s_fc.hudCountLabels[i]) {
-            lbl->stopAllActions();
-            lbl->setScale(kHudBaseScale);
-            lbl->setColor(kBuckets[i].color);
-        }
+    s_fc.pendingShowcaseReset = false;
+    if (s_fc.hasCachedData && !s_fc.entries.empty()) {
+        recomputeRawTotalsForEntries(s_fc.entries, s_fc.cachedTotalRaw);
     }
+    resetLiveRunState(getRuntimeState().replayEvents.size());
 
     ensureHudBuilt(pl);
     refreshHudNumbersAndStyle();
@@ -3079,10 +3196,12 @@ void onPlayLayerQuit(void* playLayerPtr) {
     cancelAnalysis();
     stopPlaybackCounter();
     s_fc.isPaused = false;
+    s_fc.pendingShowcaseReset = false;
     s_fc.probeJobs.clear();
     s_fc.baselineTrail.clear();
     s_fc.trialSchedule.clear();
     s_fc.boundPlayLayer = nullptr;
+    resetLiveRunState(0);
     clearHudNodes();
     s_fc.softGlowTex = nullptr;
 }
@@ -3091,6 +3210,7 @@ void setPaused(bool paused) {
     s_fc.isPaused = paused;
     if (paused) {
         syncAnalysisMuteState(false);
+        stopActiveBellSfx();
     }
     refreshHudNumbersAndStyle();
 }
@@ -3101,6 +3221,12 @@ void onPlaybackInput(size_t eventIndex, bool isPlayer1) {
     auto const& cfg = Config::get();
     auto const& evs = getRuntimeState().replayEvents;
     if (eventIndex < evs.size() && evs[eventIndex].frame <= 0) {
+        // Still record press state for frame 0 so any paired release is not falsely dropped
+        if (evs[eventIndex].down) {
+            int pIdx = evs[eventIndex].player2 ? 1 : 0;
+            int btn = std::clamp(evs[eventIndex].button, 1, 3);
+            s_fc.hasPressedThisRun[pIdx][btn] = true;
+        }
         return;
     }
 
@@ -3113,11 +3239,17 @@ void onPlaybackInput(size_t eventIndex, bool isPlayer1) {
     if (entry.down) {
         s_fc.hasPressedThisRun[pIdx][btn] = true;
     } else if (!s_fc.hasPressedThisRun[pIdx][btn]) {
-        // Guard against any phantom orphaned release right at spawn
+        // Guard against phantom orphaned release right at spawn
         return;
     } else {
         s_fc.hasPressedThisRun[pIdx][btn] = false;
     }
+
+    if (eventIndex >= s_fc.triggeredThisRun.size()) {
+        s_fc.triggeredThisRun.resize(eventIndex + 1, false);
+    }
+    if (s_fc.triggeredThisRun[eventIndex]) return;
+    s_fc.triggeredThisRun[eventIndex] = true;
 
     if (!entry.down && !cfg.getBool("frame_counter.include_releases", true)) {
         return;
@@ -3125,11 +3257,6 @@ void onPlaybackInput(size_t eventIndex, bool isPlayer1) {
     float wf = (entry.windowFloat > 0.001f) ? entry.windowFloat : static_cast<float>(entry.window);
     if (entry.excluded || !std::isfinite(wf) || wf <= 0.0f || wf > static_cast<float>(kMaxTrackedWindow) + 0.001f) {
         return;
-    }
-
-    if (eventIndex < s_fc.triggeredThisRun.size()) {
-        if (s_fc.triggeredThisRun[eventIndex]) return;
-        s_fc.triggeredThisRun[eventIndex] = true;
     }
 
     int bIdx = bucketIndexForWindow(wf);
@@ -3169,6 +3296,15 @@ void updateVisuals(void* playLayerPtr, float dt) {
         s_fc.isPaused = false;
     }
 
+    if (s_fc.pendingShowcaseReset && !s_fc.analyzing && s_fc.playbackActive &&
+        !pl->m_isPaused && !isPauseLayerOpen()) {
+        s_fc.pendingShowcaseReset = false;
+        pl->removeAllCheckpoints();
+        pl->m_isPracticeMode = false;
+        pl->resetLevel();
+        return;
+    }
+
     stepAnalysis();
     ensureHudBuilt(pl);
     refreshHudNumbersAndStyle();
@@ -3200,11 +3336,7 @@ void updateVisuals(void* playLayerPtr, float dt) {
 
 void onSettingsChanged() {
     if (s_fc.hasCachedData && !s_fc.entries.empty()) {
-        recomputeRawTotalsForEntries(s_fc.entries, s_fc.cachedTotalRaw);
-        s_fc.liveStats.totalShowcaseRaw = s_fc.cachedTotalRaw;
-        s_fc.liveStats.precisionProgressPct = (s_fc.cachedTotalRaw > 1e-5f)
-            ? std::clamp((s_fc.liveStats.rawPrecision / s_fc.cachedTotalRaw) * 100.0f, 0.0f, 100.0f)
-            : 0.0f;
+        rebuildLiveStatsFromTriggered();
     }
     refreshHudNumbersAndStyle();
 }
@@ -3226,7 +3358,7 @@ void openSfxFolder() {
 }
 
 void previewBucketSfx(int bucketIdx) {
-    playBucketSound(std::clamp(bucketIdx, 0, kBucketCount - 1));
+    playBucketSound(std::clamp(bucketIdx, 0, kBucketCount - 1), true);
 }
 
 bool isAnalyzing() {
@@ -3315,8 +3447,8 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
         }
 
         int t = s_fc.trialFrame;
-        // Fast convergence ("early-stop"): once target input & paired release executed and player matches
-        // the recorded baseline trajectory identically, survival to horizon is guaranteed.
+        // Fast convergence ("early-stop"): once target input & paired release executed and BOTH players
+        // match full button hold mask, gamemode mask, ground state, position, and velocity identically.
         if (t >= s_fc.trialSettleCheckStart &&
             s_fc.trialTargetExecuted &&
             s_fc.trialReleaseExecuted &&
@@ -3324,22 +3456,20 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
             static_cast<size_t>(t) < s_fc.baselineTrail.size()) {
             auto const& bp = s_fc.baselineTrail[static_cast<size_t>(t)];
             if (bp.valid) {
-                auto holdIt = pl->m_player1->m_holdingButtons.find(1);
-                bool curHold = (holdIt != pl->m_player1->m_holdingButtons.end() && holdIt->second);
-                bool baseHold = ((bp.heldMask & 1u) != 0);
+                uint8_t curHeldMask = captureHeldButtonsMask(pl);
                 uint32_t curMask = encodePlayerModeMask(pl->m_player1, pl->m_gameState.m_isDualMode);
-                bool p1Match = (curHold == baseHold &&
+                bool p1Match = (curHeldMask == bp.heldMask &&
                                 curMask == bp.modeMask &&
                                 pl->m_player1->m_isOnGround == bp.onGround &&
-                                std::abs(pl->m_player1->m_position.x - bp.x) < 0.25f &&
-                                std::abs(pl->m_player1->m_position.y - bp.y) < 0.25f &&
-                                std::abs(static_cast<float>(pl->m_player1->m_yVelocity) - bp.yVel) < 0.08f);
+                                std::abs(pl->m_player1->m_position.x - bp.x) < 0.15f &&
+                                std::abs(pl->m_player1->m_position.y - bp.y) < 0.15f &&
+                                std::abs(static_cast<float>(pl->m_player1->m_yVelocity) - bp.yVel) < 0.04f);
                 bool p2Match = true;
                 if (pl->m_gameState.m_isDualMode && pl->m_player2) {
                     p2Match = (pl->m_player2->m_isOnGround == bp.p2OnGround &&
-                               std::abs(pl->m_player2->m_position.x - bp.p2X) < 0.25f &&
-                               std::abs(pl->m_player2->m_position.y - bp.p2Y) < 0.25f &&
-                               std::abs(static_cast<float>(pl->m_player2->m_yVelocity) - bp.p2YVel) < 0.08f);
+                               std::abs(pl->m_player2->m_position.x - bp.p2X) < 0.15f &&
+                               std::abs(pl->m_player2->m_position.y - bp.p2Y) < 0.15f &&
+                               std::abs(static_cast<float>(pl->m_player2->m_yVelocity) - bp.p2YVel) < 0.04f);
                 }
                 if (p1Match && p2Match) {
                     s_fc.trialResult = true;
