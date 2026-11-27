@@ -117,16 +117,14 @@ void reloadSfx();
 void openSfxFolder();
 void previewBucketSfx(int bucketIdx);
 
-// Headless simulation bridges (called from LevelAndReplay / CreatorAndCosmetic)
-bool isSimulating();
-bool isSimPlayer(void* playerPtr);
-void onSimPlayerDestroyed(void* playerPtr);
-void onSimJumpActivated(void* playerPtr, void* ringPtr);
-void onSimReachedEnd();
-bool isSimObjectActivated(void* objPtr);
-void markSimObjectActivated(void* objPtr);
-void filterCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr);
-void postCollisionCheckObjects(void* bglPtr, void* playerPtr);
+// Live-engine analysis bridges (called from LevelAndReplay / BypassAndUniversal)
+bool isAnalyzing();
+bool isTrialStepping();
+bool shouldAllowAnalysisButton();
+void onAnalysisProcessStep(void* bglPtr, int progressStep);
+void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick);
+void onAnalysisPlayerDestroyed(void* playerPtr);
+void onAnalysisReachedEnd();
 
 // Read-only snapshots for UI (Dedicated Showcase Studio)
 FrameCounterStatus getStatus();

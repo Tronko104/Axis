@@ -1420,7 +1420,7 @@ static bool isTrajectorySimPlayer(PlayerObject* p) {
 }
 
 bool isTrajectorySimulating() {
-    return s_trajectorySimulating || frame_counter::isSimulating();
+    return s_trajectorySimulating;
 }
 
 static void applyTrajectorySpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player, GameObject* obj) {
@@ -1906,9 +1906,17 @@ static void cbfAdvancePlayer(PlayLayer* pl, PlayerObject* p, float d, float step
     p->m_lastCollisionTop = -1;
 }
 
+void clearAnalysisCbfInputs() {
+    s_cbfStepInputs.clear();
+}
+
+void pushAnalysisCbfInput(double alpha, bool down, int button, bool isPlayer1) {
+    s_cbfStepInputs.push_back({alpha, down, button, isPlayer1, 0});
+}
+
 class $modify(AxisPlayerObjectHook, PlayerObject) {
     bool collidedWithObjectInternal(float dt, GameObject* object, cocos2d::CCRect rect, bool skipCheck) {
-        if (!s_trajectorySimulating && object && GJBaseGameLayer::get()) {
+        if (!s_trajectorySimulating && !frame_counter::isTrialStepping() && object && GJBaseGameLayer::get()) {
             if (object->m_objectType == GameObjectType::Hazard ||
                 object->m_objectType == GameObjectType::AnimatedHazard ||
                 object->m_objectType == GameObjectType::Solid ||
@@ -1920,28 +1928,28 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void playDeathEffect() {
-        if (isTrajectorySimulating() || Config::get().getBool("cosmetic.no_death_effect", false)) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping() || Config::get().getBool("cosmetic.no_death_effect", false)) {
             return;
         }
         PlayerObject::playDeathEffect();
     }
 
     void playSpawnEffect() {
-        if (isTrajectorySimulating() || Config::get().getBool("cosmetic.no_respawn_flash", false)) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping() || Config::get().getBool("cosmetic.no_respawn_flash", false)) {
             return;
         }
         PlayerObject::playSpawnEffect();
     }
 
     void playSpiderDashEffect(CCPoint from, CCPoint to) {
-        if (isTrajectorySimulating() || Config::get().getBool("cosmetic.no_spider_dash", false)) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping() || Config::get().getBool("cosmetic.no_spider_dash", false)) {
             return;
         }
         PlayerObject::playSpiderDashEffect(from, to);
     }
 
     void toggleGhostEffect(GhostType type) {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         if (Config::get().getBool("cosmetic.no_ghost_trail", false)) {
@@ -1950,59 +1958,45 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         PlayerObject::toggleGhostEffect(type);
     }
 
-    void ringJump(RingObject* object, bool skipCheck) {
-        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(this)) {
-            bool before = this->m_usedRingThisStep || this->m_ringJumpedSincePress;
-            PlayerObject::ringJump(object, skipCheck);
-            (void)before;
-            frame_counter::onSimJumpActivated(this, object);
-            return;
-        }
-        PlayerObject::ringJump(object, skipCheck);
-    }
-
     void incrementJumps() {
-        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(this)) {
-            frame_counter::onSimJumpActivated(this, nullptr);
-            return;
-        }
-        if (isTrajectorySimulating() || isSafeModeEnforced()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping() || isSafeModeEnforced()) {
             return;
         }
         PlayerObject::incrementJumps();
     }
 
     void activateStreak() {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         PlayerObject::activateStreak();
     }
 
     void spawnCircle() {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         PlayerObject::spawnCircle();
     }
 
     void spawnDualCircle() {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         PlayerObject::spawnDualCircle();
     }
 
     void playBumpEffect(int objectType, GameObject* object) {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         PlayerObject::playBumpEffect(objectType, object);
     }
 
     void playerDestroyed(bool noEffects) {
-        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(this)) {
-            frame_counter::onSimPlayerDestroyed(this);
+        if (frame_counter::isTrialStepping()) {
+            this->m_isDead = true;
+            frame_counter::onAnalysisPlayerDestroyed(this);
             return;
         }
         if (s_trajectorySimulating && isTrajectorySimPlayer(this)) {
@@ -2020,26 +2014,25 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
 
     void stopDashing() {
         PlayerObject::stopDashing();
-        if (((s_trajectorySimulating && isTrajectorySimPlayer(this)) || frame_counter::isSimPlayer(this)) && m_dashFireSprite) {
+        if (s_trajectorySimulating && isTrajectorySimPlayer(this) && m_dashFireSprite) {
             m_dashFireSprite->setVisible(false);
         }
     }
 
     void update(float dt) {
-        if (frame_counter::isSimulating()) {
-            PlayerObject::update(dt);
-            return;
-        }
+        bool trialStepping = frame_counter::isTrialStepping();
         auto const& fast = Config::get().fast();
 
-        if (fast.jumpHack) {
-            this->m_isOnGround = true;
-        }
-        if (fast.forceIce) {
-            this->m_isOnIce = !fast.forceIceDisable;
-        }
-        if (fast.forcePlatformer && !m_isPlatformer) {
-            this->togglePlatformerMode(true);
+        if (!trialStepping) {
+            if (fast.jumpHack) {
+                this->m_isOnGround = true;
+            }
+            if (fast.forceIce) {
+                this->m_isOnIce = !fast.forceIceDisable;
+            }
+            if (fast.forcePlatformer && !m_isPlatformer) {
+                this->togglePlatformerMode(true);
+            }
         }
 
         if (s_trajectorySimulating) {
@@ -2053,7 +2046,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         auto* pl = PlayLayer::get();
         if (!s_cbfMidStep && pl && this == pl->m_player2 && s_cbfP2Handled) {
             s_cbfP2Handled = false;
-        } else if (!s_cbfMidStep && pl && fast.replayState == 2 && !s_cbfStepInputs.empty() &&
+        } else if (!s_cbfMidStep && pl && (fast.replayState == 2 || trialStepping) && !s_cbfStepInputs.empty() &&
             this == pl->m_player1) {
             PlayerObject* p2 = pl->m_player2;
             s_cbfP1Split = cbfCanAct(this);
@@ -2068,12 +2061,14 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
                 if (s_cbfP1Split && d > 0.0f) cbfAdvancePlayer(pl, this, d, dt);
                 if (s_cbfP2Split && p2 && d > 0.0f) cbfAdvancePlayer(pl, p2, d, dt);
                 s_runtime.isReplayingInput = true;
-                if (s.button == 1) {
+                if (!trialStepping && s.button == 1) {
                     if (s.down) recordClickDown();
                     else recordClickUp();
                 }
                 pl->handleButton(s.down, s.button, s.isPlayer1);
-                frame_counter::onPlaybackInput(s.eventIndex, s.isPlayer1);
+                if (!trialStepping) {
+                    frame_counter::onPlaybackInput(s.eventIndex, s.isPlayer1);
+                }
                 s_runtime.isReplayingInput = false;
                 prev = s.alpha;
             }
@@ -2087,6 +2082,10 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
             s_cbfStepInputs.clear();
         } else {
             PlayerObject::update(dt);
+        }
+
+        if (trialStepping) {
+            return;
         }
 
         if (fast.hidePlayer) {
@@ -2213,6 +2212,15 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void processQueuedButtons(float dt, bool clearInputQueue) {
+        if (frame_counter::isTrialStepping()) {
+            m_fields->m_captureQueued.clear();
+            m_fields->m_playbackQueued.clear();
+            m_queuedButtons.clear();
+            GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
+            int curStep = static_cast<int>((m_gameState.m_currentProgress + 1) / 2);
+            frame_counter::onAnalysisProcessStep(this, curStep);
+            return;
+        }
         auto const& fast = Config::get().fast();
         auto* pl = PlayLayer::get();
         bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead;
@@ -2343,8 +2351,14 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void handleButton(bool down, int button, bool isPlayer1) {
-        if (s_trajectorySimulating || frame_counter::isSimulating()) {
+        if (s_trajectorySimulating) {
             GJBaseGameLayer::handleButton(down, button, isPlayer1);
+            return;
+        }
+        if (frame_counter::isTrialStepping()) {
+            if (s_cbfMidStep || frame_counter::shouldAllowAnalysisButton()) {
+                GJBaseGameLayer::handleButton(down, button, isPlayer1);
+            }
             return;
         }
         auto const& fast = Config::get().fast();
@@ -2395,6 +2409,11 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        if (frame_counter::isTrialStepping()) {
+            GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+            frame_counter::onAnalysisPostCommands(this, isHalfTick, isLastTick);
+            return;
+        }
         auto const& fast = Config::get().fast();
         auto* pl = PlayLayer::get();
         auto* ed = (!pl) ? LevelEditorLayer::get() : nullptr;
@@ -2481,6 +2500,10 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void update(float dt) {
+        if (frame_counter::isTrialStepping()) {
+            GJBaseGameLayer::update(dt);
+            return;
+        }
         auto const& fast = Config::get().fast();
         auto* pl = PlayLayer::get();
 
@@ -2532,6 +2555,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
     void shakeCamera(float duration, float strength, float interval) {
         if (isTrajectorySimulating() ||
+            frame_counter::isTrialStepping() ||
             Config::get().getBool("cosmetic.no_shake", false) ||
             Config::get().getBool("cosmetic.no_end_shake", false) ||
             Config::get().getBool("cosmetic.no_camera_shake", false)) {
@@ -2543,6 +2567,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     void lightningFlash(CCPoint from, CCPoint to, ccColor3B color, float lineWidth, float duration, int displacement, bool flash, float opacity) {
         auto& cfg = Config::get();
         if (isTrajectorySimulating() ||
+            frame_counter::isTrialStepping() ||
             cfg.getBool("cosmetic.no_portal_lightning", false) ||
             cfg.getBool("cosmetic.no_bg_flash", false) ||
             cfg.getBool("cosmetic.no_lightning", false)) {
@@ -2561,12 +2586,6 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
-        if (frame_counter::isSimulating()) {
-            if (frame_counter::isSimObjectActivated(object)) {
-                return false;
-            }
-            return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
-        }
         if (s_trajectorySimulating) {
             return false;
         }
@@ -2574,10 +2593,6 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void playerTouchedRing(PlayerObject* player, RingObject* object) {
-        if (frame_counter::isSimulating()) {
-            GJBaseGameLayer::playerTouchedRing(player, object);
-            return;
-        }
         if (s_trajectorySimulating) {
             return;
         }
@@ -2592,21 +2607,21 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void playExitDualEffect(PlayerObject* player) {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         GJBaseGameLayer::playExitDualEffect(player);
     }
 
     void activateSFXTrigger(SFXTriggerGameObject* object) {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         GJBaseGameLayer::activateSFXTrigger(object);
     }
 
     void activateSongEditTrigger(SongTriggerGameObject* object) {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         GJBaseGameLayer::activateSongEditTrigger(object);
@@ -2614,7 +2629,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
     void flipGravity(PlayerObject* player, bool flip, bool noEffects) {
         if (isTrajectorySimulating()) {
-            if (isTrajectorySimPlayer(player) || frame_counter::isSimPlayer(player)) {
+            if (isTrajectorySimPlayer(player)) {
                 GJBaseGameLayer::flipGravity(player, flip, true);
             }
             return;
@@ -3272,6 +3287,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void storeCheckpoint(CheckpointObject* checkpoint) {
+        if (frame_counter::isTrialStepping()) {
+            PlayLayer::storeCheckpoint(checkpoint);
+            return;
+        }
         if (checkpoint) {
             s_checkpointFrames[checkpoint] = s_runtime.totalFrames;
         }
@@ -3286,6 +3305,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void loadFromCheckpoint(CheckpointObject* cp) {
+        if (frame_counter::isTrialStepping()) {
+            PlayLayer::loadFromCheckpoint(cp);
+            return;
+        }
         m_fields->m_hasRespawnedWithCheckpoint = true;
         int cpFrame = -1;
         if (cp) {
@@ -3365,8 +3388,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
-        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(player)) {
-            frame_counter::onSimPlayerDestroyed(player);
+        if (frame_counter::isTrialStepping()) {
+            if (object == m_anticheatSpike) {
+                return;
+            }
+            if (player) {
+                player->m_isDead = true;
+            }
+            frame_counter::onAnalysisPlayerDestroyed(player);
             return;
         }
         if (s_trajectorySimulating && isTrajectorySimPlayer(player)) {
@@ -3463,22 +3492,22 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void playGravityEffect(bool flip) {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         PlayLayer::playGravityEffect(flip);
     }
 
     void spawnCircle() {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
             return;
         }
         PlayLayer::spawnCircle();
     }
 
     void playEndAnimationToPos(cocos2d::CCPoint position) {
-        if (frame_counter::isSimulating()) {
-            frame_counter::onSimReachedEnd();
+        if (frame_counter::isTrialStepping()) {
+            frame_counter::onAnalysisReachedEnd();
             return;
         }
         if (s_trajectorySimulating) {
@@ -3489,8 +3518,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void playPlatformerEndAnimationToPos(cocos2d::CCPoint position, bool instant) {
-        if (frame_counter::isSimulating()) {
-            frame_counter::onSimReachedEnd();
+        if (frame_counter::isTrialStepping()) {
+            frame_counter::onAnalysisReachedEnd();
             return;
         }
         if (s_trajectorySimulating) {
@@ -3540,7 +3569,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void postUpdate(float dt) {
-        if (isPhysicsTpsHiddenSubstep()) {
+        if (frame_counter::isTrialStepping() || isPhysicsTpsHiddenSubstep()) {
             return;
         }
         if (float rdt = getPhysicsTpsRealDelta(); rdt > 0.0f) {
@@ -3652,6 +3681,20 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void resetLevel() {
+        if (frame_counter::isTrialStepping()) {
+            s_cbfStepInputs.clear();
+            s_cbfMidStep = false;
+            s_cbfP1Split = false;
+            s_cbfP2Split = false;
+            s_cbfP2Handled = false;
+            int prevAttempts = m_level ? m_level->m_attempts.value() : 0;
+            bool prevTestMode = m_isTestMode;
+            m_isTestMode = true;
+            PlayLayer::resetLevel();
+            m_isTestMode = prevTestMode;
+            if (m_level) m_level->m_attempts = prevAttempts;
+            return;
+        }
         auto& cfg = Config::get();
 
         // Pending StartPos Switch (Switch After Death)
@@ -3773,8 +3816,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void levelComplete() {
-        if (frame_counter::isSimulating()) {
-            frame_counter::onSimReachedEnd();
+        if (frame_counter::isTrialStepping()) {
+            frame_counter::onAnalysisReachedEnd();
             return;
         }
         if (s_trajectorySimulating) {
@@ -3821,7 +3864,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void showNewBest(bool newReward, int orbs, int stars, bool demonKey, bool noRetry, bool noTitle) {
-        if (Config::get().getBool("cosmetic.no_new_best_popup", false) ||
+        if (frame_counter::isTrialStepping() ||
+            Config::get().getBool("cosmetic.no_new_best_popup", false) ||
             Config::get().getBool("cosmetic.no_new_best", false) ||
             isSafeModeEnforced()) {
             return;

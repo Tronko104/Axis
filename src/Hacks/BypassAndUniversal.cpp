@@ -1,4 +1,5 @@
 #include "Hacks.hpp"
+#include "FrameCounter.hpp"
 #include "../Core/Config.hpp"
 #include "../UI/Menu.hpp"
 
@@ -298,6 +299,9 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
     }
 
     double getModifiedDelta(float dt) {
+        if (frame_counter::isTrialStepping()) {
+            return GJBaseGameLayer::getModifiedDelta(dt);
+        }
         auto const& fast = Config::get().fast();
         if (!fast.physicsTpsEnabled || fast.physicsTps == 240 || m_isEditor) {
             return GJBaseGameLayer::getModifiedDelta(dt);
@@ -306,6 +310,12 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
     }
 
     void update(float dt) {
+        if (frame_counter::isTrialStepping()) {
+            s_tpsHiddenSubstep = false;
+            s_tpsRealDelta = 0.0f;
+            GJBaseGameLayer::update(dt);
+            return;
+        }
         auto const& fast = Config::get().fast();
         if (!fast.physicsTpsEnabled || fast.physicsTps == 240 || m_isEditor || !m_started) {
             s_tpsHiddenSubstep = false;

@@ -757,17 +757,6 @@ class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
                 return;
             }
             std::vector<GameObject*> filtered;
-            if (frame_counter::isSimulating()) {
-                frame_counter::filterCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
-                GJBaseGameLayer::collisionCheckObjects(
-                    player,
-                    &filtered,
-                    static_cast<int>(filtered.size()),
-                    dt
-                );
-                frame_counter::postCollisionCheckObjects(this, player);
-                return;
-            }
             filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
             GJBaseGameLayer::collisionCheckObjects(
                 player,
@@ -780,7 +769,7 @@ class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
 
         auto const& fast = Config::get().fast();
 
-        if (m_isPracticeMode && fast.collectCoinsPractice && sectionObjects && player) {
+        if (!frame_counter::isTrialStepping() && m_isPracticeMode && fast.collectCoinsPractice && sectionObjects && player) {
             int count = std::clamp(objectCount, 0, static_cast<int>(sectionObjects->size()));
             auto playerRect = player->getObjectRect();
             for (int i = 0; i < count; ++i) {
