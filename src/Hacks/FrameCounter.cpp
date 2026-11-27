@@ -253,8 +253,9 @@ public:
             draw->drawSegment(innerStrokePts[i], innerStrokePts[next], 1.25f, blackCol);
         }
 
-        // Crisp 1-decimal label directly to the left of the ring in bold Pusab with black outline
-        std::string txt = fmt::format("{:.1f}", std::clamp(windowFloat, 0.1f, static_cast<float>(kMaxTrackedWindow)));
+        // Crisp integer frame count label directly to the left of the ring in bold Pusab with black outline
+        int wInt = std::clamp(static_cast<int>(std::lround(windowFloat)), 1, kMaxTrackedWindow);
+        std::string txt = fmt::format("{}", wInt);
         if (auto* lbl = cocos2d::CCLabelBMFont::create(txt.c_str(), "bigFont.fnt")) {
             lbl->setColor(color);
             lbl->setScale(0.48f);
@@ -1775,120 +1776,63 @@ static void commitMeasuredJob(ProbeJob const& job, ProbeRunnerState const& r) {
     // If an input never failed on EITHER side (even when clamped by adjacent inputs in rapid spam),
     // it has no real timing window and must be excluded cleanly.
     if ((!r.earlyFailed && !r.lateFailed) ||
-        intWindow > kMaxTrackedWindow + 1) {
+        intWindow <= 0 ||
+        intWindow > kMaxTrackedWindow) {
         entry.earlyFrames = r.earlyPass;
         entry.lateFrames = r.latePass;
         entry.window = intWindow;
         entry.windowFloat = static_cast<float>(intWindow);
         entry.excluded = true;
     } else {
-        float wf = std::max(0.1f, r.tLate - r.tEarly);
-        wf = std::round(wf * 10.0f) * 0.1f;
-        if (wf < 0.1f) wf = 0.1f;
-
         entry.earlyFrames = r.earlyPass;
         entry.lateFrames = r.latePass;
-        entry.windowFloat = wf;
-        entry.window = std::max(1, static_cast<int>(std::ceil(wf - 1e-4f)));
-        entry.excluded = (wf <= 0.0f || wf > static_cast<float>(kMaxTrackedWindow) + 0.001f);
+        entry.window = std::max(1, intWindow);
+        entry.windowFloat = static_cast<float>(entry.window);
+        entry.excluded = false;
     }
 
     s_fc.eventToEntryIdx[entry.eventIndex] = s_fc.entries.size();
     s_fc.entries.push_back(entry);
 }
 
-static void startEarlySubPhase(ProbeJob const& job, ProbeRunnerState& r) {
-    r.phase = ProbePhase::EarlySub;
-    r.subTickDelta = r.earlyFailDelta;
-    r.subInitLo = 0.0f;
-    r.subInitHi = (r.earlyFailDelta == 0) ? static_cast<float>(std::clamp(job.eventStepOffset, 0.05, 0.999)) : 1.0f;
-    r.subLo = r.subInitLo;
-    r.subHi = r.subInitHi;
-    r.subEverChanged = false;
-    r.subStep = 0;
-    r.reqDelta = r.subTickDelta;
-    r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
-    r.reqUseSub = true;
-}
-
-static void startLateSubPhase(ProbeJob const& job, ProbeRunnerState& r) {
-    r.phase = ProbePhase::LateSub;
-    r.subTickDelta = r.latePassDelta;
-    r.subInitLo = (r.latePassDelta == 0 && job.eventStepOffset > 0.001)
-        ? static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.95))
-        : 0.0f;
-    r.subInitHi = 1.0f;
-    r.subLo = r.subInitLo;
-    r.subHi = r.subInitHi;
-    r.subEverChanged = false;
-    r.subStep = 0;
-    r.reqDelta = r.subTickDelta;
-    r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
-    r.reqUseSub = true;
-}
-
 static void enterLateSearchPhase(ProbeJob const& job, ProbeRunnerState& r) {
-    if (job.maxDeltaAllowed < 1) {
+    if (job.maxDeltaAllowed < 1 || r.earlyPass + 1 > kMaxTrackedWindow) {
         r.latePass = 0;
         r.lateFailed = false;
-        r.tLate = 1.0f;
-        if (r.earlyFailed && (r.earlyPass + r.latePass + 1 <= kMaxTrackedWindow + 1)) {
-            startEarlySubPhase(job, r);
-        } else {
-            r.tEarly = -static_cast<float>(r.earlyPass);
-            r.phase = ProbePhase::Commit;
-        }
-        return;
-    }
-
-    r.phase = ProbePhase::LateCheckOne;
-    r.reqDelta = 1;
-    r.reqSubAlpha = 0.0f;
-    r.reqUseSub = true;
-}
-
-static void beginSubframeOrCommitPhase(ProbeJob const& job, ProbeRunnerState& r) {
-    int intWindow = r.earlyPass + r.latePass + 1;
-    if ((!r.earlyFailed && !r.lateFailed) ||
-        intWindow > kMaxTrackedWindow + 1) {
         r.phase = ProbePhase::Commit;
         return;
     }
 
-    if (r.earlyFailed) {
-        startEarlySubPhase(job, r);
-        return;
-    }
+    float baseSub = static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999));
+    bool useBaseSub = (job.eventStepOffset > 0.001);
 
-    r.tEarly = -static_cast<float>(r.earlyPass);
-    if (r.lateFailed) {
-        startLateSubPhase(job, r);
-        return;
-    }
+    r.phase = ProbePhase::LateCheckOne;
+    r.reqDelta = 1;
+    r.reqSubAlpha = baseSub;
+    r.reqUseSub = useBaseSub;
+}
 
-    r.tLate = static_cast<float>(r.latePass) + 1.0f;
+static void beginSubframeOrCommitPhase(ProbeJob const& /*job*/, ProbeRunnerState& r) {
     r.phase = ProbePhase::Commit;
 }
 
 static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, bool ok) {
     r.trialActive = false;
 
+    float baseSub = static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999));
+    bool useBaseSub = (job.eventStepOffset > 0.001);
+
     switch (r.phase) {
         case ProbePhase::VerifyZero: {
             if (ok) {
-                if (job.eventStepOffset > 0.001 && job.minDeltaAllowed <= 0) {
-                    r.phase = ProbePhase::CheckZeroFloor;
-                    r.reqDelta = 0;
-                    r.reqSubAlpha = 0.0f;
-                    r.reqUseSub = true;
-                } else if (job.minDeltaAllowed <= -1) {
+                if (job.minDeltaAllowed <= -1) {
                     r.earlyPass = 0;
                     r.earlyFailed = false;
                     r.curExpDelta = -1;
                     r.phase = ProbePhase::EarlyExp;
                     r.reqDelta = -1;
-                    r.reqSubAlpha = 0.0f;
-                    r.reqUseSub = true;
+                    r.reqSubAlpha = baseSub;
+                    r.reqUseSub = useBaseSub;
                 } else {
                     r.earlyPass = 0;
                     r.earlyFailed = false;
@@ -1900,8 +1844,8 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
             if (r.activeSpFrame > 0) {
                 r.poisonedSpFrames.push_back(r.activeSpFrame);
                 r.reqDelta = 0;
-                r.reqSubAlpha = static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999));
-                r.reqUseSub = (job.eventStepOffset > 0.001);
+                r.reqSubAlpha = baseSub;
+                r.reqUseSub = useBaseSub;
                 return;
             }
 
@@ -1913,8 +1857,8 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                     r.activeHorizon = candH;
                     r.poisonedSpFrames.clear();
                     r.reqDelta = 0;
-                    r.reqSubAlpha = static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999));
-                    r.reqUseSub = (job.eventStepOffset > 0.001);
+                    r.reqSubAlpha = baseSub;
+                    r.reqUseSub = useBaseSub;
                     return;
                 }
             }
@@ -1925,32 +1869,10 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
             return;
         }
 
-        case ProbePhase::CheckZeroFloor: {
-            if (!ok) {
-                r.earlyPass = 0;
-                r.earlyFailed = true;
-                r.earlyFailDelta = 0;
-                enterLateSearchPhase(job, r);
-            } else if (job.minDeltaAllowed <= -1) {
-                r.earlyPass = 0;
-                r.earlyFailed = false;
-                r.curExpDelta = -1;
-                r.phase = ProbePhase::EarlyExp;
-                r.reqDelta = -1;
-                r.reqSubAlpha = 0.0f;
-                r.reqUseSub = true;
-            } else {
-                r.earlyPass = 0;
-                r.earlyFailed = false;
-                enterLateSearchPhase(job, r);
-            }
-            return;
-        }
-
         case ProbePhase::EarlyExp: {
             if (ok) {
                 r.earlyPass = -r.curExpDelta;
-                if (r.curExpDelta <= job.minDeltaAllowed) {
+                if (r.earlyPass + 1 > kMaxTrackedWindow || r.curExpDelta <= job.minDeltaAllowed) {
                     r.earlyFailed = false;
                     enterLateSearchPhase(job, r);
                     return;
@@ -1958,8 +1880,8 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                 int nextD = std::max(job.minDeltaAllowed, r.curExpDelta * 2);
                 r.curExpDelta = nextD;
                 r.reqDelta = nextD;
-                r.reqSubAlpha = 0.0f;
-                r.reqUseSub = true;
+                r.reqSubAlpha = baseSub;
+                r.reqUseSub = useBaseSub;
             } else {
                 r.binLoInt = r.curExpDelta;     // known failing (negative)
                 r.binHiInt = -r.earlyPass;      // known passing (<= 0)
@@ -1971,8 +1893,8 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                     int mid = r.binLoInt + (r.binHiInt - r.binLoInt) / 2;
                     r.phase = ProbePhase::EarlyBin;
                     r.reqDelta = mid;
-                    r.reqSubAlpha = 0.0f;
-                    r.reqUseSub = true;
+                    r.reqSubAlpha = baseSub;
+                    r.reqUseSub = useBaseSub;
                 }
             }
             return;
@@ -1992,8 +1914,8 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
             } else {
                 int mid = r.binLoInt + (r.binHiInt - r.binLoInt) / 2;
                 r.reqDelta = mid;
-                r.reqSubAlpha = 0.0f;
-                r.reqUseSub = true;
+                r.reqSubAlpha = baseSub;
+                r.reqUseSub = useBaseSub;
             }
             return;
         }
@@ -2004,52 +1926,46 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                 r.lateFailed = true;
                 r.latePassDelta = 0;
                 beginSubframeOrCommitPhase(job, r);
-                if (r.phase == ProbePhase::Commit) {
-                    commitMeasuredJob(job, r);
-                    s_fc.activeJobIdx++;
-                    r.initialized = false;
-                }
+                commitMeasuredJob(job, r);
+                s_fc.activeJobIdx++;
+                r.initialized = false;
                 return;
             }
 
             r.latePass = 1;
-            if (r.earlyPass + r.latePass + 1 > kMaxTrackedWindow + 1 || job.maxDeltaAllowed <= 1) {
+            if (r.earlyPass + r.latePass + 1 > kMaxTrackedWindow || job.maxDeltaAllowed <= 1) {
                 r.lateFailed = false;
                 beginSubframeOrCommitPhase(job, r);
-                if (r.phase == ProbePhase::Commit) {
-                    commitMeasuredJob(job, r);
-                    s_fc.activeJobIdx++;
-                    r.initialized = false;
-                }
+                commitMeasuredJob(job, r);
+                s_fc.activeJobIdx++;
+                r.initialized = false;
                 return;
             }
 
             r.curExpDelta = std::min(job.maxDeltaAllowed, 2);
             r.phase = ProbePhase::LateExp;
             r.reqDelta = r.curExpDelta;
-            r.reqSubAlpha = 0.0f;
-            r.reqUseSub = true;
+            r.reqSubAlpha = baseSub;
+            r.reqUseSub = useBaseSub;
             return;
         }
 
         case ProbePhase::LateExp: {
             if (ok) {
                 r.latePass = r.curExpDelta;
-                if (r.earlyPass + r.latePass + 1 > kMaxTrackedWindow + 1 || r.curExpDelta >= job.maxDeltaAllowed) {
+                if (r.earlyPass + r.latePass + 1 > kMaxTrackedWindow || r.curExpDelta >= job.maxDeltaAllowed) {
                     r.lateFailed = false;
                     beginSubframeOrCommitPhase(job, r);
-                    if (r.phase == ProbePhase::Commit) {
-                        commitMeasuredJob(job, r);
-                        s_fc.activeJobIdx++;
-                        r.initialized = false;
-                    }
+                    commitMeasuredJob(job, r);
+                    s_fc.activeJobIdx++;
+                    r.initialized = false;
                     return;
                 }
                 int nextD = std::min(job.maxDeltaAllowed, r.curExpDelta * 2);
                 r.curExpDelta = nextD;
                 r.reqDelta = nextD;
-                r.reqSubAlpha = 0.0f;
-                r.reqUseSub = true;
+                r.reqSubAlpha = baseSub;
+                r.reqUseSub = useBaseSub;
             } else {
                 r.binLoInt = r.latePass;    // known passing (>= 1)
                 r.binHiInt = r.curExpDelta; // known failing (> latePass)
@@ -2057,17 +1973,15 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                     r.lateFailed = true;
                     r.latePassDelta = r.binLoInt;
                     beginSubframeOrCommitPhase(job, r);
-                    if (r.phase == ProbePhase::Commit) {
-                        commitMeasuredJob(job, r);
-                        s_fc.activeJobIdx++;
-                        r.initialized = false;
-                    }
+                    commitMeasuredJob(job, r);
+                    s_fc.activeJobIdx++;
+                    r.initialized = false;
                 } else {
                     int mid = r.binLoInt + (r.binHiInt - r.binLoInt) / 2;
                     r.phase = ProbePhase::LateBin;
                     r.reqDelta = mid;
-                    r.reqSubAlpha = 0.0f;
-                    r.reqUseSub = true;
+                    r.reqSubAlpha = baseSub;
+                    r.reqUseSub = useBaseSub;
                 }
             }
             return;
@@ -2084,69 +1998,21 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                 r.lateFailed = true;
                 r.latePassDelta = r.binLoInt;
                 beginSubframeOrCommitPhase(job, r);
-                if (r.phase == ProbePhase::Commit) {
-                    commitMeasuredJob(job, r);
-                    s_fc.activeJobIdx++;
-                    r.initialized = false;
-                }
+                commitMeasuredJob(job, r);
+                s_fc.activeJobIdx++;
+                r.initialized = false;
             } else {
                 int mid = r.binLoInt + (r.binHiInt - r.binLoInt) / 2;
                 r.reqDelta = mid;
-                r.reqSubAlpha = 0.0f;
-                r.reqUseSub = true;
+                r.reqSubAlpha = baseSub;
+                r.reqUseSub = useBaseSub;
             }
             return;
         }
 
-        case ProbePhase::EarlySub: {
-            if (ok) {
-                r.subHi = r.reqSubAlpha;
-                r.subEverChanged = true;
-            } else {
-                r.subLo = r.reqSubAlpha;
-            }
-            r.subStep++;
-            if (r.subStep < kSubframeBinarySteps) {
-                r.reqDelta = r.subTickDelta;
-                r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
-                r.reqUseSub = true;
-                return;
-            }
-            float earlyEdge = r.subEverChanged ? (0.5f * (r.subLo + r.subHi)) : r.subInitHi;
-            r.tEarly = static_cast<float>(r.subTickDelta) + earlyEdge;
-            if (r.lateFailed) {
-                startLateSubPhase(job, r);
-                return;
-            }
-            r.tLate = static_cast<float>(r.latePass) + 1.0f;
-            commitMeasuredJob(job, r);
-            s_fc.activeJobIdx++;
-            r.initialized = false;
-            return;
-        }
-
-        case ProbePhase::LateSub: {
-            if (ok) {
-                r.subLo = r.reqSubAlpha;
-            } else {
-                r.subHi = r.reqSubAlpha;
-                r.subEverChanged = true;
-            }
-            r.subStep++;
-            if (r.subStep < kSubframeBinarySteps) {
-                r.reqDelta = r.subTickDelta;
-                r.reqSubAlpha = 0.5f * (r.subLo + r.subHi);
-                r.reqUseSub = true;
-                return;
-            }
-            float lateEdge = r.subEverChanged ? (0.5f * (r.subLo + r.subHi)) : r.subInitHi;
-            r.tLate = static_cast<float>(r.subTickDelta) + lateEdge;
-            commitMeasuredJob(job, r);
-            s_fc.activeJobIdx++;
-            r.initialized = false;
-            return;
-        }
-
+        case ProbePhase::CheckZeroFloor:
+        case ProbePhase::EarlySub:
+        case ProbePhase::LateSub:
         case ProbePhase::Commit:
         default:
             commitMeasuredJob(job, r);
@@ -2555,9 +2421,45 @@ void stepAnalysis() {
             }
         }
 
-        // Resolve valid horizon span for every ProbeJob based on real Baseline trail
+        // Resolve valid horizon span for every ProbeJob based on real Baseline trail & gamemode
         for (auto& job : s_fc.probeJobs) {
             if (job.forceExcluded) continue;
+
+            bool isWaveOrShip = false;
+            if (job.eventFrame >= 0 && static_cast<size_t>(job.eventFrame) < s_fc.baselineTrail.size() &&
+                s_fc.baselineTrail[static_cast<size_t>(job.eventFrame)].valid) {
+                uint32_t m = s_fc.baselineTrail[static_cast<size_t>(job.eventFrame)].modeMask;
+                isWaveOrShip = (m & ((1u << 0) | (1u << 3))) != 0; // Ship or Wave
+            }
+
+            if (!isWaveOrShip) {
+                // Non-Wave/Ship (Cube, Robot, Ball, UFO, Spider) jumps take ~80-110 ticks to land,
+                // especially at 3x/4x speed; do not cut horizon short at an intermediate nextPush
+                // unless the player enters a Wave or Ship portal mid-arc.
+                int fullHorizon = std::min(s_fc.baselineMaxValidTick, job.eventFrame + std::min(120, kMaxHorizonTicks));
+                int portalFrame = -1;
+                for (int f = job.eventFrame + 1; f <= fullHorizon && static_cast<size_t>(f) < s_fc.baselineTrail.size(); ++f) {
+                    auto const& bp = s_fc.baselineTrail[static_cast<size_t>(f)];
+                    if (bp.valid && ((bp.modeMask & ((1u << 0) | (1u << 3))) != 0)) {
+                        portalFrame = f;
+                        break;
+                    }
+                }
+                if (portalFrame > 0) {
+                    int hAfterPortal = fullHorizon;
+                    for (size_t n = job.eventIndex + 1; n < evs.size(); ++n) {
+                        if (evs[n].down && evs[n].frame >= portalFrame) {
+                            hAfterPortal = std::min(hAfterPortal, evs[n].frame + 16);
+                            break;
+                        }
+                    }
+                    int minPortalH = std::min(s_fc.baselineMaxValidTick, portalFrame + 16);
+                    job.horizonFrame = std::max(hAfterPortal, minPortalH);
+                } else {
+                    job.horizonFrame = fullHorizon;
+                }
+            }
+
             int minReqEnd = s_fc.baselineReachedEnd ? (job.eventFrame + 1) : (job.eventFrame + 4);
             int h = std::min(job.horizonFrame, s_fc.baselineMaxValidTick);
             while (h >= minReqEnd &&
