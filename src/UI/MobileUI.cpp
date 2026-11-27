@@ -337,13 +337,36 @@ static std::string getHackDescription(std::string const& key, std::string const&
     return fmt::format("Toggles {}.", label);
 }
 
+static void disableInteractiveSubtree(CCNode* root) {
+    if (!root) return;
+    if (auto* ti = typeinfo_cast<TextInput*>(root)) {
+        ti->unfocus();
+        ti->setCallback(nullptr);
+        ti->setEnterCallback(nullptr);
+    }
+    if (auto* menu = typeinfo_cast<CCMenu*>(root)) {
+        menu->setEnabled(false);
+        menu->setTouchEnabled(false);
+    } else if (auto* layer = typeinfo_cast<CCLayer*>(root)) {
+        layer->setTouchEnabled(false);
+        layer->setKeypadEnabled(false);
+    }
+    if (auto* children = root->getChildren()) {
+        for (unsigned int i = 0; i < children->count(); ++i) {
+            if (auto* ch = static_cast<CCNode*>(children->objectAtIndex(i))) {
+                disableInteractiveSubtree(ch);
+            }
+        }
+    }
+}
+
 template <typename PopupT>
 static void safeClosePopupDeferred(PopupT* pop) {
-    if (!pop) return;
+    if (!pop || pop->isClosing()) return;
+    pop->markClosing();
     geode::WeakRef<PopupT> self(pop);
     pop->setVisible(false);
-    pop->setTouchEnabled(false);
-    pop->setKeypadEnabled(false);
+    disableInteractiveSubtree(pop);
     geode::Loader::get()->queueInMainThread([self]() {
         if (auto p = self.lock()) {
             p->onClose(nullptr);
@@ -351,9 +374,27 @@ static void safeClosePopupDeferred(PopupT* pop) {
     });
 }
 
+template <typename PopupT>
+static bool isPopupTypeOpen() {
+    auto* scene = CCScene::get();
+    if (!scene) return false;
+    auto* children = scene->getChildren();
+    if (!children) return false;
+    for (unsigned int i = 0; i < children->count(); ++i) {
+        if (auto* match = typeinfo_cast<PopupT*>(static_cast<CCNode*>(children->objectAtIndex(i)))) {
+            if (!match->isClosing()) return true;
+        }
+    }
+    return false;
+}
+
 class AxisInfoPopup : public geode::Popup {
 public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
     static AxisInfoPopup* create(std::string const& title, std::string const& description) {
+        if (isPopupTypeOpen<AxisInfoPopup>()) return nullptr;
         auto* ret = new AxisInfoPopup();
         if (ret && ret->initInfo(title, description)) {
             ret->autorelease();
@@ -363,7 +404,18 @@ public:
         return nullptr;
     }
 
+    void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
+        disableInteractiveSubtree(this);
+        Popup::onClose(sender);
+    }
+
 protected:
+    bool m_closing = false;
+    bool m_closed = false;
+
     bool initInfo(std::string const& title, std::string const& description) {
         if (!Popup::init(320.0f, 166.0f)) return false;
         m_bgSprite->setVisible(false);
@@ -450,8 +502,9 @@ protected:
         okLbl->setScale(0.40f);
         okLbl->setColor({20, 20, 34});
         okSpr->addChildAtPosition(okLbl, Anchor::Center);
-        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this](auto) {
-            safeClosePopupDeferred(this);
+        geode::WeakRef<AxisInfoPopup> self(this);
+        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self](auto) {
+            if (auto p = self.lock()) safeClosePopupDeferred(p.data());
         });
         okMenu->addChildAtPosition(okBtn, Anchor::Center);
         m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 18.0f});
@@ -462,12 +515,16 @@ protected:
 
 class AxisConfirmPopup : public geode::Popup {
 public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
     static AxisConfirmPopup* create(
         std::string const& title,
         std::string const& message,
         std::string const& confirmText,
         std::function<void()> onConfirm
     ) {
+        if (isPopupTypeOpen<AxisConfirmPopup>()) return nullptr;
         auto* ret = new AxisConfirmPopup();
         if (ret && ret->initConfirm(title, message, confirmText, std::move(onConfirm))) {
             ret->autorelease();
@@ -477,7 +534,18 @@ public:
         return nullptr;
     }
 
+    void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
+        disableInteractiveSubtree(this);
+        Popup::onClose(sender);
+    }
+
 protected:
+    bool m_closing = false;
+    bool m_closed = false;
+
     bool initConfirm(
         std::string const& title,
         std::string const& message,
@@ -518,6 +586,7 @@ protected:
         btnMenu->setContentSize({230.0f, 28.0f});
         m_mainLayer->addChildAtPosition(btnMenu, Anchor::Bottom, {0.0f, 20.0f});
 
+        geode::WeakRef<AxisConfirmPopup> self(this);
         auto* cancelSpr = NineSlice::create("square02b_001.png");
         cancelSpr->setContentSize({96.0f, 25.0f});
         cancelSpr->setColor(getCardBgColor(false));
@@ -525,8 +594,8 @@ protected:
         cancelLbl->setScale(0.37f);
         cancelLbl->setColor({235, 238, 250});
         cancelSpr->addChildAtPosition(cancelLbl, Anchor::Center);
-        auto* cancelBtn = CCMenuItemExt::createSpriteExtra(cancelSpr, [this](auto) {
-            safeClosePopupDeferred(this);
+        auto* cancelBtn = CCMenuItemExt::createSpriteExtra(cancelSpr, [self](auto) {
+            if (auto p = self.lock()) safeClosePopupDeferred(p.data());
         });
         btnMenu->addChildAtPosition(cancelBtn, Anchor::Left, {52.0f, 0.0f});
 
@@ -537,15 +606,16 @@ protected:
         okLbl->setScale(0.37f);
         okLbl->setColor({255, 255, 255});
         okSpr->addChildAtPosition(okLbl, Anchor::Center);
-        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this, onConfirm](auto) {
-            geode::WeakRef<AxisConfirmPopup> self(this);
+        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self, onConfirm](auto) {
+            auto p = self.lock();
+            if (!p || p->isClosing()) return;
+            p->markClosing();
+            p->setVisible(false);
+            disableInteractiveSubtree(p.data());
             auto cb = onConfirm;
-            this->setVisible(false);
-            this->setTouchEnabled(false);
-            this->setKeypadEnabled(false);
             geode::Loader::get()->queueInMainThread([self, cb = std::move(cb)]() mutable {
-                if (auto p = self.lock()) {
-                    p->onClose(nullptr);
+                if (auto pp = self.lock()) {
+                    pp->onClose(nullptr);
                 }
                 if (cb) {
                     geode::Loader::get()->queueInMainThread([cb = std::move(cb)]() mutable {
@@ -574,6 +644,9 @@ static int s_selectedTabIndex = 1; // 0 = Favorites, 1 = Level (opened by defaul
 // ============================================================================
 class AxisValueEditPopup : public geode::Popup {
 public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
     static AxisValueEditPopup* create(
         std::string const& title,
         float currentVal,
@@ -583,6 +656,7 @@ public:
         int decimals,
         std::function<void(float)> onApply
     ) {
+        if (isPopupTypeOpen<AxisValueEditPopup>()) return nullptr;
         auto* ret = new AxisValueEditPopup();
         if (ret && ret->initValue(title, currentVal, minVal, maxVal, isInt, decimals, std::move(onApply))) {
             ret->autorelease();
@@ -592,11 +666,26 @@ public:
         return nullptr;
     }
 
+    void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
+        if (m_input) {
+            m_input->unfocus();
+            m_input->setCallback(nullptr);
+            m_input->setEnterCallback(nullptr);
+        }
+        disableInteractiveSubtree(this);
+        Popup::onClose(sender);
+    }
+
 protected:
     TextInput* m_input = nullptr;
     float m_min = 0.0f;
     float m_max = 1.0f;
     bool m_isInt = false;
+    bool m_closing = false;
+    bool m_closed = false;
     std::function<void(float)> m_onApply;
 
     bool initValue(
@@ -649,8 +738,9 @@ protected:
         okLbl->setColor({20, 20, 34});
         okSpr->addChildAtPosition(okLbl, Anchor::Center);
 
-        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this](auto) {
-            applyAndClose();
+        geode::WeakRef<AxisValueEditPopup> self(this);
+        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self](auto) {
+            if (auto p = self.lock()) p->applyAndClose();
         });
         okMenu->addChildAtPosition(okBtn, Anchor::Center);
         m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 20.0f});
@@ -663,20 +753,22 @@ protected:
     }
 
     void applyAndClose() {
+        if (m_closing) return;
+        m_closing = true;
         geode::WeakRef<AxisValueEditPopup> self(this);
         std::string s;
         if (m_input) {
             s = m_input->getString();
             m_input->unfocus();
             m_input->setCallback(nullptr);
+            m_input->setEnterCallback(nullptr);
         }
         auto cb = std::move(m_onApply);
         float minV = m_min;
         float maxV = m_max;
         bool isInt = m_isInt;
         this->setVisible(false);
-        this->setTouchEnabled(false);
-        this->setKeypadEnabled(false);
+        disableInteractiveSubtree(this);
         geode::Loader::get()->queueInMainThread([self, cb = std::move(cb), s = std::move(s), minV, maxV, isInt]() mutable {
             if (auto p = self.lock()) {
                 p->onClose(nullptr);
@@ -696,12 +788,16 @@ protected:
 
 class AxisTextEditPopup : public geode::Popup {
 public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
     static AxisTextEditPopup* create(
         std::string const& title,
         std::string const& initialText,
         std::string const& placeholder,
         std::function<void(std::string const&)> onApply
     ) {
+        if (isPopupTypeOpen<AxisTextEditPopup>()) return nullptr;
         auto* ret = new AxisTextEditPopup();
         if (ret && ret->initText(title, initialText, placeholder, std::move(onApply))) {
             ret->autorelease();
@@ -711,8 +807,23 @@ public:
         return nullptr;
     }
 
+    void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
+        if (m_input) {
+            m_input->unfocus();
+            m_input->setCallback(nullptr);
+            m_input->setEnterCallback(nullptr);
+        }
+        disableInteractiveSubtree(this);
+        Popup::onClose(sender);
+    }
+
 protected:
     TextInput* m_input = nullptr;
+    bool m_closing = false;
+    bool m_closed = false;
     std::function<void(std::string const&)> m_onApply;
 
     bool initText(
@@ -757,22 +868,24 @@ protected:
         okLbl->setColor({20, 20, 34});
         okSpr->addChildAtPosition(okLbl, Anchor::Center, {7.0f, 0.0f});
 
-        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [this](auto) {
-            geode::WeakRef<AxisTextEditPopup> self(this);
+        geode::WeakRef<AxisTextEditPopup> self(this);
+        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self](auto) {
+            auto p = self.lock();
+            if (!p || p->isClosing()) return;
+            p->markClosing();
             std::string val;
-            if (m_input) {
-                val = m_input->getString();
-                m_input->unfocus();
-                m_input->setCallback(nullptr);
-                m_input->setEnterCallback(nullptr);
+            if (p->m_input) {
+                val = p->m_input->getString();
+                p->m_input->unfocus();
+                p->m_input->setCallback(nullptr);
+                p->m_input->setEnterCallback(nullptr);
             }
-            auto cb = std::move(m_onApply);
-            this->setVisible(false);
-            this->setTouchEnabled(false);
-            this->setKeypadEnabled(false);
+            auto cb = std::move(p->m_onApply);
+            p->setVisible(false);
+            disableInteractiveSubtree(p.data());
             geode::Loader::get()->queueInMainThread([self, cb = std::move(cb), val = std::move(val)]() mutable {
-                if (auto p = self.lock()) {
-                    p->Popup::onClose(nullptr);
+                if (auto pp = self.lock()) {
+                    pp->onClose(nullptr);
                 }
                 if (cb) {
                     geode::Loader::get()->queueInMainThread([cb = std::move(cb), val = std::move(val)]() mutable {
@@ -790,24 +903,19 @@ protected:
         }
         return true;
     }
-
-    void onClose(CCObject* sender) override {
-        if (m_input) {
-            m_input->unfocus();
-            m_input->setCallback(nullptr);
-            m_input->setEnterCallback(nullptr);
-        }
-        Popup::onClose(sender);
-    }
 };
 
 class AxisPositionPickerPopup : public geode::Popup {
 public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
     static AxisPositionPickerPopup* create(
         std::string const& labelTitle,
         std::string const& posKey,
         std::function<void(int)> onPicked = nullptr
     ) {
+        if (isPopupTypeOpen<AxisPositionPickerPopup>()) return nullptr;
         auto* ret = new AxisPositionPickerPopup();
         if (ret && ret->initPicker(labelTitle, posKey, std::move(onPicked))) {
             ret->autorelease();
@@ -817,7 +925,18 @@ public:
         return nullptr;
     }
 
+    void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
+        disableInteractiveSubtree(this);
+        Popup::onClose(sender);
+    }
+
 protected:
+    bool m_closing = false;
+    bool m_closed = false;
+
     bool initPicker(
         std::string const& labelTitle,
         std::string const& posKey,
@@ -876,6 +995,7 @@ protected:
         constexpr float cellH = 33.0f;
         constexpr float gap = 5.0f;
 
+        geode::WeakRef<AxisPositionPickerPopup> self(this);
         for (int r = 0; r < 3; ++r) {
             for (int c = 0; c < 3; ++c) {
                 int cell = r * 3 + c;
@@ -892,11 +1012,13 @@ protected:
                 cLbl->setColor(active ? ccColor3B{20, 20, 34} : ccColor3B{235, 238, 250});
                 spr->addChildAtPosition(cLbl, Anchor::Center);
 
-                auto* btn = CCMenuItemExt::createSpriteExtra(spr, [this, posKey, targetPos, onPicked](auto) {
+                auto* btn = CCMenuItemExt::createSpriteExtra(spr, [self, posKey, targetPos, onPicked](auto) {
+                    auto p = self.lock();
+                    if (!p || p->isClosing()) return;
                     Config::get().setInt(posKey, targetPos);
                     Config::get().markDirty();
                     auto cb = onPicked;
-                    safeClosePopupDeferred(this);
+                    safeClosePopupDeferred(p.data());
                     if (cb) {
                         geode::Loader::get()->queueInMainThread([cb = std::move(cb), targetPos]() {
                             cb(targetPos);
@@ -1017,7 +1139,7 @@ protected:
     }
 
     void updateFromTouch(CCTouch* touch) {
-        if (!touch) return;
+        if (!touch || !this->isTouchEnabled()) return;
         CCPoint local = this->convertToNodeSpace(touch->getLocation());
         float usable = std::max(1.0f, m_width - 12.0f);
         m_t = std::clamp((local.x - 6.0f) / usable, 0.0f, 1.0f);
@@ -1026,7 +1148,7 @@ protected:
     }
 
     bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
-        if (!touch || !this->isVisible()) return false;
+        if (!touch || !this->isVisible() || !this->isTouchEnabled()) return false;
         // Walk ancestors to make sure parent scroll/popup is visible
         for (CCNode* p = this->getParent(); p; p = p->getParent()) {
             if (!p->isVisible()) return false;
@@ -1042,7 +1164,7 @@ protected:
     }
 
     void ccTouchMoved(CCTouch* touch, CCEvent*) override {
-        if (!m_dragging) return;
+        if (!m_dragging || !this->isTouchEnabled()) return;
         updateFromTouch(touch);
     }
 
@@ -1050,6 +1172,7 @@ protected:
         if (!m_dragging) return;
         m_dragging = false;
         if (m_thumb) m_thumb->setScale(0.62f);
+        if (!this->isTouchEnabled()) return;
         updateFromTouch(touch);
         if (m_onEnd) m_onEnd(getRangedValue());
     }
@@ -1775,7 +1898,11 @@ private:
 // ============================================================================
 class AxisMobileOptionsPopup : public geode::Popup {
 public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
     static AxisMobileOptionsPopup* create(std::string const& title, OptionsBuilderFn builder) {
+        if (isPopupTypeOpen<AxisMobileOptionsPopup>()) return nullptr;
         auto* ret = new AxisMobileOptionsPopup();
         if (ret && ret->initWithBuilder(title, std::move(builder))) {
             ret->autorelease();
@@ -1785,7 +1912,20 @@ public:
         return nullptr;
     }
 
+    void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
+        disableInteractiveSubtree(this);
+        Config::get().flushSave(true);
+        refreshLabelsListBadges();
+        Popup::onClose(sender);
+    }
+
 protected:
+    bool m_closing = false;
+    bool m_closed = false;
+
     bool initWithBuilder(std::string const& title, OptionsBuilderFn builder) {
         if (!Popup::init(370.0f, 236.0f)) return false;
 
@@ -1838,12 +1978,6 @@ protected:
         m_mainLayer->addChild(scrollbar, 3);
 
         return true;
-    }
-
-    void onClose(CCObject* sender) override {
-        Config::get().flushSave(true);
-        refreshLabelsListBadges();
-        Popup::onClose(sender);
     }
 };
 
@@ -2931,6 +3065,9 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
 // ============================================================================
 class AxisMobileMenu : public geode::Popup {
 public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
     static AxisMobileMenu* create() {
         auto* ret = new AxisMobileMenu();
         if (ret && ret->initMobile()) {
@@ -2942,9 +3079,11 @@ public:
     }
 
     void closeNow() {
+        if (m_closing) return;
         if (auto inp = m_searchInput.lock()) {
             inp->unfocus();
             inp->setCallback(nullptr);
+            inp->setEnterCallback(nullptr);
         }
         m_searchInput = {};
         if (s_activeMenu == this) s_activeMenu = nullptr;
@@ -2971,6 +3110,8 @@ protected:
     NineSlice* m_sidebarBg = nullptr;
     NineSlice* m_contentBg = nullptr;
     bool m_searchMode = false;
+    bool m_closing = false;
+    bool m_closed = false;
     std::string m_searchQuery;
     geode::WeakRef<TextInput> m_searchInput;
 
@@ -3362,6 +3503,7 @@ protected:
     }
 
     void openSearchView() {
+        if (m_closing) return;
         m_searchMode = true;
         updateTabHighlights();
         if (m_headerSubtitle) m_headerSubtitle->setString("Search");
@@ -3369,8 +3511,10 @@ protected:
         if (auto oldInp = m_searchInput.lock()) {
             oldInp->unfocus();
             oldInp->setCallback(nullptr);
+            oldInp->setEnterCallback(nullptr);
         }
         m_searchInput = {};
+        disableInteractiveSubtree(m_contentHost);
         m_contentHost->removeAllChildren();
 
         CCSize hostSize = m_contentHost->getContentSize();
@@ -3379,7 +3523,7 @@ protected:
         searchInput->setString(m_searchQuery);
         searchInput->setPosition({hostSize.width * 0.5f, hostSize.height - 17.0f});
         m_contentHost->addChild(searchInput, 4);
-        m_searchInput = searchInput;
+        m_searchInput = geode::WeakRef<TextInput>(searchInput);
 
         CCSize listSize{hostSize.width - 10.0f, hostSize.height - 38.0f};
         auto* scroll = ScrollLayer::create(listSize);
@@ -3398,7 +3542,8 @@ protected:
         auto populateResults = [self, weakScroll, listSize](std::string const& query) {
             auto p = self.lock();
             auto sc = weakScroll.lock();
-            if (!p || !sc || !sc->m_contentLayer) return;
+            if (!p || p->isClosing() || !p->m_searchMode || !sc || !sc->m_contentLayer) return;
+            disableInteractiveSubtree(sc->m_contentLayer);
             sc->m_contentLayer->removeAllChildren();
             {
                 MobileContentBuilder builder(sc->m_contentLayer, listSize.width - 6.0f);
@@ -3413,7 +3558,7 @@ protected:
                     auto onChg = h.onChanged;
                     builder.addToggle(h.label, h.key, h.optionsFn, [self, onChg](bool v) {
                         if (onChg) onChg(v);
-                        if (auto menuPtr = self.lock()) menuPtr->updateStatusBadge();
+                        if (auto menuPtr = self.lock(); menuPtr && !menuPtr->isClosing()) menuPtr->updateStatusBadge();
                     });
                     shown++;
                     if (needle.empty() && shown >= 24) break;
@@ -3430,15 +3575,15 @@ protected:
         populateResults(m_searchQuery);
 
         searchInput->setCallback([self, populateResults](std::string const& text) {
-            if (auto p = self.lock()) {
-                p->m_searchQuery = text;
-            }
+            auto p = self.lock();
+            if (!p || p->isClosing()) return;
+            p->m_searchQuery = text;
             populateResults(text);
         });
     }
 
     void selectTab(int idx) {
-        if (m_tabs.empty()) return;
+        if (m_closing || m_tabs.empty()) return;
         m_searchMode = false;
         idx = std::clamp(idx, 0, static_cast<int>(m_tabs.size()) - 1);
         s_selectedTabIndex = idx;
@@ -3453,8 +3598,10 @@ protected:
         if (auto oldInp = m_searchInput.lock()) {
             oldInp->unfocus();
             oldInp->setCallback(nullptr);
+            oldInp->setEnterCallback(nullptr);
         }
         m_searchInput = {};
+        disableInteractiveSubtree(m_contentHost);
         m_contentHost->removeAllChildren();
         CCSize hostSize = m_contentHost->getContentSize();
         CCSize listSize{hostSize.width - 10.0f, hostSize.height - 6.0f};
@@ -3627,11 +3774,16 @@ protected:
 
 public:
     void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
         if (auto inp = m_searchInput.lock()) {
             inp->unfocus();
             inp->setCallback(nullptr);
+            inp->setEnterCallback(nullptr);
         }
         m_searchInput = {};
+        disableInteractiveSubtree(this);
         Config::get().flushSave(true);
         if (s_activeMenu == this) {
             s_activeMenu = nullptr;
@@ -3646,6 +3798,9 @@ public:
 // ============================================================================
 class AxisMacroPopup : public geode::Popup {
 public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
     static AxisMacroPopup* create() {
         auto* ret = new AxisMacroPopup();
         if (ret && ret->initStudio()) {
@@ -3663,6 +3818,8 @@ protected:
     CCLabelBMFont* m_fileLbl = nullptr;
     CCLabelBMFont* m_libHeaderLbl = nullptr;
     ScrollLayer* m_libScroll = nullptr;
+    bool m_closing = false;
+    bool m_closed = false;
 
     NineSlice* m_segBg[3] = {nullptr, nullptr, nullptr}; // 0=Stop, 1=Rec, 2=Play
     CCLabelBMFont* m_segLbl[3] = {nullptr, nullptr, nullptr};
@@ -3837,7 +3994,8 @@ protected:
     }
 
     void rebuildLibrary() {
-        if (!m_libScroll) return;
+        if (m_closing || !m_libScroll) return;
+        disableInteractiveSubtree(m_libScroll->m_contentLayer);
         m_libScroll->m_contentLayer->removeAllChildren();
 
         auto files = hacks::listReplays();
@@ -3858,6 +4016,7 @@ protected:
             m_libScroll->m_contentLayer->addChild(emptyRow);
         } else {
             auto acc = getAccentColor();
+            geode::WeakRef<AxisMacroPopup> self(this);
             for (auto const& f : files) {
                 bool sel = (f == cur);
                 auto* menu = CCMenu::create();
@@ -3882,14 +4041,15 @@ protected:
                 loadLbl->setScale(0.28f);
                 loadLbl->setColor(sel ? ccColor3B{20, 20, 34} : ccColor3B{240, 242, 252});
                 loadBg->addChildAtPosition(loadLbl, Anchor::Center);
-                auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [this, f](auto) {
-                    geode::WeakRef<AxisMacroPopup> self(this);
-                    std::string fname = f;
+                std::string fname = f;
+                auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [self, fname](auto) {
                     geode::Loader::get()->queueInMainThread([self, fname]() {
+                        auto p = self.lock();
+                        if (!p || p->isClosing()) return;
                         Config::get().setString("replay.filename", fname);
                         Config::get().markDirty();
                         hacks::loadReplay(fname);
-                        if (auto p = self.lock()) p->refreshAll();
+                        p->refreshAll();
                     });
                 });
                 menu->addChildAtPosition(loadBtn, Anchor::Right, {-66.0f, 0.0f});
@@ -3900,15 +4060,16 @@ protected:
                 if (auto* pIc = makeIconSprite("axis_ic_pencil.png"_spr, 10.0f, acc)) {
                     renBg->addChildAtPosition(pIc, Anchor::Center);
                 }
-                auto* renBtn = CCMenuItemExt::createSpriteExtra(renBg, [this, f](auto) {
-                    geode::WeakRef<AxisMacroPopup> self(this);
+                auto* renBtn = CCMenuItemExt::createSpriteExtra(renBg, [self, fname](auto) {
+                    auto p = self.lock();
+                    if (!p || p->isClosing()) return;
                     if (auto* pop = AxisTextEditPopup::create(
                         "Rename Macro",
-                        f,
-                        f,
-                        [self, f](std::string const& newName) {
-                            hacks::renameReplay(f, newName);
-                            if (auto p = self.lock()) p->refreshAll();
+                        fname,
+                        fname,
+                        [self, fname](std::string const& newName) {
+                            hacks::renameReplay(fname, newName);
+                            if (auto pp = self.lock(); pp && !pp->isClosing()) pp->refreshAll();
                         }
                     )) {
                         pop->show();
@@ -3922,16 +4083,17 @@ protected:
                 if (auto* tIc = makeIconSprite("axis_ic_trash_2.png"_spr, 10.5f, {255, 255, 255})) {
                     delBg->addChildAtPosition(tIc, Anchor::Center);
                 }
-                auto* delBtn = CCMenuItemExt::createSpriteExtra(delBg, [this, f](auto) {
-                    geode::WeakRef<AxisMacroPopup> self(this);
+                auto* delBtn = CCMenuItemExt::createSpriteExtra(delBg, [self, fname](auto) {
+                    auto p = self.lock();
+                    if (!p || p->isClosing()) return;
                     if (auto* pop = AxisConfirmPopup::create(
                         "Delete Macro",
-                        fmt::format("Are you sure you want to delete \"{}\"?", f),
+                        fmt::format("Are you sure you want to delete \"{}\"?", fname),
                         "Delete",
-                        [self, f] {
-                            Config::get().setString("replay.filename", f);
+                        [self, fname] {
+                            Config::get().setString("replay.filename", fname);
                             hacks::deleteCurrentReplay();
-                            if (auto p = self.lock()) p->refreshAll();
+                            if (auto pp = self.lock(); pp && !pp->isClosing()) pp->refreshAll();
                         }
                     )) {
                         pop->show();
@@ -3948,6 +4110,7 @@ protected:
     }
 
     void refreshAll() {
+        if (m_closing) return;
         refreshTransportAndHeader();
         rebuildLibrary();
     }
@@ -4003,10 +4166,10 @@ protected:
 
         geode::WeakRef<AxisMacroPopup> self(this);
         auto* showBtn = makeFlatBtn(86.0f, 20.0f, "Showcases", "axis_ic_timer.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [self] {
-            if (auto p = self.lock()) {
-                if (s_activeMacroPopup == p.data()) s_activeMacroPopup = nullptr;
-                safeClosePopupDeferred(p.data());
-            }
+            auto p = self.lock();
+            if (!p || p->isClosing()) return;
+            if (s_activeMacroPopup == p.data()) s_activeMacroPopup = nullptr;
+            safeClosePopupDeferred(p.data());
             geode::Loader::get()->queueInMainThread([] {
                 MobileUI::get().openPlaybackPopup();
             });
@@ -4020,10 +4183,10 @@ protected:
             closeBg->addChildAtPosition(xIc, Anchor::Center);
         }
         auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [self](auto) {
-            if (auto p = self.lock()) {
-                if (s_activeMacroPopup == p.data()) s_activeMacroPopup = nullptr;
-                safeClosePopupDeferred(p.data());
-            }
+            auto p = self.lock();
+            if (!p || p->isClosing()) return;
+            if (s_activeMacroPopup == p.data()) s_activeMacroPopup = nullptr;
+            safeClosePopupDeferred(p.data());
         });
         topMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
 
@@ -4195,6 +4358,10 @@ protected:
 
 public:
     void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
+        disableInteractiveSubtree(this);
         Config::get().flushSave(true);
         if (s_activeMacroPopup == this) {
             s_activeMacroPopup = nullptr;
@@ -4209,6 +4376,9 @@ public:
 // ============================================================================
 class AxisPlaybackPopup : public geode::Popup {
 public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
     static AxisPlaybackPopup* create() {
         auto* ret = new AxisPlaybackPopup();
         if (ret && ret->initStudio()) {
@@ -4241,6 +4411,8 @@ private:
 
     std::string m_selectedMacro;
     bool m_wasAnalyzing = false;
+    bool m_closing = false;
+    bool m_closed = false;
 
     CCMenuItemSpriteExtra* makeFlatBtn(
         float w,
@@ -4356,7 +4528,8 @@ private:
     }
 
     void rebuildMacroSelector() {
-        if (!m_macroScroll) return;
+        if (m_closing || !m_macroScroll) return;
+        disableInteractiveSubtree(m_macroScroll->m_contentLayer);
         m_macroScroll->m_contentLayer->removeAllChildren();
 
         auto macros = hacks::listReplays();
@@ -4387,6 +4560,7 @@ private:
             m_macroScroll->m_contentLayer->addChild(row);
         } else {
             auto acc = getAccentColor();
+            geode::WeakRef<AxisPlaybackPopup> self(this);
             for (auto const& m : macros) {
                 bool sel = (m == m_selectedMacro);
                 auto* menu = CCMenu::create();
@@ -4403,11 +4577,10 @@ private:
                 lbl->setColor(sel ? ccColor3B{20, 20, 34} : ccColor3B{240, 242, 252});
                 bg->addChildAtPosition(lbl, Anchor::Left, {8.0f, 0.0f});
 
-                auto* btn = CCMenuItemExt::createSpriteExtra(bg, [this, m](auto) {
-                    geode::WeakRef<AxisPlaybackPopup> self(this);
-                    std::string macroName = m;
+                std::string macroName = m;
+                auto* btn = CCMenuItemExt::createSpriteExtra(bg, [self, macroName](auto) {
                     geode::Loader::get()->queueInMainThread([self, macroName]() {
-                        if (auto p = self.lock()) {
+                        if (auto p = self.lock(); p && !p->isClosing()) {
                             p->m_selectedMacro = macroName;
                             p->rebuildMacroSelector();
                         }
@@ -4423,7 +4596,8 @@ private:
     }
 
     void rebuildPlaybacksList() {
-        if (!m_pbScroll) return;
+        if (m_closing || !m_pbScroll) return;
+        disableInteractiveSubtree(m_pbScroll->m_contentLayer);
         m_pbScroll->m_contentLayer->removeAllChildren();
 
         auto pbs = hacks::frame_counter::listPlaybacks();
@@ -4491,8 +4665,10 @@ private:
                 std::string pbName = pb.name;
                 auto* loadBtn = CCMenuItemExt::createSpriteExtra(loadBg, [self, pbName](auto) {
                     geode::Loader::get()->queueInMainThread([self, pbName]() {
+                        auto p = self.lock();
+                        if (!p || p->isClosing()) return;
                         hacks::frame_counter::loadPlayback(pbName, true, true);
-                        if (auto p = self.lock()) p->refreshAll();
+                        p->refreshAll();
                     });
                 });
                 menu->addChildAtPosition(loadBtn, Anchor::Right, {pb.savedToDisk ? -66.0f : -84.0f, 0.0f});
@@ -4505,13 +4681,15 @@ private:
                         saveBg->addChildAtPosition(sIc, Anchor::Center);
                     }
                     auto* saveBtn = CCMenuItemExt::createSpriteExtra(saveBg, [self, pbName](auto) {
+                        auto p = self.lock();
+                        if (!p || p->isClosing()) return;
                         if (auto* pop = AxisTextEditPopup::create(
                             "Save Showcase",
                             pbName,
                             pbName,
                             [self, pbName](std::string const& saveName) {
                                 hacks::frame_counter::saveShowcaseByName(pbName, saveName, true);
-                                if (auto p = self.lock()) p->refreshAll();
+                                if (auto pp = self.lock(); pp && !pp->isClosing()) pp->refreshAll();
                             }
                         )) {
                             pop->show();
@@ -4527,13 +4705,15 @@ private:
                     renBg->addChildAtPosition(pIc, Anchor::Center);
                 }
                 auto* renBtn = CCMenuItemExt::createSpriteExtra(renBg, [self, pbName](auto) {
+                    auto p = self.lock();
+                    if (!p || p->isClosing()) return;
                     if (auto* pop = AxisTextEditPopup::create(
                         "Rename Showcase",
                         pbName,
                         pbName,
                         [self, pbName](std::string const& newName) {
                             hacks::frame_counter::renamePlayback(pbName, newName);
-                            if (auto p = self.lock()) p->refreshAll();
+                            if (auto pp = self.lock(); pp && !pp->isClosing()) pp->refreshAll();
                         }
                     )) {
                         pop->show();
@@ -4548,13 +4728,15 @@ private:
                     delBg->addChildAtPosition(tIc, Anchor::Center);
                 }
                 auto* delBtn = CCMenuItemExt::createSpriteExtra(delBg, [self, pbName](auto) {
+                    auto p = self.lock();
+                    if (!p || p->isClosing()) return;
                     if (auto* pop = AxisConfirmPopup::create(
                         "Delete Showcase",
                         fmt::format("Are you sure you want to delete showcase \"{}\"?", pbName),
                         "Delete",
                         [self, pbName] {
                             hacks::frame_counter::deletePlayback(pbName);
-                            if (auto p = self.lock()) p->refreshAll();
+                            if (auto pp = self.lock(); pp && !pp->isClosing()) pp->refreshAll();
                         }
                     )) {
                         pop->show();
@@ -4570,12 +4752,13 @@ private:
     }
 
     void openShowcaseSettings() {
+        if (m_closing) return;
         geode::WeakRef<AxisPlaybackPopup> self(this);
         auto* pop = AxisMobileOptionsPopup::create("Frame Window Settings", [self](MobileContentBuilder& b) {
             b.addHeader("Analysis & Counter");
             b.addToggle("Include Releases", "frame_counter.include_releases", nullptr, [self](bool) {
                 hacks::frame_counter::onSettingsChanged();
-                if (auto p = self.lock()) p->refreshAll();
+                if (auto p = self.lock(); p && !p->isClosing()) p->refreshAll();
             });
             b.addToggle("World Markers", "frame_counter.world_markers");
 
@@ -4654,7 +4837,7 @@ private:
         }
         geode::WeakRef<AxisPlaybackPopup> self(this);
         auto* cfgBtn = CCMenuItemExt::createSpriteExtra(cfgBg, [self](auto) {
-            if (auto p = self.lock()) p->openShowcaseSettings();
+            if (auto p = self.lock(); p && !p->isClosing()) p->openShowcaseSettings();
         });
         topMenu->addChildAtPosition(cfgBtn, Anchor::Right, {-40.0f, 0.0f});
 
@@ -4665,11 +4848,11 @@ private:
             closeBg->addChildAtPosition(xIc, Anchor::Center);
         }
         auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [self](auto) {
-            if (auto p = self.lock()) {
-                p->unscheduleUpdate();
-                if (s_activePlaybackPopup == p.data()) s_activePlaybackPopup = nullptr;
-                safeClosePopupDeferred(p.data());
-            }
+            auto p = self.lock();
+            if (!p || p->isClosing()) return;
+            p->unscheduleUpdate();
+            if (s_activePlaybackPopup == p.data()) s_activePlaybackPopup = nullptr;
+            safeClosePopupDeferred(p.data());
         });
         topMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
 
@@ -4719,7 +4902,7 @@ private:
         auto* analyzeBtn = CCMenuItemExt::createSpriteExtra(m_analyzeBtnBg, [self](auto) {
             geode::Loader::get()->queueInMainThread([self] {
                 auto p = self.lock();
-                if (!p) return;
+                if (!p || p->isClosing()) return;
                 if (hacks::frame_counter::getStatus().analyzing) {
                     hacks::frame_counter::cancelAnalysis();
                 } else {
@@ -4735,12 +4918,12 @@ private:
         float halfW = (kLeftW - 18.0f) * 0.5f;
         auto* saveAsBtn = makeFlatBtn(halfW, 24.0f, "Save...", "axis_ic_save.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [self] {
             auto p = self.lock();
-            if (!p) return;
+            if (!p || p->isClosing()) return;
             std::string defName = hacks::frame_counter::getActivePlaybackName();
             if (defName.empty()) defName = p->m_selectedMacro.empty() ? "showcase" : p->m_selectedMacro;
             if (auto* pop = AxisTextEditPopup::create("Save Showcase", defName, defName, [self](std::string const& nn) {
                 hacks::frame_counter::saveCurrentPlayback(nn, true);
-                if (auto pp = self.lock()) pp->refreshAll();
+                if (auto pp = self.lock(); pp && !pp->isClosing()) pp->refreshAll();
             })) {
                 pop->show();
             }
@@ -4757,6 +4940,8 @@ private:
         m_playToggleBg->addChildAtPosition(m_playToggleLbl, Anchor::Center);
         auto* playBtn = CCMenuItemExt::createSpriteExtra(m_playToggleBg, [self](auto) {
             geode::Loader::get()->queueInMainThread([self] {
+                auto p = self.lock();
+                if (!p || p->isClosing()) return;
                 auto st = hacks::frame_counter::getStatus();
                 int curState = Config::get().getInt("replay.state", 0);
                 if (st.playbackActive && curState == 2) {
@@ -4773,7 +4958,7 @@ private:
                 } else {
                     hacks::showQuickToast("Create or Play a Showcase first", hacks::ToastIcon::Info, 0.8f);
                 }
-                if (auto p = self.lock()) p->refreshAll();
+                p->refreshAll();
             });
         });
         playBtn->setPosition({kLeftW * 0.5f + halfW * 0.5f + 2.0f, kBodyH - 178.0f});
@@ -4819,6 +5004,7 @@ private:
 
     void update(float dt) override {
         (void)dt;
+        if (m_closing) return;
         auto st = hacks::frame_counter::getStatus();
         if (st.analyzing) {
             // Drive incremental headless analysis cleanly even while paused in PauseLayer!
@@ -4833,7 +5019,11 @@ private:
 
 public:
     void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
         this->unscheduleUpdate();
+        disableInteractiveSubtree(this);
         Config::get().flushSave(true);
         if (s_activePlaybackPopup == this) {
             s_activePlaybackPopup = nullptr;
@@ -5299,7 +5489,7 @@ void MobileUI::ensureFloatingButton() {
 }
 
 void MobileUI::open() {
-    if (s_activeMenu) return;
+    if (s_activeMenu || isPopupTypeOpen<AxisMobileMenu>()) return;
     if (auto* pop = AxisMobileMenu::create()) {
         pop->show();
     }
@@ -5324,14 +5514,20 @@ bool MobileUI::isOpen() const {
 }
 
 void MobileUI::openXdBotPopup() {
-    if (s_activeMacroPopup) return;
+    if (s_activeMacroPopup || s_activePlaybackPopup ||
+        isPopupTypeOpen<AxisMacroPopup>() || isPopupTypeOpen<AxisPlaybackPopup>()) {
+        return;
+    }
     if (auto* pop = AxisMacroPopup::create()) {
         pop->show();
     }
 }
 
 void MobileUI::openPlaybackPopup() {
-    if (s_activePlaybackPopup) return;
+    if (s_activePlaybackPopup || s_activeMacroPopup ||
+        isPopupTypeOpen<AxisPlaybackPopup>() || isPopupTypeOpen<AxisMacroPopup>()) {
+        return;
+    }
     if (auto* pop = AxisPlaybackPopup::create()) {
         pop->show();
     }

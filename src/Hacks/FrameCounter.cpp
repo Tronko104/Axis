@@ -1843,6 +1843,9 @@ void startAnalysis() {
         return;
     }
 
+    if (s_fc.analyzing) {
+        cancelAnalysis();
+    }
     clearWorldMarkers();
     s_fc.entries.clear();
     s_fc.eventToEntryIdx.clear();
@@ -2460,6 +2463,9 @@ bool saveCurrentPlayback(const std::string& name, bool notify) {
 bool loadPlayback(const std::string& name, bool armPlay, bool notify) {
     if (name.empty()) return false;
 
+    if (s_fc.analyzing) {
+        cancelAnalysis();
+    }
     clearWorldMarkers();
 
     // 1. Check unsaved session Showcases first
