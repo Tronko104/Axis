@@ -214,7 +214,6 @@ struct SinglePlayerSnapshot {
     std::vector<GameObject*> touchingRings;
     GameObject* lastActivatedPortal = nullptr;
     GameObject* lastGroundObject = nullptr;
-    GameObject* maybeLastGroundObject = nullptr;
     GameObject* preLastGroundObject = nullptr;
     GameObject* objectSnappedTo = nullptr;
 
@@ -900,7 +899,6 @@ static void captureSinglePlayer(SinglePlayerSnapshot& dst, PlayerObject* src) {
     }
     dst.lastActivatedPortal = src->m_lastActivatedPortal;
     dst.lastGroundObject = src->m_lastGroundObject;
-    dst.maybeLastGroundObject = src->m_maybeLastGroundObject;
     dst.preLastGroundObject = src->m_preLastGroundObject;
     dst.objectSnappedTo = src->m_objectSnappedTo;
 
@@ -1042,7 +1040,6 @@ static void restoreSinglePlayer(PlayerObject* dst, SinglePlayerSnapshot const& s
     }
     dst->m_lastActivatedPortal = src.lastActivatedPortal;
     dst->m_lastGroundObject = src.lastGroundObject;
-    dst->m_maybeLastGroundObject = src.maybeLastGroundObject;
     dst->m_preLastGroundObject = src.preLastGroundObject;
     dst->m_objectSnappedTo = src.objectSnappedTo;
 
@@ -1192,14 +1189,18 @@ static TickSnapshot const* getTickSnapshot(int frame) {
 // Shadow PlayerObject Management & Special Collision Handling
 // ============================================================================
 static void destroyShadowPlayers() {
-    if (s_fc.shadowP1) {
-        if (s_fc.shadowP1->getParent()) s_fc.shadowP1->removeFromParent();
-        s_fc.shadowP1 = nullptr;
-    }
-    if (s_fc.shadowP2) {
-        if (s_fc.shadowP2->getParent()) s_fc.shadowP2->removeFromParent();
-        s_fc.shadowP2 = nullptr;
-    }
+    auto cleanupOne = [](PlayerObject*& slot) {
+        if (!slot) return;
+        if (slot->m_collisionLogTop) slot->m_collisionLogTop->removeAllObjects();
+        if (slot->m_collisionLogBottom) slot->m_collisionLogBottom->removeAllObjects();
+        if (slot->m_collisionLogLeft) slot->m_collisionLogLeft->removeAllObjects();
+        if (slot->m_collisionLogRight) slot->m_collisionLogRight->removeAllObjects();
+        if (slot->m_touchingRings) slot->m_touchingRings->removeAllObjects();
+        if (slot->getParent()) slot->removeFromParent();
+        slot = nullptr;
+    };
+    cleanupOne(s_fc.shadowP1);
+    cleanupOne(s_fc.shadowP2);
 }
 
 static bool ensureShadowPlayers(PlayLayer* pl, bool needP2) {
@@ -2678,6 +2679,17 @@ void startAnalysis() {
 
     ensureHudBuilt(pl);
     refreshHudNumbersAndStyle();
+
+    log::info(
+        "[FrameCounter] Analysis started: macro='{}' events={} jobs={} targetTick={} tps={:.0f} extCbf={} cbs={}",
+        s_fc.sourceMacroName,
+        evs.size(),
+        s_fc.jobs.size(),
+        s_fc.baselineTargetTick,
+        s_fc.activeTps,
+        s_fc.useExternalCbf ? 1 : 0,
+        s_fc.useVanillaCbs ? 1 : 0
+    );
 }
 
 void analyzeMacroByName(const std::string& macroName) {
@@ -2695,6 +2707,14 @@ void analyzeMacroByName(const std::string& macroName) {
 
 void cancelAnalysis() {
     bool wasAnalyzing = s_fc.analyzing;
+    if (wasAnalyzing) {
+        log::info(
+            "[FrameCounter] Analysis canceled @ baselineFrame={} probed={}/{}",
+            s_fc.baselineFrame,
+            s_fc.probedCount,
+            s_fc.jobs.size()
+        );
+    }
     s_fc.analyzing = false;
     s_fc.baselineStarted = false;
     s_fc.baselineSteppingNow = false;
