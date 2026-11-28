@@ -26,15 +26,31 @@ namespace axis::hacks::frame_counter {
 
 namespace {
 
-// Live-engine physics step interval in REAL seconds (240 TPS native GD 2.2)
+// Live-engine physics step rate (240 TPS native GD 2.2)
 constexpr double kSimTps = 240.0;
-constexpr float kSimUpdateDtSeconds = static_cast<float>(1.0 / kSimTps);
-constexpr int kMaxProbeShift = 12;          // [-12 .. +12] ticks at 240 TPS
-constexpr int kMaxHorizonTicks = 180;       // Up to 0.75 s lookahead (with fast convergence early-stop)
-constexpr int kSubframeBinarySteps = 4;     // 1/16th frame = 0.0625f (~0.26 ms) continuous CBF resolution
-constexpr double kStepBudgetMs = 8.5;       // Smooth main-thread frame budget during incremental analysis
-constexpr double kAntiClipWindowSec = 0.100; // 100 ms sliding SFX window
-constexpr size_t kMaxSavepoints = 32;       // Cap CheckpointObject pool to stay Android RAM safe
+constexpr int kMaxProbeShift = 12;              // [-12 .. +12] ticks at 240 TPS
+constexpr int kBaselineTailTicks = 1200;        // Up to 5.0 s after last input to reach final spikes/end wall
+constexpr int kDiscreteHorizonTicks = 300;      // 1.25 s lookahead for Cube/Ball/UFO/Robot/Spider arcs
+constexpr int kContinuousMinHorizon = 36;       // Minimum lookahead for Wave/Ship/Swing
+constexpr int kContinuousMaxHorizon = 180;      // Maximum lookahead for Wave/Ship/Swing
+constexpr int kEndWallExtraTicks = 30;          // Extra ticks past baseline end-wall for late-shifted final clicks
+constexpr int kShortTapMaxHoldTicks = 10;       // Preserve tap duration on discrete modes for short taps
+constexpr int kSavepointLeadTicks = 16;         // Require >= 16 tick lead-in before target/shifted frame
+constexpr int kConvergenceTicksRequired = 4;    // Require 4 consecutive exact baseline ticks before early-stop
+constexpr double kStepBudgetMs = 10.0;          // Smooth main-thread budget per frame during analysis
+constexpr double kAntiClipWindowSec = 0.100;    // 100 ms sliding SFX window
+constexpr size_t kMaxSavepoints = 24;           // Cap CheckpointObject pool for Android RAM safety
+
+constexpr uint16_t kModeShip   = 1u << 0;
+constexpr uint16_t kModeUfo    = 1u << 1;
+constexpr uint16_t kModeBall   = 1u << 2;
+constexpr uint16_t kModeWave   = 1u << 3;
+constexpr uint16_t kModeRobot  = 1u << 4;
+constexpr uint16_t kModeSpider = 1u << 5;
+constexpr uint16_t kModeSwing  = 1u << 6;
+constexpr uint16_t kModeFlip   = 1u << 7;
+constexpr uint16_t kModeMini   = 1u << 8;
+constexpr uint16_t kModeContinuousMask = kModeWave | kModeShip | kModeSwing;
 
 constexpr float kHudBaseScale = 0.50f;
 constexpr float kHudPopScale = 0.64f;
@@ -67,10 +83,9 @@ constexpr std::array<BucketVisualMeta, kBucketCount> kBuckets = {{
     {"0-1",  "0-1f",  "1f.wav",    {255, 77,  136}, 1.00f, 1567.98f, 300.0f}, // G6
 }};
 
-// Live GD CheckpointObject savepoint captured during Baseline pass (Tristi-inspired)
+// Verified GD CheckpointObject savepoint captured on clean neutral frames during Baseline
 struct Savepoint {
     int frame = 0;
-    int progressStepAtCapture = 0;
     Ref<CheckpointObject> checkpoint = nullptr;
     float p1X = 0.0f;
     float p1Y = 0.0f;
@@ -80,22 +95,27 @@ struct Savepoint {
     float p2Y = 0.0f;
     double p2YVel = 0.0;
     bool p2OnGround = false;
-    uint32_t modeMask = 0;
+    uint32_t combinedModeMask = 0;
     uint8_t heldMask = 0;
     bool poisoned = false;
 };
 
-struct BaselinePoint {
-    float x = 0.0f;
-    float y = 0.0f;
-    float yVel = 0.0f;
+struct BaselineFrame {
+    float p1X = 0.0f;
+    float p1Y = 0.0f;
+    double p1YVel = 0.0;
+    float p1Rot = 0.0f;
+    bool p1OnGround = false;
+    bool p1TouchingOrb = false;
+
     float p2X = 0.0f;
     float p2Y = 0.0f;
-    float p2YVel = 0.0f;
-    uint32_t modeMask = 0;
-    uint8_t heldMask = 0;
-    bool onGround = false;
+    double p2YVel = 0.0;
+    float p2Rot = 0.0f;
     bool p2OnGround = false;
+
+    uint32_t combinedModeMask = 0;
+    uint8_t heldMask = 0;
     bool valid = false;
 };
 
@@ -115,14 +135,24 @@ struct ProbeJob {
     bool down = true;
     bool player2 = false;
     int button = 1;
+
+    uint16_t playerMode = 0;
+    bool isContinuous = false; // Wave, Ship, Swing
+    bool isRobot = false;
+
+    int prevOppIdx = -1;
+    int prevOppFrame = -1;
+    int nextOppIdx = -1;       // Paired release if down==true, next push if down==false
+    int nextOppFrame = -1;
+    int nextAfterOppIdx = -1;  // Next same-player/btn event after nextOppIdx
+    int nextAfterOppFrame = -1;
+    int nextSamePushIdx = -1;  // Next down==true for same player/btn
+    int nextSamePushFrame = -1;
+
     int minDeltaAllowed = -kMaxProbeShift;
     int maxDeltaAllowed = kMaxProbeShift;
-    int pairedReleaseIdx = -1;
-    int pairedReleaseOrigFrame = -1;
     int horizonFrame = 0;
     float percentAtEvent = 0.0f;
-    uint32_t expectedModeMaskAtHorizon = 0;
-    float expectedXAtHorizon = 0.0f;
     bool forceExcluded = false;
     bool baselineValid = false;
 };
@@ -135,56 +165,33 @@ enum class TrialMode {
 
 enum class ProbePhase {
     VerifyZero = 0,
-    CheckZeroFloor = 1,
-    EarlyExp = 2,
-    EarlyBin = 3,
-    LateCheckOne = 4,
-    LateExp = 5,
-    LateBin = 6,
-    EarlySub = 7,
-    LateSub = 8,
-    Commit = 9,
+    SearchEarly = 1,
+    SearchLate = 2,
+    Done = 3,
 };
 
 struct ProbeRunnerState {
     bool initialized = false;
     ProbePhase phase = ProbePhase::VerifyZero;
 
-    int activeHorizon = 0;
-    int fallbackStep = 0;
     int activeSpFrame = 0;
-    std::vector<int> poisonedSpFrames;
+    Savepoint* activeSpPtr = nullptr;
 
-    // Active trial request parameters
+    // Active candidate trial parameters
     bool trialActive = false;
     int reqDelta = 0;
-    float reqSubAlpha = 0.0f;
-    bool reqUseSub = false;
+    int reqAdaptK = 0;
 
-    // Measured bounds
+    // Adaptive continuation shift queue for continuous modes (Wave, Ship, Swing)
+    std::array<int, 6> adaptQueue{};
+    int adaptCount = 0;
+    int adaptCursor = 0;
+
+    // Linear-outward exact integer bounds
     int earlyPass = 0;
     bool earlyFailed = false;
-    int earlyFailDelta = 0;
-
     int latePass = 0;
     bool lateFailed = false;
-    int latePassDelta = 0;
-
-    // Integer exponential + binary search brackets
-    int curExpDelta = 0;
-    int binLoInt = 0; // failing end for early, passing end for late
-    int binHiInt = 0; // passing end for early, failing end for late
-
-    // Sub-frame binary search [lo..hi]
-    int subTickDelta = 0;
-    float subInitLo = 0.0f;
-    float subInitHi = 1.0f;
-    float subLo = 0.0f;
-    float subHi = 1.0f;
-    bool subEverChanged = false;
-    int subStep = 0;
-    float tEarly = 0.0f;
-    float tLate = 1.0f;
 };
 
 // Persistent world-space ring + 1-decimal window label
@@ -306,14 +313,14 @@ struct RuntimeEngineState {
     bool baselineStarted = false;
     bool baselineDead = false;
     bool baselineReachedEnd = false;
-    std::vector<BaselinePoint> baselineTrail;
+    std::vector<BaselineFrame> baselineTrail;
     std::vector<ProbeJob> probeJobs;
     size_t activeJobIdx = 0;
     ProbeRunnerState probeRunner;
 
-    // Savepoint pool (deterministic CheckpointObject spacing captured during Baseline)
+    // Savepoint pool (verified neutral CheckpointObjects captured during Baseline)
     std::vector<Savepoint> savepoints;
-    int savepointStepFrames = 48;
+    int savepointStepFrames = 180;
     int lastSavepointFrame = -1000;
     bool savepointsDisabled = false;
 
@@ -322,17 +329,18 @@ struct RuntimeEngineState {
     bool allowAnalysisButton = false;
     TrialMode trialMode = TrialMode::None;
     int trialFrame = 0;
-    int trialLastProgressStep = -1;
     std::vector<TrialEvent> trialSchedule;
     size_t trialEventCursor = 0;
     size_t trialTargetOrigIdx = 0;
-    int trialPairedRelOrigIdx = -1;
+    int trialNextOppOrigIdx = -1;
     int trialSettleCheckStart = 0;
     int trialHorizonFrame = 0;
-    uint32_t trialExpectedModeMask = 0;
-    float trialExpectedX = 0.0f;
+    int trialVerifySpEndFrame = -1;
     bool trialTargetExecuted = false;
-    bool trialReleaseExecuted = true;
+    bool trialNextOppExecuted = true;
+    int trialConvergeStreak = 0;
+    int trialDeathTick = -1;
+    bool trialSpDrifted = false;
     bool trialDead = false;
     bool trialReachedEnd = false;
     bool trialFinished = false;
@@ -494,20 +502,38 @@ static uint64_t computeMacroFingerprint(PlayLayer* pl) {
     return h;
 }
 
-static uint32_t encodePlayerModeMask(PlayerObject* p, bool isDual) {
+static uint16_t encodeSinglePlayerMode(PlayerObject* p) {
     if (!p) return 0;
-    uint32_t m = 0;
-    if (p->m_isShip) m |= (1u << 0);
-    if (p->m_isBird) m |= (1u << 1);
-    if (p->m_isBall) m |= (1u << 2);
-    if (p->m_isDart) m |= (1u << 3);
-    if (p->m_isRobot) m |= (1u << 4);
-    if (p->m_isSpider) m |= (1u << 5);
-    if (p->m_isSwing) m |= (1u << 6);
-    if (p->m_isUpsideDown) m |= (1u << 7);
-    if (p->m_vehicleSize < 0.85f) m |= (1u << 8);
-    if (isDual) m |= (1u << 9);
+    uint16_t m = 0;
+    if (p->m_isShip) m |= kModeShip;
+    if (p->m_isBird) m |= kModeUfo;
+    if (p->m_isBall) m |= kModeBall;
+    if (p->m_isDart) m |= kModeWave;
+    if (p->m_isRobot) m |= kModeRobot;
+    if (p->m_isSpider) m |= kModeSpider;
+    if (p->m_isSwing) m |= kModeSwing;
+    if (p->m_isUpsideDown) m |= kModeFlip;
+    if (p->m_vehicleSize < 0.85f) m |= kModeMini;
     return m;
+}
+
+static uint32_t encodeCombinedModeMask(PlayLayer* pl) {
+    if (!pl || !pl->m_player1) return 0;
+    uint32_t m = static_cast<uint32_t>(encodeSinglePlayerMode(pl->m_player1));
+    if (pl->m_gameState.m_isDualMode) {
+        m |= (1u << 31);
+        if (pl->m_player2) {
+            m |= (static_cast<uint32_t>(encodeSinglePlayerMode(pl->m_player2)) << 16);
+        }
+    }
+    return m;
+}
+
+static uint16_t extractPlayerMode(uint32_t combined, bool player2) {
+    if (player2 && ((combined & (1u << 31)) != 0)) {
+        return static_cast<uint16_t>((combined >> 16) & 0x7FFFu);
+    }
+    return static_cast<uint16_t>(combined & 0x7FFFu);
 }
 
 static uint8_t captureHeldButtonsMask(PlayLayer* pl) {
@@ -529,8 +555,19 @@ static uint8_t captureHeldButtonsMask(PlayLayer* pl) {
     return mask;
 }
 
+static inline float computeSingleTickDt(PlayLayer* pl) {
+    double tw = (pl && std::isfinite(pl->m_gameState.m_timeWarp) && pl->m_gameState.m_timeWarp > 0.01f)
+        ? static_cast<double>(std::min(pl->m_gameState.m_timeWarp, 1.0f))
+        : 1.0;
+    return static_cast<float>(tw / kSimTps);
+}
+
+static inline bool isPlayerTouchingRing(PlayerObject* p) {
+    return p && p->m_touchingRings && p->m_touchingRings->count() > 0;
+}
+
 // -----------------------------------------------------------------------------
-// Live Engine Guard + CheckpointObject Savepoint Lifecycle (Tristi-inspired)
+// Live Engine Guard + Verified Neutral CheckpointObject Savepoint Pool
 // -----------------------------------------------------------------------------
 
 static bool isPauseLayerOpen();
@@ -619,7 +656,7 @@ static void freeSavepoints() {
         }
     }
     s_fc.savepoints.clear();
-    s_fc.savepointStepFrames = 48;
+    s_fc.savepointStepFrames = 180;
     s_fc.lastSavepointFrame = -1000;
     s_fc.savepointsDisabled = false;
 }
@@ -639,11 +676,15 @@ static void manageSavepointsBeforeCreate(PlayLayer* pl) {
 }
 
 static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
-    if (!pl || !pl->m_player1 || s_fc.savepointsDisabled || frame <= 0) return;
+    if (!pl || !pl->m_player1 || s_fc.savepointsDisabled || frame <= 24) return;
     int deltaSinceLast = frame - s_fc.lastSavepointFrame;
     if (deltaSinceLast < s_fc.savepointStepFrames) return;
 
-    // Prefer deterministic neutral-input non-dashing frames so GD CheckpointObject restores identically
+    // Never capture savepoints while touching orbs/rings (GD checkpoint restore loses ring-touch flags)
+    bool touchingRing = isPlayerTouchingRing(pl->m_player1) ||
+        (pl->m_gameState.m_isDualMode && isPlayerTouchingRing(pl->m_player2));
+    if (touchingRing) return;
+
     uint8_t heldNow = captureHeldButtonsMask(pl);
     bool dashingNow = pl->m_player1->m_isDashing ||
         (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDashing);
@@ -673,7 +714,6 @@ static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
 
     Savepoint sp;
     sp.frame = frame;
-    sp.progressStepAtCapture = static_cast<int>(pl->m_gameState.m_currentProgress / 2);
     sp.checkpoint = cpRef;
     sp.p1X = pl->m_player1->m_position.x;
     sp.p1Y = pl->m_player1->m_position.y;
@@ -685,7 +725,7 @@ static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
         sp.p2YVel = pl->m_player2->m_yVelocity;
         sp.p2OnGround = pl->m_player2->m_isOnGround;
     }
-    sp.modeMask = encodePlayerModeMask(pl->m_player1, pl->m_gameState.m_isDualMode);
+    sp.combinedModeMask = encodeCombinedModeMask(pl);
     sp.heldMask = heldNow;
     sp.poisoned = false;
 
@@ -693,7 +733,7 @@ static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
     s_fc.lastSavepointFrame = frame;
 }
 
-static Savepoint* selectSavepointForTarget(int startLimitFrame, std::vector<int> const& excludedFrames) {
+static Savepoint* selectSavepointForTarget(int startLimitFrame) {
     if (s_fc.savepointsDisabled || s_fc.savepoints.empty() || startLimitFrame <= 0) {
         return nullptr;
     }
@@ -701,8 +741,6 @@ static Savepoint* selectSavepointForTarget(int startLimitFrame, std::vector<int>
     for (auto& sp : s_fc.savepoints) {
         if (sp.poisoned) continue;
         if (sp.frame > startLimitFrame) continue;
-        bool blocked = std::find(excludedFrames.begin(), excludedFrames.end(), sp.frame) != excludedFrames.end();
-        if (blocked) continue;
         if (!best || sp.frame > best->frame) {
             best = &sp;
         }
@@ -736,20 +774,20 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
         if (!pl->m_player1) return false;
         pl->m_player1->m_isDead = false;
 
-        // Strict deterministic verification (prevents drifted checkpoints from altering tight windows)
+        // Immediate strict deterministic check right after checkpoint restore
         float dx = std::abs(pl->m_player1->m_position.x - sp->p1X);
         float dy = std::abs(pl->m_player1->m_position.y - sp->p1Y);
         double dvy = std::abs(pl->m_player1->m_yVelocity - sp->p1YVel);
-        uint32_t curMask = encodePlayerModeMask(pl->m_player1, pl->m_gameState.m_isDualMode);
-        bool mismatch = (dx > 0.005f || dy > 0.005f || dvy > 0.001 ||
-                         curMask != sp->modeMask ||
+        uint32_t curMask = encodeCombinedModeMask(pl);
+        bool mismatch = (dx > 0.002f || dy > 0.002f || dvy > 0.0005 ||
+                         curMask != sp->combinedModeMask ||
                          pl->m_player1->m_isOnGround != sp->p1OnGround);
         if (!mismatch && pl->m_gameState.m_isDualMode && pl->m_player2) {
             pl->m_player2->m_isDead = false;
             float dx2 = std::abs(pl->m_player2->m_position.x - sp->p2X);
             float dy2 = std::abs(pl->m_player2->m_position.y - sp->p2Y);
             double dvy2 = std::abs(pl->m_player2->m_yVelocity - sp->p2YVel);
-            if (dx2 > 0.005f || dy2 > 0.005f || dvy2 > 0.001 ||
+            if (dx2 > 0.002f || dy2 > 0.002f || dvy2 > 0.0005 ||
                 pl->m_player2->m_isOnGround != sp->p2OnGround) {
                 mismatch = true;
             }
@@ -759,7 +797,7 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
             return false;
         }
 
-        // Preserve held buttons across Practice checkpoint load if GD cleared them
+        // Preserve held buttons if GD cleared them on checkpoint load
         auto restoreHolds = [&](PlayerObject* p, int shiftBase) {
             if (!p) return;
             for (int b = 1; b <= 3; ++b) {
@@ -780,8 +818,6 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
         }
 
         s_fc.trialFrame = sp->frame;
-        int curStep = static_cast<int>(pl->m_gameState.m_currentProgress / 2);
-        s_fc.trialLastProgressStep = curStep - 1;
         return true;
     }
 
@@ -793,34 +829,30 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
     pl->m_started = true;
     pl->m_resumeTimer = 0;
     pl->m_extraDelta = 0.0;
-    if (pl->m_player1) {
-        pl->m_player1->m_isDead = false;
-    }
-    if (pl->m_player2) {
-        pl->m_player2->m_isDead = false;
-    }
+    if (pl->m_player1) pl->m_player1->m_isDead = false;
+    if (pl->m_player2) pl->m_player2->m_isDead = false;
     s_fc.trialFrame = 0;
-    int curStep = static_cast<int>(pl->m_gameState.m_currentProgress / 2);
-    s_fc.trialLastProgressStep = curStep - 1;
     return true;
 }
 
-static bool evaluateHorizonOutcome(PlayLayer* pl, ProbeJob const& job, int horizonFrame) {
+static bool evaluateHorizonOutcome(PlayLayer* pl, int horizonFrame) {
     if (!pl || !pl->m_player1) return false;
-    if (s_fc.trialDead || pl->m_player1->m_isDead ||
+    if (s_fc.trialDead || s_fc.trialSpDrifted || pl->m_player1->m_isDead ||
         (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDead)) {
         return false;
     }
     if (s_fc.trialReachedEnd) return true;
 
-    if (horizonFrame >= 0 && static_cast<size_t>(horizonFrame) < s_fc.baselineTrail.size() &&
-        s_fc.baselineTrail[static_cast<size_t>(horizonFrame)].valid) {
-        auto const& bp = s_fc.baselineTrail[static_cast<size_t>(horizonFrame)];
-        if (pl->m_player1->m_position.x < bp.x - 140.0f) {
-            return false;
-        }
-    } else if (job.expectedModeMaskAtHorizon != 0) {
-        if (pl->m_player1->m_position.x < job.expectedXAtHorizon - 140.0f) {
+    // If Baseline completed the level and we already ran past the end-wall grace ticks without finishing, fail
+    if (s_fc.baselineReachedEnd && horizonFrame > s_fc.baselineMaxValidTick) {
+        return false;
+    }
+
+    int refFrame = std::clamp(horizonFrame, 0, s_fc.baselineMaxValidTick);
+    if (refFrame >= 0 && static_cast<size_t>(refFrame) < s_fc.baselineTrail.size() &&
+        s_fc.baselineTrail[static_cast<size_t>(refFrame)].valid) {
+        auto const& bp = s_fc.baselineTrail[static_cast<size_t>(refFrame)];
+        if (pl->m_player1->m_position.x < bp.p1X - 140.0f) {
             return false;
         }
     }
@@ -833,24 +865,27 @@ static void recordBaselineSnapshot(PlayLayer* pl, int frame) {
         return;
     }
     auto& bp = s_fc.baselineTrail[static_cast<size_t>(frame)];
-    bp.x = pl->m_player1->m_position.x;
-    bp.y = pl->m_player1->m_position.y;
-    bp.yVel = static_cast<float>(pl->m_player1->m_yVelocity);
-    bp.onGround = pl->m_player1->m_isOnGround;
+    bp.p1X = pl->m_player1->m_position.x;
+    bp.p1Y = pl->m_player1->m_position.y;
+    bp.p1YVel = pl->m_player1->m_yVelocity;
+    bp.p1Rot = pl->m_player1->getRotation();
+    bp.p1OnGround = pl->m_player1->m_isOnGround;
+    bp.p1TouchingOrb = isPlayerTouchingRing(pl->m_player1);
     if (pl->m_player2 && pl->m_gameState.m_isDualMode) {
         bp.p2X = pl->m_player2->m_position.x;
         bp.p2Y = pl->m_player2->m_position.y;
-        bp.p2YVel = static_cast<float>(pl->m_player2->m_yVelocity);
+        bp.p2YVel = pl->m_player2->m_yVelocity;
+        bp.p2Rot = pl->m_player2->getRotation();
         bp.p2OnGround = pl->m_player2->m_isOnGround;
     }
-    bp.modeMask = encodePlayerModeMask(pl->m_player1, pl->m_gameState.m_isDualMode);
+    bp.combinedModeMask = encodeCombinedModeMask(pl);
     bp.heldMask = captureHeldButtonsMask(pl);
     bp.valid = !s_fc.trialDead && !pl->m_player1->m_isDead;
 
     if (bp.valid) {
         s_fc.baselineMaxValidTick = std::max(s_fc.baselineMaxValidTick, frame);
         if (pl->m_levelLength > 0.0f) {
-            float pct = std::clamp((bp.x / pl->m_levelLength) * 100.0f, 0.0f, 100.0f);
+            float pct = std::clamp((bp.p1X / pl->m_levelLength) * 100.0f, 0.0f, 100.0f);
             for (auto& job : s_fc.probeJobs) {
                 if (!job.forceExcluded && job.eventFrame == frame) {
                     job.percentAtEvent = pct;
@@ -868,7 +903,7 @@ static void finishCleanupPlayLayer(PlayLayer* pl, bool triggerShowcaseStartReset
         bool wasPractice = s_fc.savedUserPractice;
         if (triggerShowcaseStartReset && !curPaused) {
             // Run a real resetLevel() OUTSIDE AnalysisStepGuard so LevelAndReplay resets
-            // totalFrames=0, replayPlaybackCursor=0, progress tracker, HUD, markers, and music!
+            // totalFrames=0, replayPlaybackCursor=0, tick clock, HUD, markers, and music!
             s_fc.trialSteppingNow = false;
             s_fc.allowAnalysisButton = false;
             pl->removeAllCheckpoints();
@@ -1626,30 +1661,50 @@ static void triggerHudPopAnimation(int bucketIdx) {
 }
 
 // -----------------------------------------------------------------------------
-// Live-Engine 240 TPS + CBF Sub-Frame (3840 Hz) Savepoint Trial Prober
+// Live-Engine 240 TPS Exact Trial Prober (Linear-Outward + Adaptive Wave/Ship/Swing)
 // -----------------------------------------------------------------------------
 
 static void buildTrialScheduleForProbe(
     ProbeJob const& job,
     int deltaTicks,
-    float subAlpha,
-    bool useSubAlpha,
-    int horizonFrame
+    int adaptNextK
 ) {
     auto const& evs = getRuntimeState().replayEvents;
     int shiftedFrame = job.eventFrame + deltaTicks;
-    float effSubAlpha = useSubAlpha
-        ? std::clamp(subAlpha, 0.0f, 0.999f)
-        : ((deltaTicks == 0) ? static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999)) : 0.0f);
+    float targetSubAlpha = static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999));
 
-    int adjustedPairedRelFrame = job.pairedReleaseOrigFrame;
-    if (job.down && job.pairedReleaseIdx >= 0 && job.pairedReleaseOrigFrame >= job.eventFrame) {
-        int origHold = job.pairedReleaseOrigFrame - job.eventFrame;
-        if (shiftedFrame >= job.pairedReleaseOrigFrame) {
-            int minHold = (origHold <= 6) ? std::max(1, origHold) : 1;
-            adjustedPairedRelFrame = shiftedFrame + minHold;
+    int adjustedNextIdx = job.nextOppIdx;
+    int adjustedNextFrame = job.nextOppFrame;
+    float adjustedNextSubAlpha = (adjustedNextIdx >= 0 && static_cast<size_t>(adjustedNextIdx) < evs.size())
+        ? static_cast<float>(std::clamp(evs[static_cast<size_t>(adjustedNextIdx)].stepOffset, 0.0, 0.999))
+        : 0.0f;
+
+    if (adjustedNextIdx >= 0 && job.nextOppFrame >= job.eventFrame) {
+        if (job.isContinuous) {
+            if (adaptNextK != 0) {
+                adjustedNextFrame = job.nextOppFrame + adaptNextK;
+            } else if (job.down && shiftedFrame >= job.nextOppFrame) {
+                adjustedNextFrame = shiftedFrame + 1;
+                adjustedNextSubAlpha = 0.0f;
+            }
+        } else if (job.down) {
+            int origHold = job.nextOppFrame - job.eventFrame;
+            if (job.isRobot || origHold <= kShortTapMaxHoldTicks) {
+                // Preserve exact tap / Robot jump hold duration on both early and late shifts
+                // so shifting DOWN earlier never stretches a tap into a buffered landing hold
+                adjustedNextFrame = shiftedFrame + origHold;
+                if (job.nextSamePushFrame > 0 && adjustedNextFrame >= job.nextSamePushFrame) {
+                    adjustedNextFrame = std::max(shiftedFrame + 1, job.nextSamePushFrame - 1);
+                    adjustedNextSubAlpha = 0.0f;
+                }
+            } else if (shiftedFrame >= job.nextOppFrame) {
+                adjustedNextFrame = shiftedFrame + 1;
+                adjustedNextSubAlpha = 0.0f;
+            }
         }
     }
+
+    int horizonFrame = job.horizonFrame;
 
     s_fc.trialSchedule.clear();
     s_fc.trialSchedule.reserve(evs.size());
@@ -1658,15 +1713,15 @@ static void buildTrialScheduleForProbe(
         if (k == job.eventIndex) continue;
         int ef = evs[k].frame;
         float sa = static_cast<float>(std::clamp(evs[k].stepOffset, 0.0, 0.999));
-        if (static_cast<int>(k) == job.pairedReleaseIdx) {
-            ef = adjustedPairedRelFrame;
-            if (ef != job.pairedReleaseOrigFrame) sa = 0.0f;
+        if (static_cast<int>(k) == adjustedNextIdx) {
+            ef = adjustedNextFrame;
+            sa = adjustedNextSubAlpha;
         }
         if (ef <= horizonFrame) {
-            s_fc.trialSchedule.push_back({ef, sa, evs[k].down, evs[k].button, evs[k].player2, k});
+            s_fc.trialSchedule.push_back({ef, sa, evs[k].down, std::clamp(evs[k].button, 1, 3), evs[k].player2, k});
         }
     }
-    s_fc.trialSchedule.push_back({shiftedFrame, effSubAlpha, job.down, job.button, job.player2, job.eventIndex});
+    s_fc.trialSchedule.push_back({shiftedFrame, targetSubAlpha, job.down, job.button, job.player2, job.eventIndex});
 
     std::stable_sort(s_fc.trialSchedule.begin(), s_fc.trialSchedule.end(), [](TrialEvent const& a, TrialEvent const& b) {
         if (a.frame != b.frame) return a.frame < b.frame;
@@ -1675,46 +1730,41 @@ static void buildTrialScheduleForProbe(
     });
 
     s_fc.trialTargetOrigIdx = job.eventIndex;
-    s_fc.trialPairedRelOrigIdx = job.pairedReleaseIdx;
+    s_fc.trialNextOppOrigIdx = adjustedNextIdx;
     s_fc.trialTargetExecuted = false;
-    s_fc.trialReleaseExecuted = (job.pairedReleaseIdx < 0 || adjustedPairedRelFrame > horizonFrame);
-    s_fc.trialSettleCheckStart = std::max({job.eventFrame, shiftedFrame,
-        (job.pairedReleaseIdx >= 0 && adjustedPairedRelFrame <= horizonFrame) ? adjustedPairedRelFrame : 0}) + 6;
-    s_fc.trialHorizonFrame = horizonFrame;
-    s_fc.trialExpectedModeMask = job.expectedModeMaskAtHorizon;
-    s_fc.trialExpectedX = job.expectedXAtHorizon;
-    if (horizonFrame >= 0 && static_cast<size_t>(horizonFrame) < s_fc.baselineTrail.size() &&
-        s_fc.baselineTrail[static_cast<size_t>(horizonFrame)].valid) {
-        s_fc.trialExpectedModeMask = s_fc.baselineTrail[static_cast<size_t>(horizonFrame)].modeMask;
-        s_fc.trialExpectedX = s_fc.baselineTrail[static_cast<size_t>(horizonFrame)].x;
+    s_fc.trialNextOppExecuted = (adjustedNextIdx < 0 || adjustedNextFrame > horizonFrame);
+
+    int lastAffected = std::max(job.eventFrame, shiftedFrame);
+    if (adjustedNextIdx >= 0 && adjustedNextFrame != job.nextOppFrame) {
+        lastAffected = std::max({lastAffected, job.nextOppFrame, adjustedNextFrame});
     }
+    s_fc.trialSettleCheckStart = lastAffected + 24;
+    s_fc.trialHorizonFrame = horizonFrame;
 }
 
 static bool launchProbeTrial(PlayLayer* pl, ProbeJob const& job, ProbeRunnerState& r) {
     int shiftedFrame = job.eventFrame + r.reqDelta;
-    buildTrialScheduleForProbe(job, r.reqDelta, r.reqSubAlpha, r.reqUseSub, r.activeHorizon);
+    buildTrialScheduleForProbe(job, r.reqDelta, r.reqAdaptK);
 
-    int startLimitFrame = std::max(0, std::min(job.eventFrame, shiftedFrame) - 2);
+    int startLimitFrame = std::max(0, std::min(job.eventFrame, shiftedFrame) - kSavepointLeadTicks);
     Savepoint* sp = nullptr;
     bool loaded = false;
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        sp = selectSavepointForTarget(startLimitFrame, r.poisonedSpFrames);
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        sp = selectSavepointForTarget(startLimitFrame);
+        if (!sp) break;
         if (restoreSavepointOrStart(pl, sp)) {
             loaded = true;
             break;
         }
-        if (sp) {
-            r.poisonedSpFrames.push_back(sp->frame);
-            startLimitFrame = std::min(startLimitFrame, sp->frame - 1);
-        } else {
-            break;
-        }
+        // restoreSavepointOrStart already poisoned sp on mismatch
+        startLimitFrame = std::min(startLimitFrame, sp->frame - 1);
     }
     if (!loaded) {
         restoreSavepointOrStart(pl, nullptr);
         sp = nullptr;
     }
 
+    r.activeSpPtr = sp;
     r.activeSpFrame = sp ? sp->frame : 0;
 
     s_fc.trialMode = TrialMode::Probe;
@@ -1723,13 +1773,23 @@ static bool launchProbeTrial(PlayLayer* pl, ProbeJob const& job, ProbeRunnerStat
            s_fc.trialSchedule[s_fc.trialEventCursor].frame <= s_fc.trialFrame) {
         TrialEvent const& skipped = s_fc.trialSchedule[s_fc.trialEventCursor];
         if (skipped.origIdx == s_fc.trialTargetOrigIdx) s_fc.trialTargetExecuted = true;
-        if (s_fc.trialPairedRelOrigIdx >= 0 &&
-            static_cast<int>(skipped.origIdx) == s_fc.trialPairedRelOrigIdx) {
-            s_fc.trialReleaseExecuted = true;
+        if (s_fc.trialNextOppOrigIdx >= 0 &&
+            static_cast<int>(skipped.origIdx) == s_fc.trialNextOppOrigIdx) {
+            s_fc.trialNextOppExecuted = true;
         }
         s_fc.trialEventCursor++;
     }
 
+    // During VerifyZero from a savepoint, verify the first 10 ticks tick-by-tick against Baseline
+    if (r.phase == ProbePhase::VerifyZero && sp != nullptr) {
+        s_fc.trialVerifySpEndFrame = std::min(job.eventFrame - 1, sp->frame + 10);
+    } else {
+        s_fc.trialVerifySpEndFrame = -1;
+    }
+
+    s_fc.trialConvergeStreak = 0;
+    s_fc.trialDeathTick = -1;
+    s_fc.trialSpDrifted = false;
     s_fc.trialDead = false;
     s_fc.trialReachedEnd = false;
     s_fc.trialFinished = false;
@@ -1738,14 +1798,68 @@ static bool launchProbeTrial(PlayLayer* pl, ProbeJob const& job, ProbeRunnerStat
     return true;
 }
 
+static void prepareAdaptQueue(ProbeJob const& job, int delta, ProbeRunnerState& r) {
+    r.adaptCount = 0;
+    r.adaptCursor = 0;
+    if (!job.isContinuous || job.nextOppIdx < 0 || delta == 0) return;
+
+    int sgn = (delta > 0) ? 1 : -1;
+    int shifted = job.eventFrame + delta;
+    int maxAbsK = std::min(kMaxProbeShift + 1, std::abs(delta) + 1);
+    std::array<int, 5> cands = {
+        delta,
+        delta - sgn,
+        delta + sgn,
+        delta / 2,
+        delta - 2 * sgn
+    };
+
+    for (int k : cands) {
+        if (k == 0) continue;
+        if ((k * sgn) <= 0) continue; // Keep same sign as delta; never invert direction
+        if (std::abs(k) > maxAbsK) continue;
+
+        int candNext = job.nextOppFrame + k;
+        if (candNext <= shifted) continue;
+        if (job.nextAfterOppFrame >= 0 && candNext >= job.nextAfterOppFrame) continue;
+
+        bool dup = false;
+        for (int i = 0; i < r.adaptCount; ++i) {
+            if (r.adaptQueue[static_cast<size_t>(i)] == k) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+        if (r.adaptCount < static_cast<int>(r.adaptQueue.size())) {
+            r.adaptQueue[static_cast<size_t>(r.adaptCount++)] = k;
+        }
+    }
+}
+
+static void startCandidateDelta(ProbeJob const& job, int delta, ProbeRunnerState& r) {
+    r.reqDelta = delta;
+    prepareAdaptQueue(job, delta, r);
+
+    // If raw (adaptK = 0) would collide with/cross nextOppFrame in continuous mode, start directly with first valid adaptK
+    if (job.isContinuous && job.nextOppIdx >= 0 && (job.eventFrame + delta) >= job.nextOppFrame) {
+        if (r.adaptCount > 0) {
+            r.reqAdaptK = r.adaptQueue[static_cast<size_t>(r.adaptCursor++)];
+        } else {
+            r.reqAdaptK = 0;
+        }
+    } else {
+        r.reqAdaptK = 0;
+    }
+}
+
 static void initJobProbeRunner(ProbeJob const& job, ProbeRunnerState& r) {
+    (void)job;
     r = ProbeRunnerState{};
     r.initialized = true;
     r.phase = ProbePhase::VerifyZero;
-    r.activeHorizon = job.horizonFrame;
     r.reqDelta = 0;
-    r.reqSubAlpha = static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999));
-    r.reqUseSub = (job.eventStepOffset > 0.001);
+    r.reqAdaptK = 0;
 }
 
 static void pushExcludedEntry(ProbeJob const& job) {
@@ -1773,8 +1887,7 @@ static void commitMeasuredJob(ProbeJob const& job, ProbeRunnerState const& r) {
     entry.percent = job.percentAtEvent;
 
     int intWindow = r.earlyPass + r.latePass + 1;
-    // If an input never failed on EITHER side (even when clamped by adjacent inputs in rapid spam),
-    // it has no real timing window and must be excluded cleanly.
+    // Exclude inputs that never failed on either side or exceed the 12-frame tracking cap
     if ((!r.earlyFailed && !r.lateFailed) ||
         intWindow <= 0 ||
         intWindow > kMaxTrackedWindow) {
@@ -1791,229 +1904,159 @@ static void commitMeasuredJob(ProbeJob const& job, ProbeRunnerState const& r) {
         entry.excluded = false;
     }
 
+    log::info(
+        "[FrameCounter] #{} f={} {} mode=0x{:x} cont={} h={} -> early={}({}) late={}({}) win={} excl={}",
+        job.eventIndex,
+        job.eventFrame,
+        job.down ? "DOWN" : "UP",
+        job.playerMode,
+        job.isContinuous ? 1 : 0,
+        job.horizonFrame,
+        r.earlyPass,
+        r.earlyFailed ? "F" : "C",
+        r.latePass,
+        r.lateFailed ? "F" : "C",
+        entry.window,
+        entry.excluded ? 1 : 0
+    );
+
     s_fc.eventToEntryIdx[entry.eventIndex] = s_fc.entries.size();
     s_fc.entries.push_back(entry);
 }
 
-static void enterLateSearchPhase(ProbeJob const& job, ProbeRunnerState& r) {
+static void beginLatePhaseOrCommit(ProbeJob const& job, ProbeRunnerState& r) {
     if (job.maxDeltaAllowed < 1 || r.earlyPass + 1 > kMaxTrackedWindow) {
         r.latePass = 0;
         r.lateFailed = false;
-        r.phase = ProbePhase::Commit;
+        commitMeasuredJob(job, r);
+        s_fc.activeJobIdx++;
+        r.initialized = false;
         return;
     }
-
-    float baseSub = static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999));
-    bool useBaseSub = (job.eventStepOffset > 0.001);
-
-    r.phase = ProbePhase::LateCheckOne;
-    r.reqDelta = 1;
-    r.reqSubAlpha = baseSub;
-    r.reqUseSub = useBaseSub;
-}
-
-static void beginSubframeOrCommitPhase(ProbeJob const& /*job*/, ProbeRunnerState& r) {
-    r.phase = ProbePhase::Commit;
+    r.phase = ProbePhase::SearchLate;
+    startCandidateDelta(job, 1, r);
 }
 
 static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, bool ok) {
     r.trialActive = false;
 
-    float baseSub = static_cast<float>(std::clamp(job.eventStepOffset, 0.0, 0.999));
-    bool useBaseSub = (job.eventStepOffset > 0.001);
-
     switch (r.phase) {
         case ProbePhase::VerifyZero: {
             if (ok) {
+                r.earlyPass = 0;
+                r.earlyFailed = false;
+                r.latePass = 0;
+                r.lateFailed = false;
                 if (job.minDeltaAllowed <= -1) {
-                    r.earlyPass = 0;
-                    r.earlyFailed = false;
-                    r.curExpDelta = -1;
-                    r.phase = ProbePhase::EarlyExp;
-                    r.reqDelta = -1;
-                    r.reqSubAlpha = baseSub;
-                    r.reqUseSub = useBaseSub;
+                    r.phase = ProbePhase::SearchEarly;
+                    startCandidateDelta(job, -1, r);
                 } else {
-                    r.earlyPass = 0;
-                    r.earlyFailed = false;
-                    enterLateSearchPhase(job, r);
+                    beginLatePhaseOrCommit(job, r);
                 }
                 return;
             }
 
-            if (r.activeSpFrame > 0) {
-                r.poisonedSpFrames.push_back(r.activeSpFrame);
+            // Never shrink horizon on VerifyZero failure — poison savepoint and retry earlier / tick 0
+            if (r.activeSpPtr != nullptr) {
+                log::info(
+                    "[FrameCounter] Poisoning savepoint f={} on job #{} (drift={} death={})",
+                    r.activeSpPtr->frame,
+                    job.eventIndex,
+                    s_fc.trialSpDrifted ? 1 : 0,
+                    s_fc.trialDeathTick
+                );
+                r.activeSpPtr->poisoned = true;
+                r.activeSpPtr = nullptr;
                 r.reqDelta = 0;
-                r.reqSubAlpha = baseSub;
-                r.reqUseSub = useBaseSub;
+                r.reqAdaptK = 0;
                 return;
             }
 
-            constexpr std::array<int, 2> kFallbacks = {64, 24};
-            if (r.fallbackStep < static_cast<int>(kFallbacks.size())) {
-                int candH = std::min(job.horizonFrame, job.eventFrame + kFallbacks[static_cast<size_t>(r.fallbackStep++)]);
-                if (candH >= job.eventFrame + 4 && candH < static_cast<int>(s_fc.baselineTrail.size()) &&
-                    s_fc.baselineTrail[static_cast<size_t>(candH)].valid) {
-                    r.activeHorizon = candH;
-                    r.poisonedSpFrames.clear();
-                    r.reqDelta = 0;
-                    r.reqSubAlpha = baseSub;
-                    r.reqUseSub = useBaseSub;
-                    return;
-                }
-            }
-
+            log::warn(
+                "[FrameCounter] Job #{} (f={}) failed VerifyZero from tick 0 (death={}) -> excluded",
+                job.eventIndex,
+                job.eventFrame,
+                s_fc.trialDeathTick
+            );
             pushExcludedEntry(job);
             s_fc.activeJobIdx++;
             r.initialized = false;
             return;
         }
 
-        case ProbePhase::EarlyExp: {
+        case ProbePhase::SearchEarly: {
             if (ok) {
-                r.earlyPass = -r.curExpDelta;
-                if (r.earlyPass + 1 > kMaxTrackedWindow || r.curExpDelta <= job.minDeltaAllowed) {
+                r.earlyPass = -r.reqDelta;
+                if (r.earlyPass + 1 > kMaxTrackedWindow) {
                     r.earlyFailed = false;
-                    enterLateSearchPhase(job, r);
-                    return;
-                }
-                int nextD = std::max(job.minDeltaAllowed, r.curExpDelta * 2);
-                r.curExpDelta = nextD;
-                r.reqDelta = nextD;
-                r.reqSubAlpha = baseSub;
-                r.reqUseSub = useBaseSub;
-            } else {
-                r.binLoInt = r.curExpDelta;     // known failing (negative)
-                r.binHiInt = -r.earlyPass;      // known passing (<= 0)
-                if (r.binHiInt - r.binLoInt <= 1) {
-                    r.earlyFailed = true;
-                    r.earlyFailDelta = r.binLoInt;
-                    enterLateSearchPhase(job, r);
-                } else {
-                    int mid = r.binLoInt + (r.binHiInt - r.binLoInt) / 2;
-                    r.phase = ProbePhase::EarlyBin;
-                    r.reqDelta = mid;
-                    r.reqSubAlpha = baseSub;
-                    r.reqUseSub = useBaseSub;
-                }
-            }
-            return;
-        }
-
-        case ProbePhase::EarlyBin: {
-            if (ok) {
-                r.earlyPass = std::max(r.earlyPass, -r.reqDelta);
-                r.binHiInt = r.reqDelta;
-            } else {
-                r.binLoInt = r.reqDelta;
-            }
-            if (r.binHiInt - r.binLoInt <= 1) {
-                r.earlyFailed = true;
-                r.earlyFailDelta = r.binLoInt;
-                enterLateSearchPhase(job, r);
-            } else {
-                int mid = r.binLoInt + (r.binHiInt - r.binLoInt) / 2;
-                r.reqDelta = mid;
-                r.reqSubAlpha = baseSub;
-                r.reqUseSub = useBaseSub;
-            }
-            return;
-        }
-
-        case ProbePhase::LateCheckOne: {
-            if (!ok) {
-                r.latePass = 0;
-                r.lateFailed = true;
-                r.latePassDelta = 0;
-                beginSubframeOrCommitPhase(job, r);
-                commitMeasuredJob(job, r);
-                s_fc.activeJobIdx++;
-                r.initialized = false;
-                return;
-            }
-
-            r.latePass = 1;
-            if (r.earlyPass + r.latePass + 1 > kMaxTrackedWindow || job.maxDeltaAllowed <= 1) {
-                r.lateFailed = false;
-                beginSubframeOrCommitPhase(job, r);
-                commitMeasuredJob(job, r);
-                s_fc.activeJobIdx++;
-                r.initialized = false;
-                return;
-            }
-
-            r.curExpDelta = std::min(job.maxDeltaAllowed, 2);
-            r.phase = ProbePhase::LateExp;
-            r.reqDelta = r.curExpDelta;
-            r.reqSubAlpha = baseSub;
-            r.reqUseSub = useBaseSub;
-            return;
-        }
-
-        case ProbePhase::LateExp: {
-            if (ok) {
-                r.latePass = r.curExpDelta;
-                if (r.earlyPass + r.latePass + 1 > kMaxTrackedWindow || r.curExpDelta >= job.maxDeltaAllowed) {
+                    r.latePass = 0;
                     r.lateFailed = false;
-                    beginSubframeOrCommitPhase(job, r);
                     commitMeasuredJob(job, r);
                     s_fc.activeJobIdx++;
                     r.initialized = false;
                     return;
                 }
-                int nextD = std::min(job.maxDeltaAllowed, r.curExpDelta * 2);
-                r.curExpDelta = nextD;
-                r.reqDelta = nextD;
-                r.reqSubAlpha = baseSub;
-                r.reqUseSub = useBaseSub;
-            } else {
-                r.binLoInt = r.latePass;    // known passing (>= 1)
-                r.binHiInt = r.curExpDelta; // known failing (> latePass)
-                if (r.binHiInt - r.binLoInt <= 1) {
-                    r.lateFailed = true;
-                    r.latePassDelta = r.binLoInt;
-                    beginSubframeOrCommitPhase(job, r);
+                if (r.reqDelta - 1 >= job.minDeltaAllowed) {
+                    startCandidateDelta(job, r.reqDelta - 1, r);
+                    return;
+                }
+                r.earlyFailed = false;
+                beginLatePhaseOrCommit(job, r);
+                return;
+            }
+
+            // Continuous modes (Wave/Ship/Swing): if player survived the shifted tick itself
+            // and died later due to unadapted next event, try bounded adaptive shifts for nextOpp
+            int shiftedFrame = job.eventFrame + r.reqDelta;
+            if (job.isContinuous &&
+                r.adaptCursor < r.adaptCount &&
+                (s_fc.trialDeathTick <= 0 || s_fc.trialDeathTick > shiftedFrame + 1)) {
+                r.reqAdaptK = r.adaptQueue[static_cast<size_t>(r.adaptCursor++)];
+                return;
+            }
+
+            r.earlyFailed = true;
+            beginLatePhaseOrCommit(job, r);
+            return;
+        }
+
+        case ProbePhase::SearchLate: {
+            if (ok) {
+                r.latePass = r.reqDelta;
+                if (r.earlyPass + r.latePass + 1 > kMaxTrackedWindow) {
+                    r.lateFailed = false;
                     commitMeasuredJob(job, r);
                     s_fc.activeJobIdx++;
                     r.initialized = false;
-                } else {
-                    int mid = r.binLoInt + (r.binHiInt - r.binLoInt) / 2;
-                    r.phase = ProbePhase::LateBin;
-                    r.reqDelta = mid;
-                    r.reqSubAlpha = baseSub;
-                    r.reqUseSub = useBaseSub;
+                    return;
                 }
-            }
-            return;
-        }
-
-        case ProbePhase::LateBin: {
-            if (ok) {
-                r.latePass = std::max(r.latePass, r.reqDelta);
-                r.binLoInt = r.reqDelta;
-            } else {
-                r.binHiInt = r.reqDelta;
-            }
-            if (r.binHiInt - r.binLoInt <= 1) {
-                r.lateFailed = true;
-                r.latePassDelta = r.binLoInt;
-                beginSubframeOrCommitPhase(job, r);
+                if (r.reqDelta + 1 <= job.maxDeltaAllowed) {
+                    startCandidateDelta(job, r.reqDelta + 1, r);
+                    return;
+                }
+                r.lateFailed = false;
                 commitMeasuredJob(job, r);
                 s_fc.activeJobIdx++;
                 r.initialized = false;
-            } else {
-                int mid = r.binLoInt + (r.binHiInt - r.binLoInt) / 2;
-                r.reqDelta = mid;
-                r.reqSubAlpha = baseSub;
-                r.reqUseSub = useBaseSub;
+                return;
             }
+
+            int shiftedFrame = job.eventFrame + r.reqDelta;
+            if (job.isContinuous &&
+                r.adaptCursor < r.adaptCount &&
+                (s_fc.trialDeathTick <= 0 || s_fc.trialDeathTick > shiftedFrame + 1)) {
+                r.reqAdaptK = r.adaptQueue[static_cast<size_t>(r.adaptCursor++)];
+                return;
+            }
+
+            r.lateFailed = true;
+            commitMeasuredJob(job, r);
+            s_fc.activeJobIdx++;
+            r.initialized = false;
             return;
         }
 
-        case ProbePhase::CheckZeroFloor:
-        case ProbePhase::EarlySub:
-        case ProbePhase::LateSub:
-        case ProbePhase::Commit:
+        case ProbePhase::Done:
         default:
             commitMeasuredJob(job, r);
             s_fc.activeJobIdx++;
@@ -2163,6 +2206,7 @@ void startAnalysis() {
     s_fc.trialMode = TrialMode::None;
     s_fc.trialFinished = false;
     s_fc.trialDead = false;
+    s_fc.trialSpDrifted = false;
     s_fc.trialReachedEnd = false;
 
     if (s_fc.pendingAnalyzeMacroName.empty()) {
@@ -2177,10 +2221,10 @@ void startAnalysis() {
     for (auto const& e : evs) {
         if (e.frame > maxF) maxF = e.frame;
     }
-    s_fc.baselineMaxTick = maxF + kMaxHorizonTicks + 4;
-    // Purely deterministic savepoint cadence derived solely from macro length (never CPU wall-clock!)
-    s_fc.savepointStepFrames = std::max(48, s_fc.baselineMaxTick / static_cast<int>(kMaxSavepoints - 2));
-    s_fc.baselineTrail.resize(static_cast<size_t>(s_fc.baselineMaxTick + 4));
+    s_fc.baselineMaxTick = maxF + kBaselineTailTicks;
+    // Purely deterministic savepoint cadence derived solely from macro length
+    s_fc.savepointStepFrames = std::max(180, s_fc.baselineMaxTick / static_cast<int>(kMaxSavepoints - 2));
+    s_fc.baselineTrail.resize(static_cast<size_t>(s_fc.baselineMaxTick + 8));
 
     bool hasDown[2][4]{};
     s_fc.probeJobs.reserve(evs.size());
@@ -2197,7 +2241,7 @@ void startAnalysis() {
         job.player2 = ev.player2;
         job.button = btn;
 
-        // Prevent phantom 0.1f spawn clicks from frame <= 0 or orphaned initial releases
+        // Exclude frame <= 0 spawn artifacts and orphaned initial releases
         if (ev.frame <= 0) {
             job.forceExcluded = true;
         } else if (ev.down) {
@@ -2209,55 +2253,44 @@ void startAnalysis() {
         }
 
         if (!job.forceExcluded) {
-            // Never shift before frame 1
-            job.minDeltaAllowed = std::max(job.minDeltaAllowed, 1 - job.eventFrame);
-
+            // Previous opposite event (same player & button)
             for (int p = static_cast<int>(i) - 1; p >= 0; --p) {
-                if (evs[p].player2 == ev.player2 && evs[p].button == ev.button && evs[p].down != ev.down) {
-                    int diff = evs[p].frame - job.eventFrame + 1;
-                    job.minDeltaAllowed = std::max(job.minDeltaAllowed, std::min(0, diff));
+                if (evs[static_cast<size_t>(p)].player2 == ev.player2 &&
+                    std::clamp(evs[static_cast<size_t>(p)].button, 1, 3) == btn &&
+                    evs[static_cast<size_t>(p)].down != ev.down) {
+                    job.prevOppIdx = p;
+                    job.prevOppFrame = evs[static_cast<size_t>(p)].frame;
                     break;
                 }
             }
+            // Next opposite event (same player & button) + the event immediately following it
             for (size_t n = i + 1; n < evs.size(); ++n) {
-                if (evs[n].player2 == ev.player2 && evs[n].button == ev.button && evs[n].down != ev.down) {
-                    if (ev.down) {
-                        job.pairedReleaseIdx = static_cast<int>(n);
-                        job.pairedReleaseOrigFrame = evs[n].frame;
-                        int holdDur = evs[n].frame - job.eventFrame;
-                        if (holdDur > 6) {
-                            job.maxDeltaAllowed = std::min(job.maxDeltaAllowed, std::max(0, holdDur - 1));
+                if (evs[n].player2 == ev.player2 &&
+                    std::clamp(evs[n].button, 1, 3) == btn &&
+                    evs[n].down != ev.down) {
+                    job.nextOppIdx = static_cast<int>(n);
+                    job.nextOppFrame = evs[n].frame;
+                    for (size_t m = n + 1; m < evs.size(); ++m) {
+                        if (evs[m].player2 == ev.player2 &&
+                            std::clamp(evs[m].button, 1, 3) == btn) {
+                            job.nextAfterOppIdx = static_cast<int>(m);
+                            job.nextAfterOppFrame = evs[m].frame;
+                            break;
                         }
-                    } else {
-                        int diff = evs[n].frame - job.eventFrame - 1;
-                        job.maxDeltaAllowed = std::min(job.maxDeltaAllowed, std::max(0, diff));
                     }
                     break;
                 }
             }
-            if (ev.down) {
-                for (size_t n = i + 1; n < evs.size(); ++n) {
-                    if (evs[n].player2 == ev.player2 && evs[n].button == ev.button && evs[n].down) {
-                        int diff = evs[n].frame - job.eventFrame - 2;
-                        job.maxDeltaAllowed = std::min(job.maxDeltaAllowed, std::max(0, diff));
-                        break;
-                    }
-                }
-            }
-
-            int horizon = job.eventFrame + 90;
+            // Next DOWN push for same player & button
             for (size_t n = i + 1; n < evs.size(); ++n) {
-                if (evs[n].player2 == ev.player2 && evs[n].down && evs[n].frame > job.eventFrame) {
-                    horizon = std::min(horizon, evs[n].frame + 2);
+                if (evs[n].player2 == ev.player2 &&
+                    std::clamp(evs[n].button, 1, 3) == btn &&
+                    evs[n].down) {
+                    job.nextSamePushIdx = static_cast<int>(n);
+                    job.nextSamePushFrame = evs[n].frame;
                     break;
                 }
             }
-            if (job.pairedReleaseOrigFrame > job.eventFrame) {
-                horizon = std::max(horizon, job.pairedReleaseOrigFrame + 4);
-            }
-            int minHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + 14);
-            int maxHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + std::min(120, kMaxHorizonTicks));
-            job.horizonFrame = std::clamp(horizon, minHorizon, std::max(minHorizon, maxHorizon));
         }
 
         s_fc.probeJobs.push_back(std::move(job));
@@ -2358,6 +2391,9 @@ void stepAnalysis() {
         AnalysisStepGuard guard(pl);
 
         if (!s_fc.baselineStarted) {
+            // Clear any pre-existing user Practice checkpoints before Baseline begins
+            pl->removeAllCheckpoints();
+
             s_fc.trialSchedule.clear();
             s_fc.trialSchedule.reserve(evs.size());
             for (size_t i = 0; i < evs.size(); ++i) {
@@ -2382,6 +2418,10 @@ void stepAnalysis() {
             }
             s_fc.trialMode = TrialMode::Baseline;
             s_fc.trialEventCursor = 0;
+            s_fc.trialVerifySpEndFrame = -1;
+            s_fc.trialConvergeStreak = 0;
+            s_fc.trialDeathTick = -1;
+            s_fc.trialSpDrifted = false;
             s_fc.trialDead = false;
             s_fc.trialReachedEnd = false;
             s_fc.trialFinished = false;
@@ -2397,7 +2437,9 @@ void stepAnalysis() {
         while (s_fc.trialFrame < s_fc.baselineMaxTick &&
                !s_fc.trialDead && !s_fc.trialReachedEnd) {
             int prevFrame = s_fc.trialFrame;
-            pl->update(kSimUpdateDtSeconds);
+            pl->m_started = true;
+            pl->m_resumeTimer = 0;
+            pl->update(computeSingleTickDt(pl));
             if (s_fc.trialFrame == prevFrame) {
                 if (++stuckCounter >= 300) break;
             } else {
@@ -2421,62 +2463,124 @@ void stepAnalysis() {
             }
         }
 
-        // Resolve valid horizon span for every ProbeJob based on real Baseline trail & gamemode
+        log::info(
+            "[FrameCounter] Baseline done: ticks={}, validMax={}, reachedEnd={}, dead={}, savepoints={}, events={}",
+            s_fc.trialFrame,
+            s_fc.baselineMaxValidTick,
+            s_fc.baselineReachedEnd ? 1 : 0,
+            s_fc.baselineDead ? 1 : 0,
+            s_fc.savepoints.size(),
+            evs.size()
+        );
+
+        // Configure gamemode, bounds, and exact horizon for every ProbeJob from real Baseline trail
+        int endCap = s_fc.baselineReachedEnd
+            ? (s_fc.baselineMaxValidTick + kEndWallExtraTicks)
+            : s_fc.baselineMaxValidTick;
+
         for (auto& job : s_fc.probeJobs) {
             if (job.forceExcluded) continue;
 
-            bool isWaveOrShip = false;
-            if (job.eventFrame >= 0 && static_cast<size_t>(job.eventFrame) < s_fc.baselineTrail.size() &&
-                s_fc.baselineTrail[static_cast<size_t>(job.eventFrame)].valid) {
-                uint32_t m = s_fc.baselineTrail[static_cast<size_t>(job.eventFrame)].modeMask;
-                isWaveOrShip = (m & ((1u << 0) | (1u << 3))) != 0; // Ship or Wave
+            int minReqValid = s_fc.baselineReachedEnd ? (job.eventFrame + 1) : (job.eventFrame + 4);
+            if (job.eventFrame <= 0 || job.eventFrame > s_fc.baselineMaxValidTick ||
+                s_fc.baselineMaxValidTick < minReqValid) {
+                job.baselineValid = false;
+                continue;
             }
 
-            if (!isWaveOrShip) {
-                // Non-Wave/Ship (Cube, Robot, Ball, UFO, Spider) jumps take ~80-110 ticks to land,
-                // especially at 3x/4x speed; do not cut horizon short at an intermediate nextPush
-                // unless the player enters a Wave or Ship portal mid-arc.
-                int fullHorizon = std::min(s_fc.baselineMaxValidTick, job.eventFrame + std::min(120, kMaxHorizonTicks));
+            int modeSampleTick = std::max(0, job.eventFrame - 1);
+            if (static_cast<size_t>(modeSampleTick) >= s_fc.baselineTrail.size() ||
+                !s_fc.baselineTrail[static_cast<size_t>(modeSampleTick)].valid) {
+                modeSampleTick = job.eventFrame;
+            }
+            if (static_cast<size_t>(modeSampleTick) < s_fc.baselineTrail.size() &&
+                s_fc.baselineTrail[static_cast<size_t>(modeSampleTick)].valid) {
+                job.playerMode = extractPlayerMode(
+                    s_fc.baselineTrail[static_cast<size_t>(modeSampleTick)].combinedModeMask,
+                    job.player2
+                );
+            } else {
+                job.playerMode = 0;
+            }
+            job.isContinuous = (job.playerMode & kModeContinuousMask) != 0;
+            job.isRobot = (job.playerMode & kModeRobot) != 0;
+
+            // Compute shift bounds [minDeltaAllowed .. maxDeltaAllowed]
+            job.minDeltaAllowed = std::max(-kMaxProbeShift, 1 - job.eventFrame);
+            if (job.prevOppFrame >= 0) {
+                int diff = job.prevOppFrame - job.eventFrame + 1;
+                job.minDeltaAllowed = std::max(job.minDeltaAllowed, std::min(0, diff));
+            }
+
+            job.maxDeltaAllowed = kMaxProbeShift;
+            if (job.down) {
+                if (job.isContinuous) {
+                    if (job.nextSamePushFrame > 0) {
+                        int diff = job.nextSamePushFrame - job.eventFrame - 2;
+                        job.maxDeltaAllowed = std::min(job.maxDeltaAllowed, std::max(0, diff));
+                    }
+                } else {
+                    if (job.nextOppFrame >= job.eventFrame) {
+                        int origHold = job.nextOppFrame - job.eventFrame;
+                        if (!job.isRobot && origHold > kShortTapMaxHoldTicks) {
+                            job.maxDeltaAllowed = std::min(job.maxDeltaAllowed, std::max(0, origHold - 1));
+                        }
+                    }
+                    if (job.nextSamePushFrame > 0) {
+                        int diff = job.nextSamePushFrame - job.eventFrame - 2;
+                        job.maxDeltaAllowed = std::min(job.maxDeltaAllowed, std::max(0, diff));
+                    }
+                }
+            } else {
+                if (job.isContinuous) {
+                    if (job.nextAfterOppFrame > 0) {
+                        int diff = job.nextAfterOppFrame - job.eventFrame - 2;
+                        job.maxDeltaAllowed = std::min(job.maxDeltaAllowed, std::max(0, diff));
+                    }
+                } else if (job.nextOppFrame > 0) {
+                    int diff = job.nextOppFrame - job.eventFrame - 1;
+                    job.maxDeltaAllowed = std::min(job.maxDeltaAllowed, std::max(0, diff));
+                }
+            }
+
+            // Compute authoritative horizon (NEVER shrunk during probing!)
+            if (job.isContinuous) {
+                int targetH = (job.nextOppFrame > job.eventFrame)
+                    ? (job.nextOppFrame + 32)
+                    : (job.eventFrame + 120);
+                if (job.nextSamePushFrame > job.eventFrame) {
+                    targetH = std::max(targetH, job.nextSamePushFrame + 12);
+                }
+                int minH = std::min(endCap, job.eventFrame + kContinuousMinHorizon);
+                int maxH = std::min(endCap, job.eventFrame + kContinuousMaxHorizon);
+                job.horizonFrame = std::clamp(targetH, minH, std::max(minH, maxH));
+            } else {
+                int fullH = std::min(endCap, job.eventFrame + kDiscreteHorizonTicks);
                 int portalFrame = -1;
-                for (int f = job.eventFrame + 1; f <= fullHorizon && static_cast<size_t>(f) < s_fc.baselineTrail.size(); ++f) {
+                int scanEnd = std::min(fullH, s_fc.baselineMaxValidTick);
+                for (int f = job.eventFrame + 1; f <= scanEnd && static_cast<size_t>(f) < s_fc.baselineTrail.size(); ++f) {
                     auto const& bp = s_fc.baselineTrail[static_cast<size_t>(f)];
-                    if (bp.valid && ((bp.modeMask & ((1u << 0) | (1u << 3))) != 0)) {
+                    if (bp.valid && ((extractPlayerMode(bp.combinedModeMask, job.player2) & kModeContinuousMask) != 0)) {
                         portalFrame = f;
                         break;
                     }
                 }
                 if (portalFrame > 0) {
-                    int hAfterPortal = fullHorizon;
+                    int hAfterPortal = fullH;
                     for (size_t n = job.eventIndex + 1; n < evs.size(); ++n) {
                         if (evs[n].player2 == job.player2 && evs[n].down && evs[n].frame >= portalFrame) {
-                            hAfterPortal = std::min(hAfterPortal, evs[n].frame + 2);
+                            hAfterPortal = std::min(hAfterPortal, evs[n].frame + 24);
                             break;
                         }
                     }
-                    int minPortalH = std::min(s_fc.baselineMaxValidTick, portalFrame + 14);
+                    int minPortalH = std::min(endCap, portalFrame + 24);
                     job.horizonFrame = std::max(hAfterPortal, minPortalH);
                 } else {
-                    job.horizonFrame = fullHorizon;
+                    job.horizonFrame = fullH;
                 }
             }
 
-            int minReqEnd = s_fc.baselineReachedEnd ? (job.eventFrame + 1) : (job.eventFrame + 4);
-            int h = std::min(job.horizonFrame, s_fc.baselineMaxValidTick);
-            while (h >= minReqEnd &&
-                   static_cast<size_t>(h) < s_fc.baselineTrail.size() &&
-                   !s_fc.baselineTrail[static_cast<size_t>(h)].valid) {
-                --h;
-            }
-            if (h >= minReqEnd &&
-                static_cast<size_t>(h) < s_fc.baselineTrail.size() &&
-                s_fc.baselineTrail[static_cast<size_t>(h)].valid) {
-                job.horizonFrame = h;
-                job.expectedModeMaskAtHorizon = s_fc.baselineTrail[static_cast<size_t>(h)].modeMask;
-                job.expectedXAtHorizon = s_fc.baselineTrail[static_cast<size_t>(h)].x;
-                job.baselineValid = true;
-            } else {
-                job.baselineValid = false;
-            }
+            job.baselineValid = (job.horizonFrame >= job.eventFrame + 1);
         }
 
         s_fc.progressStep = 2;
@@ -2517,10 +2621,12 @@ void stepAnalysis() {
                 int subIter = 0;
                 while (s_fc.probeRunner.trialActive) {
                     int prevFrame = s_fc.trialFrame;
-                    pl->update(kSimUpdateDtSeconds);
+                    pl->m_started = true;
+                    pl->m_resumeTimer = 0;
+                    pl->update(computeSingleTickDt(pl));
                     if (s_fc.trialFrame == prevFrame) {
                         if (++stuckCounter >= 300) {
-                            s_fc.trialResult = evaluateHorizonOutcome(pl, activeJob, s_fc.trialHorizonFrame);
+                            s_fc.trialResult = evaluateHorizonOutcome(pl, s_fc.trialHorizonFrame);
                             s_fc.trialFinished = true;
                         }
                     } else {
@@ -2528,7 +2634,7 @@ void stepAnalysis() {
                     }
 
                     if (!s_fc.trialFinished && s_fc.trialFrame >= s_fc.trialHorizonFrame) {
-                        s_fc.trialResult = evaluateHorizonOutcome(pl, activeJob, s_fc.trialHorizonFrame);
+                        s_fc.trialResult = evaluateHorizonOutcome(pl, s_fc.trialHorizonFrame);
                         s_fc.trialFinished = true;
                     }
 
@@ -3296,35 +3402,32 @@ bool shouldAllowAnalysisButton() {
     return s_fc.allowAnalysisButton;
 }
 
-void onAnalysisProcessStep(void* bglPtr, int progressStep) {
+void onAnalysisPreCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
     if (!s_fc.trialSteppingNow || !bglPtr) return;
-    auto* bgl = static_cast<GJBaseGameLayer*>(bglPtr);
+    if (isHalfTick && isLastTick) return;
 
-    if (progressStep == s_fc.trialLastProgressStep) {
-        return;
-    }
-    s_fc.trialLastProgressStep = progressStep;
-    s_fc.trialFrame++;
+    auto* bgl = static_cast<GJBaseGameLayer*>(bglPtr);
     clearAnalysisCbfInputs();
 
-    if (s_fc.trialDead || s_fc.trialReachedEnd || s_fc.trialFinished) {
+    if (s_fc.trialDead || s_fc.trialSpDrifted || s_fc.trialReachedEnd || s_fc.trialFinished) {
         return;
     }
 
+    int nextTick = s_fc.trialFrame + 1;
     bool twoPlayer = (bgl->m_levelSettings && bgl->m_levelSettings->m_twoPlayerMode);
     while (s_fc.trialEventCursor < s_fc.trialSchedule.size() &&
-           s_fc.trialSchedule[s_fc.trialEventCursor].frame <= s_fc.trialFrame) {
+           s_fc.trialSchedule[s_fc.trialEventCursor].frame <= nextTick) {
         auto const& ev = s_fc.trialSchedule[s_fc.trialEventCursor];
         bool p2 = twoPlayer && ev.player2;
-        bool isCbf = (ev.frame == s_fc.trialFrame && ev.subAlpha > 0.0005f);
+        bool isCbf = (ev.frame == nextTick && ev.subAlpha > 0.0005f);
 
         if (s_fc.trialMode == TrialMode::Probe) {
             if (ev.origIdx == s_fc.trialTargetOrigIdx) {
                 s_fc.trialTargetExecuted = true;
             }
-            if (s_fc.trialPairedRelOrigIdx >= 0 &&
-                static_cast<int>(ev.origIdx) == s_fc.trialPairedRelOrigIdx) {
-                s_fc.trialReleaseExecuted = true;
+            if (s_fc.trialNextOppOrigIdx >= 0 &&
+                static_cast<int>(ev.origIdx) == s_fc.trialNextOppOrigIdx) {
+                s_fc.trialNextOppExecuted = true;
             }
         }
 
@@ -3346,14 +3449,18 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
     auto* pl = PlayLayer::get();
     if (!pl || static_cast<GJBaseGameLayer*>(pl) != bglPtr || !pl->m_player1) return;
 
+    s_fc.trialFrame++;
+    int t = s_fc.trialFrame;
+
     if (s_fc.trialMode == TrialMode::Baseline) {
-        recordBaselineSnapshot(pl, s_fc.trialFrame);
+        recordBaselineSnapshot(pl, t);
         return;
     }
 
     if (s_fc.trialMode == TrialMode::Probe && !s_fc.trialFinished) {
         if (s_fc.trialDead || pl->m_player1->m_isDead ||
             (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDead)) {
+            if (s_fc.trialDeathTick < 0) s_fc.trialDeathTick = t;
             s_fc.trialResult = false;
             s_fc.trialFinished = true;
             return;
@@ -3364,45 +3471,73 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
             return;
         }
 
-        int t = s_fc.trialFrame;
-        // Fast convergence ("early-stop"): once target input & paired release executed and BOTH players
-        // match full button hold mask, gamemode mask, ground state, position, and velocity identically.
-        if (t >= s_fc.trialSettleCheckStart &&
-            s_fc.trialTargetExecuted &&
-            s_fc.trialReleaseExecuted &&
-            t >= 0 &&
-            static_cast<size_t>(t) < s_fc.baselineTrail.size()) {
+        // Strict tick-by-tick savepoint fidelity check during VerifyZero lead-in
+        if (s_fc.trialVerifySpEndFrame > 0 && t <= s_fc.trialVerifySpEndFrame &&
+            t >= 0 && static_cast<size_t>(t) < s_fc.baselineTrail.size()) {
             auto const& bp = s_fc.baselineTrail[static_cast<size_t>(t)];
             if (bp.valid) {
-                uint8_t curHeldMask = captureHeldButtonsMask(pl);
-                uint32_t curMask = encodePlayerModeMask(pl->m_player1, pl->m_gameState.m_isDualMode);
-                bool p1Match = (curHeldMask == bp.heldMask &&
-                                curMask == bp.modeMask &&
-                                pl->m_player1->m_isOnGround == bp.onGround &&
-                                std::abs(pl->m_player1->m_position.x - bp.x) < 0.15f &&
-                                std::abs(pl->m_player1->m_position.y - bp.y) < 0.15f &&
-                                std::abs(static_cast<float>(pl->m_player1->m_yVelocity) - bp.yVel) < 0.04f);
-                bool p2Match = true;
-                if (pl->m_gameState.m_isDualMode && pl->m_player2) {
-                    p2Match = (pl->m_player2->m_isOnGround == bp.p2OnGround &&
-                               std::abs(pl->m_player2->m_position.x - bp.p2X) < 0.15f &&
-                               std::abs(pl->m_player2->m_position.y - bp.p2Y) < 0.15f &&
-                               std::abs(static_cast<float>(pl->m_player2->m_yVelocity) - bp.p2YVel) < 0.04f);
+                uint32_t curMask = encodeCombinedModeMask(pl);
+                bool drifted = (curMask != bp.combinedModeMask ||
+                                pl->m_player1->m_isOnGround != bp.p1OnGround ||
+                                std::abs(pl->m_player1->m_position.x - bp.p1X) > 0.05f ||
+                                std::abs(pl->m_player1->m_position.y - bp.p1Y) > 0.05f ||
+                                std::abs(pl->m_player1->m_yVelocity - bp.p1YVel) > 0.01);
+                if (!drifted && pl->m_gameState.m_isDualMode && pl->m_player2) {
+                    drifted = (pl->m_player2->m_isOnGround != bp.p2OnGround ||
+                               std::abs(pl->m_player2->m_position.x - bp.p2X) > 0.05f ||
+                               std::abs(pl->m_player2->m_position.y - bp.p2Y) > 0.05f ||
+                               std::abs(pl->m_player2->m_yVelocity - bp.p2YVel) > 0.01);
                 }
-                if (p1Match && p2Match) {
-                    s_fc.trialResult = true;
+                if (drifted) {
+                    s_fc.trialSpDrifted = true;
+                    s_fc.trialResult = false;
                     s_fc.trialFinished = true;
                     return;
                 }
             }
         }
 
-        if (t >= s_fc.trialHorizonFrame) {
-            if (s_fc.activeJobIdx < s_fc.probeJobs.size()) {
-                s_fc.trialResult = evaluateHorizonOutcome(pl, s_fc.probeJobs[s_fc.activeJobIdx], s_fc.trialHorizonFrame);
+        // Strict 4-consecutive-tick convergence early-stop (disabled during VerifyZero so full horizon is verified)
+        if (s_fc.probeRunner.phase != ProbePhase::VerifyZero &&
+            t >= s_fc.trialSettleCheckStart &&
+            s_fc.trialTargetExecuted &&
+            s_fc.trialNextOppExecuted &&
+            t >= 0 &&
+            t <= s_fc.baselineMaxValidTick &&
+            static_cast<size_t>(t) < s_fc.baselineTrail.size()) {
+            auto const& bp = s_fc.baselineTrail[static_cast<size_t>(t)];
+            if (bp.valid) {
+                uint8_t curHeldMask = captureHeldButtonsMask(pl);
+                uint32_t curMask = encodeCombinedModeMask(pl);
+                bool p1Match = (curHeldMask == bp.heldMask &&
+                                curMask == bp.combinedModeMask &&
+                                pl->m_player1->m_isOnGround == bp.p1OnGround &&
+                                std::abs(pl->m_player1->m_position.x - bp.p1X) < 0.02f &&
+                                std::abs(pl->m_player1->m_position.y - bp.p1Y) < 0.02f &&
+                                std::abs(pl->m_player1->m_yVelocity - bp.p1YVel) < 0.005);
+                bool p2Match = true;
+                if (pl->m_gameState.m_isDualMode && pl->m_player2) {
+                    p2Match = (pl->m_player2->m_isOnGround == bp.p2OnGround &&
+                               std::abs(pl->m_player2->m_position.x - bp.p2X) < 0.02f &&
+                               std::abs(pl->m_player2->m_position.y - bp.p2Y) < 0.02f &&
+                               std::abs(pl->m_player2->m_yVelocity - bp.p2YVel) < 0.005);
+                }
+                if (p1Match && p2Match) {
+                    if (++s_fc.trialConvergeStreak >= kConvergenceTicksRequired) {
+                        s_fc.trialResult = true;
+                        s_fc.trialFinished = true;
+                        return;
+                    }
+                } else {
+                    s_fc.trialConvergeStreak = 0;
+                }
             } else {
-                s_fc.trialResult = false;
+                s_fc.trialConvergeStreak = 0;
             }
+        }
+
+        if (t >= s_fc.trialHorizonFrame) {
+            s_fc.trialResult = evaluateHorizonOutcome(pl, s_fc.trialHorizonFrame);
             s_fc.trialFinished = true;
         }
     }
@@ -3414,6 +3549,7 @@ void onAnalysisPlayerDestroyed(void* playerPtr) {
     auto* p = static_cast<PlayerObject*>(playerPtr);
     if (!pl || (p && p != pl->m_player1 && p != pl->m_player2)) return;
     if (p) p->m_isDead = true;
+    if (s_fc.trialDeathTick < 0) s_fc.trialDeathTick = s_fc.trialFrame + 1;
     s_fc.trialDead = true;
     if (s_fc.trialMode == TrialMode::Probe) {
         s_fc.trialResult = false;

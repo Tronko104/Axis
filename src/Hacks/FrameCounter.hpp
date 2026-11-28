@@ -122,7 +122,7 @@ bool isAnalyzing();
 bool isAnalysisActivelyStepping();
 bool isTrialStepping();
 bool shouldAllowAnalysisButton();
-void onAnalysisProcessStep(void* bglPtr, int progressStep);
+void onAnalysisPreCommands(void* bglPtr, bool isHalfTick, bool isLastTick);
 void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick);
 void onAnalysisPlayerDestroyed(void* playerPtr);
 void onAnalysisReachedEnd();
