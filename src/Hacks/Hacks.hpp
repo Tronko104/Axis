@@ -104,6 +104,7 @@ bool renameReplay(const std::string& oldName, const std::string& newName);
 void convertCurrentReplay(bool toJson);
 void continueSavedReplay();
 void openReplaysFolder();
+int scanAllGameMacros(bool notify = true);
 bool isCbfActive();
 
 // CBF & Display & Speedhack runtime sync

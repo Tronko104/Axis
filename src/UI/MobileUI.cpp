@@ -4343,6 +4343,17 @@ protected:
         m_libHeaderLbl->setColor(acc);
         rightBg->addChildAtPosition(m_libHeaderLbl, Anchor::TopLeft, {25.0f, -14.0f});
 
+        auto* rightTopMenu = CCMenu::create();
+        rightTopMenu->setContentSize({kRightW, 28.0f});
+        rightTopMenu->setPosition({kRightW * 0.5f, kBodyH - 14.0f});
+        rightBg->addChild(rightTopMenu, 4);
+
+        auto* detectBtn = makeFlatBtn(64.0f, 18.0f, "Detect", "axis_ic_search.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [self] {
+            hacks::scanAllGameMacros(true);
+            if (auto p = self.lock(); p && !p->isClosing()) p->refreshAll();
+        });
+        rightTopMenu->addChildAtPosition(detectBtn, Anchor::Right, {-38.0f, 0.0f});
+
         CCSize listSz{kRightW - 16.0f, kBodyH - 32.0f};
         m_libScroll = ScrollLayer::create(listSz);
         m_libScroll->setAnchorPoint({0.0f, 0.0f});

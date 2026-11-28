@@ -1378,6 +1378,9 @@ void Menu::drawReplayWindow() {
         "Delete",   [] { hacks::deleteCurrentReplay(); }, "",
         "Folder",   [] { hacks::openReplaysFolder(); }, ""
     );
+    if (Theme::actionButton("Detect Macros", "Scan all Geometry Dash & Geode files for macros from any bot")) {
+        hacks::scanAllGameMacros(true);
+    }
     Theme::splitButtons(
         "Macro Studio", [this] {
             toggle();
