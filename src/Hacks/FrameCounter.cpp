@@ -2245,17 +2245,17 @@ void startAnalysis() {
                 }
             }
 
-            int horizon = job.eventFrame + 120;
+            int horizon = job.eventFrame + 90;
             for (size_t n = i + 1; n < evs.size(); ++n) {
-                if (evs[n].down && evs[n].frame > job.eventFrame) {
-                    horizon = std::min(horizon, evs[n].frame + 16);
+                if (evs[n].player2 == ev.player2 && evs[n].down && evs[n].frame > job.eventFrame) {
+                    horizon = std::min(horizon, evs[n].frame + 2);
                     break;
                 }
             }
             if (job.pairedReleaseOrigFrame > job.eventFrame) {
-                horizon = std::max(horizon, job.pairedReleaseOrigFrame + 12);
+                horizon = std::max(horizon, job.pairedReleaseOrigFrame + 4);
             }
-            int minHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + 20);
+            int minHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + 14);
             int maxHorizon = std::min(s_fc.baselineMaxTick, job.eventFrame + std::min(120, kMaxHorizonTicks));
             job.horizonFrame = std::clamp(horizon, minHorizon, std::max(minHorizon, maxHorizon));
         }
@@ -2448,12 +2448,12 @@ void stepAnalysis() {
                 if (portalFrame > 0) {
                     int hAfterPortal = fullHorizon;
                     for (size_t n = job.eventIndex + 1; n < evs.size(); ++n) {
-                        if (evs[n].down && evs[n].frame >= portalFrame) {
-                            hAfterPortal = std::min(hAfterPortal, evs[n].frame + 16);
+                        if (evs[n].player2 == job.player2 && evs[n].down && evs[n].frame >= portalFrame) {
+                            hAfterPortal = std::min(hAfterPortal, evs[n].frame + 2);
                             break;
                         }
                     }
-                    int minPortalH = std::min(s_fc.baselineMaxValidTick, portalFrame + 16);
+                    int minPortalH = std::min(s_fc.baselineMaxValidTick, portalFrame + 14);
                     job.horizonFrame = std::max(hAfterPortal, minPortalH);
                 } else {
                     job.horizonFrame = fullHorizon;
