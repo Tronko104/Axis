@@ -3439,8 +3439,18 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
 
     void playerDestroyed(bool noEffects) {
         if (frame_counter::isTrialStepping()) {
+            auto const& fast = Config::get().fast();
+            bool allowBypass = false;
+            if (auto* pl = PlayLayer::get()) {
+                bool isP1 = (this == pl->m_player1);
+                bool isP2 = (this == pl->m_player2);
+                allowBypass = fast.noclip && ((isP1 && fast.noclipP1) || (isP2 && fast.noclipP2) || (!isP1 && !isP2));
+            }
+            if (frame_counter::onAnalysisPlayerDestroyed(this, allowBypass)) {
+                this->m_isDead = false;
+                return;
+            }
             this->m_isDead = true;
-            frame_counter::onAnalysisPlayerDestroyed(this);
             return;
         }
         if (s_trajectorySimulating && isTrajectorySimPlayer(this)) {
@@ -4871,10 +4881,28 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             if (object == m_anticheatSpike) {
                 return;
             }
+            auto& cfg = Config::get();
+            auto const& fast = cfg.fast();
+            bool allowBypass = false;
+            if (cfg.getBool("level.no_collision", false) && object) {
+                auto t = object->m_objectType;
+                if ((t == GameObjectType::Hazard || t == GameObjectType::AnimatedHazard) && cfg.getBool("level.no_collision.hazards", true)) allowBypass = true;
+                else if (t == GameObjectType::Slope && cfg.getBool("level.no_collision.slopes", false)) allowBypass = true;
+                else if (t == GameObjectType::Solid && cfg.getBool("level.no_collision.solids", false)) allowBypass = true;
+                else if (cfg.getBool("level.no_collision.specials", false)) allowBypass = true;
+            }
+            if (!allowBypass && fast.noclip) {
+                bool isP1 = (player == m_player1);
+                bool isP2 = (player == m_player2);
+                allowBypass = (isP1 && fast.noclipP1) || (isP2 && fast.noclipP2) || (!isP1 && !isP2);
+            }
+            if (frame_counter::onAnalysisPlayerDestroyed(player, allowBypass)) {
+                if (player) player->m_isDead = false;
+                return;
+            }
             if (player) {
                 player->m_isDead = true;
             }
-            frame_counter::onAnalysisPlayerDestroyed(player);
             return;
         }
         if (frame_counter::isAnalyzing()) {

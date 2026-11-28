@@ -117,6 +117,7 @@ struct BaselineFrame {
     uint32_t combinedModeMask = 0;
     uint8_t heldMask = 0;
     bool valid = false;
+    bool softDeath = false;
 };
 
 struct TrialEvent {
@@ -317,6 +318,14 @@ struct RuntimeEngineState {
     bool baselineStarted = false;
     bool baselineDead = false;
     bool baselineReachedEnd = false;
+    int baselineLastInputFrame = 0;
+    bool baselineWouldDieThisTick = false;
+    bool baselinePrevTickDied = false;
+    int baselineDeathEpisodes = 0;
+    int baselineTotalDeathTicks = 0;
+    int baselineConsecDeathTicks = 0;
+    int baselineRecoverCleanTicks = 0;
+    bool baselineNeedRecoverSp = false;
     std::vector<BaselineFrame> baselineTrail;
     std::vector<ProbeJob> probeJobs;
     size_t activeJobIdx = 0;
@@ -886,6 +895,7 @@ static void recordBaselineSnapshot(PlayLayer* pl, int frame) {
     }
     bp.combinedModeMask = encodeCombinedModeMask(pl);
     bp.heldMask = captureHeldButtonsMask(pl);
+    bp.softDeath = s_fc.baselineWouldDieThisTick;
     bp.valid = !s_fc.trialDead && !pl->m_player1->m_isDead;
 
     if (bp.valid) {
@@ -1753,7 +1763,27 @@ static bool launchProbeTrial(PlayLayer* pl, ProbeJob const& job, ProbeRunnerStat
     int shiftedFrame = job.eventFrame + r.reqDelta;
     buildTrialScheduleForProbe(job, r.reqDelta, r.reqAdaptK);
 
-    int startLimitFrame = std::max(0, std::min(job.eventFrame, shiftedFrame) - kSavepointLeadTicks);
+    int minEvent = std::min(job.eventFrame, shiftedFrame);
+    int startLimitFrame = std::max(0, minEvent - kSavepointLeadTicks);
+    if (s_fc.baselineDeathEpisodes > 0 && minEvent > 1) {
+        int lastSoftDeath = -1;
+        int scanEnd = std::min(minEvent - 1, static_cast<int>(s_fc.baselineTrail.size()) - 1);
+        for (int f = scanEnd; f >= 0; --f) {
+            if (s_fc.baselineTrail[static_cast<size_t>(f)].softDeath) {
+                lastSoftDeath = f;
+                break;
+            }
+        }
+        if (lastSoftDeath >= 0) {
+            auto* spLead = selectSavepointForTarget(startLimitFrame);
+            if (!spLead || spLead->frame <= lastSoftDeath) {
+                auto* spPost = selectSavepointForTarget(std::max(0, minEvent - 1));
+                if (spPost && spPost->frame > lastSoftDeath) {
+                    startLimitFrame = std::max(0, minEvent - 1);
+                }
+            }
+        }
+    }
     Savepoint* sp = nullptr;
     bool loaded = false;
     for (int attempt = 0; attempt < 4; ++attempt) {
@@ -2231,6 +2261,13 @@ void startAnalysis() {
     s_fc.baselineDead = false;
     s_fc.baselineReachedEnd = false;
     s_fc.baselineMaxValidTick = 0;
+    s_fc.baselineWouldDieThisTick = false;
+    s_fc.baselinePrevTickDied = false;
+    s_fc.baselineDeathEpisodes = 0;
+    s_fc.baselineTotalDeathTicks = 0;
+    s_fc.baselineConsecDeathTicks = 0;
+    s_fc.baselineRecoverCleanTicks = 0;
+    s_fc.baselineNeedRecoverSp = false;
     s_fc.activeJobIdx = 0;
     s_fc.probeRunner = ProbeRunnerState{};
     s_fc.trialMode = TrialMode::None;
@@ -2252,6 +2289,7 @@ void startAnalysis() {
     for (auto const& e : evs) {
         if (e.frame > maxF) maxF = e.frame;
     }
+    s_fc.baselineLastInputFrame = maxF;
     s_fc.baselineMaxTick = maxF + kBaselineTailTicks;
     // Purely deterministic savepoint cadence derived solely from macro length
     s_fc.savepointStepFrames = std::max(120, s_fc.baselineMaxTick / static_cast<int>(kMaxSavepoints - 4));
@@ -2461,6 +2499,13 @@ void stepAnalysis() {
             s_fc.baselineDead = false;
             s_fc.baselineReachedEnd = false;
             s_fc.baselineMaxValidTick = 0;
+            s_fc.baselineWouldDieThisTick = false;
+            s_fc.baselinePrevTickDied = false;
+            s_fc.baselineDeathEpisodes = 0;
+            s_fc.baselineTotalDeathTicks = 0;
+            s_fc.baselineConsecDeathTicks = 0;
+            s_fc.baselineRecoverCleanTicks = 0;
+            s_fc.baselineNeedRecoverSp = false;
             s_fc.lastSavepointFrame = -1000;
             recordBaselineSnapshot(pl, 0);
             s_fc.baselineStarted = true;
@@ -2469,6 +2514,7 @@ void stepAnalysis() {
         while (s_fc.trialFrame < s_fc.baselineMaxTick &&
                !s_fc.trialDead && !s_fc.trialReachedEnd) {
             int prevFrame = s_fc.trialFrame;
+            s_fc.baselineWouldDieThisTick = false;
             pl->m_started = true;
             pl->m_resumeTimer = 0;
             pl->update(computeSingleTickDt(pl));
@@ -2485,9 +2531,49 @@ void stepAnalysis() {
                 s_fc.trialStuckTicks = 0;
             }
 
-            if (!s_fc.trialDead && !s_fc.trialReachedEnd && !s_fc.savepointsDisabled) {
-                captureAnalysisSavepoint(pl, s_fc.trialFrame);
+            if (!s_fc.trialDead && !s_fc.trialReachedEnd) {
+                if (s_fc.baselineWouldDieThisTick) {
+                    s_fc.baselineTotalDeathTicks++;
+                    s_fc.baselineConsecDeathTicks++;
+                    s_fc.baselineRecoverCleanTicks = 0;
+                    s_fc.baselineNeedRecoverSp = true;
+                    if (s_fc.trialFrame >= 0 && static_cast<size_t>(s_fc.trialFrame) < s_fc.baselineTrail.size()) {
+                        s_fc.baselineTrail[static_cast<size_t>(s_fc.trialFrame)].softDeath = true;
+                    }
+                    if (!s_fc.baselinePrevTickDied) {
+                        s_fc.baselineDeathEpisodes++;
+                        log::warn(
+                            "[FrameCounter] Baseline soft-passed death #{} at tick {} pos=({:.1f},{:.1f}) mode=0x{:x}",
+                            s_fc.baselineDeathEpisodes,
+                            s_fc.trialFrame,
+                            pl->m_player1 ? pl->m_player1->m_position.x : 0.0f,
+                            pl->m_player1 ? pl->m_player1->m_position.y : 0.0f,
+                            encodeCombinedModeMask(pl)
+                        );
+                    }
+                    s_fc.baselinePrevTickDied = true;
+                } else {
+                    s_fc.baselinePrevTickDied = false;
+                    s_fc.baselineConsecDeathTicks = 0;
+                    if (s_fc.baselineNeedRecoverSp) {
+                        s_fc.baselineRecoverCleanTicks++;
+                    }
+                }
             }
+
+            if (!s_fc.trialDead && !s_fc.trialReachedEnd && !s_fc.savepointsDisabled &&
+                !s_fc.baselineWouldDieThisTick && s_fc.baselineConsecDeathTicks == 0) {
+                if (s_fc.baselineNeedRecoverSp && s_fc.baselineRecoverCleanTicks >= 2) {
+                    size_t prevSpCount = s_fc.savepoints.size();
+                    captureAnalysisSavepoint(pl, s_fc.trialFrame, true);
+                    if (s_fc.savepoints.size() > prevSpCount) {
+                        s_fc.baselineNeedRecoverSp = false;
+                    }
+                } else {
+                    captureAnalysisSavepoint(pl, s_fc.trialFrame);
+                }
+            }
+            s_fc.baselineWouldDieThisTick = false;
 
             if (s_fc.trialDead) {
                 s_fc.baselineDead = true;
@@ -2502,9 +2588,10 @@ void stepAnalysis() {
             }
         }
 
-        auto const& fastCfg = Config::get().fast();
+        auto& cfgRef = Config::get();
+        auto const& fastCfg = cfgRef.fast();
         log::info(
-            "[FrameCounter] Baseline done: ticks={}, validMax={}, reachedEnd={}, dead={}, savepoints={}, events={}, extCbf={}, cbs={}, tps={}, tw={:.3f}, pos=({:.1f},{:.1f}), mode=0x{:x}",
+            "[FrameCounter] Baseline done: ticks={}, validMax={}, reachedEnd={}, dead={}, savepoints={}, events={}, extCbf={}, cbs={}, tps={}, tw={:.3f}, noclip={}, noCol={}, hbMult={}, softDeaths={}, softTicks={}, pos=({:.1f},{:.1f}), mode=0x{:x}",
             s_fc.trialFrame,
             s_fc.baselineMaxValidTick,
             s_fc.baselineReachedEnd ? 1 : 0,
@@ -2515,6 +2602,11 @@ void stepAnalysis() {
             s_fc.analysisUseVanillaCbs ? 1 : 0,
             fastCfg.physicsTpsEnabled ? fastCfg.physicsTps : 240,
             pl->m_gameState.m_timeWarp,
+            fastCfg.noclip ? 1 : 0,
+            cfgRef.getBool("level.no_collision", false) ? 1 : 0,
+            fastCfg.hitboxMultiplier ? 1 : 0,
+            s_fc.baselineDeathEpisodes,
+            s_fc.baselineTotalDeathTicks,
             pl->m_player1 ? pl->m_player1->m_position.x : 0.0f,
             pl->m_player1 ? pl->m_player1->m_position.y : 0.0f,
             encodeCombinedModeMask(pl)
@@ -3659,11 +3751,24 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
     }
 }
 
-void onAnalysisPlayerDestroyed(void* playerPtr) {
-    if (!s_fc.trialSteppingNow) return;
+bool onAnalysisPlayerDestroyed(void* playerPtr, bool baselineBypassAllowed) {
+    if (!s_fc.trialSteppingNow) return false;
     auto* pl = PlayLayer::get();
     auto* p = static_cast<PlayerObject*>(playerPtr);
-    if (!pl || (p && p != pl->m_player1 && p != pl->m_player2)) return;
+    if (!pl || (p && p != pl->m_player1 && p != pl->m_player2)) return false;
+
+    if (s_fc.trialMode == TrialMode::Baseline) {
+        bool canSoftPass = baselineBypassAllowed ||
+            (s_fc.trialFrame < s_fc.baselineLastInputFrame &&
+             s_fc.baselineConsecDeathTicks < 45 &&
+             s_fc.baselineDeathEpisodes < 24);
+        if (canSoftPass) {
+            if (p) p->m_isDead = false;
+            s_fc.baselineWouldDieThisTick = true;
+            return true;
+        }
+    }
+
     if (p) p->m_isDead = true;
     if (s_fc.trialDeathTick < 0) s_fc.trialDeathTick = s_fc.trialFrame + 1;
     s_fc.trialDead = true;
@@ -3671,6 +3776,7 @@ void onAnalysisPlayerDestroyed(void* playerPtr) {
         s_fc.trialResult = false;
         s_fc.trialFinished = true;
     }
+    return false;
 }
 
 void onAnalysisReachedEnd() {

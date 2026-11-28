@@ -124,7 +124,7 @@ bool isTrialStepping();
 bool shouldAllowAnalysisButton();
 void onAnalysisPreCommands(void* bglPtr, bool isHalfTick, bool isLastTick);
 void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick);
-void onAnalysisPlayerDestroyed(void* playerPtr);
+bool onAnalysisPlayerDestroyed(void* playerPtr, bool baselineBypassAllowed = false);
 void onAnalysisReachedEnd();
 
 // Read-only snapshots for UI (Dedicated Showcase Studio)
