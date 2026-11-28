@@ -2382,7 +2382,7 @@ int scanAllGameMacros(bool notify) {
     return importedCount;
 }
 
-static bool isExternalCbfModActive() {
+bool isExternalCbfModActive() {
     if (auto* cbfMod = Loader::get()->getLoadedMod("syzzi.click_between_frames")) {
         bool softOff = cbfMod->hasSetting("soft-toggle") && cbfMod->getSettingValue<bool>("soft-toggle");
         return !softOff;
@@ -2390,7 +2390,7 @@ static bool isExternalCbfModActive() {
     return Config::get().getBool("level.cbf", false);
 }
 
-static bool isVanillaCbsActive() {
+bool isVanillaCbsActive() {
     auto* gm = GameManager::sharedState();
     return gm && gm->getGameVariable("0177");
 }
@@ -3836,7 +3836,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
             // Deterministic Replay Playback synchronized 1:1 with the 240Hz processCommands tick clock
             if (fast.replayState == 2 && !s_runtime.replayEvents.empty()) {
-                bool cbfOn = isCbfActive();
+                bool extCbfOn = isExternalCbfModActive();
                 struct ReplayGuard {
                     ReplayGuard() { s_runtime.isReplayingInput = true; }
                     ~ReplayGuard() { s_runtime.isReplayingInput = false; }
@@ -3859,14 +3859,14 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                     int btn = std::clamp(ev.button, 1, 3);
 
                     if (!isHalfTick &&
-                        cbfOn &&
+                        extCbfOn &&
                         ev.frame == currentTick &&
                         ev.stepOffset > 0.005 &&
                         ev.button >= 1 && ev.button <= 3) {
                         s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2, s_runtime.replayPlaybackCursor});
                     } else if (!isSecondHalf || ev.frame <= currentTick) {
-                        // In non-CBF playback, never press and immediately release on the exact same tick before PlayerObject::update()
-                        if (!cbfOn && ev.frame == currentTick && !ev.down && pressedThisTick[pIdx][btn]) {
+                        // Never press and immediately release in the same processCommands step before PlayerObject::update()
+                        if (ev.frame == currentTick && !ev.down && pressedThisTick[pIdx][btn]) {
                             break;
                         }
                         if (ev.down) {

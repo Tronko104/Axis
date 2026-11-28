@@ -309,7 +309,8 @@ struct RuntimeEngineState {
 
     // Incremental analysis orchestration
     bool analyzing = false;
-    bool analysisUseCbf = false;
+    bool analysisUseExternalCbf = false;
+    bool analysisUseVanillaCbs = false;
     int progressStep = 0; // 0 = idle, 1 = baseline pass, 2 = probing windows
     int baselineMaxTick = 0;
     int baselineMaxValidTick = 0;
@@ -625,7 +626,9 @@ struct AnalysisStepGuard {
             prevCos = gm->getGameVariable("0176");
             prevCbs = gm->getGameVariable("0177");
             if (prevCos) gm->setGameVariable("0176", false);
-            if (prevCbs) gm->setGameVariable("0177", false);
+            if (prevCbs && !(s_fc.analyzing && s_fc.analysisUseVanillaCbs)) {
+                gm->setGameVariable("0177", false);
+            }
         }
         if (muteAudio) {
             syncAnalysisMuteState(true);
@@ -1726,9 +1729,10 @@ static void buildTrialScheduleForProbe(
     }
     s_fc.trialSchedule.push_back({shiftedFrame, targetSubAlpha, job.down, job.button, job.player2, job.eventIndex});
 
-    std::stable_sort(s_fc.trialSchedule.begin(), s_fc.trialSchedule.end(), [](TrialEvent const& a, TrialEvent const& b) {
+    bool sortSubAlpha = s_fc.analysisUseExternalCbf || s_fc.analysisUseVanillaCbs;
+    std::stable_sort(s_fc.trialSchedule.begin(), s_fc.trialSchedule.end(), [sortSubAlpha](TrialEvent const& a, TrialEvent const& b) {
         if (a.frame != b.frame) return a.frame < b.frame;
-        if (std::abs(a.subAlpha - b.subAlpha) > 1e-4f) return a.subAlpha < b.subAlpha;
+        if (sortSubAlpha && std::abs(a.subAlpha - b.subAlpha) > 1e-4f) return a.subAlpha < b.subAlpha;
         return a.origIdx < b.origIdx;
     });
 
@@ -2220,7 +2224,8 @@ void startAnalysis() {
     s_fc.savedUserPractice = pl->m_isPracticeMode;
 
     s_fc.analyzing = true;
-    s_fc.analysisUseCbf = isCbfActive();
+    s_fc.analysisUseExternalCbf = isExternalCbfModActive();
+    s_fc.analysisUseVanillaCbs = !s_fc.analysisUseExternalCbf && isVanillaCbsActive();
     s_fc.progressStep = 1;
     s_fc.baselineStarted = false;
     s_fc.baselineDead = false;
@@ -2433,9 +2438,10 @@ void stepAnalysis() {
                     i
                 });
             }
-            std::stable_sort(s_fc.trialSchedule.begin(), s_fc.trialSchedule.end(), [](TrialEvent const& a, TrialEvent const& b) {
+            bool sortSubAlpha = s_fc.analysisUseExternalCbf || s_fc.analysisUseVanillaCbs;
+            std::stable_sort(s_fc.trialSchedule.begin(), s_fc.trialSchedule.end(), [sortSubAlpha](TrialEvent const& a, TrialEvent const& b) {
                 if (a.frame != b.frame) return a.frame < b.frame;
-                if (std::abs(a.subAlpha - b.subAlpha) > 1e-4f) return a.subAlpha < b.subAlpha;
+                if (sortSubAlpha && std::abs(a.subAlpha - b.subAlpha) > 1e-4f) return a.subAlpha < b.subAlpha;
                 return a.origIdx < b.origIdx;
             });
 
@@ -2496,15 +2502,18 @@ void stepAnalysis() {
             }
         }
 
+        auto const& fastCfg = Config::get().fast();
         log::info(
-            "[FrameCounter] Baseline done: ticks={}, validMax={}, reachedEnd={}, dead={}, savepoints={}, events={}, cbf={}, tw={:.3f}, pos=({:.1f},{:.1f}), mode=0x{:x}",
+            "[FrameCounter] Baseline done: ticks={}, validMax={}, reachedEnd={}, dead={}, savepoints={}, events={}, extCbf={}, cbs={}, tps={}, tw={:.3f}, pos=({:.1f},{:.1f}), mode=0x{:x}",
             s_fc.trialFrame,
             s_fc.baselineMaxValidTick,
             s_fc.baselineReachedEnd ? 1 : 0,
             s_fc.baselineDead ? 1 : 0,
             s_fc.savepoints.size(),
             evs.size(),
-            s_fc.analysisUseCbf ? 1 : 0,
+            s_fc.analysisUseExternalCbf ? 1 : 0,
+            s_fc.analysisUseVanillaCbs ? 1 : 0,
+            fastCfg.physicsTpsEnabled ? fastCfg.physicsTps : 240,
             pl->m_gameState.m_timeWarp,
             pl->m_player1 ? pl->m_player1->m_position.x : 0.0f,
             pl->m_player1 ? pl->m_player1->m_position.y : 0.0f,
@@ -2773,11 +2782,19 @@ void stepAnalysis() {
         refreshHudNumbersAndStyle();
 
         auto stats = getCachedMacroStats();
-        showQuickToast(
-            fmt::format("Showcase '{}' ready ({} timings, {:.2f} raw)", outName, stats.analyzedCount, s_fc.cachedTotalRaw),
-            ToastIcon::Success,
-            1.35f
-        );
+        if (s_fc.baselineDead) {
+            showQuickToast(
+                fmt::format("Showcase '{}' partial ({} timings, Baseline died @ {}f)", outName, stats.analyzedCount, s_fc.baselineMaxValidTick),
+                ToastIcon::Warning,
+                1.5f
+            );
+        } else {
+            showQuickToast(
+                fmt::format("Showcase '{}' ready ({} timings, {:.2f} raw)", outName, stats.analyzedCount, s_fc.cachedTotalRaw),
+                ToastIcon::Success,
+                1.35f
+            );
+        }
     }
 }
 
@@ -3462,48 +3479,63 @@ bool shouldAllowAnalysisButton() {
 
 void onAnalysisPreCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
     if (!s_fc.trialSteppingNow || !bglPtr) return;
-    if (isHalfTick && isLastTick) return;
 
     auto* bgl = static_cast<GJBaseGameLayer*>(bglPtr);
-    clearAnalysisCbfInputs();
+    bool isFirstHalfOnly = (isHalfTick && !isLastTick);
+    bool isSecondHalf = (isHalfTick && isLastTick);
+
+    if (!isSecondHalf) {
+        clearAnalysisCbfInputs();
+    }
 
     if (s_fc.trialDead || s_fc.trialSpDrifted || s_fc.trialReachedEnd || s_fc.trialFinished) {
         return;
     }
 
     int nextTick = s_fc.trialFrame + 1;
-    bool cbfOn = s_fc.analysisUseCbf;
+    bool extCbfOn = s_fc.analysisUseExternalCbf;
     bool twoPlayer = (bgl->m_levelSettings && bgl->m_levelSettings->m_twoPlayerMode && bgl->m_gameState.m_isDualMode);
     bool pressedThisTick[2][4]{};
 
     while (s_fc.trialEventCursor < s_fc.trialSchedule.size() &&
            s_fc.trialSchedule[s_fc.trialEventCursor].frame <= nextTick) {
         auto const& ev = s_fc.trialSchedule[s_fc.trialEventCursor];
-        bool p2 = twoPlayer && ev.player2;
-        int pIdx = p2 ? 1 : 0;
-        int btn = std::clamp(ev.button, 1, 3);
-        bool isCbf = (cbfOn && ev.frame == nextTick && ev.subAlpha > 0.005f);
-
-        // Match Live Playback 1:1: in non-CBF mode, never press and immediately release on the same tick
-        if (!cbfOn && ev.frame == nextTick && !ev.down && pressedThisTick[pIdx][btn]) {
+        if (isFirstHalfOnly && ev.frame == nextTick && ev.subAlpha >= 0.25f) {
             break;
         }
 
-        if (s_fc.trialMode == TrialMode::Probe) {
-            if (ev.origIdx == s_fc.trialTargetOrigIdx) {
-                s_fc.trialTargetExecuted = true;
-            }
-            if (s_fc.trialNextOppOrigIdx >= 0 &&
-                static_cast<int>(ev.origIdx) == s_fc.trialNextOppOrigIdx) {
-                s_fc.trialNextOppExecuted = true;
-            }
-        }
+        bool p2 = twoPlayer && ev.player2;
+        int pIdx = p2 ? 1 : 0;
+        int btn = std::clamp(ev.button, 1, 3);
+        bool isCbf = (!isHalfTick && extCbfOn && ev.frame == nextTick && ev.subAlpha > 0.005f);
 
         if (isCbf) {
+            if (s_fc.trialMode == TrialMode::Probe) {
+                if (ev.origIdx == s_fc.trialTargetOrigIdx) {
+                    s_fc.trialTargetExecuted = true;
+                }
+                if (s_fc.trialNextOppOrigIdx >= 0 &&
+                    static_cast<int>(ev.origIdx) == s_fc.trialNextOppOrigIdx) {
+                    s_fc.trialNextOppExecuted = true;
+                }
+            }
             pushAnalysisCbfInput(static_cast<double>(ev.subAlpha), ev.down, ev.button, !p2);
-        } else {
+        } else if (!isSecondHalf || ev.frame <= nextTick) {
+            // Never press and immediately release in the same processCommands step before PlayerObject::update()
+            if (ev.frame == nextTick && !ev.down && pressedThisTick[pIdx][btn]) {
+                break;
+            }
             if (ev.down) {
                 pressedThisTick[pIdx][btn] = true;
+            }
+            if (s_fc.trialMode == TrialMode::Probe) {
+                if (ev.origIdx == s_fc.trialTargetOrigIdx) {
+                    s_fc.trialTargetExecuted = true;
+                }
+                if (s_fc.trialNextOppOrigIdx >= 0 &&
+                    static_cast<int>(ev.origIdx) == s_fc.trialNextOppOrigIdx) {
+                    s_fc.trialNextOppExecuted = true;
+                }
             }
             s_fc.allowAnalysisButton = true;
             bgl->GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);

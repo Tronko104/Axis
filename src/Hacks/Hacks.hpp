@@ -118,6 +118,8 @@ void openReplaysFolder();
 std::vector<DetectedMacroEntry> detectAllGameMacros();
 bool importDetectedMacro(const DetectedMacroEntry& entry, const std::string& customName = "", bool loadNow = true, bool notify = true);
 int scanAllGameMacros(bool notify = true);
+bool isExternalCbfModActive();
+bool isVanillaCbsActive();
 bool isCbfActive();
 
 // CBF & Display & Speedhack runtime sync
