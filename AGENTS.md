@@ -115,3 +115,31 @@ Axis/
   - Dedicated UI on Desktop (`Menu.cpp`) and Android (`MobileUI.cpp`) — **not** a regular hack toggle mixed into `Level`/`Replay`.
   - Live HUD ("Axis Counter") showing the 9-tier colour-coded buckets, `+1` pop animations, `Raw Precision` + `With Nerves`, world-space persistent rings on `PlayerObject`, and procedural glockenspiel/chime SFX (`resources/sfx/{1f,2f,3f,4f,5-6f,7-8f,9-12f}.wav`) with polyphonic anti-clipping playback and master SFX volume control.
 - **GitHub Release (`v1.1.0`)**: Publish a GitHub Release with `bin/axis.geode` attached once `uploads.github.com` upload credentials are available.
+
+---
+
+## 9. GitHub-First / Low-Resource VM Mode (Freebuff & Constrained VMs Only)
+> **Scope**: Follow this section **ONLY** if you are running on **Freebuff** or inside a **small / resource-constrained VM** (limited disk space, RAM, or CPU). On full-capacity environments (such as Antigravity with preconfigured toolchains), normal local builds are allowed when needed.
+
+1. **GitHub as the Primary Workspace**:
+   - Treat the connected GitHub repository (`Tronko104/Axis`) as the single source of truth.
+   - Use your dedicated branch and commits to organize and persist all work immediately.
+   - Do not create duplicate clones of the repository or store large local files/artifacts.
+2. **Minimize VM Resource Usage**:
+   - **Do NOT** use the VM to compile, build, link libraries, or generate packages locally.
+   - **Do NOT** install heavy SDKs, compilers, toolchains (e.g. Android NDK, LLVM, xwin, Geode SDK), or large dependencies on the VM.
+   - Avoid CPU-, RAM-, or disk-heavy commands, and do not create large `build*` or temporary cache directories. Clean up any unavoidable temporary files immediately.
+   - Prefer lightweight GitHub API / `gh` operations over downloading heavy archives.
+3. **Remote Building & CI Debugging (GitHub Actions)**:
+   - Use **GitHub Actions** (`.github/workflows/build.yml`) as the default build and packaging environment for all target platforms.
+   - When remote builds fail, inspect the CI logs remotely (`gh run view --log-failed`), fix the source code, push to your dedicated branch, and trigger/verify a new remote run — **do NOT** fall back to local compilation on the constrained VM.
+   - Never download entire build environments or heavy artifacts just to inspect simple compiler errors.
+4. **Strict Priority Order**:
+   1. Lightweight GitHub API / remote repository operations.
+   2. GitHub Actions for compilation, packaging, and automated checks.
+   3. Minimal VM operations for tasks that cannot be delegated remotely.
+   4. Heavy VM operations **only** as an absolute last resort, **after explaining why** and **obtaining explicit user approval first**.
+5. **Integrity & Honesty**:
+   - Never overwrite existing work without checking remote branch state first, and never delete branches/history unnecessarily.
+   - Always verify that changes were actually committed and pushed to your branch on GitHub.
+   - Never claim a build succeeded without verifying the actual CI/build result.
