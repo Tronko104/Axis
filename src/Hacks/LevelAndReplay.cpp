@@ -3982,7 +3982,6 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         }
         auto* pl = PlayLayer::get();
         if (frame_counter::isAnalyzing() && pl) {
-            m_extraDelta = 0.0;
             frame_counter::updateVisuals(pl, dt);
             return;
         }

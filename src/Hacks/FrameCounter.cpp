@@ -309,6 +309,7 @@ struct RuntimeEngineState {
 
     // Incremental analysis orchestration
     bool analyzing = false;
+    bool analysisUseCbf = false;
     int progressStep = 0; // 0 = idle, 1 = baseline pass, 2 = probing windows
     int baselineMaxTick = 0;
     int baselineMaxValidTick = 0;
@@ -338,6 +339,7 @@ struct RuntimeEngineState {
     int trialSettleCheckStart = 0;
     int trialHorizonFrame = 0;
     int trialVerifySpEndFrame = -1;
+    int trialRefillSpFrame = -1;
     bool trialTargetExecuted = false;
     bool trialNextOppExecuted = true;
     int trialConvergeStreak = 0;
@@ -560,7 +562,7 @@ static uint8_t captureHeldButtonsMask(PlayLayer* pl) {
 
 static inline float computeSingleTickDt(PlayLayer* pl) {
     double tw = (pl && std::isfinite(pl->m_gameState.m_timeWarp) && pl->m_gameState.m_timeWarp > 0.01f)
-        ? std::clamp(static_cast<double>(pl->m_gameState.m_timeWarp), 0.5, 1.0)
+        ? std::clamp(static_cast<double>(pl->m_gameState.m_timeWarp), 0.05, 1.0)
         : 1.0;
     return static_cast<float>(tw / kSimTps);
 }
@@ -678,10 +680,10 @@ static void manageSavepointsBeforeCreate(PlayLayer* pl) {
     s_fc.savepoints = std::move(kept);
 }
 
-static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
+static void captureAnalysisSavepoint(PlayLayer* pl, int frame, bool forceNow = false) {
     if (!pl || !pl->m_player1 || s_fc.savepointsDisabled || frame <= 24) return;
     int deltaSinceLast = frame - s_fc.lastSavepointFrame;
-    if (deltaSinceLast < s_fc.savepointStepFrames) return;
+    if (!forceNow && deltaSinceLast < s_fc.savepointStepFrames) return;
 
     // Never capture savepoints while touching orbs/rings (GD checkpoint restore loses ring-touch flags)
     bool touchingRing = isPlayerTouchingRing(pl->m_player1) ||
@@ -691,7 +693,7 @@ static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
     uint8_t heldNow = captureHeldButtonsMask(pl);
     bool dashingNow = pl->m_player1->m_isDashing ||
         (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDashing);
-    if ((heldNow != 0 || dashingNow) && deltaSinceLast < s_fc.savepointStepFrames + 90) {
+    if (!forceNow && (heldNow != 0 || dashingNow) && deltaSinceLast < s_fc.savepointStepFrames + 36) {
         return;
     }
 
@@ -732,7 +734,9 @@ static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
     sp.poisoned = false;
 
     s_fc.savepoints.push_back(std::move(sp));
-    s_fc.lastSavepointFrame = frame;
+    if (!forceNow) {
+        s_fc.lastSavepointFrame = frame;
+    }
 }
 
 static Savepoint* selectSavepointForTarget(int startLimitFrame) {
@@ -776,21 +780,21 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
         if (!pl->m_player1) return false;
         pl->m_player1->m_isDead = false;
 
-        // Immediate strict deterministic check right after checkpoint restore
+        // Deterministic check right after checkpoint restore (Wave ignores stale yVelocity & m_isOnGround)
         float dx = std::abs(pl->m_player1->m_position.x - sp->p1X);
         float dy = std::abs(pl->m_player1->m_position.y - sp->p1Y);
-        double dvy = std::abs(pl->m_player1->m_yVelocity - sp->p1YVel);
+        double dvy = pl->m_player1->m_isDart ? 0.0 : std::abs(pl->m_player1->m_yVelocity - sp->p1YVel);
         uint32_t curMask = encodeCombinedModeMask(pl);
         bool p1GroundBad = !pl->m_player1->m_isDart && (pl->m_player1->m_isOnGround != sp->p1OnGround);
-        bool mismatch = (dx > 1.0f || dy > 1.0f || dvy > 0.25 ||
+        bool mismatch = (dx > 1.5f || dy > 1.5f || dvy > 0.35 ||
                          curMask != sp->combinedModeMask || p1GroundBad);
         if (!mismatch && pl->m_gameState.m_isDualMode && pl->m_player2) {
             pl->m_player2->m_isDead = false;
             float dx2 = std::abs(pl->m_player2->m_position.x - sp->p2X);
             float dy2 = std::abs(pl->m_player2->m_position.y - sp->p2Y);
-            double dvy2 = std::abs(pl->m_player2->m_yVelocity - sp->p2YVel);
+            double dvy2 = pl->m_player2->m_isDart ? 0.0 : std::abs(pl->m_player2->m_yVelocity - sp->p2YVel);
             bool p2GroundBad = !pl->m_player2->m_isDart && (pl->m_player2->m_isOnGround != sp->p2OnGround);
-            if (dx2 > 1.0f || dy2 > 1.0f || dvy2 > 0.25 || p2GroundBad) {
+            if (dx2 > 1.5f || dy2 > 1.5f || dvy2 > 0.35 || p2GroundBad) {
                 mismatch = true;
             }
         }
@@ -799,19 +803,14 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
             return false;
         }
 
-        // Preserve held buttons if GD cleared them on checkpoint load
+        // Preserve exact held/released button state after checkpoint load
         auto restoreHolds = [&](PlayerObject* p, int shiftBase) {
             if (!p) return;
             for (int b = 1; b <= 3; ++b) {
                 bool wantHold = ((sp->heldMask >> (shiftBase + (b - 1))) & 1u) != 0;
-                if (!wantHold) continue;
-                auto it = p->m_holdingButtons.find(b);
-                bool curHold = (it != p->m_holdingButtons.end() && it->second);
-                if (!curHold) {
-                    p->m_holdingButtons[b] = true;
-                    if (b == 2) p->m_holdingLeft = true;
-                    else if (b == 3) p->m_holdingRight = true;
-                }
+                p->m_holdingButtons[b] = wantHold;
+                if (b == 2) p->m_holdingLeft = wantHold;
+                else if (b == 3) p->m_holdingRight = wantHold;
             }
         };
         restoreHolds(pl->m_player1, 0);
@@ -1765,15 +1764,10 @@ static bool launchProbeTrial(PlayLayer* pl, ProbeJob const& job, ProbeRunnerStat
     }
 
     int startFrame = loaded && sp ? sp->frame : 0;
-    if ((job.eventFrame - startFrame) > 3600) {
-        // Never fall back >15s (3600+ ticks) from tick 0 on long Wave/extreme levels
-        r.trialActive = false;
-        return false;
-    }
-
     if (!loaded) {
         restoreSavepointOrStart(pl, nullptr);
         sp = nullptr;
+        startFrame = 0;
     }
 
     r.totalTrials++;
@@ -1798,6 +1792,14 @@ static bool launchProbeTrial(PlayLayer* pl, ProbeJob const& job, ProbeRunnerStat
         s_fc.trialVerifySpEndFrame = std::min(job.eventFrame - 1, sp->frame + 10);
     } else {
         s_fc.trialVerifySpEndFrame = -1;
+    }
+
+    // If VerifyZero had to fall back far behind this click, capture a fresh local savepoint
+    // right before the click so subsequent Wave clicks never re-run from far back!
+    if (r.phase == ProbePhase::VerifyZero && (job.eventFrame - startFrame) > 480) {
+        s_fc.trialRefillSpFrame = std::max(startFrame + 32, job.eventFrame - 32);
+    } else {
+        s_fc.trialRefillSpFrame = -1;
     }
 
     s_fc.trialConvergeStreak = 0;
@@ -2218,6 +2220,7 @@ void startAnalysis() {
     s_fc.savedUserPractice = pl->m_isPracticeMode;
 
     s_fc.analyzing = true;
+    s_fc.analysisUseCbf = isCbfActive();
     s_fc.progressStep = 1;
     s_fc.baselineStarted = false;
     s_fc.baselineDead = false;
@@ -2226,6 +2229,7 @@ void startAnalysis() {
     s_fc.activeJobIdx = 0;
     s_fc.probeRunner = ProbeRunnerState{};
     s_fc.trialMode = TrialMode::None;
+    s_fc.trialRefillSpFrame = -1;
     s_fc.trialFinished = false;
     s_fc.trialDead = false;
     s_fc.trialSpDrifted = false;
@@ -2493,13 +2497,18 @@ void stepAnalysis() {
         }
 
         log::info(
-            "[FrameCounter] Baseline done: ticks={}, validMax={}, reachedEnd={}, dead={}, savepoints={}, events={}",
+            "[FrameCounter] Baseline done: ticks={}, validMax={}, reachedEnd={}, dead={}, savepoints={}, events={}, cbf={}, tw={:.3f}, pos=({:.1f},{:.1f}), mode=0x{:x}",
             s_fc.trialFrame,
             s_fc.baselineMaxValidTick,
             s_fc.baselineReachedEnd ? 1 : 0,
             s_fc.baselineDead ? 1 : 0,
             s_fc.savepoints.size(),
-            evs.size()
+            evs.size(),
+            s_fc.analysisUseCbf ? 1 : 0,
+            pl->m_gameState.m_timeWarp,
+            pl->m_player1 ? pl->m_player1->m_position.x : 0.0f,
+            pl->m_player1 ? pl->m_player1->m_position.y : 0.0f,
+            encodeCombinedModeMask(pl)
         );
 
         // Configure gamemode, bounds, and exact horizon for every ProbeJob from real Baseline trail
@@ -3463,12 +3472,22 @@ void onAnalysisPreCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
     }
 
     int nextTick = s_fc.trialFrame + 1;
-    bool twoPlayer = (bgl->m_levelSettings && bgl->m_levelSettings->m_twoPlayerMode);
+    bool cbfOn = s_fc.analysisUseCbf;
+    bool twoPlayer = (bgl->m_levelSettings && bgl->m_levelSettings->m_twoPlayerMode && bgl->m_gameState.m_isDualMode);
+    bool pressedThisTick[2][4]{};
+
     while (s_fc.trialEventCursor < s_fc.trialSchedule.size() &&
            s_fc.trialSchedule[s_fc.trialEventCursor].frame <= nextTick) {
         auto const& ev = s_fc.trialSchedule[s_fc.trialEventCursor];
         bool p2 = twoPlayer && ev.player2;
-        bool isCbf = (ev.frame == nextTick && ev.subAlpha > 0.0005f);
+        int pIdx = p2 ? 1 : 0;
+        int btn = std::clamp(ev.button, 1, 3);
+        bool isCbf = (cbfOn && ev.frame == nextTick && ev.subAlpha > 0.005f);
+
+        // Match Live Playback 1:1: in non-CBF mode, never press and immediately release on the same tick
+        if (!cbfOn && ev.frame == nextTick && !ev.down && pressedThisTick[pIdx][btn]) {
+            break;
+        }
 
         if (s_fc.trialMode == TrialMode::Probe) {
             if (ev.origIdx == s_fc.trialTargetOrigIdx) {
@@ -3483,6 +3502,9 @@ void onAnalysisPreCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
         if (isCbf) {
             pushAnalysisCbfInput(static_cast<double>(ev.subAlpha), ev.down, ev.button, !p2);
         } else {
+            if (ev.down) {
+                pressedThisTick[pIdx][btn] = true;
+            }
             s_fc.allowAnalysisButton = true;
             bgl->GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
             s_fc.allowAnalysisButton = false;
@@ -3527,17 +3549,19 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
             if (bp.valid) {
                 uint32_t curMask = encodeCombinedModeMask(pl);
                 bool p1GroundBad = !pl->m_player1->m_isDart && (pl->m_player1->m_isOnGround != bp.p1OnGround);
+                double p1Dvy = pl->m_player1->m_isDart ? 0.0 : std::abs(pl->m_player1->m_yVelocity - bp.p1YVel);
                 bool drifted = (curMask != bp.combinedModeMask ||
                                 p1GroundBad ||
-                                std::abs(pl->m_player1->m_position.x - bp.p1X) > 1.0f ||
-                                std::abs(pl->m_player1->m_position.y - bp.p1Y) > 1.0f ||
-                                std::abs(pl->m_player1->m_yVelocity - bp.p1YVel) > 0.25);
+                                std::abs(pl->m_player1->m_position.x - bp.p1X) > 1.5f ||
+                                std::abs(pl->m_player1->m_position.y - bp.p1Y) > 1.5f ||
+                                p1Dvy > 0.35);
                 if (!drifted && pl->m_gameState.m_isDualMode && pl->m_player2) {
                     bool p2GroundBad = !pl->m_player2->m_isDart && (pl->m_player2->m_isOnGround != bp.p2OnGround);
+                    double p2Dvy = pl->m_player2->m_isDart ? 0.0 : std::abs(pl->m_player2->m_yVelocity - bp.p2YVel);
                     drifted = (p2GroundBad ||
-                               std::abs(pl->m_player2->m_position.x - bp.p2X) > 1.0f ||
-                               std::abs(pl->m_player2->m_position.y - bp.p2Y) > 1.0f ||
-                               std::abs(pl->m_player2->m_yVelocity - bp.p2YVel) > 0.25);
+                               std::abs(pl->m_player2->m_position.x - bp.p2X) > 1.5f ||
+                               std::abs(pl->m_player2->m_position.y - bp.p2Y) > 1.5f ||
+                               p2Dvy > 0.35);
                 }
                 if (drifted) {
                     s_fc.trialSpDrifted = true;
@@ -3546,6 +3570,15 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
                     return;
                 }
             }
+        }
+
+        // On-the-fly refill savepoint during distant VerifyZero fallback so Wave clicks stay fast
+        if (s_fc.probeRunner.phase == ProbePhase::VerifyZero &&
+            s_fc.trialRefillSpFrame > 0 &&
+            t >= s_fc.trialRefillSpFrame &&
+            !s_fc.savepointsDisabled) {
+            captureAnalysisSavepoint(pl, t, true);
+            s_fc.trialRefillSpFrame = -1;
         }
 
         // Strict 4-consecutive-tick convergence early-stop (disabled during VerifyZero so full horizon is verified)
