@@ -192,6 +192,8 @@ struct ProbeRunnerState {
     bool earlyFailed = false;
     int latePass = 0;
     bool lateFailed = false;
+    int spRetries = 0;
+    int totalTrials = 0;
 };
 
 // Persistent world-space ring + 1-decimal window label
@@ -557,7 +559,7 @@ static uint8_t captureHeldButtonsMask(PlayLayer* pl) {
 
 static inline float computeSingleTickDt(PlayLayer* pl) {
     double tw = (pl && std::isfinite(pl->m_gameState.m_timeWarp) && pl->m_gameState.m_timeWarp > 0.01f)
-        ? static_cast<double>(std::min(pl->m_gameState.m_timeWarp, 1.0f))
+        ? std::clamp(static_cast<double>(pl->m_gameState.m_timeWarp), 0.5, 1.0)
         : 1.0;
     return static_cast<float>(tw / kSimTps);
 }
@@ -688,7 +690,7 @@ static void captureAnalysisSavepoint(PlayLayer* pl, int frame) {
     uint8_t heldNow = captureHeldButtonsMask(pl);
     bool dashingNow = pl->m_player1->m_isDashing ||
         (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDashing);
-    if ((heldNow != 0 || dashingNow) && deltaSinceLast < s_fc.savepointStepFrames * 2) {
+    if ((heldNow != 0 || dashingNow) && deltaSinceLast < s_fc.savepointStepFrames + 120) {
         return;
     }
 
@@ -779,16 +781,16 @@ static bool restoreSavepointOrStart(PlayLayer* pl, Savepoint* sp) {
         float dy = std::abs(pl->m_player1->m_position.y - sp->p1Y);
         double dvy = std::abs(pl->m_player1->m_yVelocity - sp->p1YVel);
         uint32_t curMask = encodeCombinedModeMask(pl);
-        bool mismatch = (dx > 0.002f || dy > 0.002f || dvy > 0.0005 ||
-                         curMask != sp->combinedModeMask ||
-                         pl->m_player1->m_isOnGround != sp->p1OnGround);
+        bool p1GroundBad = !pl->m_player1->m_isDart && (pl->m_player1->m_isOnGround != sp->p1OnGround);
+        bool mismatch = (dx > 0.05f || dy > 0.05f || dvy > 0.02 ||
+                         curMask != sp->combinedModeMask || p1GroundBad);
         if (!mismatch && pl->m_gameState.m_isDualMode && pl->m_player2) {
             pl->m_player2->m_isDead = false;
             float dx2 = std::abs(pl->m_player2->m_position.x - sp->p2X);
             float dy2 = std::abs(pl->m_player2->m_position.y - sp->p2Y);
             double dvy2 = std::abs(pl->m_player2->m_yVelocity - sp->p2YVel);
-            if (dx2 > 0.002f || dy2 > 0.002f || dvy2 > 0.0005 ||
-                pl->m_player2->m_isOnGround != sp->p2OnGround) {
+            bool p2GroundBad = !pl->m_player2->m_isDart && (pl->m_player2->m_isOnGround != sp->p2OnGround);
+            if (dx2 > 0.05f || dy2 > 0.05f || dvy2 > 0.02 || p2GroundBad) {
                 mismatch = true;
             }
         }
@@ -1749,7 +1751,7 @@ static bool launchProbeTrial(PlayLayer* pl, ProbeJob const& job, ProbeRunnerStat
     int startLimitFrame = std::max(0, std::min(job.eventFrame, shiftedFrame) - kSavepointLeadTicks);
     Savepoint* sp = nullptr;
     bool loaded = false;
-    for (int attempt = 0; attempt < 6; ++attempt) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
         sp = selectSavepointForTarget(startLimitFrame);
         if (!sp) break;
         if (restoreSavepointOrStart(pl, sp)) {
@@ -1759,11 +1761,20 @@ static bool launchProbeTrial(PlayLayer* pl, ProbeJob const& job, ProbeRunnerStat
         // restoreSavepointOrStart already poisoned sp on mismatch
         startLimitFrame = std::min(startLimitFrame, sp->frame - 1);
     }
+
+    int startFrame = loaded && sp ? sp->frame : 0;
+    if ((job.eventFrame - startFrame) > 4800 && r.spRetries > 0) {
+        // Avoid falling back across >20s (4800+ ticks) on heavy Wave/long levels when local savepoints failed
+        r.trialActive = false;
+        return false;
+    }
+
     if (!loaded) {
         restoreSavepointOrStart(pl, nullptr);
         sp = nullptr;
     }
 
+    r.totalTrials++;
     r.activeSpPtr = sp;
     r.activeSpFrame = sp ? sp->frame : 0;
 
@@ -1806,12 +1817,10 @@ static void prepareAdaptQueue(ProbeJob const& job, int delta, ProbeRunnerState& 
     int sgn = (delta > 0) ? 1 : -1;
     int shifted = job.eventFrame + delta;
     int maxAbsK = std::min(kMaxProbeShift + 1, std::abs(delta) + 1);
-    std::array<int, 5> cands = {
+    std::array<int, 3> cands = {
         delta,
         delta - sgn,
-        delta + sgn,
-        delta / 2,
-        delta - 2 * sgn
+        delta / 2
     };
 
     for (int k : cands) {
@@ -1831,7 +1840,7 @@ static void prepareAdaptQueue(ProbeJob const& job, int delta, ProbeRunnerState& 
             }
         }
         if (dup) continue;
-        if (r.adaptCount < static_cast<int>(r.adaptQueue.size())) {
+        if (r.adaptCount < 2) {
             r.adaptQueue[static_cast<size_t>(r.adaptCount++)] = k;
         }
     }
@@ -1956,27 +1965,34 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
                 return;
             }
 
-            // Never shrink horizon on VerifyZero failure — poison savepoint and retry earlier / tick 0
-            if (r.activeSpPtr != nullptr) {
+            // Never shrink horizon on VerifyZero failure — poison savepoint and retry up to 3 nearby savepoints
+            if (r.activeSpPtr != nullptr && r.spRetries < 3) {
                 log::info(
-                    "[FrameCounter] Poisoning savepoint f={} on job #{} (drift={} death={})",
+                    "[FrameCounter] Poisoning savepoint f={} on job #{} (drift={} death={} retry={})",
                     r.activeSpPtr->frame,
                     job.eventIndex,
                     s_fc.trialSpDrifted ? 1 : 0,
-                    s_fc.trialDeathTick
+                    s_fc.trialDeathTick,
+                    r.spRetries + 1
                 );
                 r.activeSpPtr->poisoned = true;
                 r.activeSpPtr = nullptr;
+                r.spRetries++;
                 r.reqDelta = 0;
                 r.reqAdaptK = 0;
                 return;
             }
+            if (r.activeSpPtr != nullptr) {
+                r.activeSpPtr->poisoned = true;
+                r.activeSpPtr = nullptr;
+            }
 
             log::warn(
-                "[FrameCounter] Job #{} (f={}) failed VerifyZero from tick 0 (death={}) -> excluded",
+                "[FrameCounter] Job #{} (f={}) failed VerifyZero (death={} retries={}) -> excluded",
                 job.eventIndex,
                 job.eventFrame,
-                s_fc.trialDeathTick
+                s_fc.trialDeathTick,
+                r.spRetries
             );
             pushExcludedEntry(job);
             s_fc.activeJobIdx++;
@@ -1987,7 +2003,7 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
         case ProbePhase::SearchEarly: {
             if (ok) {
                 r.earlyPass = -r.reqDelta;
-                if (r.earlyPass + 1 > kMaxTrackedWindow) {
+                if (r.earlyPass + 1 > kMaxTrackedWindow || r.totalTrials >= 42) {
                     r.earlyFailed = false;
                     r.latePass = 0;
                     r.lateFailed = false;
@@ -2009,6 +2025,7 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
             // and died later due to unadapted next event, try bounded adaptive shifts for nextOpp
             int shiftedFrame = job.eventFrame + r.reqDelta;
             if (job.isContinuous &&
+                r.totalTrials < 42 &&
                 r.adaptCursor < r.adaptCount &&
                 (s_fc.trialDeathTick <= 0 || s_fc.trialDeathTick > shiftedFrame + 1)) {
                 r.reqAdaptK = r.adaptQueue[static_cast<size_t>(r.adaptCursor++)];
@@ -2023,7 +2040,7 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
         case ProbePhase::SearchLate: {
             if (ok) {
                 r.latePass = r.reqDelta;
-                if (r.earlyPass + r.latePass + 1 > kMaxTrackedWindow) {
+                if (r.earlyPass + r.latePass + 1 > kMaxTrackedWindow || r.totalTrials >= 42) {
                     r.lateFailed = false;
                     commitMeasuredJob(job, r);
                     s_fc.activeJobIdx++;
@@ -2043,6 +2060,7 @@ static void advanceProbeStateMachine(ProbeJob const& job, ProbeRunnerState& r, b
 
             int shiftedFrame = job.eventFrame + r.reqDelta;
             if (job.isContinuous &&
+                r.totalTrials < 42 &&
                 r.adaptCursor < r.adaptCount &&
                 (s_fc.trialDeathTick <= 0 || s_fc.trialDeathTick > shiftedFrame + 1)) {
                 r.reqAdaptK = r.adaptQueue[static_cast<size_t>(r.adaptCursor++)];
@@ -2223,7 +2241,7 @@ void startAnalysis() {
     }
     s_fc.baselineMaxTick = maxF + kBaselineTailTicks;
     // Purely deterministic savepoint cadence derived solely from macro length
-    s_fc.savepointStepFrames = std::max(180, s_fc.baselineMaxTick / static_cast<int>(kMaxSavepoints - 2));
+    s_fc.savepointStepFrames = std::max(120, s_fc.baselineMaxTick / static_cast<int>(kMaxSavepoints - 4));
     s_fc.baselineTrail.resize(static_cast<size_t>(s_fc.baselineMaxTick + 8));
 
     bool hasDown[2][4]{};
@@ -2611,7 +2629,13 @@ void stepAnalysis() {
                 }
 
                 if (!s_fc.probeRunner.trialActive) {
-                    launchProbeTrial(pl, activeJob, s_fc.probeRunner);
+                    if (!launchProbeTrial(pl, activeJob, s_fc.probeRunner)) {
+                        advanceProbeStateMachine(activeJob, s_fc.probeRunner, false);
+                        if (elapsedMs() >= kStepBudgetMs) {
+                            return;
+                        }
+                        continue;
+                    }
                     if (elapsedMs() >= kStepBudgetMs) {
                         return;
                     }
@@ -3477,16 +3501,18 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
             auto const& bp = s_fc.baselineTrail[static_cast<size_t>(t)];
             if (bp.valid) {
                 uint32_t curMask = encodeCombinedModeMask(pl);
+                bool p1GroundBad = !pl->m_player1->m_isDart && (pl->m_player1->m_isOnGround != bp.p1OnGround);
                 bool drifted = (curMask != bp.combinedModeMask ||
-                                pl->m_player1->m_isOnGround != bp.p1OnGround ||
+                                p1GroundBad ||
                                 std::abs(pl->m_player1->m_position.x - bp.p1X) > 0.05f ||
                                 std::abs(pl->m_player1->m_position.y - bp.p1Y) > 0.05f ||
-                                std::abs(pl->m_player1->m_yVelocity - bp.p1YVel) > 0.01);
+                                std::abs(pl->m_player1->m_yVelocity - bp.p1YVel) > 0.02);
                 if (!drifted && pl->m_gameState.m_isDualMode && pl->m_player2) {
-                    drifted = (pl->m_player2->m_isOnGround != bp.p2OnGround ||
+                    bool p2GroundBad = !pl->m_player2->m_isDart && (pl->m_player2->m_isOnGround != bp.p2OnGround);
+                    drifted = (p2GroundBad ||
                                std::abs(pl->m_player2->m_position.x - bp.p2X) > 0.05f ||
                                std::abs(pl->m_player2->m_position.y - bp.p2Y) > 0.05f ||
-                               std::abs(pl->m_player2->m_yVelocity - bp.p2YVel) > 0.01);
+                               std::abs(pl->m_player2->m_yVelocity - bp.p2YVel) > 0.02);
                 }
                 if (drifted) {
                     s_fc.trialSpDrifted = true;
@@ -3511,13 +3537,13 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
                 uint32_t curMask = encodeCombinedModeMask(pl);
                 bool p1Match = (curHeldMask == bp.heldMask &&
                                 curMask == bp.combinedModeMask &&
-                                pl->m_player1->m_isOnGround == bp.p1OnGround &&
+                                (pl->m_player1->m_isDart || pl->m_player1->m_isOnGround == bp.p1OnGround) &&
                                 std::abs(pl->m_player1->m_position.x - bp.p1X) < 0.02f &&
                                 std::abs(pl->m_player1->m_position.y - bp.p1Y) < 0.02f &&
                                 std::abs(pl->m_player1->m_yVelocity - bp.p1YVel) < 0.005);
                 bool p2Match = true;
                 if (pl->m_gameState.m_isDualMode && pl->m_player2) {
-                    p2Match = (pl->m_player2->m_isOnGround == bp.p2OnGround &&
+                    p2Match = ((pl->m_player2->m_isDart || pl->m_player2->m_isOnGround == bp.p2OnGround) &&
                                std::abs(pl->m_player2->m_position.x - bp.p2X) < 0.02f &&
                                std::abs(pl->m_player2->m_position.y - bp.p2Y) < 0.02f &&
                                std::abs(pl->m_player2->m_yVelocity - bp.p2YVel) < 0.005);
