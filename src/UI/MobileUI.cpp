@@ -3867,7 +3867,7 @@ protected:
             auto* emptyRow = CCNode::create();
             emptyRow->setContentSize({rowW, 86.0f});
             auto* lbl = CCLabelBMFont::create(
-                "No compatible external macros found.\n(Closed-source XDBot 2.7 .cml files must be exported\nas .gdr / .gdr2 inside XDBot to import here.)",
+                "No compatible external macros found.\n(Supports .cml, .gdr, .gdr2, .slc, .pf, .json, .txt)",
                 "chatFont.fnt"
             );
             lbl->setAlignment(CCTextAlignment::kCCTextAlignmentCenter);
@@ -4000,7 +4000,7 @@ protected:
         topMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
 
         auto* hintLbl = CCLabelBMFont::create(
-            "Choose a macro to import & load into Axis (.gdr, .gdr2, .slc, .pf, .json, .txt)",
+            "Choose a macro to import & load into Axis (.cml, .gdr, .gdr2, .slc, .pf, .json, .txt)",
             "chatFont.fnt"
         );
         hintLbl->setScale(0.55f);

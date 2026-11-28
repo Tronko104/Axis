@@ -16,6 +16,7 @@
 #include <Geode/modify/OptionsLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
+#include <Geode/cocos/support/zip_support/ZipUtils.h>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
 #include <asp/fs/std.hpp>
@@ -31,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -1630,15 +1632,325 @@ static bool tryParseTristiFwm(std::string const& content, ParsedExternalMacro& o
     return out.events.size() >= 2;
 }
 
+static bool isMacroFolderPath(std::filesystem::path const& filePath) {
+    std::string p = toLowerAscii(filePath.parent_path().string());
+    return p.find("macro") != std::string::npos ||
+           p.find("replay") != std::string::npos ||
+           p.find("xdbot") != std::string::npos ||
+           p.find("xdnako") != std::string::npos ||
+           p.find("ybot") != std::string::npos ||
+           p.find("tasbot") != std::string::npos ||
+           p.find("silicate") != std::string::npos ||
+           p.find("echobot") != std::string::npos ||
+           p.find("tcbot") != std::string::npos ||
+           p.find("gdh") != std::string::npos;
+}
+
+static bool tryParseCmlBinary(uint8_t const* data, size_t size, ParsedExternalMacro& out) {
+    if (size < 6) return false;
+
+    bool encodedStrings = false;
+    if (data[0] == 0xd7 && data[1] == 0x8a && data[2] == 0x3e && data[3] == 0x91) {
+        encodedStrings = true;
+    } else if (data[0] == 'C' && data[1] == 'M' && data[2] == 'L' && data[3] == '\0') {
+        encodedStrings = false;
+    } else {
+        return false;
+    }
+
+    auto stringKey = [](size_t index) -> uint8_t {
+        uint64_t i = static_cast<uint64_t>(index);
+        return static_cast<uint8_t>((i * 0x3du + 0xa7u + ((i >> 1) * 0x11u)) & 0xffu);
+    };
+
+    struct CmlByteReader {
+        uint8_t const* d;
+        size_t sz;
+        size_t pos;
+        bool enc;
+
+        bool readU8(uint8_t& v) {
+            if (pos >= sz) return false;
+            v = d[pos++];
+            return true;
+        }
+        bool readBool(bool& v) {
+            uint8_t b = 0;
+            if (!readU8(b)) return false;
+            v = (b != 0);
+            return true;
+        }
+        bool readF32(float& v) {
+            if (pos + 4 > sz) return false;
+            uint32_t raw = static_cast<uint32_t>(d[pos]) |
+                           (static_cast<uint32_t>(d[pos + 1]) << 8) |
+                           (static_cast<uint32_t>(d[pos + 2]) << 16) |
+                           (static_cast<uint32_t>(d[pos + 3]) << 24);
+            pos += 4;
+            std::memcpy(&v, &raw, sizeof(float));
+            return true;
+        }
+        bool readVarU64(uint64_t& v) {
+            v = 0;
+            uint32_t shift = 0;
+            while (true) {
+                if (shift > 63) return false;
+                uint8_t b = 0;
+                if (!readU8(b)) return false;
+                v |= static_cast<uint64_t>(b & 0x7fu) << shift;
+                if ((b & 0x80u) == 0) return true;
+                shift += 7;
+            }
+        }
+        bool readVarI64(int64_t& v) {
+            uint64_t u = 0;
+            if (!readVarU64(u)) return false;
+            v = static_cast<int64_t>(u >> 1) ^ (-static_cast<int64_t>(u & 1ULL));
+            return true;
+        }
+        bool readString(std::string& s) {
+            uint64_t len64 = 0;
+            if (!readVarU64(len64) || len64 > 1048576ULL) return false;
+            size_t len = static_cast<size_t>(len64);
+            if (pos + len > sz) return false;
+            s.resize(len);
+            for (size_t i = 0; i < len; ++i) {
+                uint8_t b = d[pos + i];
+                if (enc) b ^= static_cast<uint8_t>((static_cast<uint64_t>(i) * 0x3du + 0xa7u + ((static_cast<uint64_t>(i) >> 1) * 0x11u)) & 0xffu);
+                s[i] = static_cast<char>(b);
+            }
+            pos += len;
+            return true;
+        }
+    };
+
+    struct CmlBitReader {
+        uint8_t const* d;
+        size_t sz;
+        size_t pos = 0;
+        uint8_t buf = 0;
+        uint32_t bitsLeft = 0;
+        bool enc = false;
+
+        bool readBit(bool& outBit) {
+            if (bitsLeft == 0) {
+                if (pos >= sz) return false;
+                buf = d[pos++];
+                bitsLeft = 8;
+            }
+            bitsLeft--;
+            outBit = ((buf >> bitsLeft) & 1u) != 0;
+            return true;
+        }
+        bool readBits(uint32_t count, uint64_t& outVal) {
+            outVal = 0;
+            for (uint32_t i = 0; i < count; ++i) {
+                bool bit = false;
+                if (!readBit(bit)) return false;
+                outVal = (outVal << 1) | (bit ? 1ULL : 0ULL);
+            }
+            return true;
+        }
+        bool readByte(uint8_t& v) {
+            uint64_t x = 0;
+            if (!readBits(8, x)) return false;
+            v = static_cast<uint8_t>(x);
+            return true;
+        }
+        bool readF32(float& v) {
+            uint64_t x = 0;
+            if (!readBits(32, x)) return false;
+            uint32_t raw = static_cast<uint32_t>(x);
+            std::memcpy(&v, &raw, sizeof(float));
+            return true;
+        }
+        bool readVarU64(uint64_t& v) {
+            v = 0;
+            uint32_t shift = 0;
+            while (true) {
+                if (shift > 63) return false;
+                bool cont = false;
+                uint64_t chunk = 0;
+                if (!readBit(cont) || !readBits(7, chunk)) return false;
+                v |= chunk << shift;
+                if (!cont) return true;
+                shift += 7;
+            }
+        }
+        bool readVarI64(int64_t& v) {
+            uint64_t u = 0;
+            if (!readVarU64(u)) return false;
+            v = static_cast<int64_t>(u >> 1) ^ (-static_cast<int64_t>(u & 1ULL));
+            return true;
+        }
+        bool readString(std::string& s) {
+            uint64_t len64 = 0;
+            if (!readVarU64(len64) || len64 > 1048576ULL) return false;
+            size_t len = static_cast<size_t>(len64);
+            s.resize(len);
+            for (size_t i = 0; i < len; ++i) {
+                uint8_t b = 0;
+                if (!readByte(b)) return false;
+                if (enc) b ^= static_cast<uint8_t>((static_cast<uint64_t>(i) * 0x3du + 0xa7u + ((static_cast<uint64_t>(i) >> 1) * 0x11u)) & 0xffu);
+                s[i] = static_cast<char>(b);
+            }
+            return true;
+        }
+    };
+
+    CmlByteReader topReader{data, size, 4, encodedStrings};
+    uint64_t version = 0;
+    if (!topReader.readVarU64(version)) return false;
+    if (!((version >= 1 && version <= 3) || (version >= 5 && version <= 7))) return false;
+
+    std::vector<uint8_t> decompressed;
+    uint8_t const* payloadPtr = data + topReader.pos;
+    size_t payloadSize = size - topReader.pos;
+
+    if (version >= 5 && version <= 7) {
+        uint64_t decompressedSize = 0;
+        if (!topReader.readVarU64(decompressedSize)) return false;
+        if (decompressedSize == 0 || decompressedSize > 128ULL * 1024ULL * 1024ULL) return false;
+        if (topReader.pos >= size) return false;
+
+        unsigned int hint = static_cast<unsigned int>(std::clamp<uint64_t>(decompressedSize + 256ULL, 4096ULL, 64ULL * 1024ULL * 1024ULL));
+        unsigned char* inflated = nullptr;
+        int outLen = cocos2d::ZipUtils::ccInflateMemoryWithHint(
+            const_cast<unsigned char*>(reinterpret_cast<unsigned char const*>(data + topReader.pos)),
+            static_cast<unsigned int>(size - topReader.pos),
+            &inflated,
+            hint
+        );
+        if (outLen <= 0 || !inflated) {
+            delete[] inflated;
+            return false;
+        }
+        decompressed.assign(inflated, inflated + outLen);
+        if (static_cast<unsigned int>(outLen) <= hint) {
+            delete[] inflated;
+        } else {
+            std::free(inflated);
+        }
+        payloadPtr = decompressed.data();
+        payloadSize = decompressed.size();
+    }
+
+    std::string author, description, botName, botVersion, macroName;
+    float f1 = 0.0f, f2 = 0.0f, f3 = 0.0f, fps = 240.0f;
+    int64_t unkA = 0, unkB = 0, lastFrame = 0;
+    bool unkFlag = false;
+    uint64_t seed = 0, inputCount = 0;
+
+    if (version == 7) {
+        constexpr int64_t kCmlSubtickScale = 1000000LL;
+        CmlBitReader br{payloadPtr, payloadSize, 0, 0, 0, encodedStrings};
+        if (!br.readString(author) || !br.readString(description) ||
+            !br.readF32(f1) || !br.readF32(f2) || !br.readF32(f3) || !br.readF32(fps) ||
+            !br.readVarI64(unkA) || !br.readVarI64(unkB) || !br.readBit(unkFlag) ||
+            !br.readVarI64(lastFrame) || !br.readString(botName) || !br.readString(botVersion) ||
+            !br.readVarU64(seed) || !br.readString(macroName) ||
+            !br.readVarU64(inputCount)) {
+            return false;
+        }
+        if (inputCount == 0 || inputCount > 2000000ULL) return false;
+        double srcFps = (std::isfinite(fps) && fps > 1.0f && fps <= 5000.0f) ? static_cast<double>(fps) : 240.0;
+
+        out.events.clear();
+        out.events.reserve(std::min<size_t>(static_cast<size_t>(inputCount), 8192));
+        int64_t subtick = 0;
+        for (uint64_t i = 0; i < inputCount; ++i) {
+            bool isExactFrame = false;
+            int64_t delta = 0;
+            if (!br.readBit(isExactFrame)) return false;
+            if (isExactFrame) {
+                delta = kCmlSubtickScale;
+            } else if (!br.readVarI64(delta)) {
+                return false;
+            }
+            subtick = static_cast<int64_t>(static_cast<uint64_t>(subtick) + static_cast<uint64_t>(delta));
+            int64_t clamped = std::max<int64_t>(0, subtick);
+            int64_t rawF = clamped / kCmlSubtickScale;
+            int64_t rem = clamped % kCmlSubtickScale;
+            if (rawF > 100000000LL) return false;
+
+            uint8_t flags = 0;
+            if (!br.readByte(flags)) return false;
+            int btnIdx = static_cast<int>((flags >> 2) & 0x0fu);
+
+            ReplayInputEvent ev;
+            double scaledTotal = (static_cast<double>(rawF) + static_cast<double>(rem) / 1000000.0) * (240.0 / srcFps);
+            int scaledFrame = static_cast<int>(std::floor(scaledTotal + 1e-9));
+            ev.frame = std::max(0, scaledFrame);
+            ev.stepOffset = std::clamp(scaledTotal - static_cast<double>(scaledFrame), 0.0, 0.9999);
+            ev.button = (btnIdx == 2 || btnIdx == 3) ? btnIdx : 1;
+            ev.player2 = (flags & 0x02u) != 0;
+            ev.down = (flags & 0x01u) != 0;
+            out.events.push_back(ev);
+        }
+    } else {
+        CmlByteReader br{payloadPtr, payloadSize, 0, encodedStrings};
+        if (!br.readString(author) || !br.readString(description) ||
+            !br.readF32(f1) || !br.readF32(f2) || !br.readF32(f3) || !br.readF32(fps) ||
+            !br.readVarI64(unkA) || !br.readVarI64(unkB) || !br.readBool(unkFlag) ||
+            !br.readVarI64(lastFrame) || !br.readString(botName) || !br.readString(botVersion) ||
+            !br.readVarU64(seed) || !br.readString(macroName) ||
+            !br.readVarU64(inputCount)) {
+            return false;
+        }
+        if (inputCount == 0 || inputCount > 2000000ULL) return false;
+        double srcFps = (std::isfinite(fps) && fps > 1.0f && fps <= 5000.0f) ? static_cast<double>(fps) : 240.0;
+
+        out.events.clear();
+        out.events.reserve(std::min<size_t>(static_cast<size_t>(inputCount), 8192));
+        int64_t frame = 0;
+        for (uint64_t i = 0; i < inputCount; ++i) {
+            int64_t delta = 0;
+            uint8_t flags = 0;
+            if (!br.readVarI64(delta) || !br.readU8(flags)) return false;
+            frame += delta;
+            if (frame < 0) return false;
+            int btnIdx = static_cast<int>((flags >> 2) & 0x0fu);
+
+            int64_t rawF = 0;
+            int64_t rem = 0;
+            if (version >= 5 && version <= 6) {
+                rawF = frame / 1000000LL;
+                rem = frame % 1000000LL;
+            } else {
+                rawF = frame;
+            }
+            if (rawF > 100000000LL) return false;
+
+            ReplayInputEvent ev;
+            double scaledTotal = (static_cast<double>(rawF) + static_cast<double>(rem) / 1000000.0) * (240.0 / srcFps);
+            int scaledFrame = static_cast<int>(std::floor(scaledTotal + 1e-9));
+            ev.frame = std::max(0, scaledFrame);
+            ev.stepOffset = std::clamp(scaledTotal - static_cast<double>(scaledFrame), 0.0, 0.9999);
+            ev.button = (btnIdx == 2 || btnIdx == 3) ? btnIdx : 1;
+            ev.player2 = (flags & 0x02u) != 0;
+            ev.down = (flags & 0x01u) != 0;
+            out.events.push_back(ev);
+        }
+    }
+
+    (void)stringKey;
+    out.macroName = macroName;
+    out.botTag = !botName.empty() ? botName : (!author.empty() ? author : "xdBot");
+    return !out.events.empty();
+}
+
 static bool tryParsePlainTextMacro(
     std::string const& content,
+    bool inMacroFolder,
     ParsedExternalMacro& out
 ) {
     std::istringstream iss(content);
     std::string line;
     double fps = 240.0;
+    bool hasFpsHeader = false;
     std::vector<ReplayInputEvent> parsed;
     int lineIdx = 0;
+    int prevFrame = -1;
 
     while (std::getline(iss, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -1653,7 +1965,10 @@ static bool tryParsePlainTextMacro(
                     if (std::isdigit(static_cast<unsigned char>(ch)) || ch == '.') digits.push_back(ch);
                 }
                 if (!digits.empty()) {
-                    try { fps = std::stod(digits); } catch (...) {}
+                    try {
+                        fps = std::stod(digits);
+                        hasFpsHeader = true;
+                    } catch (...) {}
                 }
                 lineIdx++;
                 continue;
@@ -1663,7 +1978,13 @@ static bool tryParsePlainTextMacro(
                 if (!std::isdigit(static_cast<unsigned char>(ch)) && ch != '.') { onlyNum = false; break; }
             }
             if (onlyNum) {
-                try { fps = std::stod(line); } catch (...) {}
+                try {
+                    double v = std::stod(line);
+                    if (v >= 30.0 && v <= 5000.0) {
+                        fps = v;
+                        hasFpsHeader = true;
+                    }
+                } catch (...) {}
                 lineIdx++;
                 continue;
             }
@@ -1675,7 +1996,9 @@ static bool tryParsePlainTextMacro(
         if (!(ls >> f >> downInt)) {
             return false;
         }
-        if (f < 0 || (downInt != 0 && downInt != 1)) return false;
+        if (f < 0 || f < prevFrame || (downInt != 0 && downInt != 1)) return false;
+        prevFrame = f;
+
         if (ls >> p2Int) {
             if (p2Int != 0 && p2Int != 1) return false;
             if (ls >> btn) {
@@ -1690,6 +2013,9 @@ static bool tryParsePlainTextMacro(
         parsed.push_back(ev);
     }
 
+    // Outside known macro/bot folders, require an explicit FPS header + at least 6 inputs
+    // so non-macro stats/cache .txt files (e.g. level_<id>_v3.txt) never false-positive.
+    if (!inMacroFolder && (!hasFpsHeader || parsed.size() < 6)) return false;
     if (parsed.size() < 2) return false;
     out.events = std::move(parsed);
     out.botTag = "Text";
@@ -1721,7 +2047,12 @@ static bool tryParseAnyBotMacroFile(
         });
     };
 
-    // 1) Binary magic headers
+    // 1) Binary magic headers (Silicate, GDR1/2, xdBot CML v1-v7, Tristi, Pathfinder)
+    if (len >= 6 &&
+        ((bytes[0] == 0xd7 && bytes[1] == 0x8a && bytes[2] == 0x3e && bytes[3] == 0x91) ||
+         std::memcmp(bytes, "CML\0", 4) == 0)) {
+        if (tryParseCmlBinary(bytes, len, out)) { sortEvents(); return true; }
+    }
     if (len >= 8 && std::memcmp(bytes, "SLCRPLY", 7) == 0) {
         if (tryParseSilicateBinary(bytes, len, out)) { sortEvents(); return true; }
     }
@@ -1768,7 +2099,7 @@ static bool tryParseAnyBotMacroFile(
 
     // 4) Plain-text macro formats (.ybot / .txt / .re / .macro)
     if (ext == ".ybot" || ext == ".txt" || ext == ".re" || ext == ".macro") {
-        if (tryParsePlainTextMacro(content, out)) {
+        if (tryParsePlainTextMacro(content, isMacroFolderPath(filePath), out)) {
             sortEvents();
             return true;
         }
@@ -1807,10 +2138,10 @@ static bool isExcludedScanDir(std::string const& dname) {
 
 static bool isMacroCandidateExtension(std::filesystem::path const& p) {
     std::string ext = toLowerAscii(p.extension().string());
-    return ext == ".gdr" || ext == ".gdr2" || ext == ".json" || ext == ".mhr" ||
-           ext == ".slc" || ext == ".pf" || ext == ".fwm" || ext == ".xd" ||
-           ext == ".echo" || ext == ".ybot" || ext == ".macro" || ext == ".re" ||
-           ext == ".txt";
+    return ext == ".cml" || ext == ".gdr" || ext == ".gdr2" || ext == ".json" ||
+           ext == ".mhr" || ext == ".slc" || ext == ".pf" || ext == ".fwm" ||
+           ext == ".xd" || ext == ".echo" || ext == ".ybot" || ext == ".macro" ||
+           ext == ".re" || ext == ".txt";
 }
 
 static std::string resolveOriginalDisplayName(
@@ -1819,9 +2150,7 @@ static std::string resolveOriginalDisplayName(
 ) {
     std::string rawStem = stripReplaySubExtensions(filePath.stem().string());
     if (!parsed.macroName.empty() && !isGenericGeneratedStem(parsed.macroName)) {
-        if (isGenericGeneratedStem(rawStem)) {
-            return sanitizeFilename(parsed.macroName);
-        }
+        return sanitizeFilename(parsed.macroName);
     }
     if (isGenericGeneratedStem(rawStem) && !parsed.levelName.empty()) {
         std::string lvl = sanitizeFilename(parsed.levelName);

@@ -1427,7 +1427,7 @@ void Menu::drawDetectMacrosPopup(float effectiveScale) {
             m_detectedMacros = hacks::detectAllGameMacros();
         }
 
-        ImGui::TextDisabled("Select a macro to import into Axis. (Closed-source XDBot .cml must be exported as .gdr/.gdr2 in XDBot.)");
+        ImGui::TextDisabled("Select a macro to import into Axis (.cml, .gdr, .gdr2, .slc, .pf, .json, .txt)");
         ImGui::Separator();
 
         auto icContains = [](std::string const& hay, std::string const& needle) -> bool {
@@ -1500,7 +1500,7 @@ void Menu::drawDetectMacrosPopup(float effectiveScale) {
             if (m_detectedMacros.empty()) {
                 ImGui::Spacing();
                 ImGui::TextDisabled("No external macros found in Geometry Dash / Geode folders.");
-                ImGui::TextDisabled("Supported: .gdr, .gdr2, .gdr.json, .slc, .pf, .mhr, .echo, .ybot, .txt");
+                ImGui::TextDisabled("Supported: .cml, .gdr, .gdr2, .gdr.json, .slc, .pf, .mhr, .echo, .ybot, .txt");
             } else if (shown == 0) {
                 ImGui::Spacing();
                 ImGui::TextDisabled("No macros match the current filter.");
