@@ -964,6 +964,40 @@ static std::string toLowerAscii(std::string s) {
     return s;
 }
 
+static bool isGenericGeneratedStem(std::string const& stem) {
+    std::string low = toLowerAscii(stem);
+    if (low.empty()) return true;
+    if (low.rfind("level_", 0) == 0 || low.rfind("autosave", 0) == 0 ||
+        low.rfind("backup_", 0) == 0 || low.rfind("temp_", 0) == 0) {
+        return true;
+    }
+    bool allDigitsOrUnderscore = true;
+    for (unsigned char ch : low) {
+        if (!std::isdigit(ch) && ch != '_' && ch != '-') {
+            allDigitsOrUnderscore = false;
+            break;
+        }
+    }
+    return allDigitsOrUnderscore;
+}
+
+static std::string stripReplaySubExtensions(std::string stem) {
+    for (;;) {
+        std::string low = toLowerAscii(stem);
+        bool stripped = false;
+        for (std::string_view suf : {".gdr2", ".gdr", ".mhr", ".exported", ".slc"}) {
+            if (low.size() > suf.size() &&
+                low.compare(low.size() - suf.size(), suf.size(), suf) == 0) {
+                stem.resize(stem.size() - suf.size());
+                stripped = true;
+                break;
+            }
+        }
+        if (!stripped) break;
+    }
+    return stem;
+}
+
 static uint64_t hashMacroEvents(std::vector<ReplayInputEvent> const& evs) {
     uint64_t h = 14695981039346656037ULL;
     auto mix = [&](uint64_t v) {
@@ -989,19 +1023,52 @@ static int scaleFrameTo240(int rawFrame, double srcFps) {
     return (rawFrame > 0) ? std::max(1, scaled) : std::max(0, scaled);
 }
 
-// Minimal MessagePack reader for GDR2 / binary .gdr / .gdr2 macros
+struct ParsedExternalMacro {
+    std::vector<ReplayInputEvent> events;
+    std::string botTag;
+    std::string levelName;
+    std::string macroName;
+};
+
+template <typename T>
+static bool readLE(uint8_t const* data, size_t size, size_t& pos, T& out) {
+    if (pos + sizeof(T) > size) return false;
+    std::memcpy(&out, data + pos, sizeof(T));
+    pos += sizeof(T);
+    return true;
+}
+
+static bool readCString(uint8_t const* data, size_t size, size_t& pos, std::string& out) {
+    size_t start = pos;
+    while (pos < size && data[pos] != 0) {
+        if (pos - start > 4096) return false;
+        pos++;
+    }
+    if (pos >= size) return false;
+    out.assign(reinterpret_cast<char const*>(data + start), pos - start);
+    pos++; // skip '\0'
+    return true;
+}
+
+static bool readULEB128(uint8_t const* data, size_t size, size_t& pos, uint64_t& out) {
+    out = 0;
+    int shift = 0;
+    for (int i = 0; i < 10; ++i) {
+        if (pos >= size) return false;
+        uint8_t b = data[pos++];
+        out |= static_cast<uint64_t>(b & 0x7Fu) << shift;
+        if ((b & 0x80u) == 0) return true;
+        shift += 7;
+    }
+    return false;
+}
+
+// Minimal MessagePack reader for GDR1 binary / MessagePack macros
 struct MsgPackReader {
     uint8_t const* data = nullptr;
     size_t size = 0;
     size_t pos = 0;
     int depth = 0;
-
-    bool readBytes(void* out, size_t n) {
-        if (pos + n > size) return false;
-        std::memcpy(out, data + pos, n);
-        pos += n;
-        return true;
-    }
 
     template <typename T>
     bool readBE(T& out) {
@@ -1122,8 +1189,7 @@ struct MsgPackReader {
 
 static bool tryExtractFromJsonValue(
     matjson::Value const& root,
-    std::vector<ReplayInputEvent>& outEvents,
-    std::string& outBotTag
+    ParsedExternalMacro& out
 ) {
     if (!root.isObject()) return false;
 
@@ -1136,41 +1202,85 @@ static bool tryExtractFromJsonValue(
     }
     if (!std::isfinite(srcFps) || srcFps <= 1.0) srcFps = 240.0;
 
-    auto readBoolFlex = [](matjson::Value const& obj, const char* key, bool defVal) -> bool {
-        if (!obj.contains(key)) return defVal;
+    // Extract human-readable level/macro/bot metadata when present
+    auto pickStr = [](matjson::Value const& obj, const char* key) -> std::string {
+        if (!obj.isObject() || !obj.contains(key)) return {};
+        return obj[key].asString().unwrapOr("");
+    };
+    if (root.contains("levelInfo") && root["levelInfo"].isObject()) {
+        out.levelName = pickStr(root["levelInfo"], "name");
+    } else if (root.contains("level") && root["level"].isObject()) {
+        out.levelName = pickStr(root["level"], "name");
+    } else if (root.contains("levelName")) {
+        out.levelName = pickStr(root, "levelName");
+    } else if (root.contains("level_name")) {
+        out.levelName = pickStr(root, "level_name");
+    }
+
+    if (root.contains("macroName")) out.macroName = pickStr(root, "macroName");
+    else if (root.contains("name")) out.macroName = pickStr(root, "name");
+    else if (root.contains("title")) out.macroName = pickStr(root, "title");
+
+    std::string metaBot;
+    if (root.contains("botInfo") && root["botInfo"].isObject()) metaBot = pickStr(root["botInfo"], "name");
+    else if (root.contains("bot") && root["bot"].isObject()) metaBot = pickStr(root["bot"], "name");
+    else if (root.contains("author")) metaBot = pickStr(root, "author");
+
+    auto readBoolFlex = [](matjson::Value const& obj, const char* key, bool defVal, bool* found = nullptr) -> bool {
+        if (!obj.contains(key)) {
+            if (found) *found = false;
+            return defVal;
+        }
         auto const& v = obj[key];
-        if (v.isBool()) return v.asBool().unwrapOr(defVal);
-        if (v.isNumber()) return v.as<int>().unwrapOr(defVal ? 1 : 0) != 0;
+        if (v.isBool()) {
+            if (found) *found = true;
+            return v.asBool().unwrapOr(defVal);
+        }
+        if (v.isNumber()) {
+            if (found) *found = true;
+            return v.as<int>().unwrapOr(defVal ? 1 : 0) != 0;
+        }
+        if (found) *found = false;
         return defVal;
     };
 
-    // 1) GDR / GDR2 / Axis / xdBot / GDH ("inputs") or Tristi/Razy ("actions")
+    // 1) GDR / Axis / xdBot / GDH ("inputs"), Tristi ("actions"), or MHR ("events")
     const char* arrKey = nullptr;
+    std::string fallbackTag;
     if (root.contains("inputs") && root["inputs"].isArray()) {
         arrKey = "inputs";
-        outBotTag = root.contains("author") ? root["author"].asString().unwrapOr("gdr") : "gdr";
+        fallbackTag = "GDR";
     } else if (root.contains("actions") && root["actions"].isArray()) {
         arrKey = "actions";
-        outBotTag = "tristi";
+        fallbackTag = "Tristi";
     } else if (root.contains("events") && root["events"].isArray()) {
         arrKey = "events";
-        outBotTag = "mhr";
+        fallbackTag = "MHR";
     }
 
     if (arrKey) {
         auto const& arr = root[arrKey].asArray().unwrap();
-        outEvents.clear();
-        outEvents.reserve(arr.size());
+        out.events.clear();
+        out.events.reserve(arr.size());
+        size_t explicitStateCount = 0;
+
         for (auto const& item : arr) {
             if (!item.isObject()) continue;
             ReplayInputEvent ev;
 
             int rawFrame = 0;
             bool hasFrame = false;
-            if (item.contains("frame")) { rawFrame = item["frame"].as<int>().unwrapOr(0); hasFrame = true; }
-            else if (item.contains("f")) { rawFrame = item["f"].as<int>().unwrapOr(0); hasFrame = true; }
-            if (!hasFrame) continue;
+            if (item.contains("frame") && item["frame"].isNumber()) { rawFrame = item["frame"].as<int>().unwrapOr(0); hasFrame = true; }
+            else if (item.contains("f") && item["f"].isNumber()) { rawFrame = item["f"].as<int>().unwrapOr(0); hasFrame = true; }
+            if (!hasFrame || rawFrame < 0) continue;
             ev.frame = scaleFrameTo240(rawFrame, srcFps);
+
+            bool hasDown = false;
+            if (item.contains("down")) ev.down = readBoolFlex(item, "down", true, &hasDown);
+            else if (item.contains("hold")) ev.down = readBoolFlex(item, "hold", true, &hasDown);
+            else if (item.contains("push")) ev.down = readBoolFlex(item, "push", true, &hasDown);
+            if (!hasDown) continue; // Strict filter: real replay inputs always encode press/release
+            explicitStateCount++;
 
             if (item.contains("button")) ev.button = item["button"].as<int>().unwrapOr(1);
             else if (item.contains("btn")) ev.button = item["btn"].as<int>().unwrapOr(1);
@@ -1181,47 +1291,49 @@ static bool tryExtractFromJsonValue(
             else if (item.contains("2p")) ev.player2 = readBoolFlex(item, "2p", false);
             else if (item.contains("player2")) ev.player2 = readBoolFlex(item, "player2", false);
 
-            if (item.contains("down")) ev.down = readBoolFlex(item, "down", true);
-            else if (item.contains("hold")) ev.down = readBoolFlex(item, "hold", true);
-            else if (item.contains("push")) ev.down = readBoolFlex(item, "push", true);
-
             if (item.contains("stepOffset")) ev.stepOffset = item["stepOffset"].asDouble().unwrapOr(0.0);
             else if (item.contains("step_offset")) ev.stepOffset = item["step_offset"].asDouble().unwrapOr(0.0);
             else if (item.contains("subFrame")) ev.stepOffset = item["subFrame"].asDouble().unwrapOr(0.0);
+            else if (item.contains("subframe")) ev.stepOffset = item["subframe"].asDouble().unwrapOr(0.0);
             if (!std::isfinite(ev.stepOffset)) ev.stepOffset = 0.0;
             ev.stepOffset = std::clamp(ev.stepOffset, 0.0, 0.9999);
 
             if (item.contains("x")) ev.x = static_cast<float>(item["x"].asDouble().unwrapOr(0.0));
             if (item.contains("y")) ev.y = static_cast<float>(item["y"].asDouble().unwrapOr(0.0));
-            outEvents.push_back(ev);
+            out.events.push_back(ev);
         }
-        return !outEvents.empty();
+
+        if (explicitStateCount < 2) return false;
+        out.botTag = !metaBot.empty() ? metaBot : fallbackTag;
+        return !out.events.empty();
     }
 
     // 2) Echo Replay JSON ("Echo Replay")
     if (root.contains("Echo Replay") && root["Echo Replay"].isArray()) {
-        outBotTag = "echo";
+        out.botTag = "Echo";
         auto const& arr = root["Echo Replay"].asArray().unwrap();
-        outEvents.clear();
-        outEvents.reserve(arr.size());
+        out.events.clear();
+        out.events.reserve(arr.size());
         for (auto const& item : arr) {
             if (!item.isObject() || !item.contains("Frame")) continue;
+            bool hasHold = false;
             ReplayInputEvent ev;
             ev.frame = scaleFrameTo240(item["Frame"].as<int>().unwrapOr(0), srcFps);
-            ev.down = readBoolFlex(item, "Hold", true);
+            ev.down = readBoolFlex(item, "Hold", true, &hasHold);
+            if (!hasHold) continue;
             ev.player2 = readBoolFlex(item, "Player 2", false);
             ev.button = item.contains("Button") ? std::clamp(item["Button"].as<int>().unwrapOr(1), 1, 3) : 1;
-            outEvents.push_back(ev);
+            out.events.push_back(ev);
         }
-        return !outEvents.empty();
+        return out.events.size() >= 2;
     }
 
     // 3) TASBot JSON ("macro")
     if (root.contains("macro") && root["macro"].isArray()) {
-        outBotTag = "tasbot";
+        out.botTag = "TASBot";
         auto const& arr = root["macro"].asArray().unwrap();
-        outEvents.clear();
-        outEvents.reserve(arr.size() * 2);
+        out.events.clear();
+        out.events.reserve(arr.size() * 2);
         for (auto const& item : arr) {
             if (!item.isObject() || !item.contains("frame")) continue;
             int f = scaleFrameTo240(item["frame"].as<int>().unwrapOr(0), srcFps);
@@ -1235,22 +1347,292 @@ static bool tryExtractFromJsonValue(
                     ev.button = 1;
                     ev.player2 = p2;
                     ev.down = (click == 1);
-                    outEvents.push_back(ev);
+                    out.events.push_back(ev);
                 }
             };
             parseSide("player_1", false);
             parseSide("player_2", true);
         }
-        return !outEvents.empty();
+        return out.events.size() >= 2;
     }
 
     return false;
 }
 
+static bool tryParseSilicateBinary(uint8_t const* data, size_t size, ParsedExternalMacro& out) {
+    if (size < 16 || std::memcmp(data, "SLCRPLY", 7) != 0) return false;
+    size_t pos = 7;
+    uint8_t version = 0;
+    if (!readLE(data, size, pos, version) || version < 3) return false;
+    double tps = 240.0;
+    uint32_t count = 0;
+    if (!readLE(data, size, pos, tps) || !readLE(data, size, pos, count)) return false;
+    if (!std::isfinite(tps) || tps < 30.0 || tps > 5000.0) tps = 240.0;
+    if (count > 2000000) return false;
+
+    out.events.clear();
+    out.events.reserve(std::min<uint32_t>(count, 4096));
+    for (uint32_t i = 0; i < count; ++i) {
+        int64_t frame = 0;
+        uint8_t flags = 0;
+        if (!readLE(data, size, pos, frame) || !readLE(data, size, pos, flags)) break;
+        if ((flags & 0x08u) != 0) {
+            double newTps = 240.0;
+            if (!readLE(data, size, pos, newTps)) break;
+            if (std::isfinite(newTps) && newTps >= 30.0) tps = newTps;
+            continue;
+        }
+        double offset = 0.0;
+        if (!readLE(data, size, pos, offset)) offset = 0.0;
+        ReplayInputEvent ev;
+        ev.frame = scaleFrameTo240(static_cast<int>(frame), tps);
+        ev.down = (flags & 0x01u) != 0;
+        ev.player2 = (flags & 0x02u) != 0;
+        ev.button = std::clamp(1 + static_cast<int>((flags >> 4) & 0x03u), 1, 3);
+        ev.stepOffset = std::isfinite(offset) ? std::clamp(offset, 0.0, 0.9999) : 0.0;
+        out.events.push_back(ev);
+    }
+    out.botTag = "Silicate";
+    return out.events.size() >= 2;
+}
+
+static bool tryParseGdrBinary(uint8_t const* data, size_t size, ParsedExternalMacro& out) {
+    if (size < 12 || std::memcmp(data, "GDR", 3) != 0) return false;
+
+    // A) Legacy fixed-struct GDR binary ("GDR\0" + uint16 version)
+    if (data[3] == 0) {
+        size_t pos = 4;
+        uint16_t fmtVer = 0;
+        if (readLE(data, size, pos, fmtVer) && (fmtVer == 1 || fmtVer == 2)) {
+            std::string author, desc;
+            float duration = 0.0f, framerate = 240.0f;
+            uint32_t numInputs = 0;
+            if (readCString(data, size, pos, author) &&
+                readCString(data, size, pos, desc) &&
+                readLE(data, size, pos, duration) &&
+                pos + 8 <= size) {
+                pos += 8;
+                if (readLE(data, size, pos, framerate) && readLE(data, size, pos, numInputs)) {
+                    double srcFps = (std::isfinite(framerate) && framerate > 1.0f) ? framerate : 240.0;
+                    if (numInputs > 0 && numInputs <= 2000000 && pos + numInputs * 7 <= size) {
+                        out.events.clear();
+                        out.events.reserve(numInputs);
+                        for (uint32_t i = 0; i < numInputs; ++i) {
+                            uint32_t f = 0;
+                            uint8_t btn = 1, p2 = 0, down = 0;
+                            if (!readLE(data, size, pos, f) || !readLE(data, size, pos, btn) ||
+                                !readLE(data, size, pos, p2) || !readLE(data, size, pos, down)) {
+                                break;
+                            }
+                            ReplayInputEvent ev;
+                            ev.frame = scaleFrameTo240(static_cast<int>(f), srcFps);
+                            ev.button = std::clamp<int>(btn, 1, 3);
+                            ev.player2 = (p2 != 0);
+                            ev.down = (down != 0);
+                            out.events.push_back(ev);
+                        }
+                        out.botTag = !author.empty() ? author : "GDR";
+                        if (out.events.size() >= 2) return true;
+                    }
+                }
+            }
+        }
+    }
+
+    // B) Modern GDR2 varint format ("GDR" + LEB128 varints)
+    size_t pos = 3;
+    uint64_t version = 0, duration = 0, gameVer = 0, fpsVar = 240, seed = 0, coins = 0;
+    uint64_t botVer = 0, levelId = 0, extSize = 0, deathCount = 0;
+    std::string inputTag, author, desc, botName, levelName;
+    uint8_t ldm = 0, platformer = 0;
+
+    if (!readULEB128(data, size, pos, version) || version > 16) return false;
+    if (!readCString(data, size, pos, inputTag)) return false;
+    if (!readCString(data, size, pos, author)) return false;
+    if (!readCString(data, size, pos, desc)) return false;
+    if (!readULEB128(data, size, pos, duration)) return false;
+    if (!readULEB128(data, size, pos, gameVer)) return false;
+    if (!readULEB128(data, size, pos, fpsVar)) return false;
+    if (!readULEB128(data, size, pos, seed)) return false;
+    if (!readULEB128(data, size, pos, coins)) return false;
+    if (!readLE(data, size, pos, ldm) || !readLE(data, size, pos, platformer)) return false;
+    if (!readCString(data, size, pos, botName)) return false;
+    if (!readULEB128(data, size, pos, botVer)) return false;
+    if (!readULEB128(data, size, pos, levelId)) return false;
+    if (!readCString(data, size, pos, levelName)) return false;
+    if (!readULEB128(data, size, pos, extSize) || pos + extSize > size) return false;
+    pos += static_cast<size_t>(extSize);
+
+    if (!readULEB128(data, size, pos, deathCount) || deathCount > 500000) return false;
+    for (uint64_t d = 0; d < deathCount; ++d) {
+        uint64_t df = 0;
+        if (!readULEB128(data, size, pos, df)) return false;
+    }
+
+    uint64_t inputCount = 0, p1Count = 0;
+    if (!readULEB128(data, size, pos, inputCount) || inputCount < 2 || inputCount > 2000000) return false;
+    if (!readULEB128(data, size, pos, p1Count) || p1Count > inputCount) return false;
+
+    double srcFps = (fpsVar > 1 && fpsVar <= 5000) ? static_cast<double>(fpsVar) : 240.0;
+    size_t inputsStartPos = pos;
+
+    // Helper to decode packed inputs using spec bit-order or LSB-first packing
+    auto decodeGdr2Inputs = [&](bool lsbPacking, bool readPerInputExt) -> std::pair<bool, int> {
+        size_t p = inputsStartPos;
+        out.events.clear();
+        out.events.reserve(std::min<uint64_t>(inputCount, 4096));
+        uint64_t prevFrameP1 = 0;
+        uint64_t prevFrameP2 = 0;
+
+        for (uint64_t i = 0; i < inputCount; ++i) {
+            bool isP2 = (i >= p1Count);
+            uint64_t delta = 0;
+            bool down = false;
+            uint8_t btn = 1;
+
+            if (!lsbPacking) {
+                // GDReplayFormat README byte-0 layout: [cont:1 | down:1 | (btn:2?) | lowDelta]
+                if (p >= size) return {false, -1};
+                uint8_t b0 = data[p++];
+                down = (b0 & 0x40u) != 0;
+                int shift = 6;
+                if (platformer) {
+                    btn = static_cast<uint8_t>((b0 >> 4) & 0x03u);
+                    if (btn < 1 || btn > 3) btn = 1;
+                    delta = (b0 & 0x0Fu);
+                    shift = 4;
+                } else {
+                    delta = (b0 & 0x3Fu);
+                }
+                if ((b0 & 0x80u) != 0) {
+                    for (int k = 0; k < 9; ++k) {
+                        if (p >= size) return {false, -1};
+                        uint8_t bx = data[p++];
+                        delta |= static_cast<uint64_t>(bx & 0x7Fu) << shift;
+                        if ((bx & 0x80u) == 0) break;
+                        shift += 7;
+                    }
+                }
+            } else {
+                uint64_t packed = 0;
+                if (!readULEB128(data, size, p, packed)) return {false, -1};
+                down = (packed & 1ULL) != 0;
+                if (platformer) {
+                    btn = static_cast<uint8_t>((packed >> 1) & 0x03u);
+                    if (btn < 1 || btn > 3) btn = 1;
+                    delta = (packed >> 3);
+                } else {
+                    delta = (packed >> 1);
+                }
+            }
+
+            if (readPerInputExt) {
+                uint64_t inExt = 0;
+                if (!readULEB128(data, size, p, inExt) || p + inExt > size) return {false, -1};
+                p += static_cast<size_t>(inExt);
+            }
+
+            uint64_t& acc = isP2 ? prevFrameP2 : prevFrameP1;
+            acc += delta;
+
+            ReplayInputEvent ev;
+            ev.frame = scaleFrameTo240(static_cast<int>(std::min<uint64_t>(acc, 100000000ULL)), srcFps);
+            ev.button = btn;
+            ev.player2 = isP2;
+            ev.down = down;
+            out.events.push_back(ev);
+        }
+
+        if (p != size) return {false, -1};
+        int score = 0;
+        for (size_t i = 1; i < out.events.size(); ++i) {
+            if (out.events[i].player2 == out.events[i - 1].player2 &&
+                out.events[i].button == out.events[i - 1].button) {
+                score += (out.events[i].down != out.events[i - 1].down) ? 1 : -1;
+            }
+        }
+        return {true, score};
+    };
+
+    bool hasExt = !inputTag.empty();
+    int bestScore = -1000000;
+    bool bestLsb = false;
+    bool bestExt = hasExt;
+    bool foundAny = false;
+
+    for (bool tryExt : {hasExt, !hasExt}) {
+        for (bool tryLsb : {false, true}) {
+            auto [ok, sc] = decodeGdr2Inputs(tryLsb, tryExt);
+            if (ok && (!foundAny || sc > bestScore)) {
+                foundAny = true;
+                bestScore = sc;
+                bestLsb = tryLsb;
+                bestExt = tryExt;
+            }
+        }
+        if (foundAny) break;
+    }
+    if (!foundAny) return false;
+
+    decodeGdr2Inputs(bestLsb, bestExt);
+    out.botTag = !botName.empty() ? botName : (!author.empty() ? author : "GDR2");
+    out.levelName = levelName;
+    return out.events.size() >= 2;
+}
+
+static bool tryParsePathfinderBinary(uint8_t const* data, size_t size, ParsedExternalMacro& out) {
+    if (size < 18) return false;
+    size_t pos = 0;
+    int32_t tps = 240;
+    uint32_t n = 0;
+    if (!readLE(data, size, pos, tps) || !readLE(data, size, pos, n)) return false;
+    if (tps < 60 || tps > 2400 || n < 2 || n > 1000000) return false;
+    if (pos + static_cast<size_t>(n) * 5 != size) return false;
+
+    out.events.clear();
+    out.events.reserve(n);
+    for (uint32_t i = 0; i < n; ++i) {
+        int32_t f = 0;
+        uint8_t hold = 0;
+        if (!readLE(data, size, pos, f) || !readLE(data, size, pos, hold)) break;
+        ReplayInputEvent ev;
+        ev.frame = scaleFrameTo240(f, static_cast<double>(tps));
+        ev.down = (hold != 0);
+        ev.button = 1;
+        out.events.push_back(ev);
+    }
+    out.botTag = "Pathfinder";
+    return out.events.size() >= 2;
+}
+
+static bool tryParseTristiFwm(std::string const& content, ParsedExternalMacro& out) {
+    std::istringstream in(content);
+    std::string header;
+    if (!std::getline(in, header)) return false;
+    if (!header.empty() && header.back() == '\r') header.pop_back();
+    if (header != "FW1") return false;
+
+    size_t totalFrames = 0, actionCount = 0;
+    if (!(in >> totalFrames >> actionCount) || actionCount < 2 || actionCount > 2000000) return false;
+    out.events.clear();
+    out.events.reserve(actionCount);
+    for (size_t i = 0; i < actionCount; ++i) {
+        int frame = 0, pushInt = 0, btn = 1, p2Int = 0;
+        if (!(in >> frame >> pushInt >> btn >> p2Int)) return false;
+        ReplayInputEvent ev;
+        ev.frame = std::max(0, frame);
+        ev.down = (pushInt != 0);
+        ev.button = std::clamp(btn, 1, 3);
+        ev.player2 = (p2Int != 0);
+        out.events.push_back(ev);
+    }
+    out.botTag = "Razy/Tristi";
+    return out.events.size() >= 2;
+}
+
 static bool tryParsePlainTextMacro(
     std::string const& content,
-    std::vector<ReplayInputEvent>& outEvents,
-    std::string& outBotTag
+    ParsedExternalMacro& out
 ) {
     std::istringstream iss(content);
     std::string line;
@@ -1261,7 +1643,6 @@ static bool tryParsePlainTextMacro(
     while (std::getline(iss, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
-        // Skip comments
         if (line[0] == '#' || line[0] == '/') continue;
 
         if (lineIdx == 0) {
@@ -1277,7 +1658,6 @@ static bool tryParsePlainTextMacro(
                 lineIdx++;
                 continue;
             }
-            // Single scalar FPS header line (e.g., "240" or "60")
             bool onlyNum = true;
             for (char ch : line) {
                 if (!std::isdigit(static_cast<unsigned char>(ch)) && ch != '.') { onlyNum = false; break; }
@@ -1311,72 +1691,85 @@ static bool tryParsePlainTextMacro(
     }
 
     if (parsed.size() < 2) return false;
-    outEvents = std::move(parsed);
-    outBotTag = "text";
+    out.events = std::move(parsed);
+    out.botTag = "Text";
     return true;
 }
 
 static bool tryParseAnyBotMacroFile(
     std::filesystem::path const& filePath,
-    std::vector<ReplayInputEvent>& outEvents,
-    std::string& outBotTag
+    ParsedExternalMacro& out
 ) {
+    out = ParsedExternalMacro{};
     std::error_code ec;
     auto fsize = std::filesystem::file_size(filePath, ec);
-    if (ec || fsize < 8 || fsize > 16 * 1024 * 1024) return false;
+    if (ec || fsize < 8 || fsize > 24 * 1024 * 1024) return false;
 
     std::ifstream ifs(filePath, std::ios::binary);
     if (!ifs.is_open()) return false;
     std::string content(static_cast<size_t>(fsize), '\0');
     if (!ifs.read(content.data(), static_cast<std::streamsize>(fsize))) return false;
 
-    // Trim leading UTF-8 BOM / whitespace to detect JSON vs MessagePack vs text
+    auto const* bytes = reinterpret_cast<uint8_t const*>(content.data());
+    size_t len = content.size();
+    std::string ext = toLowerAscii(filePath.extension().string());
+
+    auto sortEvents = [&]() {
+        std::stable_sort(out.events.begin(), out.events.end(), [](ReplayInputEvent const& a, ReplayInputEvent const& b) {
+            if (a.frame != b.frame) return a.frame < b.frame;
+            return a.stepOffset < b.stepOffset;
+        });
+    };
+
+    // 1) Binary magic headers
+    if (len >= 8 && std::memcmp(bytes, "SLCRPLY", 7) == 0) {
+        if (tryParseSilicateBinary(bytes, len, out)) { sortEvents(); return true; }
+    }
+    if (len >= 12 && std::memcmp(bytes, "GDR", 3) == 0) {
+        if (tryParseGdrBinary(bytes, len, out)) { sortEvents(); return true; }
+    }
+    if (len >= 4 && std::memcmp(bytes, "FW1", 3) == 0 && (bytes[3] == '\n' || bytes[3] == '\r')) {
+        if (tryParseTristiFwm(content, out)) { sortEvents(); return true; }
+    }
+    if (ext == ".pf" && tryParsePathfinderBinary(bytes, len, out)) {
+        sortEvents();
+        return true;
+    }
+
+    // 2) Trim leading UTF-8 BOM / whitespace for JSON vs MessagePack vs text
     size_t startPos = 0;
-    if (content.size() >= 3 &&
-        static_cast<unsigned char>(content[0]) == 0xEF &&
-        static_cast<unsigned char>(content[1]) == 0xBB &&
-        static_cast<unsigned char>(content[2]) == 0xBF) {
+    if (len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
         startPos = 3;
     }
-    while (startPos < content.size() && std::isspace(static_cast<unsigned char>(content[startPos]))) {
+    while (startPos < len && std::isspace(static_cast<unsigned char>(content[startPos]))) {
         startPos++;
     }
-    if (startPos >= content.size()) return false;
+    if (startPos >= len) return false;
 
-    uint8_t firstByte = static_cast<uint8_t>(content[startPos]);
+    uint8_t firstByte = bytes[startPos];
     if (firstByte == '{') {
         auto parsed = matjson::parse(std::string_view(content).substr(startPos));
-        if (parsed.isOk() && tryExtractFromJsonValue(parsed.unwrap(), outEvents, outBotTag)) {
-            std::stable_sort(outEvents.begin(), outEvents.end(), [](ReplayInputEvent const& a, ReplayInputEvent const& b) {
-                if (a.frame != b.frame) return a.frame < b.frame;
-                return a.stepOffset < b.stepOffset;
-            });
+        if (parsed.isOk() && tryExtractFromJsonValue(parsed.unwrap(), out)) {
+            sortEvents();
             return true;
         }
         return false;
     }
 
-    // MessagePack GDR2 / binary .gdr
+    // 3) MessagePack GDR1 (.gdr)
     if ((firstByte >= 0x80 && firstByte <= 0x8f) || firstByte == 0xde || firstByte == 0xdf) {
-        MsgPackReader reader{reinterpret_cast<uint8_t const*>(content.data()), content.size(), 0, 0};
+        MsgPackReader reader{bytes, len, 0, 0};
         matjson::Value decoded;
-        if (reader.parseValue(decoded) && tryExtractFromJsonValue(decoded, outEvents, outBotTag)) {
-            std::stable_sort(outEvents.begin(), outEvents.end(), [](ReplayInputEvent const& a, ReplayInputEvent const& b) {
-                if (a.frame != b.frame) return a.frame < b.frame;
-                return a.stepOffset < b.stepOffset;
-            });
+        if (reader.parseValue(decoded) && tryExtractFromJsonValue(decoded, out)) {
+            sortEvents();
             return true;
         }
     }
 
-    // Plain-text macro formats (.ybot / .txt / .re / .macro)
-    std::string ext = toLowerAscii(filePath.extension().string());
+    // 4) Plain-text macro formats (.ybot / .txt / .re / .macro)
     if (ext == ".ybot" || ext == ".txt" || ext == ".re" || ext == ".macro") {
-        if (tryParsePlainTextMacro(content, outEvents, outBotTag)) {
-            std::stable_sort(outEvents.begin(), outEvents.end(), [](ReplayInputEvent const& a, ReplayInputEvent const& b) {
-                if (a.frame != b.frame) return a.frame < b.frame;
-                return a.stepOffset < b.stepOffset;
-            });
+        if (tryParsePlainTextMacro(content, out)) {
+            sortEvents();
             return true;
         }
     }
@@ -1397,31 +1790,64 @@ static bool isExcludedNonMacroFile(std::filesystem::path const& p) {
     return false;
 }
 
+static bool isExcludedScanDir(std::string const& dname) {
+    return dname == "resources" || dname == "logs" || dname == "crashlogs" ||
+           dname == "temp" || dname == "index" || dname == "unzipped" ||
+           dname == "playbacks" || dname == "thumbnails" || dname == "cache" ||
+           dname == ".git" ||
+           dname == "alphalaneous.level-storage-api" ||
+           dname == "elohmrow.death_tracker" ||
+           dname == "hjfod.gdshare" ||
+           dname == "cvolton.betterinfo" ||
+           dname == "fbmod.fb-counter" ||
+           dname == "firee.goldenbest" ||
+           dname == "dankmeme.globed2" ||
+           dname == "cdc.level_thumbnails";
+}
+
 static bool isMacroCandidateExtension(std::filesystem::path const& p) {
     std::string ext = toLowerAscii(p.extension().string());
     return ext == ".gdr" || ext == ".gdr2" || ext == ".json" || ext == ".mhr" ||
-           ext == ".xd" || ext == ".echo" || ext == ".ybot" || ext == ".macro" ||
-           ext == ".re" || ext == ".txt";
+           ext == ".slc" || ext == ".pf" || ext == ".fwm" || ext == ".xd" ||
+           ext == ".echo" || ext == ".ybot" || ext == ".macro" || ext == ".re" ||
+           ext == ".txt";
+}
+
+static std::string resolveOriginalDisplayName(
+    std::filesystem::path const& filePath,
+    ParsedExternalMacro const& parsed
+) {
+    std::string rawStem = stripReplaySubExtensions(filePath.stem().string());
+    if (!parsed.macroName.empty() && !isGenericGeneratedStem(parsed.macroName)) {
+        if (isGenericGeneratedStem(rawStem)) {
+            return sanitizeFilename(parsed.macroName);
+        }
+    }
+    if (isGenericGeneratedStem(rawStem) && !parsed.levelName.empty()) {
+        std::string lvl = sanitizeFilename(parsed.levelName);
+        if (!lvl.empty()) return lvl;
+    }
+    std::string clean = sanitizeFilename(rawStem);
+    if (!clean.empty()) return clean;
+    if (!parsed.levelName.empty()) return sanitizeFilename(parsed.levelName);
+    return "macro";
 }
 
 } // namespace
 
-int scanAllGameMacros(bool notify) {
+std::vector<DetectedMacroEntry> detectAllGameMacros() {
     auto replaysDir = getReplaysDir();
     std::error_code ec;
     std::string replaysCanon = std::filesystem::weakly_canonical(replaysDir, ec).string();
 
-    // Index existing Axis replays by hash + name so repeated scans never duplicate macros
+    // Index existing Axis replays by hash so we can show Already-Imported status cleanly
     std::unordered_set<uint64_t> existingHashes;
-    std::unordered_set<std::string> existingNames;
     for (auto const& ent : std::filesystem::directory_iterator(replaysDir, ec)) {
         if (ec) break;
         if (!ent.is_regular_file(ec)) continue;
-        existingNames.insert(toLowerAscii(ent.path().stem().string()));
-        std::vector<ReplayInputEvent> evs;
-        std::string tag;
-        if (tryParseAnyBotMacroFile(ent.path(), evs, tag)) {
-            existingHashes.insert(hashMacroEvents(evs));
+        ParsedExternalMacro ex;
+        if (tryParseAnyBotMacroFile(ent.path(), ex)) {
+            existingHashes.insert(hashMacroEvents(ex.events));
         }
     }
 
@@ -1440,7 +1866,6 @@ int scanAllGameMacros(bool notify) {
         if (!std::filesystem::exists(r, rec) || !std::filesystem::is_directory(r, rec)) continue;
         std::string canon = std::filesystem::weakly_canonical(r, rec).string();
         if (canon.empty()) canon = r.string();
-        // Skip if already covered by an ancestor root in scanRoots
         bool covered = false;
         for (auto const& existing : seenRoots) {
             if (canon == existing ||
@@ -1456,9 +1881,8 @@ int scanAllGameMacros(bool notify) {
         }
     }
 
-    int importedCount = 0;
-    int alreadyPresentCount = 0;
-    std::string firstImportedName;
+    std::vector<DetectedMacroEntry> found;
+    std::unordered_set<std::string> seenFileCanons;
 
     for (auto const& root : scanRoots) {
         std::error_code itEc;
@@ -1475,66 +1899,34 @@ int scanAllGameMacros(bool notify) {
             if (entry.is_directory(stEc)) {
                 std::string dname = toLowerAscii(entry.path().filename().string());
                 std::string dcanon = std::filesystem::weakly_canonical(entry.path(), stEc).string();
-                if (dname == "resources" || dname == "logs" || dname == "crashlogs" ||
-                    dname == "temp" || dname == "index" || dname == "unzipped" ||
-                    dname == "playbacks" || dname == ".git" ||
+                if (isExcludedScanDir(dname) ||
                     (!replaysCanon.empty() && dcanon == replaysCanon)) {
                     it.disable_recursion_pending();
                 }
             } else if (entry.is_regular_file(stEc)) {
                 auto const& p = entry.path();
                 if (!isExcludedNonMacroFile(p) && isMacroCandidateExtension(p)) {
-                    std::vector<ReplayInputEvent> evs;
-                    std::string botTag;
-                    if (tryParseAnyBotMacroFile(p, evs, botTag)) {
-                        uint64_t h = hashMacroEvents(evs);
-                        if (existingHashes.count(h)) {
-                            alreadyPresentCount++;
-                        } else {
-                            std::string baseStem = p.stem().string();
-                            // Strip double extension like .gdr.json / .mhr.json / .exported.json
-                            for (std::string const& suf : {".gdr", ".mhr", ".exported"}) {
-                                std::string lowStem = toLowerAscii(baseStem);
-                                if (lowStem.size() > suf.size() &&
-                                    lowStem.compare(lowStem.size() - suf.size(), suf.size(), suf) == 0) {
-                                    baseStem.resize(baseStem.size() - suf.size());
-                                    break;
-                                }
-                            }
-                            std::string cleanBase = sanitizeFilename(baseStem);
-                            if (cleanBase.empty()) cleanBase = "imported_macro";
+                    std::string fcanon = std::filesystem::weakly_canonical(p, stEc).string();
+                    if (fcanon.empty()) fcanon = p.string();
+                    if (seenFileCanons.insert(fcanon).second) {
+                        ParsedExternalMacro parsed;
+                        if (tryParseAnyBotMacroFile(p, parsed)) {
+                            uint64_t h = hashMacroEvents(parsed.events);
+                            std::string pathLow = toLowerAscii(p.string());
+                            std::string stemRaw = p.stem().string();
+                            bool isAuto = (pathLow.find("autosave") != std::string::npos ||
+                                           isGenericGeneratedStem(stemRaw));
 
-                            std::string finalName = cleanBase;
-                            int suffix = 2;
-                            while (existingNames.count(toLowerAscii(finalName))) {
-                                finalName = fmt::format("{} ({})", cleanBase, suffix++);
-                            }
-
-                            matjson::Value out = matjson::Value::object();
-                            out["format"] = "axis-replay-v2";
-                            out["fps"] = 240;
-                            out["importedFrom"] = botTag;
-                            std::vector<matjson::Value> arr;
-                            arr.reserve(evs.size());
-                            for (auto const& ev : evs) {
-                                matjson::Value item = matjson::Value::object();
-                                item["frame"] = ev.frame;
-                                item["button"] = ev.button;
-                                item["p2"] = ev.player2;
-                                item["down"] = ev.down;
-                                if (ev.stepOffset > 0.0001) item["stepOffset"] = ev.stepOffset;
-                                arr.push_back(std::move(item));
-                            }
-                            out["inputs"] = std::move(arr);
-
-                            if (writeTextAtomic(replaysDir / (finalName + ".json"), out.dump(2))) {
-                                existingHashes.insert(h);
-                                existingNames.insert(toLowerAscii(finalName));
-                                if (firstImportedName.empty()) firstImportedName = finalName;
-                                importedCount++;
-                                log::info("[ReplayScan] Imported '{}' ({}, {} inputs) from {}",
-                                          finalName, botTag, evs.size(), p.string());
-                            }
+                            DetectedMacroEntry d;
+                            d.displayName = resolveOriginalDisplayName(p, parsed);
+                            d.fileName = p.filename().string();
+                            d.botTag = parsed.botTag;
+                            d.levelName = parsed.levelName;
+                            d.filePath = p.string();
+                            d.inputCount = static_cast<int>(parsed.events.size());
+                            d.alreadyImported = (existingHashes.count(h) != 0);
+                            d.isAutosave = isAuto;
+                            found.push_back(std::move(d));
                         }
                     }
                 }
@@ -1543,27 +1935,119 @@ int scanAllGameMacros(bool notify) {
         }
     }
 
-    if (!firstImportedName.empty() && s_runtime.replayEvents.empty()) {
-        Config::get().setString("replay.filename", firstImportedName);
+    // Sort user-named macros first, then alphabetically by original name
+    std::sort(found.begin(), found.end(), [](DetectedMacroEntry const& a, DetectedMacroEntry const& b) {
+        if (a.isAutosave != b.isAutosave) return !a.isAutosave;
+        std::string al = toLowerAscii(a.displayName);
+        std::string bl = toLowerAscii(b.displayName);
+        if (al != bl) return al < bl;
+        return a.inputCount > b.inputCount;
+    });
+
+    return found;
+}
+
+bool importDetectedMacro(
+    const DetectedMacroEntry& entry,
+    const std::string& customName,
+    bool loadNow,
+    bool notify
+) {
+    ParsedExternalMacro parsed;
+    std::filesystem::path srcPath(entry.filePath);
+    if (!tryParseAnyBotMacroFile(srcPath, parsed) || parsed.events.empty()) {
+        if (notify) {
+            showQuickToast(fmt::format("Failed to parse '{}'", entry.fileName), ToastIcon::Error, 1.0f);
+        }
+        return false;
+    }
+
+    std::string chosen = customName.empty() ? entry.displayName : customName;
+    if (chosen.empty()) chosen = stripReplaySubExtensions(srcPath.stem().string());
+    std::string cleanBase = sanitizeFilename(chosen);
+    if (cleanBase.empty()) cleanBase = "imported_macro";
+
+    auto replaysDir = getReplaysDir();
+    std::error_code ec;
+    std::unordered_set<std::string> existingNames;
+    for (auto const& ent : std::filesystem::directory_iterator(replaysDir, ec)) {
+        if (ec) break;
+        if (ent.is_regular_file(ec)) {
+            existingNames.insert(toLowerAscii(ent.path().stem().string()));
+        }
+    }
+
+    std::string finalName = cleanBase;
+    int suffix = 2;
+    while (existingNames.count(toLowerAscii(finalName))) {
+        finalName = fmt::format("{} ({})", cleanBase, suffix++);
+    }
+
+    matjson::Value out = matjson::Value::object();
+    out["format"] = "axis-replay-v2";
+    out["fps"] = 240;
+    out["importedFrom"] = parsed.botTag;
+    if (!parsed.levelName.empty()) out["levelName"] = parsed.levelName;
+
+    std::vector<matjson::Value> arr;
+    arr.reserve(parsed.events.size());
+    for (auto const& ev : parsed.events) {
+        matjson::Value item = matjson::Value::object();
+        item["frame"] = ev.frame;
+        item["button"] = ev.button;
+        item["p2"] = ev.player2;
+        item["down"] = ev.down;
+        if (ev.stepOffset > 0.0001) item["stepOffset"] = ev.stepOffset;
+        arr.push_back(std::move(item));
+    }
+    out["inputs"] = std::move(arr);
+
+    if (!writeTextAtomic(replaysDir / (finalName + ".json"), out.dump(2))) {
+        if (notify) {
+            showQuickToast(fmt::format("Could not save '{}'", finalName), ToastIcon::Error, 1.0f);
+        }
+        return false;
+    }
+
+    log::info("[ReplayImport] Imported '{}' ({}, {} inputs) from {}",
+              finalName, parsed.botTag, parsed.events.size(), entry.filePath);
+
+    if (loadNow) {
+        Config::get().setString("replay.filename", finalName);
         Config::get().markDirty();
-        loadReplay(firstImportedName, false);
+        loadReplay(finalName, false);
     }
 
     if (notify) {
+        showQuickToast(
+            fmt::format("Imported '{}' ({} inputs)", finalName, parsed.events.size()),
+            ToastIcon::Success,
+            1.0f
+        );
+    }
+    return true;
+}
+
+int scanAllGameMacros(bool notify) {
+    auto found = detectAllGameMacros();
+    int importedCount = 0;
+    int alreadyPresent = 0;
+    for (auto const& d : found) {
+        if (d.alreadyImported) {
+            alreadyPresent++;
+            continue;
+        }
+        if (importDetectedMacro(d, "", importedCount == 0 && s_runtime.replayEvents.empty(), false)) {
+            importedCount++;
+        }
+    }
+    if (notify) {
         if (importedCount > 0) {
-            showQuickToast(
-                fmt::format("Detected & imported {} macro(s)", importedCount),
-                ToastIcon::Success,
-                1.1f
-            );
-        } else if (alreadyPresentCount > 0) {
-            showQuickToast(
-                fmt::format("All {} detected macro(s) already in library", alreadyPresentCount),
-                ToastIcon::Info,
-                1.0f
-            );
+            showQuickToast(fmt::format("Imported {} macro(s)", importedCount), ToastIcon::Success, 1.0f);
+        } else if (alreadyPresent > 0) {
+            showQuickToast(fmt::format("All {} macro(s) already in library", alreadyPresent), ToastIcon::Info, 1.0f);
         } else {
-            showQuickToast("No external bot macros found in GD files", ToastIcon::Warning, 1.0f);
+            showQuickToast("No external bot macros found", ToastIcon::Warning, 1.0f);
         }
     }
     return importedCount;

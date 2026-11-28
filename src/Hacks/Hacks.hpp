@@ -103,7 +103,20 @@ void deleteCurrentReplay();
 bool renameReplay(const std::string& oldName, const std::string& newName);
 void convertCurrentReplay(bool toJson);
 void continueSavedReplay();
+struct DetectedMacroEntry {
+    std::string displayName;
+    std::string fileName;
+    std::string botTag;
+    std::string levelName;
+    std::string filePath;
+    int inputCount = 0;
+    bool alreadyImported = false;
+    bool isAutosave = false;
+};
+
 void openReplaysFolder();
+std::vector<DetectedMacroEntry> detectAllGameMacros();
+bool importDetectedMacro(const DetectedMacroEntry& entry, const std::string& customName = "", bool loadNow = true, bool notify = true);
 int scanAllGameMacros(bool notify = true);
 bool isCbfActive();
 

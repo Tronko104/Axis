@@ -3796,6 +3796,243 @@ public:
 };
 
 // ============================================================================
+// AxisDetectMacrosPopup: Interactive Picker for External Bot Macros
+// ============================================================================
+class AxisDetectMacrosPopup : public geode::Popup {
+public:
+    bool isClosing() const { return m_closing; }
+    void markClosing() { m_closing = true; }
+
+    static AxisDetectMacrosPopup* create(std::function<void()> onImported) {
+        if (isPopupTypeOpen<AxisDetectMacrosPopup>()) return nullptr;
+        auto* ret = new AxisDetectMacrosPopup();
+        if (ret && ret->initDetect(std::move(onImported))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    void onClose(CCObject* sender) override {
+        if (m_closed) return;
+        m_closed = true;
+        m_closing = true;
+        disableInteractiveSubtree(this);
+        Popup::onClose(sender);
+    }
+
+protected:
+    ScrollLayer* m_scroll = nullptr;
+    CCLabelBMFont* m_countLbl = nullptr;
+    std::function<void()> m_onImported;
+    bool m_closing = false;
+    bool m_closed = false;
+
+    static CCMenuItemSpriteExtra* makeBtn(
+        float w,
+        float h,
+        std::string const& text,
+        ccColor3B bgCol,
+        ccColor3B fgCol,
+        std::function<void()> cb
+    ) {
+        auto* spr = NineSlice::create("square02b_001.png");
+        spr->setContentSize({w, h});
+        spr->setColor(bgCol);
+        spr->setOpacity(235);
+        auto* lbl = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
+        lbl->limitLabelWidth(w - 10.0f, 0.31f, 0.14f);
+        lbl->setColor(fgCol);
+        spr->addChildAtPosition(lbl, Anchor::Center);
+        return CCMenuItemExt::createSpriteExtra(spr, [cb = std::move(cb)](auto) {
+            geode::Loader::get()->queueInMainThread([cb]() {
+                if (cb) cb();
+            });
+        });
+    }
+
+    void rebuildList() {
+        if (m_closing || !m_scroll) return;
+        disableInteractiveSubtree(m_scroll->m_contentLayer);
+        m_scroll->m_contentLayer->removeAllChildren();
+
+        auto entries = hacks::detectAllGameMacros();
+        if (m_countLbl) {
+            m_countLbl->setString(fmt::format("({} found)", entries.size()).c_str());
+        }
+
+        float rowW = m_scroll->getContentWidth() - 4.0f;
+        if (entries.empty()) {
+            auto* emptyRow = CCNode::create();
+            emptyRow->setContentSize({rowW, 86.0f});
+            auto* lbl = CCLabelBMFont::create(
+                "No compatible external macros found.\n(Closed-source XDBot 2.7 .cml files must be exported\nas .gdr / .gdr2 inside XDBot to import here.)",
+                "chatFont.fnt"
+            );
+            lbl->setAlignment(CCTextAlignment::kCCTextAlignmentCenter);
+            lbl->setScale(0.62f);
+            lbl->setColor({175, 180, 205});
+            emptyRow->addChildAtPosition(lbl, Anchor::Center);
+            m_scroll->m_contentLayer->addChild(emptyRow);
+        } else {
+            auto acc = getAccentColor();
+            geode::WeakRef<AxisDetectMacrosPopup> self(this);
+            for (auto const& entry : entries) {
+                auto* menu = CCMenu::create();
+                menu->setContentSize({rowW, 38.0f});
+
+                auto* bg = NineSlice::create("square02b_001.png");
+                bg->setContentSize({rowW, 36.0f});
+                bg->setColor(getCardBgColor(entry.alreadyImported));
+                bg->setOpacity(entry.alreadyImported ? 220 : 175);
+                menu->addChildAtPosition(bg, Anchor::Center);
+
+                std::string badgeTxt = fmt::format("[{}]", entry.botTag);
+                if (entry.isAutosave) badgeTxt += " [Auto]";
+                auto* tagLbl = CCLabelBMFont::create(badgeTxt.c_str(), "bigFont.fnt");
+                tagLbl->setAnchorPoint({0.0f, 0.5f});
+                tagLbl->setScale(0.24f);
+                tagLbl->setColor(acc);
+                bg->addChildAtPosition(tagLbl, Anchor::TopLeft, {8.0f, -10.5f});
+
+                float tagW = tagLbl->getContentSize().width * tagLbl->getScaleX();
+                float titleMaxW = std::max(70.0f, rowW - 88.0f - tagW - 18.0f);
+                std::string titleTxt = entry.displayName;
+                if (entry.alreadyImported) titleTxt += " (Saved)";
+                auto* titleLbl = CCLabelBMFont::create(titleTxt.c_str(), "bigFont.fnt");
+                titleLbl->setAnchorPoint({0.0f, 0.5f});
+                titleLbl->limitLabelWidth(titleMaxW, 0.30f, 0.14f);
+                titleLbl->setColor({244, 245, 252});
+                bg->addChildAtPosition(titleLbl, Anchor::TopLeft, {8.0f + tagW + 5.0f, -10.5f});
+
+                std::string subTxt = fmt::format("{} inputs", entry.inputCount);
+                if (!entry.levelName.empty()) {
+                    subTxt += " | " + entry.levelName;
+                }
+                if (!entry.fileName.empty() && entry.fileName != entry.displayName) {
+                    subTxt += " | " + entry.fileName;
+                }
+                auto* subLbl = CCLabelBMFont::create(subTxt.c_str(), "chatFont.fnt");
+                subLbl->setAnchorPoint({0.0f, 0.5f});
+                subLbl->limitLabelWidth(rowW - 94.0f, 0.58f, 0.25f);
+                subLbl->setColor({178, 184, 206});
+                bg->addChildAtPosition(subLbl, Anchor::BottomLeft, {8.0f, 9.5f});
+
+                std::string btnTxt = entry.alreadyImported ? "Load" : "Import";
+                ccColor3B btnBg = entry.alreadyImported ? ccColor3B{54, 140, 96} : acc;
+                ccColor3B btnFg = entry.alreadyImported ? ccColor3B{255, 255, 255} : ccColor3B{20, 20, 34};
+                auto* impBtn = makeBtn(64.0f, 22.0f, btnTxt, btnBg, btnFg, [self, entry] {
+                    auto p = self.lock();
+                    if (!p || p->isClosing()) return;
+                    if (hacks::importDetectedMacro(entry, "", true, true)) {
+                        if (p->m_onImported) p->m_onImported();
+                        p->rebuildList();
+                    }
+                });
+                menu->addChildAtPosition(impBtn, Anchor::Right, {-38.0f, 0.0f});
+
+                m_scroll->m_contentLayer->addChild(menu);
+            }
+        }
+
+        m_scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
+        m_scroll->scrollToTop();
+    }
+
+    bool initDetect(std::function<void()> onImported) {
+        if (!Popup::init(420.0f, 272.0f)) return false;
+        m_onImported = std::move(onImported);
+
+        m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
+
+        auto acc = getAccentColor();
+        auto bgCol = getPanelBgColor();
+        auto subCol = getSubPanelBgColor();
+
+        auto* border = NineSlice::create("square02b_001.png");
+        border->setContentSize(m_size + CCSize{2.5f, 2.5f});
+        border->setColor(acc);
+        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+
+        auto* panel = NineSlice::create("square02b_001.png");
+        panel->setContentSize(m_size);
+        panel->setColor(bgCol);
+        m_mainLayer->addChildAtPosition(panel, Anchor::Center);
+
+        auto* topMenu = CCMenu::create();
+        topMenu->setContentSize({m_size.width, 32.0f});
+        m_mainLayer->addChildAtPosition(topMenu, Anchor::Top, {0.0f, -16.0f});
+
+        if (auto* srchIc = makeIconSprite("axis_ic_search.png"_spr, 14.0f, acc)) {
+            topMenu->addChildAtPosition(srchIc, Anchor::Left, {18.0f, 0.0f});
+        }
+        auto* titleLbl = CCLabelBMFont::create("Detected Macros", "bigFont.fnt");
+        titleLbl->setAnchorPoint({0.0f, 0.5f});
+        titleLbl->setScale(0.44f);
+        titleLbl->setColor({245, 246, 252});
+        topMenu->addChildAtPosition(titleLbl, Anchor::Left, {32.0f, 0.0f});
+
+        m_countLbl = CCLabelBMFont::create("(0 found)", "chatFont.fnt");
+        m_countLbl->setAnchorPoint({0.0f, 0.5f});
+        m_countLbl->setScale(0.62f);
+        m_countLbl->setColor({180, 185, 208});
+        topMenu->addChildAtPosition(m_countLbl, Anchor::Left, {178.0f, 0.0f});
+
+        geode::WeakRef<AxisDetectMacrosPopup> self(this);
+        auto* refreshBtn = makeBtn(62.0f, 20.0f, "Refresh", getCardBgColor(false), {242, 244, 252}, [self] {
+            if (auto p = self.lock(); p && !p->isClosing()) p->rebuildList();
+        });
+        topMenu->addChildAtPosition(refreshBtn, Anchor::Right, {-62.0f, 0.0f});
+
+        auto* closeBg = NineSlice::create("square02b_001.png");
+        closeBg->setContentSize({20.0f, 20.0f});
+        closeBg->setColor({175, 50, 75});
+        if (auto* xIc = makeIconSprite("axis_ic_x.png"_spr, 12.0f, {255, 255, 255})) {
+            closeBg->addChildAtPosition(xIc, Anchor::Center);
+        }
+        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [self](auto) {
+            if (auto p = self.lock(); p && !p->isClosing()) {
+                safeClosePopupDeferred(p.data());
+            }
+        });
+        topMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
+
+        auto* hintLbl = CCLabelBMFont::create(
+            "Choose a macro to import & load into Axis (.gdr, .gdr2, .slc, .pf, .json, .txt)",
+            "chatFont.fnt"
+        );
+        hintLbl->setScale(0.55f);
+        hintLbl->setColor({175, 182, 205});
+        m_mainLayer->addChildAtPosition(hintLbl, Anchor::Top, {0.0f, -35.0f});
+
+        constexpr float kListW = 400.0f;
+        constexpr float kListH = 216.0f;
+        auto* listBg = NineSlice::create("square02b_001.png");
+        listBg->setContentSize({kListW, kListH});
+        listBg->setColor(subCol);
+        listBg->setPosition({m_size.width * 0.5f, 10.0f + kListH * 0.5f});
+        m_mainLayer->addChild(listBg, 1);
+
+        CCSize scrollSz{kListW - 16.0f, kListH - 8.0f};
+        m_scroll = ScrollLayer::create(scrollSz);
+        m_scroll->setAnchorPoint({0.0f, 0.0f});
+        m_scroll->setStealingTouches(true);
+        m_scroll->setCancelTouchLimit(8.0f);
+        m_scroll->setPosition({4.0f, 4.0f});
+        listBg->addChild(m_scroll, 2);
+
+        auto* sb = Scrollbar::create(m_scroll);
+        sb->setPosition({kListW - 6.0f, 4.0f + scrollSz.height * 0.5f});
+        listBg->addChild(sb, 3);
+
+        rebuildList();
+        return true;
+    }
+};
+
+// ============================================================================
 // AxisMacroPopup: Original Split-Pane Macro Studio (Transport + Inline Library)
 // Zero duplicated mod-menu hacks, zero xdBot 3-box clone clutter
 // ============================================================================
@@ -4349,8 +4586,11 @@ protected:
         rightBg->addChild(rightTopMenu, 4);
 
         auto* detectBtn = makeFlatBtn(64.0f, 18.0f, "Detect", "axis_ic_search.png"_spr, getCardBgColor(false), {242, 244, 252}, acc, [self] {
-            hacks::scanAllGameMacros(true);
-            if (auto p = self.lock(); p && !p->isClosing()) p->refreshAll();
+            if (auto* pop = AxisDetectMacrosPopup::create([self] {
+                if (auto p = self.lock(); p && !p->isClosing()) p->refreshAll();
+            })) {
+                pop->show();
+            }
         });
         rightTopMenu->addChildAtPosition(detectBtn, Anchor::Right, {-38.0f, 0.0f});
 
