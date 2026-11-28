@@ -22,7 +22,7 @@ public:
     // Opens the dedicated Macro Studio popup (triggered from PauseLayer right menu).
     void openXdBotPopup();
 
-    // Opens the dedicated Playback & Frame Counter Studio popup (right below Bot button).
+    // Opens the dedicated Frame Window Showcase Studio popup (right below Bot button).
     void openPlaybackPopup();
 
     // Refresh floating button visuals (color, scale, opacity, visibility) after config changes.

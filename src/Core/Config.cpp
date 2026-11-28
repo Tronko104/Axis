@@ -297,6 +297,7 @@ void Config::applyDefaults() {
     m_floats["frame_counter.hud_opacity"] = 0.0f;
     m_bools["frame_counter.world_markers"] = true;
     m_bools["frame_counter.include_releases"] = true;
+    m_bools["frame_counter.subframe_cbf"] = false;
     m_bools["frame_counter.sfx_enabled"] = true;
     m_floats["frame_counter.sfx_volume"] = 0.85f;
 
@@ -440,6 +441,7 @@ void Config::syncFastCache() {
     f.frameCounterHudOpacity = std::clamp(getFloat("frame_counter.hud_opacity", 0.0f), 0.0f, 1.0f);
     f.frameCounterWorldMarkers = getBool("frame_counter.world_markers", true);
     f.frameCounterIncludeReleases = getBool("frame_counter.include_releases", true);
+    f.frameCounterSubframeCbf = getBool("frame_counter.subframe_cbf", false);
     f.frameCounterSfxEnabled = getBool("frame_counter.sfx_enabled", true);
     f.frameCounterSfxVolume = std::clamp(getFloat("frame_counter.sfx_volume", 0.85f), 0.0f, 1.0f);
 }
@@ -602,9 +604,6 @@ void Config::load() {
     }
     if (ver < 11) {
         m_ints["config.version"] = 11;
-        m_bools["frame_counter.include_releases"] = true;
-        m_bools["frame_counter.sfx_enabled"] = true;
-        m_floats["frame_counter.hud_opacity"] = 0.0f;
         save();
     }
     if (ver < 12) {

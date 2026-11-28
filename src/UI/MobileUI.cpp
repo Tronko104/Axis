@@ -5014,6 +5014,7 @@ private:
                 hacks::frame_counter::onSettingsChanged();
                 if (auto p = self.lock(); p && !p->isClosing()) p->refreshAll();
             });
+            b.addToggle("Sub-Frame (CBF)", "frame_counter.subframe_cbf");
             b.addToggle("World Markers", "frame_counter.world_markers");
 
             b.addHeader("HUD Appearance");

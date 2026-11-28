@@ -62,7 +62,7 @@ double getSteadyMs() {
 
 bool isSpeedhackEffectiveNow(axis::core::FastConfig const& fast) {
     if (!fast.speedhackEnabled) return false;
-    if (frame_counter::isAnalyzing() || frame_counter::isTrialStepping()) {
+    if (frame_counter::isAnalyzing() || frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
         return false;
     }
 
@@ -334,7 +334,7 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
     }
 
     double getModifiedDelta(float dt) {
-        if (frame_counter::isTrialStepping()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return GJBaseGameLayer::getModifiedDelta(dt);
         }
         auto const& fast = Config::get().fast();
@@ -345,7 +345,7 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
     }
 
     void update(float dt) {
-        if (frame_counter::isTrialStepping() || frame_counter::isAnalyzing()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating() || frame_counter::isAnalyzing()) {
             s_tpsHiddenSubstep = false;
             s_tpsRealDelta = 0.0f;
             GJBaseGameLayer::update(dt);
@@ -554,14 +554,14 @@ class $modify(AxisFMODAudioHook, FMODAudioEngine) {
     }
 
     int playEffect(std::string path) {
-        if (frame_counter::isTrialStepping() || frame_counter::isAnalysisActivelyStepping()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return 0;
         }
         return FMODAudioEngine::playEffect(std::move(path));
     }
 
     int playEffect(std::string path, float speed, float unknown, float volume) {
-        if (frame_counter::isTrialStepping() || frame_counter::isAnalysisActivelyStepping()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return 0;
         }
         return FMODAudioEngine::playEffect(std::move(path), speed, unknown, volume);
@@ -573,7 +573,7 @@ class $modify(AxisFMODAudioHook, FMODAudioEngine) {
         int fadeIn, int fadeOut, bool loopEnabled, int effectID, bool override,
         bool noPreload, int channelID, int uniqueID, float minInterval, int sfxGroup
     ) {
-        if (frame_counter::isTrialStepping() || frame_counter::isAnalysisActivelyStepping()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return 0;
         }
         return FMODAudioEngine::playEffectAdvanced(
@@ -584,40 +584,18 @@ class $modify(AxisFMODAudioHook, FMODAudioEngine) {
         );
     }
 
-    void loadAudioState(FMODAudioState& state) {
-        if (frame_counter::isTrialStepping() || frame_counter::isAnalysisActivelyStepping()) {
-            return;
-        }
-        FMODAudioEngine::loadAudioState(state);
-    }
-
     void playMusic(std::string path, bool shouldLoop, float fadeInTime, int channel) {
-        if (frame_counter::isTrialStepping() || frame_counter::isAnalysisActivelyStepping()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return;
         }
         FMODAudioEngine::playMusic(std::move(path), shouldLoop, fadeInTime, channel);
     }
 
     void loadAndPlayMusic(std::string path, unsigned int time, int musicID) {
-        if (frame_counter::isTrialStepping() || frame_counter::isAnalysisActivelyStepping()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return;
         }
         FMODAudioEngine::loadAndPlayMusic(std::move(path), time, musicID);
-    }
-
-    void queueStartMusic(
-        std::string audioFilename, float pitch, float unknown, float volume,
-        bool loop, int start, int end, int fadeIn, int fadeOut,
-        int musicID, bool p10, int channelID, bool noPrepare, bool dontReset
-    ) {
-        if (frame_counter::isTrialStepping() || frame_counter::isAnalysisActivelyStepping()) {
-            return;
-        }
-        FMODAudioEngine::queueStartMusic(
-            std::move(audioFilename), pitch, unknown, volume,
-            loop, start, end, fadeIn, fadeOut,
-            musicID, p10, channelID, noPrepare, dontReset
-        );
     }
 };
 

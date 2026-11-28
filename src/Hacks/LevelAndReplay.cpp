@@ -3360,7 +3360,8 @@ void pushAnalysisCbfInput(double alpha, bool down, int button, bool isPlayer1) {
 
 class $modify(AxisPlayerObjectHook, PlayerObject) {
     bool collidedWithObjectInternal(float dt, GameObject* object, cocos2d::CCRect rect, bool skipCheck) {
-        if (!s_trajectorySimulating && !frame_counter::isTrialStepping() && object && GJBaseGameLayer::get()) {
+        if (!s_trajectorySimulating && !frame_counter::isShadowSimulating() && !frame_counter::isBaselineStepping() &&
+            object && GJBaseGameLayer::get()) {
             if (object->m_objectType == GameObjectType::Hazard ||
                 object->m_objectType == GameObjectType::AnimatedHazard ||
                 object->m_objectType == GameObjectType::Solid ||
@@ -3372,28 +3373,31 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void playDeathEffect() {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping() || Config::get().getBool("cosmetic.no_death_effect", false)) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating() || frame_counter::isBaselineStepping() ||
+            Config::get().getBool("cosmetic.no_death_effect", false)) {
             return;
         }
         PlayerObject::playDeathEffect();
     }
 
     void playSpawnEffect() {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping() || Config::get().getBool("cosmetic.no_respawn_flash", false)) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating() || frame_counter::isBaselineStepping() ||
+            Config::get().getBool("cosmetic.no_respawn_flash", false)) {
             return;
         }
         PlayerObject::playSpawnEffect();
     }
 
     void playSpiderDashEffect(CCPoint from, CCPoint to) {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping() || Config::get().getBool("cosmetic.no_spider_dash", false)) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating() || frame_counter::isBaselineStepping() ||
+            Config::get().getBool("cosmetic.no_spider_dash", false)) {
             return;
         }
         PlayerObject::playSpiderDashEffect(from, to);
     }
 
     void toggleGhostEffect(GhostType type) {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating() || frame_counter::isBaselineStepping()) {
             return;
         }
         if (Config::get().getBool("cosmetic.no_ghost_trail", false)) {
@@ -3403,53 +3407,48 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void incrementJumps() {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping() || isSafeModeEnforced()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating() || frame_counter::isBaselineStepping() ||
+            isSafeModeEnforced()) {
             return;
         }
         PlayerObject::incrementJumps();
     }
 
     void activateStreak() {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating() || frame_counter::isBaselineStepping()) {
             return;
         }
         PlayerObject::activateStreak();
     }
 
     void spawnCircle() {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating() || frame_counter::isBaselineStepping()) {
             return;
         }
         PlayerObject::spawnCircle();
     }
 
     void spawnDualCircle() {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating() || frame_counter::isBaselineStepping()) {
             return;
         }
         PlayerObject::spawnDualCircle();
     }
 
     void playBumpEffect(int objectType, GameObject* object) {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating() || frame_counter::isBaselineStepping()) {
             return;
         }
         PlayerObject::playBumpEffect(objectType, object);
     }
 
     void playerDestroyed(bool noEffects) {
-        if (frame_counter::isTrialStepping()) {
-            auto const& fast = Config::get().fast();
-            bool allowBypass = false;
-            if (auto* pl = PlayLayer::get()) {
-                bool isP1 = (this == pl->m_player1);
-                bool isP2 = (this == pl->m_player2);
-                allowBypass = fast.noclip && ((isP1 && fast.noclipP1) || (isP2 && fast.noclipP2) || (!isP1 && !isP2));
-            }
-            if (frame_counter::onAnalysisPlayerDestroyed(this, allowBypass)) {
-                this->m_isDead = false;
-                return;
-            }
+        if (frame_counter::isShadowSimulating() && frame_counter::isShadowSimPlayer(this)) {
+            frame_counter::onShadowPlayerDestroyed(this, nullptr);
+            return;
+        }
+        if (frame_counter::isBaselineStepping()) {
+            frame_counter::onBaselinePlayerDestroyed(this, nullptr);
             this->m_isDead = true;
             return;
         }
@@ -3474,10 +3473,14 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void update(float dt) {
-        bool trialStepping = frame_counter::isTrialStepping();
+        if (frame_counter::isShadowSimulating()) {
+            PlayerObject::update(dt);
+            return;
+        }
+        bool baselineStep = frame_counter::isBaselineStepping();
         auto const& fast = Config::get().fast();
 
-        if (!trialStepping) {
+        if (!baselineStep) {
             if (fast.jumpHack) {
                 this->m_isOnGround = true;
             }
@@ -3500,7 +3503,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         auto* pl = PlayLayer::get();
         if (!s_cbfMidStep && pl && this == pl->m_player2 && s_cbfP2Handled) {
             s_cbfP2Handled = false;
-        } else if (!s_cbfMidStep && pl && (fast.replayState == 2 || trialStepping) && !s_cbfStepInputs.empty() &&
+        } else if (!s_cbfMidStep && pl && (fast.replayState == 2 || baselineStep) && !s_cbfStepInputs.empty() &&
             this == pl->m_player1) {
             PlayerObject* p2 = pl->m_player2;
             s_cbfP1Split = true;
@@ -3515,12 +3518,12 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
                 if (s_cbfP1Split && d > 0.0f) cbfAdvancePlayer(pl, this, d, dt);
                 if (s_cbfP2Split && p2 && d > 0.0f) cbfAdvancePlayer(pl, p2, d, dt);
                 s_runtime.isReplayingInput = true;
-                if (!trialStepping && s.button == 1) {
+                if (!baselineStep && s.button == 1) {
                     if (s.down) recordClickDown();
                     else recordClickUp();
                 }
                 pl->handleButton(s.down, s.button, s.isPlayer1);
-                if (!trialStepping) {
+                if (!baselineStep) {
                     frame_counter::onPlaybackInput(s.eventIndex, s.isPlayer1);
                 }
                 s_runtime.isReplayingInput = false;
@@ -3538,7 +3541,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
             PlayerObject::update(dt);
         }
 
-        if (trialStepping) {
+        if (baselineStep) {
             return;
         }
 
@@ -3568,7 +3571,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void updateRotation(float t) {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating()) {
             PlayerObject::updateRotation(t);
             return;
         }
@@ -3587,7 +3590,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     bool pushButton(PlayerButton btn) {
-        if (!isTrajectorySimulating() && !frame_counter::isTrialStepping() &&
+        if (!isTrajectorySimulating() && !frame_counter::isShadowSimulating() && !frame_counter::isBaselineStepping() &&
             Config::get().getBool("level.shipcopter", false) && m_isShip) {
             this->flipGravity(!m_isUpsideDown, true);
         }
@@ -3687,7 +3690,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void processQueuedButtons(float dt, bool clearInputQueue) {
-        if (frame_counter::isTrialStepping()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             m_fields->m_captureQueued.clear();
             m_queuedButtons.clear();
             GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
@@ -3752,12 +3755,12 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void handleButton(bool down, int button, bool isPlayer1) {
-        if (s_trajectorySimulating) {
+        if (s_trajectorySimulating || frame_counter::isShadowSimulating()) {
             GJBaseGameLayer::handleButton(down, button, isPlayer1);
             return;
         }
-        if (frame_counter::isTrialStepping()) {
-            if (s_cbfMidStep || frame_counter::shouldAllowAnalysisButton()) {
+        if (frame_counter::isBaselineStepping()) {
+            if (s_cbfMidStep || frame_counter::shouldAllowBaselineButton()) {
                 GJBaseGameLayer::handleButton(down, button, isPlayer1);
             }
             return;
@@ -3800,22 +3803,25 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        if (frame_counter::isTrialStepping()) {
-            frame_counter::onAnalysisPreCommands(this, isHalfTick, isLastTick);
+        if (frame_counter::isBaselineStepping()) {
+            frame_counter::onBaselinePreCommands(this, dt, isHalfTick, isLastTick);
             GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
-            frame_counter::onAnalysisPostCommands(this, isHalfTick, isLastTick);
+            frame_counter::onBaselinePostCommands(this, dt, isHalfTick, isLastTick);
             return;
         }
+        (void)isLastTick;
         auto const& fast = Config::get().fast();
         auto* pl = PlayLayer::get();
         auto* ed = (!pl) ? LevelEditorLayer::get() : nullptr;
 
-        bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead;
+        bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead && (dt > 0.0f);
+        bool isFirstHalfOnly = false;
+        bool isSecondHalf = false;
         if (livePlay) {
             syncTickClockState();
             int currentTick = s_runtime.totalFrames + 1;
-            bool isFirstHalfOnly = (isHalfTick && !isLastTick);
-            bool isSecondHalf = (isHalfTick && isLastTick);
+            isFirstHalfOnly = (isHalfTick && !m_fields->m_inSecondHalfTick);
+            isSecondHalf = (isHalfTick && m_fields->m_inSecondHalfTick);
             bool isNewTick = !m_fields->m_inSecondHalfTick && (currentTick != m_fields->m_lastInjectedTick);
 
             if (isNewTick) {
@@ -3898,14 +3904,11 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
 
         if (livePlay) {
-            if (isHalfTick && !isLastTick) {
+            if (isFirstHalfOnly) {
                 m_fields->m_inSecondHalfTick = true;
             } else {
                 m_fields->m_inSecondHalfTick = false;
                 s_runtime.totalFrames++;
-                if (fast.replayState == 2 && frame_counter::isPlaybackCounterActive()) {
-                    frame_counter::onPlaybackParityTick(this, s_runtime.totalFrames);
-                }
             }
         }
 
@@ -3989,7 +3992,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void update(float dt) {
-        if (frame_counter::isTrialStepping()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             GJBaseGameLayer::update(dt);
             return;
         }
@@ -4048,7 +4051,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
     void shakeCamera(float duration, float strength, float interval) {
         if (isTrajectorySimulating() ||
-            frame_counter::isTrialStepping() ||
+            frame_counter::isBaselineStepping() ||
+            frame_counter::isShadowSimulating() ||
             Config::get().getBool("cosmetic.no_shake", false) ||
             Config::get().getBool("cosmetic.no_end_shake", false) ||
             Config::get().getBool("cosmetic.no_camera_shake", false)) {
@@ -4060,7 +4064,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     void lightningFlash(CCPoint from, CCPoint to, ccColor3B color, float lineWidth, float duration, int displacement, bool flash, float opacity) {
         auto& cfg = Config::get();
         if (isTrajectorySimulating() ||
-            frame_counter::isTrialStepping() ||
+            frame_counter::isBaselineStepping() ||
+            frame_counter::isShadowSimulating() ||
             cfg.getBool("cosmetic.no_portal_lightning", false) ||
             cfg.getBool("cosmetic.no_bg_flash", false) ||
             cfg.getBool("cosmetic.no_lightning", false)) {
@@ -4071,6 +4076,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
     void toggleFlipped(bool flip, bool noEffects) {
         if (isTrajectorySimulating() ||
+            frame_counter::isShadowSimulating() ||
             Config::get().getBool("cosmetic.no_mirror", false) ||
             Config::get().getBool("cosmetic.no_mirror_portal", false)) {
             return;
@@ -4079,48 +4085,54 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
-        if (s_trajectorySimulating) {
+        if (s_trajectorySimulating || frame_counter::isShadowSimulating()) {
             return false;
         }
         return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
     }
 
     void playerTouchedRing(PlayerObject* player, RingObject* object) {
-        if (s_trajectorySimulating) {
+        if (s_trajectorySimulating || frame_counter::isShadowSimulating()) {
             return;
         }
         GJBaseGameLayer::playerTouchedRing(player, object);
     }
 
     void gameEventTriggered(GJGameEvent event, int material, int playerID) {
-        if (isTrajectorySimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating()) {
             return;
         }
         GJBaseGameLayer::gameEventTriggered(event, material, playerID);
     }
 
     void playExitDualEffect(PlayerObject* player) {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return;
         }
         GJBaseGameLayer::playExitDualEffect(player);
     }
 
     void activateSFXTrigger(SFXTriggerGameObject* object) {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return;
         }
         GJBaseGameLayer::activateSFXTrigger(object);
     }
 
     void activateSongEditTrigger(SongTriggerGameObject* object) {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return;
         }
         GJBaseGameLayer::activateSongEditTrigger(object);
     }
 
     void flipGravity(PlayerObject* player, bool flip, bool noEffects) {
+        if (frame_counter::isShadowSimulating()) {
+            if (frame_counter::isShadowSimPlayer(player)) {
+                GJBaseGameLayer::flipGravity(player, flip, true);
+            }
+            return;
+        }
         if (isTrajectorySimulating()) {
             if (isTrajectorySimPlayer(player)) {
                 GJBaseGameLayer::flipGravity(player, flip, true);
@@ -4780,10 +4792,6 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void storeCheckpoint(CheckpointObject* checkpoint) {
-        if (frame_counter::isTrialStepping()) {
-            PlayLayer::storeCheckpoint(checkpoint);
-            return;
-        }
         if (checkpoint) {
             s_checkpointFrames[checkpoint] = s_runtime.totalFrames;
         }
@@ -4798,10 +4806,6 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void loadFromCheckpoint(CheckpointObject* cp) {
-        if (frame_counter::isTrialStepping()) {
-            PlayLayer::loadFromCheckpoint(cp);
-            return;
-        }
         m_fields->m_hasRespawnedWithCheckpoint = true;
         int cpFrame = -1;
         if (cp) {
@@ -4880,29 +4884,18 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
-        if (frame_counter::isTrialStepping()) {
+        if (frame_counter::isShadowSimulating() && frame_counter::isShadowSimPlayer(player)) {
             if (object == m_anticheatSpike) {
                 return;
             }
-            auto& cfg = Config::get();
-            auto const& fast = cfg.fast();
-            bool allowBypass = false;
-            if (cfg.getBool("level.no_collision", false) && object) {
-                auto t = object->m_objectType;
-                if ((t == GameObjectType::Hazard || t == GameObjectType::AnimatedHazard) && cfg.getBool("level.no_collision.hazards", true)) allowBypass = true;
-                else if (t == GameObjectType::Slope && cfg.getBool("level.no_collision.slopes", false)) allowBypass = true;
-                else if (t == GameObjectType::Solid && cfg.getBool("level.no_collision.solids", false)) allowBypass = true;
-                else if (cfg.getBool("level.no_collision.specials", false)) allowBypass = true;
-            }
-            if (!allowBypass && fast.noclip) {
-                bool isP1 = (player == m_player1);
-                bool isP2 = (player == m_player2);
-                allowBypass = (isP1 && fast.noclipP1) || (isP2 && fast.noclipP2) || (!isP1 && !isP2);
-            }
-            if (frame_counter::onAnalysisPlayerDestroyed(player, allowBypass, object)) {
-                if (player) player->m_isDead = false;
+            frame_counter::onShadowPlayerDestroyed(player, object);
+            return;
+        }
+        if (frame_counter::isBaselineStepping()) {
+            if (object == m_anticheatSpike) {
                 return;
             }
+            frame_counter::onBaselinePlayerDestroyed(player, object);
             if (player) {
                 player->m_isDead = true;
             }
@@ -4921,9 +4914,6 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (object == m_anticheatSpike) {
             PlayLayer::destroyPlayer(player, object);
             return;
-        }
-        if (frame_counter::isPlaybackCounterActive()) {
-            frame_counter::onPlaybackDestroyPlayer(player, object, s_runtime.totalFrames);
         }
 
         auto& cfg = Config::get();
@@ -5010,22 +5000,25 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void playGravityEffect(bool flip) {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return;
         }
         PlayLayer::playGravityEffect(flip);
     }
 
     void spawnCircle() {
-        if (isTrajectorySimulating() || frame_counter::isTrialStepping()) {
+        if (isTrajectorySimulating() || frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             return;
         }
         PlayLayer::spawnCircle();
     }
 
     void playEndAnimationToPos(cocos2d::CCPoint position) {
-        if (frame_counter::isTrialStepping()) {
-            frame_counter::onAnalysisReachedEnd();
+        if (frame_counter::isShadowSimulating()) {
+            return;
+        }
+        if (frame_counter::isBaselineStepping()) {
+            frame_counter::onBaselineReachedEnd();
             return;
         }
         if (s_trajectorySimulating) {
@@ -5036,8 +5029,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void playPlatformerEndAnimationToPos(cocos2d::CCPoint position, bool instant) {
-        if (frame_counter::isTrialStepping()) {
-            frame_counter::onAnalysisReachedEnd();
+        if (frame_counter::isShadowSimulating()) {
+            return;
+        }
+        if (frame_counter::isBaselineStepping()) {
+            frame_counter::onBaselineReachedEnd();
             return;
         }
         if (s_trajectorySimulating) {
@@ -5087,7 +5083,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void postUpdate(float dt) {
-        if (frame_counter::isTrialStepping()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
             PlayLayer::postUpdate(dt);
             return;
         }
@@ -5205,7 +5201,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void resetLevel() {
-        if (frame_counter::isTrialStepping()) {
+        if (frame_counter::isBaselineStepping()) {
             s_cbfStepInputs.clear();
             s_cbfMidStep = false;
             s_cbfP1Split = false;
@@ -5340,8 +5336,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void levelComplete() {
-        if (frame_counter::isTrialStepping()) {
-            frame_counter::onAnalysisReachedEnd();
+        if (frame_counter::isShadowSimulating()) {
+            return;
+        }
+        if (frame_counter::isBaselineStepping()) {
+            frame_counter::onBaselineReachedEnd();
             return;
         }
         if (s_trajectorySimulating) {
@@ -5388,7 +5387,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void showNewBest(bool newReward, int orbs, int stars, bool demonKey, bool noRetry, bool noTitle) {
-        if (frame_counter::isTrialStepping() ||
+        if (frame_counter::isBaselineStepping() ||
+            frame_counter::isShadowSimulating() ||
             Config::get().getBool("cosmetic.no_new_best_popup", false) ||
             Config::get().getBool("cosmetic.no_new_best", false) ||
             isSafeModeEnforced()) {
@@ -5642,7 +5642,7 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
 
     cocos2d::CCRect getObjectRect(float x, float y) {
         auto const& fast = Config::get().fast();
-        if (fast.hitboxMultiplier && !frame_counter::isTrialStepping()) {
+        if (fast.hitboxMultiplier && !frame_counter::isBaselineStepping() && !frame_counter::isShadowSimulating()) {
             float mult = 1.0f;
             if (this->m_objectType == GameObjectType::Hazard) {
                 if (fast.hitboxMultHazards) mult = fast.hitboxMultHazardsVal;
@@ -5663,7 +5663,8 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
 #ifndef GEODE_IS_WINDOWS
 class $modify(AxisRandomSeedHook, GameToolbox) {
     static float fast_rand_0_1() {
-        if (!frame_counter::isTrialStepping() && Config::get().getBool("level.random_seed", false)) {
+        if (!frame_counter::isBaselineStepping() && !frame_counter::isShadowSimulating() &&
+            Config::get().getBool("level.random_seed", false)) {
             uint32_t seed = static_cast<uint32_t>(Config::get().getInt("level.random_seed.seed", 1));
             static uint32_t s_state = 1;
             if (Config::get().getBool("level.random_seed.lock_variance", false)) {

@@ -140,6 +140,7 @@ struct FastConfig {
     float frameCounterHudOpacity = 0.0f;
     bool frameCounterWorldMarkers = true;
     bool frameCounterIncludeReleases = true;
+    bool frameCounterSubframeCbf = false;
     bool frameCounterSfxEnabled = true;
     float frameCounterSfxVolume = 0.85f;
 };
