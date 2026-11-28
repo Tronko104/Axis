@@ -3329,9 +3329,16 @@ static bool cbfCanAct(PlayerObject* p) {
 }
 
 static void cbfAdvancePlayer(PlayLayer* pl, PlayerObject* p, float d, float stepDelta) {
-    if (!pl || !p) return;
+    if (!pl || !p || d <= 1e-6f) return;
+    bool wasOnGround = p->m_isOnGround;
+    cocos2d::CCPoint prevPos = p->getPosition();
     p->update(d);
-    pl->checkCollisions(p, (p->m_isOnSlope && !p->m_isDart) ? stepDelta : d, true);
+    pl->checkCollisions(p, stepDelta > 0.0f ? stepDelta : d, true);
+    if (wasOnGround && !p->m_isOnGround && p->m_yVelocity <= 0.0 && !p->m_isDead &&
+        !p->m_isShip && !p->m_isBird && !p->m_isDart && !p->m_isSwing &&
+        std::abs(p->getPositionY() - prevPos.y) < 0.35f) {
+        p->m_isOnGround = true;
+    }
     p->updateRotation(d);
     if (p->m_collisionLogTop) p->m_collisionLogTop->removeAllObjects();
     if (p->m_collisionLogBottom) p->m_collisionLogBottom->removeAllObjects();
@@ -3835,6 +3842,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                     ~ReplayGuard() { s_runtime.isReplayingInput = false; }
                 } guard;
 
+                bool pressedThisTick[2][4]{};
                 while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size()) {
                     auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
                     if (ev.frame > currentTick) break;
@@ -3844,17 +3852,26 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                     }
 
                     bool p2 = ev.player2;
-                    if (!m_levelSettings || !m_levelSettings->m_twoPlayerMode) {
+                    if (!m_levelSettings || !m_levelSettings->m_twoPlayerMode || !m_gameState.m_isDualMode) {
                         p2 = false;
                     }
+                    int pIdx = p2 ? 1 : 0;
+                    int btn = std::clamp(ev.button, 1, 3);
 
                     if (!isHalfTick &&
-                        (cbfOn || frame_counter::isPlaybackCounterActive()) &&
+                        cbfOn &&
                         ev.frame == currentTick &&
-                        ev.stepOffset > 0.0005 &&
+                        ev.stepOffset > 0.005 &&
                         ev.button >= 1 && ev.button <= 3) {
                         s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2, s_runtime.replayPlaybackCursor});
                     } else if (!isSecondHalf || ev.frame <= currentTick) {
+                        // In non-CBF playback, never press and immediately release on the exact same tick before PlayerObject::update()
+                        if (!cbfOn && ev.frame == currentTick && !ev.down && pressedThisTick[pIdx][btn]) {
+                            break;
+                        }
+                        if (ev.down) {
+                            pressedThisTick[pIdx][btn] = true;
+                        }
                         if (ev.button == 1) {
                             if (ev.down) recordClickDown();
                             else recordClickUp();
