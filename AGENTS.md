@@ -27,8 +27,9 @@ This file is the persistent source of truth for AI coding agents working on **Ax
      - `Windows` chat → branch **`windows`**
      - `Android` chat → branch **`android`**
      - `Auto Frame Window Counter` chat → branch **`auto-frame-window-counter`**
-   - On startup, each chat should check out / pull its own branch (`git checkout <branch> && git pull origin <branch>`) and only push to that branch.
+   - On startup (and before starting new work), each chat **MUST** sync with remote (`git fetch origin && git checkout <branch> && git pull origin <branch>`) and only push to that branch.
    - Branches are merged into `main` **only** via the **Generale** chat when the user explicitly asks to unify them.
+   - **Post-Merge Realignment**: Whenever **Generale** unifies branches into `main`, it also realigns `windows`, `android`, and `auto-frame-window-counter` to the updated `main`. If an agent sees new commits or updated code from other platforms/features on its branch after pulling, that is expected — do **not** revert or overwrite them.
 2. **Unified Codebase (Windows + Android)**:
    - Axis is **one unified mod** across Windows and Android, not two separate menus with different hack logic.
    - All gameplay, cosmetic, bypass, creator, replay, and HUD logic lives in `src/Hacks/` and must share the same solid implementation across both platforms.
