@@ -3903,6 +3903,9 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             } else {
                 m_fields->m_inSecondHalfTick = false;
                 s_runtime.totalFrames++;
+                if (fast.replayState == 2 && frame_counter::isPlaybackCounterActive()) {
+                    frame_counter::onPlaybackParityTick(this, s_runtime.totalFrames);
+                }
             }
         }
 
@@ -4896,7 +4899,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 bool isP2 = (player == m_player2);
                 allowBypass = (isP1 && fast.noclipP1) || (isP2 && fast.noclipP2) || (!isP1 && !isP2);
             }
-            if (frame_counter::onAnalysisPlayerDestroyed(player, allowBypass)) {
+            if (frame_counter::onAnalysisPlayerDestroyed(player, allowBypass, object)) {
                 if (player) player->m_isDead = false;
                 return;
             }
@@ -4918,6 +4921,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (object == m_anticheatSpike) {
             PlayLayer::destroyPlayer(player, object);
             return;
+        }
+        if (frame_counter::isPlaybackCounterActive()) {
+            frame_counter::onPlaybackDestroyPlayer(player, object, s_runtime.totalFrames);
         }
 
         auto& cfg = Config::get();

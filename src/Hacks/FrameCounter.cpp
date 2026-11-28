@@ -116,6 +116,7 @@ struct BaselineFrame {
 
     uint32_t combinedModeMask = 0;
     uint8_t heldMask = 0;
+    float timeWarp = 1.0f;
     bool valid = false;
     bool softDeath = false;
 };
@@ -326,7 +327,12 @@ struct RuntimeEngineState {
     int baselineConsecDeathTicks = 0;
     int baselineRecoverCleanTicks = 0;
     bool baselineNeedRecoverSp = false;
+    float lastBaselineTimeWarp = 1.0f;
     std::vector<BaselineFrame> baselineTrail;
+    std::vector<BaselineFrame> parityTrail;
+    bool parityMismatchLogged = false;
+    bool parityCheckActive = false;
+    int parityDestroyLogs = 0;
     std::vector<ProbeJob> probeJobs;
     size_t activeJobIdx = 0;
     ProbeRunnerState probeRunner;
@@ -619,24 +625,33 @@ struct AnalysisStepGuard {
     bool prevPractice = false;
     bool prevCos = false;
     bool prevCbs = false;
+    bool prevPlCos = false;
+    bool prevPlCbs = false;
     bool muteAudio = true;
 
     explicit AnalysisStepGuard(PlayLayer* layer, bool mute = true)
         : pl(layer), muteAudio(mute) {
         s_fc.trialSteppingNow = true;
+        bool disableSteps = (s_fc.analyzing && s_fc.analysisUseExternalCbf);
         if (pl) {
             prevPaused = pl->m_isPaused;
             prevTestMode = pl->m_isTestMode;
             prevPractice = pl->m_isPracticeMode;
+            prevPlCos = pl->m_clickOnSteps;
+            prevPlCbs = pl->m_clickBetweenSteps;
             pl->m_isPaused = false;
             pl->m_isTestMode = true;
+            if (disableSteps) {
+                pl->m_clickOnSteps = false;
+                pl->m_clickBetweenSteps = false;
+            }
         }
         if (auto* gm = GameManager::sharedState()) {
             prevCos = gm->getGameVariable("0176");
             prevCbs = gm->getGameVariable("0177");
-            if (prevCos) gm->setGameVariable("0176", false);
-            if (prevCbs && !(s_fc.analyzing && s_fc.analysisUseVanillaCbs)) {
-                gm->setGameVariable("0177", false);
+            if (disableSteps) {
+                if (prevCos) gm->setGameVariable("0176", false);
+                if (prevCbs) gm->setGameVariable("0177", false);
             }
         }
         if (muteAudio) {
@@ -658,6 +673,8 @@ struct AnalysisStepGuard {
             pl->m_isPaused = prevPaused;
             pl->m_isTestMode = prevTestMode;
             pl->m_isPracticeMode = prevPractice;
+            pl->m_clickOnSteps = prevPlCos;
+            pl->m_clickBetweenSteps = prevPlCbs;
         }
         s_fc.trialSteppingNow = false;
         s_fc.allowAnalysisButton = false;
@@ -895,6 +912,7 @@ static void recordBaselineSnapshot(PlayLayer* pl, int frame) {
     }
     bp.combinedModeMask = encodeCombinedModeMask(pl);
     bp.heldMask = captureHeldButtonsMask(pl);
+    bp.timeWarp = pl->m_gameState.m_timeWarp;
     bp.softDeath = s_fc.baselineWouldDieThisTick;
     bp.valid = !s_fc.trialDead && !pl->m_player1->m_isDead;
 
@@ -2268,6 +2286,11 @@ void startAnalysis() {
     s_fc.baselineConsecDeathTicks = 0;
     s_fc.baselineRecoverCleanTicks = 0;
     s_fc.baselineNeedRecoverSp = false;
+    s_fc.lastBaselineTimeWarp = 1.0f;
+    s_fc.parityTrail.clear();
+    s_fc.parityMismatchLogged = false;
+    s_fc.parityCheckActive = false;
+    s_fc.parityDestroyLogs = 0;
     s_fc.activeJobIdx = 0;
     s_fc.probeRunner = ProbeRunnerState{};
     s_fc.trialMode = TrialMode::None;
@@ -2506,6 +2529,7 @@ void stepAnalysis() {
             s_fc.baselineConsecDeathTicks = 0;
             s_fc.baselineRecoverCleanTicks = 0;
             s_fc.baselineNeedRecoverSp = false;
+            s_fc.lastBaselineTimeWarp = pl->m_gameState.m_timeWarp;
             s_fc.lastSavepointFrame = -1000;
             recordBaselineSnapshot(pl, 0);
             s_fc.baselineStarted = true;
@@ -2518,6 +2542,15 @@ void stepAnalysis() {
             pl->m_started = true;
             pl->m_resumeTimer = 0;
             pl->update(computeSingleTickDt(pl));
+            if (std::abs(pl->m_gameState.m_timeWarp - s_fc.lastBaselineTimeWarp) > 1e-4f) {
+                log::info(
+                    "[FrameCounter] Baseline TimeWarp @ tick {}: {:.3f} -> {:.3f}",
+                    s_fc.trialFrame,
+                    s_fc.lastBaselineTimeWarp,
+                    pl->m_gameState.m_timeWarp
+                );
+                s_fc.lastBaselineTimeWarp = pl->m_gameState.m_timeWarp;
+            }
             if (pl->m_player1->m_isDead ||
                 (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDead)) {
                 s_fc.trialDead = true;
@@ -2590,8 +2623,9 @@ void stepAnalysis() {
 
         auto& cfgRef = Config::get();
         auto const& fastCfg = cfgRef.fast();
+        auto* gmPtr = GameManager::sharedState();
         log::info(
-            "[FrameCounter] Baseline done: ticks={}, validMax={}, reachedEnd={}, dead={}, savepoints={}, events={}, extCbf={}, cbs={}, tps={}, tw={:.3f}, noclip={}, noCol={}, hbMult={}, softDeaths={}, softTicks={}, pos=({:.1f},{:.1f}), mode=0x{:x}",
+            "[FrameCounter] Baseline done: ticks={}, validMax={}, reachedEnd={}, dead={}, savepoints={}, events={}, extCbf={}, cbs={}, cos={}, plCos={}, plCbs={}, tps={}, tw={:.3f}, noclip={}, noCol={}, hbMult={}, softDeaths={}, softTicks={}, pos=({:.1f},{:.1f}), mode=0x{:x}",
             s_fc.trialFrame,
             s_fc.baselineMaxValidTick,
             s_fc.baselineReachedEnd ? 1 : 0,
@@ -2600,6 +2634,9 @@ void stepAnalysis() {
             evs.size(),
             s_fc.analysisUseExternalCbf ? 1 : 0,
             s_fc.analysisUseVanillaCbs ? 1 : 0,
+            (gmPtr && gmPtr->getGameVariable("0176")) ? 1 : 0,
+            pl->m_clickOnSteps ? 1 : 0,
+            pl->m_clickBetweenSteps ? 1 : 0,
             fastCfg.physicsTpsEnabled ? fastCfg.physicsTps : 240,
             pl->m_gameState.m_timeWarp,
             fastCfg.noclip ? 1 : 0,
@@ -2611,6 +2648,17 @@ void stepAnalysis() {
             pl->m_player1 ? pl->m_player1->m_position.y : 0.0f,
             encodeCombinedModeMask(pl)
         );
+        if (s_fc.baselineDead || s_fc.baselineDeathEpisodes > 0) {
+            size_t dumpStart = (evs.size() > 28) ? 28 : 0;
+            size_t dumpEnd = std::min<size_t>(evs.size(), dumpStart + 18);
+            for (size_t k = dumpStart; k < dumpEnd; ++k) {
+                auto const& rev = evs[k];
+                log::info(
+                    "[FrameCounter] Ev[{}]: f={} down={} btn={} p2={} off={:.4f}",
+                    k, rev.frame, rev.down ? 1 : 0, rev.button, rev.player2 ? 1 : 0, rev.stepOffset
+                );
+            }
+        }
 
         // Configure gamemode, bounds, and exact horizon for every ProbeJob from real Baseline trail
         int endCap = s_fc.baselineReachedEnd
@@ -2825,7 +2873,11 @@ void stepAnalysis() {
         s_fc.trialMode = TrialMode::None;
         s_fc.baselineStarted = false;
         s_fc.probeJobs.clear();
+        s_fc.parityTrail = std::move(s_fc.baselineTrail);
         s_fc.baselineTrail.clear();
+        s_fc.parityMismatchLogged = false;
+        s_fc.parityCheckActive = !s_fc.parityTrail.empty();
+        s_fc.parityDestroyLogs = 0;
         s_fc.trialSchedule.clear();
         s_fc.analyzedFingerprint = computeMacroFingerprint(pl);
 
@@ -3344,6 +3396,10 @@ void onPlayLayerInit(void* playLayerPtr) {
     cancelAnalysis();
     s_fc.probeJobs.clear();
     s_fc.baselineTrail.clear();
+    s_fc.parityTrail.clear();
+    s_fc.parityCheckActive = false;
+    s_fc.parityMismatchLogged = false;
+    s_fc.parityDestroyLogs = 0;
     s_fc.trialSchedule.clear();
     clearHudNodes();
     s_fc.isPaused = false;
@@ -3373,6 +3429,8 @@ void onPlayLayerReset(void* playLayerPtr) {
 
     s_fc.isPaused = false;
     s_fc.pendingShowcaseReset = false;
+    s_fc.parityMismatchLogged = false;
+    s_fc.parityDestroyLogs = 0;
     if (s_fc.hasCachedData && !s_fc.entries.empty()) {
         recomputeRawTotalsForEntries(s_fc.entries, s_fc.cachedTotalRaw);
     }
@@ -3390,6 +3448,10 @@ void onPlayLayerQuit(void* playLayerPtr) {
     s_fc.pendingShowcaseReset = false;
     s_fc.probeJobs.clear();
     s_fc.baselineTrail.clear();
+    s_fc.parityTrail.clear();
+    s_fc.parityCheckActive = false;
+    s_fc.parityMismatchLogged = false;
+    s_fc.parityDestroyLogs = 0;
     s_fc.trialSchedule.clear();
     s_fc.boundPlayLayer = nullptr;
     resetLiveRunState(0);
@@ -3751,7 +3813,7 @@ void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick) {
     }
 }
 
-bool onAnalysisPlayerDestroyed(void* playerPtr, bool baselineBypassAllowed) {
+bool onAnalysisPlayerDestroyed(void* playerPtr, bool baselineBypassAllowed, void* objectPtr) {
     if (!s_fc.trialSteppingNow) return false;
     auto* pl = PlayLayer::get();
     auto* p = static_cast<PlayerObject*>(playerPtr);
@@ -3764,6 +3826,18 @@ bool onAnalysisPlayerDestroyed(void* playerPtr, bool baselineBypassAllowed) {
              s_fc.baselineDeathEpisodes < 24);
         if (canSoftPass) {
             if (p) p->m_isDead = false;
+            if (!s_fc.baselineWouldDieThisTick && s_fc.baselineConsecDeathTicks == 0) {
+                auto* obj = static_cast<GameObject*>(objectPtr);
+                log::warn(
+                    "[FrameCounter] Baseline hazard hit @ tick~{}: objID={} objPos=({:.1f},{:.1f}) pPos=({:.1f},{:.1f})",
+                    s_fc.trialFrame,
+                    obj ? obj->m_objectID : -1,
+                    obj ? obj->getPositionX() : 0.0f,
+                    obj ? obj->getPositionY() : 0.0f,
+                    pl->m_player1 ? pl->m_player1->m_position.x : 0.0f,
+                    pl->m_player1 ? pl->m_player1->m_position.y : 0.0f
+                );
+            }
             s_fc.baselineWouldDieThisTick = true;
             return true;
         }
@@ -3786,6 +3860,91 @@ void onAnalysisReachedEnd() {
         s_fc.trialResult = true;
         s_fc.trialFinished = true;
     }
+}
+
+void onPlaybackParityTick(void* bglPtr, int tick) {
+    if (!s_fc.parityCheckActive || s_fc.trialSteppingNow || tick <= 0) return;
+    auto* pl = PlayLayer::get();
+    if (!pl || static_cast<GJBaseGameLayer*>(pl) != bglPtr || !pl->m_player1) return;
+
+    size_t idx = static_cast<size_t>(tick);
+    if (idx < s_fc.parityTrail.size() && s_fc.parityTrail[idx].valid) {
+        auto const& bp = s_fc.parityTrail[idx];
+        uint32_t curMode = encodeCombinedModeMask(pl);
+        uint8_t curHeld = captureHeldButtonsMask(pl);
+        float dx = std::abs(pl->m_player1->m_position.x - bp.p1X);
+        float dy = std::abs(pl->m_player1->m_position.y - bp.p1Y);
+
+        if (!s_fc.parityMismatchLogged &&
+            (dx > 0.25f || dy > 0.25f || curMode != bp.combinedModeMask || curHeld != bp.heldMask)) {
+            s_fc.parityMismatchLogged = true;
+            log::warn(
+                "[Parity] FIRST MISMATCH @ tick={}: LIVE pos=({:.2f},{:.2f}) yVel={:.4f} mode=0x{:x} held=0x{:x} tw={:.3f} vs BASE pos=({:.2f},{:.2f}) yVel={:.4f} mode=0x{:x} held=0x{:x} tw={:.3f}",
+                tick,
+                pl->m_player1->m_position.x,
+                pl->m_player1->m_position.y,
+                pl->m_player1->m_yVelocity,
+                curMode,
+                curHeld,
+                pl->m_gameState.m_timeWarp,
+                bp.p1X,
+                bp.p1Y,
+                bp.p1YVel,
+                bp.combinedModeMask,
+                bp.heldMask,
+                bp.timeWarp
+            );
+        }
+
+        if (tick == 4083 || tick == 4426 || tick == 4885 || tick == 4922 || tick == 4947 || tick == 5000) {
+            log::info(
+                "[Parity] MILESTONE @ tick={}: LIVE pos=({:.2f},{:.2f}) yVel={:.3f} mode=0x{:x} held=0x{:x} | BASE pos=({:.2f},{:.2f}) yVel={:.3f} mode=0x{:x} held=0x{:x}",
+                tick,
+                pl->m_player1->m_position.x,
+                pl->m_player1->m_position.y,
+                pl->m_player1->m_yVelocity,
+                curMode,
+                curHeld,
+                bp.p1X,
+                bp.p1Y,
+                bp.p1YVel,
+                bp.combinedModeMask,
+                bp.heldMask
+            );
+        }
+    } else if (tick == 4922 || tick == 4947 || tick == 5000) {
+        log::info(
+            "[Parity] LIVE ONLY @ tick={}: pos=({:.2f},{:.2f}) yVel={:.3f} mode=0x{:x} held=0x{:x} (beyond Baseline valid range)",
+            tick,
+            pl->m_player1->m_position.x,
+            pl->m_player1->m_position.y,
+            pl->m_player1->m_yVelocity,
+            encodeCombinedModeMask(pl),
+            captureHeldButtonsMask(pl)
+        );
+    }
+}
+
+void onPlaybackDestroyPlayer(void* playerPtr, void* objectPtr, int tick) {
+    if (!s_fc.parityCheckActive || s_fc.trialSteppingNow) return;
+    if (s_fc.parityDestroyLogs >= 5) return;
+    auto* pl = PlayLayer::get();
+    auto* p = static_cast<PlayerObject*>(playerPtr);
+    if (!pl || (p && p != pl->m_player1 && p != pl->m_player2)) return;
+    s_fc.parityDestroyLogs++;
+    auto* obj = static_cast<GameObject*>(objectPtr);
+    auto& cfg = Config::get();
+    log::warn(
+        "[Parity] Showcase destroyPlayer @ tick={}: objID={} objPos=({:.1f},{:.1f}) pPos=({:.1f},{:.1f}) noclip={} noCol={}",
+        tick,
+        obj ? obj->m_objectID : -1,
+        obj ? obj->getPositionX() : 0.0f,
+        obj ? obj->getPositionY() : 0.0f,
+        pl->m_player1 ? pl->m_player1->m_position.x : 0.0f,
+        pl->m_player1 ? pl->m_player1->m_position.y : 0.0f,
+        cfg.fast().noclip ? 1 : 0,
+        cfg.getBool("level.no_collision", false) ? 1 : 0
+    );
 }
 
 FrameCounterStatus getStatus() {

@@ -124,8 +124,10 @@ bool isTrialStepping();
 bool shouldAllowAnalysisButton();
 void onAnalysisPreCommands(void* bglPtr, bool isHalfTick, bool isLastTick);
 void onAnalysisPostCommands(void* bglPtr, bool isHalfTick, bool isLastTick);
-bool onAnalysisPlayerDestroyed(void* playerPtr, bool baselineBypassAllowed = false);
+bool onAnalysisPlayerDestroyed(void* playerPtr, bool baselineBypassAllowed = false, void* objectPtr = nullptr);
 void onAnalysisReachedEnd();
+void onPlaybackParityTick(void* bglPtr, int tick);
+void onPlaybackDestroyPlayer(void* playerPtr, void* objectPtr, int tick);
 
 // Read-only snapshots for UI (Dedicated Showcase Studio)
 FrameCounterStatus getStatus();
