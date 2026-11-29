@@ -2336,11 +2336,6 @@ bool isCbfActive() {
     return isExternalCbfModActive() || isVanillaCbsActive();
 }
 
-// Show Hitboxes & Show Trajectory removed in Phase 5 Commit 1 (temporarily unavailable).
-bool isTrajectorySimulating() {
-    return false;
-}
-
 class $modify(AxisDrawNodeHook, cocos2d::CCDrawNode) {
     bool drawPolygon(
         cocos2d::CCPoint* verts,
@@ -2495,6 +2490,11 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void playerDestroyed(bool noEffects) {
+        if (isTrajectorySimPlayer(this)) {
+            this->m_isDead = true;
+            markTrajectorySimHit();
+            return;
+        }
         if (auto* pl = PlayLayer::get()) {
             if (this == pl->m_player1 || this == pl->m_player2) {
                 s_runtime.isDead = true;
@@ -2950,6 +2950,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                 }
             }
         }
+        recordHitboxTrailTick(this, isHalfTick, editorPlaying);
     }
 
     void update(float dt) {
@@ -3486,9 +3487,17 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             applyShowLayout(active);
             m_fields->m_wasShowLayout = active;
         }
+        if (m_isPaused) {
+            updateHitboxesAndTrail(this, true);
+            updateTrajectoryPreview(this, false);
+        } else if (!Config::get().fast().showTrajectory) {
+            updateTrajectoryPreview(this, false);
+        }
     }
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
+        clearHitboxesState(this);
+        clearTrajectoryState(this);
         s_runtime.noclipDeaths = 0;
         s_runtime.noclipFrames = 0;
         s_runtime.totalFrames = 0;
@@ -3730,10 +3739,18 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_dualPortals.clear();
         s_mirrorPortals.clear();
         s_lastEditedTrigger = nullptr;
+        clearHitboxesState(this);
+        clearTrajectoryState(this);
         PlayLayer::onQuit();
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
+        if (isTrajectorySimPlayer(player)) {
+            if (player) player->m_isDead = true;
+            markTrajectorySimHit();
+            return;
+        }
+
         // Always allow GD's internal anticheat test spike during PlayLayer::init
         if (object == m_anticheatSpike) {
             PlayLayer::destroyPlayer(player, object);
@@ -3764,6 +3781,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             bool allowNoclip = (isP1 && fast.noclipP1) || (isP2 && fast.noclipP2) || (!isP1 && !isP2);
 
             if (allowNoclip) {
+                recordHitboxDeathObject(this, object);
                 s_runtime.wouldDieThisTick = true;
                 s_runtime.noclipCollidingNow = true;
                 s_runtime.hasNoclipDied = true;
@@ -3775,6 +3793,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             }
         }
 
+        recordHitboxDeathObject(this, object);
         s_runtime.isDead = true;
         float curPct = this->getCurrentPercent();
         if ((curPct - s_runtime.currentRunStart) > (s_runtime.bestRunEnd - s_runtime.bestRunStart)) {
@@ -3968,6 +3987,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             }
         }
 
+        updateHitboxesAndTrail(this, true);
+        updateTrajectoryPreview(this, !m_hasCompletedLevel && !s_runtime.isDead);
+
         // Interface: Hide Attempt Label
         if (cfg.getBool("interface.hide_attempt", false) && m_attemptLabel) {
             m_attemptLabel->setVisible(false);
@@ -4039,6 +4061,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
         m_fields->m_hasRespawnedWithCheckpoint = false;
         m_fields->m_instantCompleteDone = false;
+        resetHitboxTrail(this);
         s_cbfStepInputs.clear();
         s_cbfMidStep = false;
         s_cbfP1Split = false;
@@ -4085,6 +4108,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void levelComplete() {
+        if (isTrajectorySimulating()) {
+            markTrajectorySimHit();
+            return;
+        }
         auto& cfg = Config::get();
 
         m_fields->m_completedRun = true;
@@ -4148,6 +4175,8 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
         s_runtime.noclipCollidingNow = false;
+        clearHitboxesState(this);
+        clearTrajectoryState(this);
         return LevelEditorLayer::init(level, noUI);
     }
 
@@ -4156,10 +4185,17 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
         s_runtime.noclipCollidingNow = false;
+        resetHitboxTrail(this);
         LevelEditorLayer::onPlaytest();
     }
 
     void playerTookDamage(PlayerObject* player) {
+        if (isTrajectorySimPlayer(player)) {
+            if (player) player->m_isDead = true;
+            markTrajectorySimHit();
+            return;
+        }
+
         auto& cfg = Config::get();
         auto const& fast = cfg.fast();
 
@@ -4180,6 +4216,14 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         if ((m_player1 && m_player1->m_isDead) || (m_player2 && m_player2->m_isDead) ||
             this->m_playbackMode != PlaybackMode::Playing) {
             s_runtime.editorDead = true;
+        }
+    }
+
+    void updateVisibility(float dt) {
+        LevelEditorLayer::updateVisibility(dt);
+        if (this->m_playbackMode != PlaybackMode::Playing) {
+            updateHitboxesAndTrail(this, false);
+            updateTrajectoryPreview(this, m_player1 && !m_player1->m_isDead);
         }
     }
 
@@ -4216,6 +4260,9 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             m_fields->m_noclipTintLayer->setOpacity(0);
             m_fields->m_noclipTintAlpha = 0.0f;
         }
+
+        updateHitboxesAndTrail(this, isPlaying || s_runtime.editorDead);
+        updateTrajectoryPreview(this, m_player1 && !m_player1->m_isDead && (!isPlaying || !s_runtime.editorDead));
     }
 };
 
