@@ -217,7 +217,11 @@ struct SinglePlayerSnapshot {
     GameObject* preLastGroundObject = nullptr;
     GameObject* objectSnappedTo = nullptr;
 
-    // Rotation & timing
+    // Rotation, hitbox scale & collision timing
+    float width = 30.f;
+    float height = 30.f;
+    float spriteWidthScale = 1.f;
+    float spriteHeightScale = 1.f;
     float rotationSpeed = 0.f;
     float rotateSpeed = 0.f;
     bool isRotating = false;
@@ -233,6 +237,48 @@ struct SinglePlayerSnapshot {
     int lastCollisionRight = -1;
     int lastCollisionBottom = -1;
     int lastCollisionTop = -1;
+    int prevCollisionBottom = -1;
+    int prevCollisionTop = -1;
+
+    // Extended 2.2091 collision/slope/reverse/force state
+    bool noPotentialSlope = false;
+    bool slopeResnapped = false;
+    bool slopeSlidingMaybeRotated = false;
+    double slopeSpeedBonus = 0.0;
+    bool lastSlopeSnapAtFarEdge = false;
+    bool lastSlopeSnapAtNearEdge = false;
+    double collidedTopMinY = 0.0;
+    double collidedBottomMaxY = 0.0;
+    double collidedLeftMaxX = 0.0;
+    double collidedRightMinX = 0.0;
+    GameObject* collidedObject = nullptr;
+    GameObject* collidingWithLeft = nullptr;
+    GameObject* collidingWithRight = nullptr;
+    double scaleXRelated2 = 0.0;
+    double scaleXRelated3 = 0.0;
+    double scaleXRelated4 = 0.0;
+    double scaleXRelated5 = 0.0;
+    double snapDistance = 0.0;
+    bool specialGroundHit = false;
+    bool reverseSync = false;
+    int reverseCooldown = 0;
+    double maybeReverseSpeed = 0.0;
+    double reverseSyncStep = 0.0;
+    bool touchedPad = false;
+    bool disablePlayerSqueeze = false;
+    bool hasEverJumped = false;
+    bool isSliding = false;
+    bool affectedByForces = false;
+    bool isOutOfBounds = false;
+    int groundObjectMaterial = 0;
+    bool brokeBlockSincePress = false;
+    std::map<int, bool> touchedForceIds;
+    int stateNoWallPush = 0;
+    double lastGroundXDeltaTime = 0.0;
+    bool decreaseBoostSlide = false;
+    bool isBeingSpawnedByDualPortal = false;
+    float lastMovedTime = 0.f;
+    float playerSpeedAC = 0.f;
 };
 
 struct DynObjectState {
@@ -241,6 +287,7 @@ struct DynObjectState {
     double posY = 0.0;
     float rotX = 0.f;
     float rotY = 0.f;
+    bool disabled = false;
     bool groupDisabled = false;
     bool groupDisabledTemp = false;
 };
@@ -381,6 +428,8 @@ private:
 struct EngineState {
     // Lifecycle
     bool analyzing = false;
+    bool liveSyncAnalyzing = false;
+    bool liveSyncResetting = false;
     bool baselineStarted = false;
     bool baselineSteppingNow = false;
     bool baselineInSecondHalf = false;
@@ -412,6 +461,9 @@ struct EngineState {
     // Shadow PlayerObject probing state (ZERO CheckpointObject!)
     bool shadowSimulating = false;
     bool shadowDead = false;
+    int shadowLastDeathObjId = -1;
+    float shadowLastDeathX = 0.0f;
+    float shadowLastDeathY = 0.0f;
     PlayerObject* shadowP1 = nullptr;
     PlayerObject* shadowP2 = nullptr;
     std::unordered_set<GameObject*> shadowTouchedSpecials;
@@ -902,6 +954,10 @@ static void captureSinglePlayer(SinglePlayerSnapshot& dst, PlayerObject* src) {
     dst.preLastGroundObject = src->m_preLastGroundObject;
     dst.objectSnappedTo = src->m_objectSnappedTo;
 
+    dst.width = src->m_width;
+    dst.height = src->m_height;
+    dst.spriteWidthScale = src->m_spriteWidthScale;
+    dst.spriteHeightScale = src->m_spriteHeightScale;
     dst.rotationSpeed = src->m_rotationSpeed;
     dst.rotateSpeed = src->m_rotateSpeed;
     dst.isRotating = src->m_isRotating;
@@ -917,6 +973,47 @@ static void captureSinglePlayer(SinglePlayerSnapshot& dst, PlayerObject* src) {
     dst.lastCollisionRight = src->m_lastCollisionRight;
     dst.lastCollisionBottom = src->m_lastCollisionBottom;
     dst.lastCollisionTop = src->m_lastCollisionTop;
+    dst.prevCollisionBottom = src->m_prevCollisionBottom;
+    dst.prevCollisionTop = src->m_prevCollisionTop;
+
+    dst.noPotentialSlope = src->m_noPotentialSlope;
+    dst.slopeResnapped = src->m_slopeResnapped;
+    dst.slopeSlidingMaybeRotated = src->m_slopeSlidingMaybeRotated;
+    dst.slopeSpeedBonus = src->m_slopeSpeedBonus;
+    dst.lastSlopeSnapAtFarEdge = src->m_lastSlopeSnapAtFarEdge;
+    dst.lastSlopeSnapAtNearEdge = src->m_lastSlopeSnapAtNearEdge;
+    dst.collidedTopMinY = src->m_collidedTopMinY;
+    dst.collidedBottomMaxY = src->m_collidedBottomMaxY;
+    dst.collidedLeftMaxX = src->m_collidedLeftMaxX;
+    dst.collidedRightMinX = src->m_collidedRightMinX;
+    dst.collidedObject = src->m_collidedObject;
+    dst.collidingWithLeft = src->m_collidingWithLeft;
+    dst.collidingWithRight = src->m_collidingWithRight;
+    dst.scaleXRelated2 = src->m_scaleXRelated2;
+    dst.scaleXRelated3 = src->m_scaleXRelated3;
+    dst.scaleXRelated4 = src->m_scaleXRelated4;
+    dst.scaleXRelated5 = src->m_scaleXRelated5;
+    dst.snapDistance = src->m_snapDistance;
+    dst.specialGroundHit = src->m_specialGroundHit;
+    dst.reverseSync = src->m_reverseSync;
+    dst.reverseCooldown = src->m_reverseCooldown;
+    dst.maybeReverseSpeed = src->m_maybeReverseSpeed;
+    dst.reverseSyncStep = src->m_reverseSyncStep;
+    dst.touchedPad = src->m_touchedPad;
+    dst.disablePlayerSqueeze = src->m_disablePlayerSqueeze;
+    dst.hasEverJumped = src->m_hasEverJumped;
+    dst.isSliding = src->m_isSliding;
+    dst.affectedByForces = src->m_affectedByForces;
+    dst.isOutOfBounds = src->m_isOutOfBounds;
+    dst.groundObjectMaterial = src->m_groundObjectMaterial;
+    dst.brokeBlockSincePress = src->m_brokeBlockSincePress;
+    dst.touchedForceIds = src->m_touchedForceIds;
+    dst.stateNoWallPush = src->m_stateNoWallPush;
+    dst.lastGroundXDeltaTime = src->m_lastGroundXDeltaTime;
+    dst.decreaseBoostSlide = src->m_decreaseBoostSlide;
+    dst.isBeingSpawnedByDualPortal = src->m_isBeingSpawnedByDualPortal;
+    dst.lastMovedTime = src->m_lastMovedTime;
+    dst.playerSpeedAC = src->m_playerSpeedAC;
 }
 
 static void restoreSinglePlayer(PlayerObject* dst, SinglePlayerSnapshot const& src) {
@@ -1043,6 +1140,10 @@ static void restoreSinglePlayer(PlayerObject* dst, SinglePlayerSnapshot const& s
     dst->m_preLastGroundObject = src.preLastGroundObject;
     dst->m_objectSnappedTo = src.objectSnappedTo;
 
+    dst->m_width = src.width;
+    dst->m_height = src.height;
+    dst->m_spriteWidthScale = src.spriteWidthScale;
+    dst->m_spriteHeightScale = src.spriteHeightScale;
     dst->m_rotationSpeed = src.rotationSpeed;
     dst->m_rotateSpeed = src.rotateSpeed;
     dst->m_isRotating = src.isRotating;
@@ -1058,6 +1159,47 @@ static void restoreSinglePlayer(PlayerObject* dst, SinglePlayerSnapshot const& s
     dst->m_lastCollisionRight = src.lastCollisionRight;
     dst->m_lastCollisionBottom = src.lastCollisionBottom;
     dst->m_lastCollisionTop = src.lastCollisionTop;
+    dst->m_prevCollisionBottom = src.prevCollisionBottom;
+    dst->m_prevCollisionTop = src.prevCollisionTop;
+
+    dst->m_noPotentialSlope = src.noPotentialSlope;
+    dst->m_slopeResnapped = src.slopeResnapped;
+    dst->m_slopeSlidingMaybeRotated = src.slopeSlidingMaybeRotated;
+    dst->m_slopeSpeedBonus = src.slopeSpeedBonus;
+    dst->m_lastSlopeSnapAtFarEdge = src.lastSlopeSnapAtFarEdge;
+    dst->m_lastSlopeSnapAtNearEdge = src.lastSlopeSnapAtNearEdge;
+    dst->m_collidedTopMinY = src.collidedTopMinY;
+    dst->m_collidedBottomMaxY = src.collidedBottomMaxY;
+    dst->m_collidedLeftMaxX = src.collidedLeftMaxX;
+    dst->m_collidedRightMinX = src.collidedRightMinX;
+    dst->m_collidedObject = src.collidedObject;
+    dst->m_collidingWithLeft = src.collidingWithLeft;
+    dst->m_collidingWithRight = src.collidingWithRight;
+    dst->m_scaleXRelated2 = src.scaleXRelated2;
+    dst->m_scaleXRelated3 = src.scaleXRelated3;
+    dst->m_scaleXRelated4 = src.scaleXRelated4;
+    dst->m_scaleXRelated5 = src.scaleXRelated5;
+    dst->m_snapDistance = src.snapDistance;
+    dst->m_specialGroundHit = src.specialGroundHit;
+    dst->m_reverseSync = src.reverseSync;
+    dst->m_reverseCooldown = src.reverseCooldown;
+    dst->m_maybeReverseSpeed = src.maybeReverseSpeed;
+    dst->m_reverseSyncStep = src.reverseSyncStep;
+    dst->m_touchedPad = src.touchedPad;
+    dst->m_disablePlayerSqueeze = src.disablePlayerSqueeze;
+    dst->m_hasEverJumped = src.hasEverJumped;
+    dst->m_isSliding = src.isSliding;
+    dst->m_affectedByForces = src.affectedByForces;
+    dst->m_isOutOfBounds = src.isOutOfBounds;
+    dst->m_groundObjectMaterial = src.groundObjectMaterial;
+    dst->m_brokeBlockSincePress = src.brokeBlockSincePress;
+    dst->m_touchedForceIds = src.touchedForceIds;
+    dst->m_stateNoWallPush = src.stateNoWallPush;
+    dst->m_lastGroundXDeltaTime = src.lastGroundXDeltaTime;
+    dst->m_decreaseBoostSlide = src.decreaseBoostSlide;
+    dst->m_isBeingSpawnedByDualPortal = src.isBeingSpawnedByDualPortal;
+    dst->m_lastMovedTime = src.lastMovedTime;
+    dst->m_playerSpeedAC = src.playerSpeedAC;
 
     if (dst->m_collisionLogTop) dst->m_collisionLogTop->removeAllObjects();
     if (dst->m_collisionLogBottom) dst->m_collisionLogBottom->removeAllObjects();
@@ -1067,6 +1209,7 @@ static void restoreSinglePlayer(PlayerObject* dst, SinglePlayerSnapshot const& s
     dst->m_isDead = false;
     dst->m_maybeIsColliding = false;
     dst->m_isObjectRectDirty = true;
+    dst->m_isOrientedBoxDirty = true;
     hideShadowPlayerEffects(dst);
 }
 
@@ -1077,6 +1220,7 @@ static inline void applyDynObjState(DynObjectState const& st) {
     st.obj->setPosition({static_cast<float>(st.posX), static_cast<float>(st.posY)});
     st.obj->m_rotationXOffset = st.rotX;
     st.obj->m_rotationYOffset = st.rotY;
+    st.obj->m_isDisabled = st.disabled;
     st.obj->m_isGroupDisabled = st.groupDisabled;
     st.obj->m_isGroupDisabledTemp = st.groupDisabledTemp;
     st.obj->m_isObjectRectDirty = true;
@@ -1090,6 +1234,7 @@ static inline DynObjectState readDynObjState(GameObject* obj) {
     st.posY = obj->m_positionY;
     st.rotX = obj->m_rotationXOffset;
     st.rotY = obj->m_rotationYOffset;
+    st.disabled = obj->m_isDisabled;
     st.groupDisabled = obj->m_isGroupDisabled;
     st.groupDisabledTemp = obj->m_isGroupDisabledTemp;
     return st;
@@ -1121,6 +1266,7 @@ static void scanNearbyDynamicObjects(PlayLayer* pl, TickSnapshot& outSnap) {
                             std::abs(cur.posY - prev.posY) > 1e-3 ||
                             std::abs(cur.rotX - prev.rotX) > 1e-3 ||
                             std::abs(cur.rotY - prev.rotY) > 1e-3 ||
+                            cur.disabled != prev.disabled ||
                             cur.groupDisabled != prev.groupDisabled ||
                             cur.groupDisabledTemp != prev.groupDisabledTemp;
                         if (changed) {
@@ -1238,15 +1384,29 @@ static void restoreTrialOrbActivations() {
     s_fc.shadowSavedOrbSet.clear();
 }
 
+static bool intersectsObjectAccurate(PlayerObject* player, GameObject* obj) {
+    auto pRect = player->getObjectRect();
+    if (obj->m_objectRadius > 0.0f) {
+        auto center = obj->getPosition();
+        float r = obj->m_objectRadius;
+        float cx = std::clamp(center.x, pRect.getMinX(), pRect.getMaxX());
+        float cy = std::clamp(center.y, pRect.getMinY(), pRect.getMaxY());
+        float dx = center.x - cx;
+        float dy = center.y - cy;
+        return (dx * dx + dy * dy) <= (r * r);
+    }
+    return pRect.intersectsRect(obj->getObjectRect());
+}
+
 static void applyShadowSpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player, GameObject* obj) {
     if (!bgl || !player || !obj ||
         reinterpret_cast<std::uintptr_t>(player) < 0x10000 ||
         reinterpret_cast<std::uintptr_t>(obj) < 0x10000 ||
-        obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp) {
+        obj->m_isDisabled || obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp) {
         return;
     }
 
-    if (!player->getObjectRect().intersectsRect(obj->getObjectRect())) {
+    if (!intersectsObjectAccurate(player, obj)) {
         return;
     }
 
@@ -1448,14 +1608,7 @@ static void applyShadowButton(PlayerObject* p, bool down, int button) {
 
 static void advanceShadowSubstep(PlayLayer* pl, PlayerObject* p, float dt) {
     if (!pl || !p || p->m_isDead || s_fc.shadowDead) return;
-    if (p->m_collisionLogTop) p->m_collisionLogTop->removeAllObjects();
-    if (p->m_collisionLogBottom) p->m_collisionLogBottom->removeAllObjects();
-    if (p->m_collisionLogLeft) p->m_collisionLogLeft->removeAllObjects();
-    if (p->m_collisionLogRight) p->m_collisionLogRight->removeAllObjects();
-    p->m_lastCollisionLeft = -1;
-    p->m_lastCollisionRight = -1;
-    p->m_lastCollisionBottom = -1;
-    p->m_lastCollisionTop = -1;
+    p->resetCollisionLog(false);
 
     p->m_lastPosition = p->getPosition();
     p->update(dt);
@@ -1511,6 +1664,9 @@ static bool runShadowTrial(
     s_fc.shadowTouchedSpecials.clear();
     s_fc.shadowActivatedOrbs.clear();
     s_fc.shadowDead = false;
+    s_fc.shadowLastDeathObjId = -1;
+    s_fc.shadowLastDeathX = 0.0f;
+    s_fc.shadowLastDeathY = 0.0f;
     s_fc.shadowSimulating = true;
 
     restoreSinglePlayer(s_fc.shadowP1, startSnap->p1);
@@ -1690,8 +1846,9 @@ static void probeSingleJob(PlayLayer* pl, ProbeJob& job) {
         entry.window = 0;
         entry.windowFloat = 0.0f;
         log::warn(
-            "[FrameCounter] Job #{} (f={} {} mode=0x{:x} snap={} h={}) failed VerifyZero -> excluded",
-            job.eventIndex, job.eventFrame, job.down ? "DOWN" : "UP", job.modeAtInput, job.snapFrame, job.horizonFrame
+            "[FrameCounter] Job #{} (f={} {} mode=0x{:x} snap={} h={}) failed VerifyZero (deathObj={} pos=({:.1f},{:.1f})) -> excluded",
+            job.eventIndex, job.eventFrame, job.down ? "DOWN" : "UP", job.modeAtInput, job.snapFrame, job.horizonFrame,
+            s_fc.shadowLastDeathObjId, s_fc.shadowLastDeathX, s_fc.shadowLastDeathY
         );
         s_fc.eventToEntryIdx[entry.eventIndex] = s_fc.entries.size();
         s_fc.entries.push_back(entry);
@@ -2043,8 +2200,9 @@ static cocos2d::CCNode* createSmallCapsTitleNode() {
 }
 
 static void refreshHudNumbersAndStyle() {
-    bool showLive = s_fc.playbackActive && s_fc.hasCachedData && !s_fc.analyzing;
-    bool showBanner = s_fc.analyzing;
+    bool isAnalyzingNow = s_fc.analyzing || s_fc.liveSyncAnalyzing;
+    bool showLive = s_fc.playbackActive && s_fc.hasCachedData && !isAnalyzingNow;
+    bool showBanner = isAnalyzingNow;
     float hudScale = std::clamp(Config::get().getFloat("frame_counter.hud_scale", 1.0f), 0.5f, 2.0f);
 
     if (s_fc.hudContainer) {
@@ -2066,7 +2224,13 @@ static void refreshHudNumbersAndStyle() {
             int pct = static_cast<int>(std::round(st.progress * 100.0f));
             if (s_fc.analyzingLabel) {
                 s_fc.analyzingLabel->setString(
-                    fmt::format("Analyzing {} / {} inputs ({}%)", st.analyzedInputs, st.totalInputs, pct).c_str()
+                    fmt::format(
+                        "{} {} / {} inputs ({}%)",
+                        s_fc.liveSyncAnalyzing ? "Live-Sync" : "Analyzing",
+                        st.analyzedInputs,
+                        st.totalInputs,
+                        pct
+                    ).c_str()
                 );
             }
             if (s_fc.analyzingBarFill) {
@@ -2555,7 +2719,7 @@ void startAnalysis() {
         return;
     }
 
-    if (s_fc.analyzing) {
+    if (s_fc.analyzing || s_fc.liveSyncAnalyzing) {
         cancelAnalysis();
     }
 
@@ -2671,6 +2835,8 @@ void startAnalysis() {
     }
 
     s_fc.analyzing = true;
+    s_fc.liveSyncAnalyzing = false;
+    s_fc.liveSyncResetting = false;
     s_fc.baselineStarted = false;
     s_fc.baselineSteppingNow = false;
     s_fc.baselineInSecondHalf = false;
@@ -2719,16 +2885,19 @@ void analyzeMacroByName(const std::string& macroName) {
 }
 
 void cancelAnalysis() {
-    bool wasAnalyzing = s_fc.analyzing;
+    bool wasAnalyzing = s_fc.analyzing || s_fc.liveSyncAnalyzing;
     if (wasAnalyzing) {
         log::info(
-            "[FrameCounter] Analysis canceled @ baselineFrame={} probed={}/{}",
+            "[FrameCounter] Analysis canceled @ baselineFrame={} probed={}/{} liveSync={}",
             s_fc.baselineFrame,
             s_fc.probedCount,
-            s_fc.jobs.size()
+            s_fc.jobs.size(),
+            s_fc.liveSyncAnalyzing ? 1 : 0
         );
     }
     s_fc.analyzing = false;
+    s_fc.liveSyncAnalyzing = false;
+    s_fc.liveSyncResetting = false;
     s_fc.baselineStarted = false;
     s_fc.baselineSteppingNow = false;
     s_fc.baselineInSecondHalf = false;
@@ -2760,7 +2929,7 @@ void clearAnalysis() {
 }
 
 void invalidateCache() {
-    if (s_fc.analyzing) cancelAnalysis();
+    if (s_fc.analyzing || s_fc.liveSyncAnalyzing) cancelAnalysis();
     clearWorldMarkers();
     stopActiveBellSfx();
     s_fc.entries.clear();
@@ -2773,6 +2942,172 @@ void invalidateCache() {
     s_fc.liveStats = FrameCounterStats{};
     s_fc.triggeredThisRun.clear();
     refreshHudNumbersAndStyle();
+}
+
+static void finalizeShowcaseAnalysis(
+    PlayLayer* pl,
+    bool reachedEnd,
+    bool partialDeath,
+    int deathTick,
+    bool triggerShowcaseReset
+) {
+    auto const& evs = getRuntimeState().replayEvents;
+
+    log::info(
+        "[FrameCounter] Clean analysis finished: ticks={}, reachedEnd={}, dead={}, deathTick={}, jobs={}, probed={}, vzFail={}, dynObjs={}",
+        s_fc.baselineFrame,
+        reachedEnd ? 1 : 0,
+        partialDeath ? 1 : 0,
+        deathTick,
+        s_fc.jobs.size(),
+        s_fc.probedCount,
+        s_fc.verifyZeroFailures,
+        s_fc.dynamicObjects.size()
+    );
+
+    s_fc.analyzing = false;
+    s_fc.liveSyncAnalyzing = false;
+    s_fc.liveSyncResetting = false;
+    s_fc.baselineStarted = false;
+    s_fc.baselineSteppingNow = false;
+    s_fc.baselineInSecondHalf = false;
+    s_fc.shadowSimulating = false;
+    s_fc.shadowDead = false;
+    s_fc.jobs.clear();
+
+    recomputeRawTotalsForEntries(s_fc.entries, s_fc.cachedTotalRaw);
+
+    s_fc.hasCachedData = true;
+    s_fc.playbackActive = true;
+    s_fc.pendingShowcaseReset = !triggerShowcaseReset;
+    s_fc.liveStats = FrameCounterStats{};
+    s_fc.liveStats.totalShowcaseRaw = s_fc.cachedTotalRaw;
+    s_fc.triggeredThisRun.assign(evs.size(), false);
+
+    std::string baseName = sanitizeFilename(s_fc.sourceMacroName.empty() ? "showcase" : s_fc.sourceMacroName);
+    auto nameExists = [&](std::string const& cand) {
+        for (auto const& ss : s_fc.sessionShowcases) {
+            if (ss.name == cand) return true;
+        }
+        std::error_code ec;
+        return std::filesystem::exists(getPlaybacksDir() / (cand + ".fwc.json"), ec);
+    };
+    std::string outName = baseName;
+    int suffix = 2;
+    while (nameExists(outName)) {
+        outName = fmt::format("{} ({})", baseName, suffix++);
+    }
+
+    SessionShowcase ses;
+    ses.name = outName;
+    ses.sourceMacro = s_fc.sourceMacroName;
+    ses.events = evs;
+    ses.entries = s_fc.entries;
+    s_fc.sessionShowcases.push_back(std::move(ses));
+    s_fc.activePlaybackName = outName;
+
+    Config::get().setInt("replay.state", 2);
+    Config::get().markDirty();
+
+    finishCleanupPlayLayer(pl, triggerShowcaseReset);
+    s_fc.boundPlayLayer = nullptr;
+    refreshHudNumbersAndStyle();
+
+    auto stats = getCachedMacroStats();
+    if (partialDeath) {
+        showQuickToast(
+            fmt::format("Showcase '{}' partial ({} timings, Baseline died @ {}f)", outName, stats.analyzedCount, deathTick),
+            ToastIcon::Warning,
+            1.6f
+        );
+    } else {
+        showQuickToast(
+            fmt::format("Showcase '{}' ready ({} timings, {:.2f} raw)", outName, stats.analyzedCount, s_fc.cachedTotalRaw),
+            ToastIcon::Success,
+            1.35f
+        );
+    }
+}
+
+static void transitionToLiveSync(PlayLayer* pl, int earlyDeathTick) {
+    if (!pl) return;
+
+    int rewindFloor = std::max(0, earlyDeathTick - 160);
+    size_t resumeIdx = 0;
+    while (resumeIdx < s_fc.jobs.size() &&
+           s_fc.jobs[resumeIdx].eventFrame < rewindFloor &&
+           s_fc.jobs[resumeIdx].probed) {
+        resumeIdx++;
+    }
+
+    size_t cutEventIdx = (resumeIdx < s_fc.jobs.size()) ? s_fc.jobs[resumeIdx].eventIndex : SIZE_MAX;
+    std::vector<FrameWindowEntry> keptEntries;
+    keptEntries.reserve(s_fc.entries.size());
+    s_fc.eventToEntryIdx.clear();
+    for (auto const& e : s_fc.entries) {
+        if (e.eventIndex < cutEventIdx) {
+            s_fc.eventToEntryIdx[e.eventIndex] = keptEntries.size();
+            keptEntries.push_back(e);
+        }
+    }
+    s_fc.entries = std::move(keptEntries);
+
+    for (size_t j = resumeIdx; j < s_fc.jobs.size(); ++j) {
+        s_fc.jobs[j].horizonResolved = false;
+        s_fc.jobs[j].horizonFrame = -1;
+        s_fc.jobs[j].probed = false;
+    }
+
+    s_fc.nextHorizonCheckIdx = resumeIdx;
+    s_fc.nextProbeIdx = resumeIdx;
+    s_fc.probedCount = static_cast<int>(resumeIdx);
+
+    s_fc.analyzing = false;
+    s_fc.baselineStarted = false;
+    s_fc.baselineSteppingNow = false;
+    s_fc.baselineInSecondHalf = false;
+    s_fc.baselineDead = false;
+    s_fc.baselineReachedEnd = false;
+    s_fc.baselineDeathTick = -1;
+    s_fc.baselineEventCursor = 0;
+    s_fc.baselineStuckBatches = 0;
+    s_fc.shadowSimulating = false;
+    s_fc.shadowDead = false;
+
+    destroyShadowPlayers();
+    syncAnalysisMuteState(false);
+    s_fc.dynTrackBaseline.clear();
+    s_fc.dynamicObjects.clear();
+    s_fc.dynamicObjectsSet.clear();
+    for (auto& slot : s_fc.ring) {
+        slot.valid = false;
+        slot.frame = -1;
+        slot.dynObjs.clear();
+    }
+
+    Config::get().setInt("replay.state", 2);
+    Config::get().markDirty();
+
+    s_fc.liveSyncAnalyzing = true;
+    s_fc.liveSyncResetting = true;
+    pl->removeAllCheckpoints();
+    pl->m_isPracticeMode = false;
+    pl->resetLevel();
+    s_fc.liveSyncResetting = false;
+
+    s_fc.baselineFrame = 0;
+    captureTickSnapshot(pl, 0);
+
+    ensureHudBuilt(pl);
+    refreshHudNumbersAndStyle();
+
+    log::info(
+        "[FrameCounter] Fast Baseline stopped early @ {}f -> switching to Live-Sync Analysis (keeping {}/{} pre-diverged jobs)",
+        earlyDeathTick,
+        resumeIdx,
+        s_fc.jobs.size()
+    );
+    showQuickToast("Live-Sync continuation active (playing run to finish analysis)", ToastIcon::Info, 1.8f);
 }
 
 void stepAnalysis() {
@@ -2800,6 +3135,9 @@ void stepAnalysis() {
         return std::chrono::duration<double, std::milli>(Clock::now() - tStart).count();
     };
 
+    bool needLiveSyncFallback = false;
+    int fallbackDeathTick = -1;
+
     {
         BaselineStepGuard guard(pl);
 
@@ -2819,9 +3157,17 @@ void stepAnalysis() {
             s_fc.baselineStarted = true;
         }
 
-        // Advance Baseline cleanly in 4-tick 60Hz frame batches (update + postUpdate),
-        // probing any jobs that have reached their short horizon immediately after each batch!
+        // Advance Baseline cleanly 1 physics tick per step,
+        // probing any jobs that have reached their short horizon immediately after each tick!
         while (true) {
+            if (s_fc.baselineDead &&
+                s_fc.nextProbeIdx < s_fc.jobs.size() &&
+                s_fc.baselineDeathTick < s_fc.baselineLastInputFrame) {
+                needLiveSyncFallback = true;
+                fallbackDeathTick = s_fc.baselineDeathTick;
+                break;
+            }
+
             // 1. Probe any ready jobs (whose horizonFrame has been reached, or forceExcluded)
             while (s_fc.nextProbeIdx < s_fc.jobs.size()) {
                 auto& job = s_fc.jobs[s_fc.nextProbeIdx];
@@ -2831,9 +3177,8 @@ void stepAnalysis() {
                     continue;
                 }
                 if (s_fc.baselineDead) {
-                    // Baseline died cleanly (NO soft-death!): clamp remaining pre-death jobs or stop
+                    // Baseline died near end of macro (no remaining inputs after death)
                     if (job.eventFrame >= s_fc.baselineDeathTick) {
-                        // Past Baseline death -> cannot analyze further
                         s_fc.nextProbeIdx = s_fc.jobs.size();
                         break;
                     }
@@ -2883,7 +3228,6 @@ void stepAnalysis() {
                 break;
             }
             if (s_fc.baselineDead || s_fc.baselineReachedEnd || s_fc.baselineFrame >= s_fc.baselineTargetTick) {
-                // Finish probing any remaining jobs on next iteration
                 if (s_fc.nextProbeIdx >= s_fc.jobs.size()) break;
                 continue;
             }
@@ -2900,6 +3244,12 @@ void stepAnalysis() {
                 (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDead)) {
                 s_fc.baselineDead = true;
                 if (s_fc.baselineDeathTick < 0) s_fc.baselineDeathTick = s_fc.baselineFrame;
+                if (s_fc.nextProbeIdx < s_fc.jobs.size() &&
+                    s_fc.baselineDeathTick < s_fc.baselineLastInputFrame) {
+                    needLiveSyncFallback = true;
+                    fallbackDeathTick = s_fc.baselineDeathTick;
+                    break;
+                }
             }
             if (pl->m_hasCompletedLevel) {
                 s_fc.baselineReachedEnd = true;
@@ -2921,82 +3271,26 @@ void stepAnalysis() {
         }
     }
 
-    // All Baseline ticks + Shadow binary-search probes finished!
-    log::info(
-        "[FrameCounter] Clean analysis finished: ticks={}, reachedEnd={}, dead={}, deathTick={}, jobs={}, probed={}, vzFail={}, dynObjs={}",
-        s_fc.baselineFrame,
-        s_fc.baselineReachedEnd ? 1 : 0,
-        s_fc.baselineDead ? 1 : 0,
-        s_fc.baselineDeathTick,
-        s_fc.jobs.size(),
-        s_fc.probedCount,
-        s_fc.verifyZeroFailures,
-        s_fc.dynamicObjects.size()
-    );
-
-    s_fc.analyzing = false;
-    s_fc.baselineStarted = false;
-    s_fc.jobs.clear();
-
-    recomputeRawTotalsForEntries(s_fc.entries, s_fc.cachedTotalRaw);
-
-    s_fc.hasCachedData = true;
-    s_fc.playbackActive = true;
-    s_fc.pendingShowcaseReset = false;
-    s_fc.liveStats = FrameCounterStats{};
-    s_fc.liveStats.totalShowcaseRaw = s_fc.cachedTotalRaw;
-    s_fc.triggeredThisRun.assign(evs.size(), false);
-
-    std::string baseName = sanitizeFilename(s_fc.sourceMacroName.empty() ? "showcase" : s_fc.sourceMacroName);
-    auto nameExists = [&](std::string const& cand) {
-        for (auto const& ss : s_fc.sessionShowcases) {
-            if (ss.name == cand) return true;
-        }
-        std::error_code ec;
-        return std::filesystem::exists(getPlaybacksDir() / (cand + ".fwc.json"), ec);
-    };
-    std::string outName = baseName;
-    int suffix = 2;
-    while (nameExists(outName)) {
-        outName = fmt::format("{} ({})", baseName, suffix++);
+    if (needLiveSyncFallback ||
+        (s_fc.baselineDead &&
+         s_fc.nextProbeIdx < s_fc.jobs.size() &&
+         s_fc.baselineDeathTick < s_fc.baselineLastInputFrame)) {
+        transitionToLiveSync(pl, (fallbackDeathTick >= 0) ? fallbackDeathTick : s_fc.baselineDeathTick);
+        return;
     }
 
-    SessionShowcase ses;
-    ses.name = outName;
-    ses.sourceMacro = s_fc.sourceMacroName;
-    ses.events = evs;
-    ses.entries = s_fc.entries;
-    s_fc.sessionShowcases.push_back(std::move(ses));
-    s_fc.activePlaybackName = outName;
-
-    Config::get().setInt("replay.state", 2);
-    Config::get().markDirty();
-
-    finishCleanupPlayLayer(pl, true);
-    s_fc.boundPlayLayer = nullptr;
-    refreshHudNumbersAndStyle();
-
-    auto stats = getCachedMacroStats();
-    if (s_fc.baselineDead) {
-        showQuickToast(
-            fmt::format("Showcase '{}' partial ({} timings, Baseline died @ {}f)", outName, stats.analyzedCount, s_fc.baselineDeathTick),
-            ToastIcon::Warning,
-            1.6f
-        );
-    } else {
-        showQuickToast(
-            fmt::format("Showcase '{}' ready ({} timings, {:.2f} raw)", outName, stats.analyzedCount, s_fc.cachedTotalRaw),
-            ToastIcon::Success,
-            1.35f
-        );
-    }
+    finalizeShowcaseAnalysis(pl, s_fc.baselineReachedEnd, s_fc.baselineDead, s_fc.baselineDeathTick, true);
 }
 
 // ============================================================================
 // Baseline Physics Command Hooks (1:1 Same Clock as Live Playback)
 // ============================================================================
 bool isAnalyzing() {
-    return s_fc.analyzing;
+    return s_fc.analyzing || s_fc.liveSyncAnalyzing;
+}
+
+bool isLiveSyncAnalyzing() {
+    return s_fc.liveSyncAnalyzing;
 }
 
 bool isBaselineStepping() {
@@ -3117,12 +3411,150 @@ void onBaselineReachedEnd() {
 }
 
 void onShadowPlayerDestroyed(void* playerPtr, void* objectPtr) {
-    (void)objectPtr;
     if (!s_fc.shadowSimulating) return;
     if (auto* p = static_cast<PlayerObject*>(playerPtr)) {
         p->m_isDead = true;
+        s_fc.shadowLastDeathX = p->getPositionX();
+        s_fc.shadowLastDeathY = p->getPositionY();
+    }
+    if (auto* obj = static_cast<GameObject*>(objectPtr)) {
+        if (reinterpret_cast<std::uintptr_t>(obj) >= 0x10000) {
+            s_fc.shadowLastDeathObjId = obj->m_objectID;
+        }
     }
     s_fc.shadowDead = true;
+}
+
+void onLiveAnalysisTick(void* bglPtr, int tick) {
+    if (!s_fc.liveSyncAnalyzing || s_fc.liveSyncResetting || s_fc.shadowSimulating || s_fc.baselineSteppingNow || !bglPtr) {
+        return;
+    }
+    auto* pl = PlayLayer::get();
+    if (!pl || static_cast<GJBaseGameLayer*>(pl) != bglPtr || pl != s_fc.boundPlayLayer || !pl->m_player1) {
+        return;
+    }
+    if (pl->m_player1->m_isDead ||
+        (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDead)) {
+        return;
+    }
+    if (tick <= s_fc.baselineFrame) {
+        return;
+    }
+
+    s_fc.baselineFrame = tick;
+    captureTickSnapshot(pl, tick);
+
+    while (s_fc.nextHorizonCheckIdx < s_fc.jobs.size() &&
+           s_fc.jobs[s_fc.nextHorizonCheckIdx].eventFrame <= tick) {
+        resolveJobHorizonAtInputFrame(pl, s_fc.jobs[s_fc.nextHorizonCheckIdx]);
+        s_fc.nextHorizonCheckIdx++;
+    }
+
+    using Clock = std::chrono::steady_clock;
+    auto tStart = Clock::now();
+    auto elapsedMs = [&]() {
+        return std::chrono::duration<double, std::milli>(Clock::now() - tStart).count();
+    };
+
+    while (s_fc.nextProbeIdx < s_fc.jobs.size()) {
+        auto& job = s_fc.jobs[s_fc.nextProbeIdx];
+        if (job.forceExcluded) {
+            probeSingleJob(pl, job);
+            s_fc.nextProbeIdx++;
+            continue;
+        }
+        if (!job.horizonResolved || tick < job.horizonFrame) {
+            break;
+        }
+        bool urgent = (tick - job.snapFrame) >= (static_cast<int>(s_fc.ring.size()) - 32);
+        if (!urgent && elapsedMs() >= 14.0) {
+            break;
+        }
+        probeSingleJob(pl, job);
+        s_fc.nextProbeIdx++;
+    }
+
+    if (s_fc.nextProbeIdx >= s_fc.jobs.size()) {
+        finalizeShowcaseAnalysis(pl, true, false, -1, true);
+        return;
+    }
+
+    if (pl->m_hasCompletedLevel) {
+        onLiveAnalysisReachedEnd(pl);
+        return;
+    }
+
+    refreshHudNumbersAndStyle();
+}
+
+void onLiveAnalysisReachedEnd(void* playLayerPtr) {
+    if (!s_fc.liveSyncAnalyzing || s_fc.liveSyncResetting || s_fc.shadowSimulating) return;
+    auto* pl = static_cast<PlayLayer*>(playLayerPtr);
+    if (!pl || pl != s_fc.boundPlayLayer || !pl->m_player1) return;
+
+    while (s_fc.nextHorizonCheckIdx < s_fc.jobs.size() &&
+           s_fc.jobs[s_fc.nextHorizonCheckIdx].eventFrame <= s_fc.baselineFrame) {
+        resolveJobHorizonAtInputFrame(pl, s_fc.jobs[s_fc.nextHorizonCheckIdx]);
+        s_fc.nextHorizonCheckIdx++;
+    }
+    while (s_fc.nextProbeIdx < s_fc.jobs.size()) {
+        auto& job = s_fc.jobs[s_fc.nextProbeIdx];
+        if (!job.horizonResolved) {
+            job.horizonResolved = true;
+            job.horizonFrame = s_fc.baselineFrame;
+        } else {
+            job.horizonFrame = std::min(job.horizonFrame, s_fc.baselineFrame);
+        }
+        if (job.horizonFrame <= job.eventFrame) {
+            job.forceExcluded = true;
+        }
+        probeSingleJob(pl, job);
+        s_fc.nextProbeIdx++;
+    }
+
+    finalizeShowcaseAnalysis(pl, true, false, -1, true);
+}
+
+void onLiveAnalysisPlayerDestroyed(void* playLayerPtr, void* playerPtr, void* objectPtr, int tick) {
+    (void)playerPtr;
+    if (!s_fc.liveSyncAnalyzing || s_fc.liveSyncResetting || s_fc.shadowSimulating) return;
+    auto* pl = static_cast<PlayLayer*>(playLayerPtr);
+    if (!pl || pl != s_fc.boundPlayLayer) return;
+
+    int deathTick = std::max(s_fc.baselineFrame + 1, tick);
+    auto* obj = static_cast<GameObject*>(objectPtr);
+    log::warn(
+        "[FrameCounter] Live-Sync died @ tick={} objID={}",
+        deathTick,
+        (obj && reinterpret_cast<std::uintptr_t>(obj) >= 0x10000) ? obj->m_objectID : -1
+    );
+
+    s_fc.baselineDead = true;
+    s_fc.baselineDeathTick = deathTick;
+
+    while (s_fc.nextProbeIdx < s_fc.jobs.size()) {
+        auto& job = s_fc.jobs[s_fc.nextProbeIdx];
+        if (job.forceExcluded) {
+            probeSingleJob(pl, job);
+            s_fc.nextProbeIdx++;
+            continue;
+        }
+        if (job.eventFrame >= deathTick) {
+            break;
+        }
+        if (!job.horizonResolved) {
+            job.horizonResolved = true;
+            job.horizonFrame = std::min(job.eventFrame + kContinuousFixedHorizon, deathTick - 1);
+        } else {
+            job.horizonFrame = std::min(job.horizonFrame, deathTick - 1);
+        }
+        probeSingleJob(pl, job);
+        s_fc.nextProbeIdx++;
+    }
+
+    bool allDone = (s_fc.nextProbeIdx >= s_fc.jobs.size()) || (deathTick > s_fc.baselineLastInputFrame);
+    finalizeShowcaseAnalysis(pl, allDone, !allDone, deathTick, false);
+    s_fc.pendingShowcaseReset = true;
 }
 
 void filterShadowCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr) {
@@ -3352,7 +3784,7 @@ void stopPlaybackCounter() {
 }
 
 bool isPlaybackCounterActive() {
-    return s_fc.playbackActive && s_fc.hasCachedData && !s_fc.analyzing;
+    return s_fc.playbackActive && s_fc.hasCachedData && !s_fc.analyzing && !s_fc.liveSyncAnalyzing;
 }
 
 std::string getActivePlaybackName() {
@@ -3384,7 +3816,8 @@ void onPlayLayerReset(void* playLayerPtr) {
     auto* pl = static_cast<PlayLayer*>(playLayerPtr);
     if (!pl) return;
 
-    if (s_fc.analyzing && !s_fc.baselineSteppingNow) {
+    if ((s_fc.analyzing && !s_fc.baselineSteppingNow) ||
+        (s_fc.liveSyncAnalyzing && !s_fc.liveSyncResetting)) {
         cancelAnalysis();
     }
 
@@ -3476,7 +3909,7 @@ void updateVisuals(void* playLayerPtr, float dt) {
         s_fc.isPaused = false;
     }
 
-    if (s_fc.pendingShowcaseReset && !s_fc.analyzing && s_fc.playbackActive &&
+    if (s_fc.pendingShowcaseReset && !s_fc.analyzing && !s_fc.liveSyncAnalyzing && s_fc.playbackActive &&
         !pl->m_isPaused && !isPauseLayerOpen()) {
         s_fc.pendingShowcaseReset = false;
         pl->removeAllCheckpoints();
@@ -3485,6 +3918,9 @@ void updateVisuals(void* playLayerPtr, float dt) {
         return;
     }
 
+    if (s_fc.liveSyncAnalyzing && pl != s_fc.boundPlayLayer) {
+        cancelAnalysis();
+    }
     stepAnalysis();
     ensureHudBuilt(pl);
     refreshHudNumbersAndStyle();
@@ -3536,7 +3972,7 @@ void openSfxFolder() {
 
 FrameCounterStatus getStatus() {
     FrameCounterStatus st;
-    st.analyzing = s_fc.analyzing;
+    st.analyzing = s_fc.analyzing || s_fc.liveSyncAnalyzing;
     st.ready = s_fc.hasCachedData;
     st.hasCachedData = s_fc.hasCachedData;
     st.playbackActive = isPlaybackCounterActive();
@@ -3546,7 +3982,7 @@ FrameCounterStatus getStatus() {
     st.totalInputs = static_cast<int>(s_fc.jobs.size());
     st.currentTick = s_fc.baselineFrame;
     st.targetTicks = s_fc.baselineTargetTick;
-    if (s_fc.analyzing) {
+    if (st.analyzing) {
         float tickP = (s_fc.baselineTargetTick > 0)
             ? std::clamp(static_cast<float>(s_fc.baselineFrame) / static_cast<float>(s_fc.baselineTargetTick), 0.0f, 1.0f)
             : 0.0f;
@@ -3555,7 +3991,8 @@ FrameCounterStatus getStatus() {
             : tickP;
         st.progress = 0.5f * tickP + 0.5f * jobP;
         st.statusText = fmt::format(
-            "Analyzing {}/{} ({}%)",
+            "{} {}/{} ({}%)",
+            s_fc.liveSyncAnalyzing ? "Live-Sync" : "Analyzing",
             st.analyzedInputs,
             st.totalInputs,
             static_cast<int>(std::round(st.progress * 100.0f))

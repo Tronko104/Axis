@@ -3909,6 +3909,9 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             } else {
                 m_fields->m_inSecondHalfTick = false;
                 s_runtime.totalFrames++;
+                if (frame_counter::isLiveSyncAnalyzing()) {
+                    frame_counter::onLiveAnalysisTick(this, s_runtime.totalFrames);
+                }
             }
         }
 
@@ -4113,14 +4116,14 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void activateSFXTrigger(SFXTriggerGameObject* object) {
-        if (isTrajectorySimulating() || frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating()) {
             return;
         }
         GJBaseGameLayer::activateSFXTrigger(object);
     }
 
     void activateSongEditTrigger(SongTriggerGameObject* object) {
-        if (isTrajectorySimulating() || frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
+        if (isTrajectorySimulating() || frame_counter::isShadowSimulating()) {
             return;
         }
         GJBaseGameLayer::activateSongEditTrigger(object);
@@ -4954,6 +4957,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
         s_lastDeathObject = object;
         s_runtime.isDead = true;
+        if (frame_counter::isLiveSyncAnalyzing()) {
+            frame_counter::onLiveAnalysisPlayerDestroyed(this, player, object, s_runtime.totalFrames);
+        }
         float curPct = this->getCurrentPercent();
         if ((curPct - s_runtime.currentRunStart) > (s_runtime.bestRunEnd - s_runtime.bestRunStart)) {
             s_runtime.bestRunStart = s_runtime.currentRunStart;
@@ -5021,6 +5027,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             frame_counter::onBaselineReachedEnd();
             return;
         }
+        if (frame_counter::isLiveSyncAnalyzing()) {
+            frame_counter::onLiveAnalysisReachedEnd(this);
+            return;
+        }
         if (s_trajectorySimulating) {
             s_trajectoryDead = true;
             return;
@@ -5034,6 +5044,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
         if (frame_counter::isBaselineStepping()) {
             frame_counter::onBaselineReachedEnd();
+            return;
+        }
+        if (frame_counter::isLiveSyncAnalyzing()) {
+            frame_counter::onLiveAnalysisReachedEnd(this);
             return;
         }
         if (s_trajectorySimulating) {
@@ -5338,6 +5352,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
         if (frame_counter::isBaselineStepping()) {
             frame_counter::onBaselineReachedEnd();
+            return;
+        }
+        if (frame_counter::isLiveSyncAnalyzing()) {
+            frame_counter::onLiveAnalysisReachedEnd(this);
             return;
         }
         if (s_trajectorySimulating) {

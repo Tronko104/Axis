@@ -117,8 +117,9 @@ void reloadSfx();
 void previewBucketSfx(int bucketIdx);
 void openSfxFolder();
 
-// Engine hook bridges (Baseline stepping & Shadow PlayerObject probing)
+// Engine hook bridges (Baseline stepping, Live-Sync fallback & Shadow PlayerObject probing)
 bool isAnalyzing();
+bool isLiveSyncAnalyzing();
 bool isBaselineStepping();
 bool isShadowSimulating();
 bool isShadowSimPlayer(void* playerPtr);
@@ -127,6 +128,9 @@ void onBaselinePreCommands(void* bglPtr, float dt, bool isHalfTick, bool isLastT
 void onBaselinePostCommands(void* bglPtr, float dt, bool isHalfTick, bool isLastTick);
 void onBaselinePlayerDestroyed(void* playerPtr, void* objectPtr);
 void onBaselineReachedEnd();
+void onLiveAnalysisTick(void* bglPtr, int tick);
+void onLiveAnalysisReachedEnd(void* playLayerPtr);
+void onLiveAnalysisPlayerDestroyed(void* playLayerPtr, void* playerPtr, void* objectPtr, int tick);
 void onShadowPlayerDestroyed(void* playerPtr, void* objectPtr);
 void filterShadowCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr);
 
