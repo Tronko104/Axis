@@ -4,7 +4,7 @@ Mod menu and macro bot for Geometry Dash 2.2091 built on [Geode](https://geode-s
 
 ## Platforms
 
-- Configured build targets: Windows (64-bit), Android (ARM64, ARMv7), and macOS.
+- Configured build targets: Windows (64-bit), Android (ARM64, ARMv7).
 
 ## Features
 
