@@ -1,0 +1,31 @@
+name: Diag Compile Errors
+
+on:
+  push:
+    branches:
+      - 'diag/**'
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: geode-sdk/build-geode-mod@main
+        continue-on-error: true
+        with:
+          build-config: Release
+          target: Android64
+
+      - name: Surface compile errors as annotations
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          cmake --build build --config Release -- -k 0 2>&1 | tee /tmp/b.log
+          grep -E "^[^ ]+\.(cpp|hpp):[0-9]+:[0-9]+: (error|fatal error)" /tmp/b.log | head -10 | while IFS= read -r line; do
+            echo "::error title=axis::$line"
+          done
+          exit 0
