@@ -26,7 +26,6 @@ This file is the persistent source of truth for AI coding agents working on **Ax
    - All other chats (in both **Antigravity** and **Freebuff**) **MUST work ONLY on their own dedicated branch** and **MUST NEVER commit or push directly to `main`**:
      - `Windows` chat → branch **`windows`**
      - `Android` chat → branch **`android`**
-     - `Auto Frame Window Counter` chat → branch **`auto-frame-window-counter`**
    - On startup, each chat should check out / pull its own branch (`git checkout <branch> && git pull origin <branch>`) and only push to that branch.
    - Branches are merged into `main` **only** via the **Generale** chat when the user explicitly asks to unify them.
 2. **Unified Codebase (Windows + Android)**:
@@ -110,8 +109,5 @@ Axis/
 
 ---
 
-## 8. Frame Counter Architecture & Pending Tasks
-- **Auto Frame Window Counter (`FrameCounter.hpp` / `FrameCounter.cpp`, `resources/sfx/*.wav`)** *(implemented on `main`)*:
-  - Dedicated UI on Desktop (`Menu.cpp`) and Android (`MobileUI.cpp`) — **not** a regular hack toggle mixed into `Level`/`Replay`.
-  - Live HUD ("Axis Counter") showing the 9-tier colour-coded buckets, `+1` pop animations, `Raw Precision` + `With Nerves`, world-space persistent rings on `PlayerObject`, and procedural glockenspiel/chime SFX (`resources/sfx/{1f,2f,3f,4f,5-6f,7-8f,9-12f}.wav`) with polyphonic anti-clipping playback and master SFX volume control.
+## 8. Pending Tasks
 - **GitHub Release (`v1.1.0`)**: Publish a GitHub Release with `bin/axis.geode` attached once `uploads.github.com` upload credentials are available.

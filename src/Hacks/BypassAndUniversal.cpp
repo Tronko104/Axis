@@ -1,5 +1,4 @@
 #include "Hacks.hpp"
-#include "FrameCounter.hpp"
 #include "../Core/Config.hpp"
 #include "../UI/Menu.hpp"
 
@@ -62,9 +61,6 @@ double getSteadyMs() {
 
 bool isSpeedhackEffectiveNow(axis::core::FastConfig const& fast) {
     if (!fast.speedhackEnabled) return false;
-    if (frame_counter::isAnalyzing() || frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
-        return false;
-    }
 
     if (fast.speedhackGameplayOnly) {
         if (auto* pl = PlayLayer::get()) {
@@ -334,9 +330,6 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
     }
 
     double getModifiedDelta(float dt) {
-        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
-            return GJBaseGameLayer::getModifiedDelta(dt);
-        }
         auto const& fast = Config::get().fast();
         if (!fast.physicsTpsEnabled || fast.physicsTps == 240 || m_isEditor) {
             return GJBaseGameLayer::getModifiedDelta(dt);
@@ -345,12 +338,6 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
     }
 
     void update(float dt) {
-        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating() || frame_counter::isAnalyzing()) {
-            s_tpsHiddenSubstep = false;
-            s_tpsRealDelta = 0.0f;
-            GJBaseGameLayer::update(dt);
-            return;
-        }
         auto const& fast = Config::get().fast();
         if (!fast.physicsTpsEnabled || fast.physicsTps == 240 || m_isEditor || !m_started) {
             s_tpsHiddenSubstep = false;
@@ -554,16 +541,10 @@ class $modify(AxisFMODAudioHook, FMODAudioEngine) {
     }
 
     int playEffect(std::string path) {
-        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
-            return 0;
-        }
         return FMODAudioEngine::playEffect(std::move(path));
     }
 
     int playEffect(std::string path, float speed, float unknown, float volume) {
-        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
-            return 0;
-        }
         return FMODAudioEngine::playEffect(std::move(path), speed, unknown, volume);
     }
 
@@ -573,9 +554,6 @@ class $modify(AxisFMODAudioHook, FMODAudioEngine) {
         int fadeIn, int fadeOut, bool loopEnabled, int effectID, bool override,
         bool noPreload, int channelID, int uniqueID, float minInterval, int sfxGroup
     ) {
-        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
-            return 0;
-        }
         return FMODAudioEngine::playEffectAdvanced(
             std::move(path), speed, unknown, volume, pitch,
             fastFourierTransform, reverb, startMillis, endMillis,
@@ -585,16 +563,10 @@ class $modify(AxisFMODAudioHook, FMODAudioEngine) {
     }
 
     void playMusic(std::string path, bool shouldLoop, float fadeInTime, int channel) {
-        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
-            return;
-        }
         FMODAudioEngine::playMusic(std::move(path), shouldLoop, fadeInTime, channel);
     }
 
     void loadAndPlayMusic(std::string path, unsigned int time, int musicID) {
-        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating()) {
-            return;
-        }
         FMODAudioEngine::loadAndPlayMusic(std::move(path), time, musicID);
     }
 };

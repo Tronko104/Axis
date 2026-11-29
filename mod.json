@@ -21,8 +21,7 @@
 		],
 		"files": [
 			"resources/fonts/*.ttf",
-			"resources/langs/*.json",
-			"resources/sfx/*.wav"
+			"resources/langs/*.json"
 		]
 	},
 	"settings": {

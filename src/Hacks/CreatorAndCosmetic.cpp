@@ -1,5 +1,4 @@
 #include "Hacks.hpp"
-#include "FrameCounter.hpp"
 #include "../Core/Config.hpp"
 
 #include <Geode/Geode.hpp>
@@ -751,21 +750,6 @@ class $modify(AxisUILayerHook, UILayer) {
 // ============================================================================
 class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
     void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
-        if (frame_counter::isShadowSimulating()) {
-            if (!sectionObjects || !player) {
-                GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
-                return;
-            }
-            std::vector<GameObject*> filtered;
-            frame_counter::filterShadowCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
-            GJBaseGameLayer::collisionCheckObjects(
-                player,
-                &filtered,
-                static_cast<int>(filtered.size()),
-                dt
-            );
-            return;
-        }
         if (isTrajectorySimulating()) {
             if (!sectionObjects || !player) {
                 GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
@@ -784,7 +768,7 @@ class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
 
         auto const& fast = Config::get().fast();
 
-        if (!frame_counter::isBaselineStepping() && m_isPracticeMode && fast.collectCoinsPractice && sectionObjects && player) {
+        if (m_isPracticeMode && fast.collectCoinsPractice && sectionObjects && player) {
             int count = std::clamp(objectCount, 0, static_cast<int>(sectionObjects->size()));
             auto playerRect = player->getObjectRect();
             for (int i = 0; i < count; ++i) {

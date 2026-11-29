@@ -1386,16 +1386,10 @@ void Menu::drawReplayWindow() {
         m_detectSearch.clear();
         m_openDetectPopup = true;
     }
-    Theme::splitButtons(
-        "Macro Studio", [this] {
-            toggle();
-            MobileUI::get().openXdBotPopup();
-        }, "",
-        "Showcases", [this] {
-            toggle();
-            MobileUI::get().openPlaybackPopup();
-        }, ""
-    );
+    if (Theme::actionButton("Macro Studio", "Open the dedicated Macro Studio popup")) {
+        toggle();
+        MobileUI::get().openXdBotPopup();
+    }
 }
 
 void Menu::drawDetectMacrosPopup(float effectiveScale) {

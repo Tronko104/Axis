@@ -136,8 +136,4 @@ float getPhysicsTpsRealDelta();
 bool isTrajectorySimulating();
 void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr);
 
-// FrameCounter Baseline CBF sub-step queue bridge
-void clearAnalysisCbfInputs();
-void pushAnalysisCbfInput(double alpha, bool down, int button, bool isPlayer1);
-
 } // namespace axis::hacks
