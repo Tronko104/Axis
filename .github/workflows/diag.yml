@@ -19,28 +19,25 @@ jobs:
           build-config: Release
           target: Android64
 
-      - name: Surface build tail as annotation
+      - name: Collect build diagnostics
         if: always()
         shell: bash
         run: |
           set +e
-          echo "=== workspace ==="
-          ls -la
-          echo "=== build dir ==="
-          ls build 2>&1 | head -20
-          cmake --build build --config Release > /tmp/b.log 2>&1
-          echo "cmake --build exit: $?"
-          wc -l /tmp/b.log
-          tail -n 40 /tmp/b.log
-          python3 - <<'PY'
-import io, os
-p = '/tmp/b.log'
-lines = io.open(p, errors='replace').read().splitlines() if os.path.exists(p) else []
-errs = [l for l in lines if 'error' in l.lower()]
-sel = errs[:30] or lines[-30:]
-msg = '\n'.join(sel) if sel else 'no build log at all'
-msg = msg.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
-msg = msg.replace('::', ': :')
-print('::error title=axis-build::' + msg[:60000])
-PY
+          {
+            echo "=== workspace ==="
+            ls -la
+            echo "=== build dir ==="
+            ls build 2>&1 | head -20
+            echo "=== rebuild ==="
+            cmake --build build --config Release 2>&1 | tail -n 400
+            echo "cmake exit: $?"
+          } > diag-report.txt 2>&1
+          wc -l diag-report.txt
           exit 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diag-report
+          path: diag-report.txt
