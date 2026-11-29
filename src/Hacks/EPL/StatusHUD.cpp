@@ -291,7 +291,17 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
         if (hide) {
             if (!m_fields->m_nativeTestModeLabel) {
-                CCLabelBMFont* label = findNativeTestModeLabel(this, m_fields->m_hudContainer);
+                auto isTestmode = [](CCLabelBMFont* candidate) {
+                    if (!candidate) return false;
+                    char const* text = candidate->getString();
+                    return text && (std::string_view(text) == "Testmode" || std::string_view(text) == "TESTMODE");
+                };
+
+                // PlayLayer's known HUD labels first; the game may parent them
+                // below UILayer, where the direct-child fallback cannot see them.
+                CCLabelBMFont* label = isTestmode(m_statusLabel) ? m_statusLabel : nullptr;
+                if (!label && isTestmode(m_infoLabel)) label = m_infoLabel;
+                if (!label) label = findNativeTestModeLabel(this, m_fields->m_hudContainer);
                 if (!label && m_uiLayer) {
                     label = findNativeTestModeLabel(m_uiLayer, m_fields->m_hudContainer);
                 }
