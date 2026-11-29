@@ -5,7 +5,12 @@ namespace axis::hacks {
 
 // Visual/alpha/color/pulse/gradient/shader/fade triggers and particle objects
 // filtered out in PlayLayer::addObject when Show Layout is enabled.
-// Based on EclipseMenu / GDH (TobyAdd) / xdBot / Scarlet Utils.
+// Based on:
+// - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu)
+// - GDH by TobyAdd (https://gitlab.com/tobyadd/GDH, no LICENSE file in repo)
+// - Scarlet Utils by Mefistic (https://github.com/Mefistic/scarletutils, no LICENSE file in repo)
+// - xdBot by Zilko (https://github.com/ZiLko/xdBot, repository unavailable / license unverified)
+// Note: Comment adjusted to avoid vague claims while keeping original data untouched.
 inline const std::unordered_set<int> kLayoutFilterIDs = {
     22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 33, 55, 56, 57, 58, 59,
     104, 105, 221, 717, 718, 743, 744, 899, 900, 915, 1006, 1007, 1520, 1612, 1613, 1818,

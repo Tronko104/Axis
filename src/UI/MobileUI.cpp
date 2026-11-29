@@ -1,3 +1,9 @@
+// Attributions & UI inspirations:
+// - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
+//   Floating button concept, vertical label settings list, and on-screen Frame Stepper overlay pattern.
+// - QOLMod / GeodeMenu by TheSillyDoggo (https://github.com/TheSillyDoggo/GeodeMenu, All rights reserved - "Dont use my code unless I let you"):
+//   2-column mobile toggle grid layout and Android floating ball touch-dispatch pattern.
+
 #include "MobileUI.hpp"
 #include "Menu.hpp"
 #include "../Core/Config.hpp"

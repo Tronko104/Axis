@@ -1,3 +1,9 @@
+// Attributions & references:
+// - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
+//   LabelContainer sorted vertical stacking layout and edge safe-zone inset.
+// - QOLMod / GeodeMenu by TheSillyDoggo (https://github.com/TheSillyDoggo/GeodeMenu, All rights reserved - "Dont use my code unless I let you"):
+//   Normalized font scale factor ((32.5f / lineHeight) * 0.44f) and counter label formatting style.
+
 #include "Hacks.hpp"
 #include "../Core/Config.hpp"
 

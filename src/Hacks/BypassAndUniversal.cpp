@@ -1,3 +1,11 @@
+// Portions adapted from:
+// - EclipseMenu (Eclipse Public License 2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
+//   TPS Bypass multi-step loop pattern and Compact Lists view overrides.
+// - BetterInfo by Cvolton (https://github.com/Cvolton/betterinfo-geode, no license file in repo):
+//   Original Compact Lists LevelCell/CustomListView override concept.
+// - Click Between Frames by syzzi / theyareonit (MIT License, https://github.com/theyareonit/Click-Between-Frames):
+//   Runtime setting interoperability lookup only ("soft-toggle").
+
 #include "Hacks.hpp"
 #include "../Core/Config.hpp"
 #include "../UI/Menu.hpp"

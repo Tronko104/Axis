@@ -1,3 +1,12 @@
+// Attributions & format references:
+// - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
+//   Show Layout color-stripping approach and Frame Stepper freeze/step logic.
+// - QOLMod / GeodeMenu by TheSillyDoggo (https://github.com/TheSillyDoggo/GeodeMenu, All rights reserved - "Dont use my code unless I let you"):
+//   Referenced/inspired Show Hitboxes and Show Trajectory rendering approach.
+// - GDReplayFormat by maxnut (https://github.com/maxnut/GDReplayFormat, no LICENSE file in repo):
+//   Binary .gdr/.gdr2 format layout implemented cleanly for import/export.
+// - xdBot (Zilko), GDH (TobyAdd), Scarlet Utils (Mefistic): Show Layout & .cml macro compatibility references.
+
 #include "Hacks.hpp"
 #include "LayoutModeData.hpp"
 #include "../Core/Config.hpp"
