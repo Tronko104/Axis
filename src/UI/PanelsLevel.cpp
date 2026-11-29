@@ -101,50 +101,27 @@ void Menu::drawLevelWindow() {
         Theme::toggle("Ignore Speedhack", "level.respawn_time.ignore_speedhack");
     });
     Theme::toggle("Shipcopter", "level.shipcopter", "LEVEL/HACK_SHIPCOPTER");
-    Theme::toggleWithPopup("Show Hitboxes", "level.show_hitboxes", "LEVEL/SHOW_HITBOXES/HACK_SHOW_HITBOXES", [] {
-        Theme::toggle("Player", "level.show_hitboxes.player");
-        Theme::toggle("Player Rotated", "level.show_hitboxes.player_rot");
-        Theme::toggle("Player Collision Block", "level.show_hitboxes.player_col");
-        Theme::toggleWithColor("Solids", "level.show_hitboxes.solids", "level.show_hitboxes.solids_color");
-        Theme::toggleWithColor("Hazards", "level.show_hitboxes.hazards", "level.show_hitboxes.hazards_color");
-        Theme::toggleWithColor("Passable", "level.show_hitboxes.passable", "level.show_hitboxes.passable_color");
-        Theme::toggleWithColor("Specials", "level.show_hitboxes.specials", "level.show_hitboxes.specials_color");
-        Theme::toggle("Fill Hitboxes", "level.show_hitboxes.fill");
-        Theme::toggle("Axis-Aligned Only", "level.show_hitboxes.axis_aligned");
-        Theme::toggle("Hide Used Objects", "level.show_hitboxes.hide_used");
-        Theme::spinnerFloat("##sh_op", "Opacity", "%", "level.show_hitboxes.opacity", 1.0f, 0.0f, 100.0f, "%.0f");
-        Theme::spinnerFloat("##sh_st", "Stroke Size", "", "level.show_hitboxes.stroke", 0.25f, 0.25f, 5.0f, "%.2f");
-    });
-    Theme::toggleWithPopup("Show Hitboxes on Death", "level.show_hitboxes_on_death", "LEVEL/SHOW_HITBOXES_ON_DEATH/HACK_SHOW_HITBOXES_ON_DEATH", [] {
-        Theme::toggle("Show with Noclip", "level.show_hitboxes_on_death.noclip");
-        Theme::toggle("Show Death Object", "level.show_hitboxes_on_death.death_obj");
-        Theme::toggle("Allow Hitbox Trail", "level.show_hitboxes_on_death.trail");
-    });
-    Theme::toggleWithPopup("Show Hitboxes Trail", "level.show_hitboxes_trail", "LEVEL/SHOW_HITBOXES_TRAIL/HACK_SHOW_HITBOXES_TRAIL", [] {
-        Theme::spinnerInt("##sht_len", "Draw Length", " frames", "level.show_hitboxes_trail.max_draw", 10, 10, 2400);
-        Theme::spinnerFloat("##sht_op", "Trail Opacity", "%", "level.show_hitboxes_trail.opacity", 1.0f, 0.0f, 100.0f, "%.0f");
-        Theme::toggle("Always Show in Editor", "level.show_hitboxes_trail.always_in_editor");
-        Theme::toggle("Require Show Hitboxes", "level.show_hitboxes_trail.require_hitboxes");
-        Theme::toggle("Uncapped Editor Length", "level.show_hitboxes_trail.uncapped_editor");
-        Theme::toggle("Highlight Half-ticks", "level.show_hitboxes_trail.highlight_halfticks");
-    });
+    auto showDisabledToggle = [](const char* name, const char* key) {
+        ImGui::BeginDisabled();
+        bool dummy = false;
+        (void)key;
+        std::string lbl = std::string(name) + " (temporarily unavailable)";
+        ImGui::Checkbox(lbl.c_str(), &dummy);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Temporarily unavailable.");
+        }
+    };
+    showDisabledToggle("Show Hitboxes", "level.show_hitboxes");
+    showDisabledToggle("Show Hitboxes on Death", "level.show_hitboxes_on_death");
+    showDisabledToggle("Show Hitboxes Trail", "level.show_hitboxes_trail");
     Theme::toggleWithPopup("Show Layout", "level.show_layout", "LEVEL/SHOW_LAYOUT/HACK_SHOW_LAYOUT", [] {
         Theme::toggleWithColor("Background", "level.show_layout.bg", "level.show_layout.bg_color");
         Theme::toggleWithColor("Ground", "level.show_layout.ground", "level.show_layout.ground_color");
         Theme::toggleWithColor("Middle Ground", "level.show_layout.mg", "level.show_layout.mg_color");
         Theme::toggleWithColor("Objects", "level.show_layout.obj", "level.show_layout.obj_color");
     });
-    Theme::toggleWithPopup("Show Trajectory", "level.show_trajectory", "LEVEL/SHOW_TRAJECTORY/HACK_SHOW_TRAJECTORY", [] {
-        Theme::spinnerInt("##st_iter", "Iterations", "", "level.show_trajectory.iterations", 10, 10, 1200);
-        Theme::spinnerFloat("##st_th", "Thickness", "x", "level.show_trajectory.thickness", 0.1f, 0.5f, 5.0f, "%.1f");
-        Theme::toggle("Player 1", "level.show_trajectory.p1");
-        Theme::toggle("Player 2", "level.show_trajectory.p2");
-        Theme::toggle("End Hitbox", "level.show_trajectory.hitbox");
-        auto& holdCol = Config::get().refColor("level.show_trajectory.hold_color", {0.0f, 1.0f, 0.25f, 1.0f});
-        if (ImGui::ColorEdit3("Hold Color", holdCol.data())) Config::get().markDirty();
-        auto& relCol = Config::get().refColor("level.show_trajectory.release_color", {1.0f, 0.2f, 0.2f, 1.0f});
-        if (ImGui::ColorEdit3("Release Color", relCol.data())) Config::get().markDirty();
-    });
+    showDisabledToggle("Show Trajectory", "level.show_trajectory");
     Theme::toggle("Show Triggers", "level.show_triggers", "LEVEL/HACK_SHOW_TRIGGERS");
     Theme::toggleWithPopup("Smart StartPos", "level.smart_startpos", "LEVEL/SMART_STARTPOS/HACK_SMART_STARTPOS", [] {
         Theme::toggle("Gamemode Portals", "level.smart_startpos.gamemode");

@@ -3262,10 +3262,17 @@ protected:
             geode::WeakRef<AxisMobileMenu> self(this);
             b.addHeader("Gameplay");
             b.addToggle("Noclip", "level.noclip", makeNoclipOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
+            b.addToggle("Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions(), [self](bool en) {
+                if (en) { Config::get().setBool("level.show_hitboxes", false); hacks::showQuickToast("Show Hitboxes is temporarily unavailable", hacks::ToastIcon::Warning, 1.2f); }
+                if (auto p = self.lock()) p->updateStatusBadge();
+            });
             b.addToggle("Noclip Limits", "level.noclip_limits", makeNoclipLimitsOptions());
-            b.addToggle("Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions());
-            b.addToggle("Show Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions());
+            b.addToggle("Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions(), [](bool en) {
+                if (en) { Config::get().setBool("level.show_hitboxes_on_death", false); hacks::showQuickToast("Show Hitboxes on Death is temporarily unavailable", hacks::ToastIcon::Warning, 1.2f); }
+            });
+            b.addToggle("Show Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions(), [](bool en) {
+                if (en) { Config::get().setBool("level.show_hitboxes_trail", false); hacks::showQuickToast("Show Hitbox Trail is temporarily unavailable", hacks::ToastIcon::Warning, 1.2f); }
+            });
             b.addToggle("No Collision", "level.no_collision", makeNoCollisionOptions());
             b.addToggle("Click Between Frames", "level.cbf", makeCbfOptions(), [self](bool) {
                 hacks::syncCBFSettings();
@@ -3295,7 +3302,10 @@ protected:
             b.addToggle("All Modes Platformer", "level.all_modes_platformer");
             b.addToggle("Force Platformer", "level.force_platformer");
             b.addToggle("Show Layout", "level.show_layout", makeShowLayoutOptions());
-            b.addToggle("Show Trajectory", "level.show_trajectory", makeShowTrajectoryOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
+            b.addToggle("Show Trajectory", "level.show_trajectory", makeShowTrajectoryOptions(), [self](bool en) {
+                if (en) { Config::get().setBool("level.show_trajectory", false); hacks::showQuickToast("Show Trajectory is temporarily unavailable", hacks::ToastIcon::Warning, 1.2f); }
+                if (auto p = self.lock()) p->updateStatusBadge();
+            });
             b.addToggle("Show Triggers", "level.show_triggers");
             b.addToggle("Respawn Time", "level.respawn_time", makeRespawnTimeOptions());
             b.addToggle("Random Seed", "level.random_seed", makeRandomSeedOptions());

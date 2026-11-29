@@ -132,8 +132,7 @@ void applyDisplayFullscreen();
 bool isPhysicsTpsHiddenSubstep();
 float getPhysicsTpsRealDelta();
 
-// Show Trajectory simulation guards & object filter bridge
+// Trajectory simulation status query (returns false when disabled/unavailable)
 bool isTrajectorySimulating();
-void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr);
 
 } // namespace axis::hacks
