@@ -119,9 +119,15 @@ static bool isLayoutDecoration(GameObject* obj) {
     if (obj->m_objectType == GameObjectType::Modifier) {
         return false;
     }
+#ifndef GEODE_IS_MACOS
     if (typeinfo_cast<ParticleGameObject*>(obj)) {
         return true;
     }
+#else
+    if (obj->m_objectID == 2065) {
+        return true;
+    }
+#endif
     if (obj->m_objectType == GameObjectType::Decoration ||
         obj->m_isDecoration ||
         obj->m_isDecoration2 ||
