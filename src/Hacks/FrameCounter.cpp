@@ -1363,6 +1363,19 @@ static void applyShadowSpecialCollision(GJBaseGameLayer* bgl, PlayerObject* play
             player->bumpPlayer(bumpMod, static_cast<int>(obj->m_objectType), true, nullptr);
             break;
         }
+        case GameObjectType::GravityPad: {
+            if (auto* eff = typeinfo_cast<EffectGameObject*>(obj)) {
+                bool targetDir = !player->m_isSideways ? eff->isFacingDown() : eff->isFacingLeft();
+                if (player->m_isUpsideDown == targetDir) {
+                    if (eff->m_isReverse) {
+                        player->reversePlayer(eff);
+                    }
+                    player->propellPlayer(0.8f, true, 10);
+                    player->flipGravity(!targetDir, true);
+                }
+            }
+            break;
+        }
         default:
             break;
     }
@@ -1381,6 +1394,7 @@ static void filterShadowCollisionObjectsImpl(void* bglPtr, void* playerPtr, void
         auto* obj = (*src)[static_cast<size_t>(i)];
         if (!obj || reinterpret_cast<std::uintptr_t>(obj) < 0x10000) continue;
         if (obj->m_objectType == GameObjectType::Solid ||
+            obj->m_objectType == GameObjectType::Breakable ||
             obj->m_objectType == GameObjectType::Hazard ||
             obj->m_objectType == GameObjectType::AnimatedHazard ||
             obj->m_objectType == GameObjectType::Slope) {
@@ -1443,10 +1457,12 @@ static void advanceShadowSubstep(PlayLayer* pl, PlayerObject* p, float dt) {
     p->m_lastCollisionBottom = -1;
     p->m_lastCollisionTop = -1;
 
-    p->m_lastPosition = p->m_position;
+    p->m_lastPosition = p->getPosition();
     p->update(dt);
+    p->m_position = p->getPosition();
     if (p->m_touchingRings) p->m_touchingRings->removeAllObjects();
     pl->checkCollisions(p, dt, false);
+    p->m_position = p->getPosition();
     hideShadowPlayerEffects(p);
 }
 
@@ -1610,8 +1626,9 @@ static bool runShadowTrial(
 
     if (outEndX || outEndY) {
         PlayerObject* target = (twoPlayer && dualAtStart && job.player2 && s_fc.shadowP2) ? s_fc.shadowP2 : s_fc.shadowP1;
-        if (outEndX) *outEndX = target->m_position.x;
-        if (outEndY) *outEndY = target->m_position.y;
+        auto endPos = target->getPosition();
+        if (outEndX) *outEndX = endPos.x;
+        if (outEndY) *outEndY = endPos.y;
     }
 
     restoreTrialOrbActivations();
@@ -1896,7 +1913,6 @@ static void resolveJobHorizonAtInputFrame(PlayLayer* pl, ProbeJob& job) {
 struct BaselineStepGuard {
     PlayLayer* pl = nullptr;
     bool prevPaused = false;
-    bool prevTestMode = false;
     bool prevPractice = false;
     bool prevCos = false;
     bool prevCbs = false;
@@ -1908,12 +1924,10 @@ struct BaselineStepGuard {
         bool disableSteps = s_fc.useExternalCbf;
         if (pl) {
             prevPaused = pl->m_isPaused;
-            prevTestMode = pl->m_isTestMode;
             prevPractice = pl->m_isPracticeMode;
             prevPlCos = pl->m_clickOnSteps;
             prevPlCbs = pl->m_clickBetweenSteps;
             pl->m_isPaused = false;
-            pl->m_isTestMode = true;
             pl->m_isPracticeMode = false;
             if (disableSteps) {
                 pl->m_clickOnSteps = false;
@@ -1941,7 +1955,6 @@ struct BaselineStepGuard {
         }
         if (pl && pl == PlayLayer::get()) {
             pl->m_isPaused = prevPaused;
-            pl->m_isTestMode = prevTestMode;
             pl->m_isPracticeMode = prevPractice;
             pl->m_clickOnSteps = prevPlCos;
             pl->m_clickBetweenSteps = prevPlCbs;
@@ -2875,16 +2888,13 @@ void stepAnalysis() {
                 continue;
             }
 
-            // 2. Step Baseline forward by 1 clean 60Hz batch (4 ticks at 240 TPS) + postUpdate
+            // 2. Step Baseline forward by 1 exact physics tick (GJBaseGameLayer::update already invokes postUpdate internally)
             int prevFrame = s_fc.baselineFrame;
             double tw = std::clamp(static_cast<double>(pl->m_gameState.m_timeWarp), 0.05, 1.0);
-            float batchDt = static_cast<float>((4.0 / s_fc.activeTps) * tw);
+            float stepDt = static_cast<float>((1.0 / s_fc.activeTps) * tw);
             pl->m_started = true;
             pl->m_resumeTimer = 0;
-            pl->update(batchDt);
-            if (!s_fc.baselineDead && !s_fc.baselineReachedEnd) {
-                pl->postUpdate(batchDt);
-            }
+            pl->update(stepDt);
 
             if (pl->m_player1->m_isDead ||
                 (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDead)) {
@@ -3082,12 +3092,18 @@ void onBaselinePlayerDestroyed(void* playerPtr, void* objectPtr) {
         s_fc.baselineDeathTick = s_fc.baselineFrame + 1;
         auto* p = static_cast<PlayerObject*>(playerPtr);
         auto* obj = static_cast<GameObject*>(objectPtr);
+        auto* pl = PlayLayer::get();
+        float g1 = (pl && pl->m_groundLayer) ? pl->m_groundLayer->getPositionY() : -9999.f;
+        float g2 = (pl && pl->m_groundLayer2) ? pl->m_groundLayer2->getPositionY() : -9999.f;
+        bool flyG = pl ? pl->m_gameState.m_flyGroundActive : false;
         log::warn(
-            "[FrameCounter] Baseline died cleanly @ tick={} pos=({:.1f},{:.1f}) mode=0x{:x} objID={} objPos=({:.1f},{:.1f})",
+            "[FrameCounter] Baseline died cleanly @ tick={} pos=({:.1f},{:.1f}) spd={:.2f} mode=0x{:x} g1={:.1f} g2={:.1f} flyG={} objID={} objPos=({:.1f},{:.1f})",
             s_fc.baselineDeathTick,
-            p ? p->m_position.x : 0.0f,
-            p ? p->m_position.y : 0.0f,
+            p ? p->getPositionX() : 0.0f,
+            p ? p->getPositionY() : 0.0f,
+            p ? p->m_playerSpeed : 0.0f,
             encodeSinglePlayerMode(p),
+            g1, g2, flyG ? 1 : 0,
             obj ? obj->m_objectID : -1,
             obj ? static_cast<float>(obj->m_positionX) : 0.0f,
             obj ? static_cast<float>(obj->m_positionY) : 0.0f

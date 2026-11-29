@@ -3296,7 +3296,7 @@ class $modify(AxisDrawNodeHook, cocos2d::CCDrawNode) {
 // ============================================================================
 class $modify(AxisSafeModeLevelHook, GJGameLevel) {
     void savePercentage(int percent, bool isPracticeMode, int clicks, int attempts, bool isChkValid) {
-        if (isSafeModeEnforced()) {
+        if (frame_counter::isBaselineStepping() || frame_counter::isShadowSimulating() || isSafeModeEnforced()) {
             return;
         }
         GJGameLevel::savePercentage(percent, isPracticeMode, clicks, attempts, isChkValid);
@@ -5208,10 +5208,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             s_cbfP2Split = false;
             s_cbfP2Handled = false;
             int prevAttempts = m_level ? m_level->m_attempts.value() : 0;
-            bool prevTestMode = m_isTestMode;
-            m_isTestMode = true;
             PlayLayer::resetLevel();
-            m_isTestMode = prevTestMode;
             if (m_level) m_level->m_attempts = prevAttempts;
             return;
         }
