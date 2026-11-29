@@ -3235,6 +3235,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         cocos2d::CCLayerColor* m_layoutBgLayer = nullptr;
         AxisStartPosSwitcherNode* m_startPosSwitcher = nullptr;
         float m_noclipTintAlpha = 0.0f;
+        float m_noclipTintHold = 0.0f;
         std::unordered_set<GameObject*> m_unhiddenLayoutObjects;
         std::unordered_set<GameObject*> m_invisibleLayoutObjects;
     };
@@ -3530,6 +3531,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.bestRunEnd = 0.0f;
         s_runtime.totalClicks = 0;
         s_runtime.maxCPS = 0;
+        s_runtime.clickTimestamps.clear();
+        s_runtime.clickFlashUntil = 0.0;
         s_runtime.isDead = false;
         s_runtime.trippedSafeMode = isSafeModeEnforced();
         s_runtime.replayPlaybackCursor = 0;

@@ -254,6 +254,7 @@ void Config::applyDefaults() {
     m_bools["status.frame.units"] = true;
     m_bools["status.show_in_editor"] = true;
     m_bools["status.hide_recording_label"] = false;
+    m_bools["interface.show_bottom_bar"] = true;
 
     // Universal defaults matching screenshot
     m_colors["universal.custom_bg.color"] = {1.0f, 1.0f, 1.0f, 1.0f};
