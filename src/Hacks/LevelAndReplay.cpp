@@ -1,14 +1,13 @@
 // Attributions & format references:
-// - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
-//   Show Layout color-stripping approach and Frame Stepper freeze/step logic.
+// - Show Layout implementation isolated under src/Hacks/EPL/ (EPL-2.0, EclipseMenu).
 // - QOLMod / GeodeMenu by TheSillyDoggo (https://github.com/TheSillyDoggo/GeodeMenu, All rights reserved - "Dont use my code unless I let you"):
-//   Referenced/inspired Show Hitboxes and Show Trajectory rendering approach.
+//   PENDING / UNSAFE ("non sicuri"): Show Hitboxes and Show Trajectory approach.
 // - GDReplayFormat by maxnut (https://github.com/maxnut/GDReplayFormat, no LICENSE file in repo):
-//   Binary .gdr/.gdr2 format layout implemented cleanly for import/export.
-// - xdBot (Zilko), GDH (TobyAdd), Scarlet Utils (Mefistic): Show Layout & .cml macro compatibility references.
+//   Clean-room .gdr/.gdr2 format layout implemented for import/export.
+// - xdBot (Zilko): clean-room .cml format parser & hold-on-pause behavior.
 
 #include "Hacks.hpp"
-#include "LayoutModeData.hpp"
+#include "EPL/ShowLayout.hpp"
 #include "../Core/Config.hpp"
 
 #include <Geode/Geode.hpp>
@@ -16,7 +15,6 @@
 #include <Geode/modify/EndLevelLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GJGameLevel.hpp>
-#include <Geode/modify/GJGroundLayer.hpp>
 #include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/GameToolbox.hpp>
 #include <Geode/modify/LevelEditorLayer.hpp>
@@ -114,66 +112,7 @@ static bool isSafeModeEnforced() {
     return Config::get().isSafeModeActive();
 }
 
-static bool isSpeedPortalId(int id) {
-    return id == 200 || id == 201 || id == 202 || id == 203 || id == 1334;
-}
-
-static bool isLayoutDecoration(GameObject* obj) {
-    if (!obj) return false;
-    int id = obj->m_objectID;
-    // Never hide checkpoints (44), startpos (31), special/coin (38), teleport portals (747, 749), or speed portals
-    if (id == 44 || id == 31 || id == 38 || id == 747 || id == 749 || isSpeedPortalId(id)) {
-        return false;
-    }
-    if (obj->m_objectType == GameObjectType::Modifier) {
-        return false;
-    }
-#ifndef GEODE_IS_MACOS
-    if (typeinfo_cast<ParticleGameObject*>(obj)) {
-        return true;
-    }
-#else
-    if (obj->m_objectID == 2065) {
-        return true;
-    }
-#endif
-    if (obj->m_objectType == GameObjectType::Decoration ||
-        obj->m_isDecoration ||
-        obj->m_isDecoration2 ||
-        obj->m_isNoTouch ||
-        kLayoutDecoIDs.contains(id)) {
-        return true;
-    }
-    return false;
-}
-
-static void stripObjectColorForLayout(GameObject* obj) {
-    if (!obj) return;
-    obj->m_hasNoGlow = true;
-    obj->m_activeMainColorID = -1;
-    obj->m_activeDetailColorID = -1;
-    obj->m_detailUsesHSV = false;
-    obj->m_baseUsesHSV = false;
-    obj->m_isDontEnter = true;
-    obj->m_isDontFade = true;
-    obj->m_ignoreEnter = true;
-    obj->m_ignoreFade = true;
-    obj->m_hasParticles = false;
-    if (obj->m_baseColor) {
-        obj->m_baseColor->m_colorID = 0;
-        obj->m_baseColor->m_defaultColorID = 0;
-        obj->m_baseColor->m_opacity = 1.0f;
-        obj->m_baseColor->m_baseOpacity = 1.0f;
-        obj->m_baseColor->m_usesHSV = false;
-    }
-    if (obj->m_detailColor) {
-        obj->m_detailColor->m_colorID = 0;
-        obj->m_detailColor->m_defaultColorID = 0;
-        obj->m_detailColor->m_opacity = 1.0f;
-        obj->m_detailColor->m_baseOpacity = 1.0f;
-        obj->m_detailColor->m_usesHSV = false;
-    }
-}
+// Show Layout helper functions live in src/Hacks/EPL/ShowLayout.cpp (EPL-2.0).
 
 static cocos2d::ccColor3B toCCColor3B(std::array<float, 4> const& col) {
     return {
@@ -2423,7 +2362,7 @@ static GameObject* s_lastDeathObject = nullptr;
 static bool isHitboxSpecialObject(GameObject* obj) {
     if (!obj) return false;
     if (obj->m_objectType == GameObjectType::Modifier) {
-        return isSpeedPortalId(obj->m_objectID);
+        return epl::isSpeedPortalId(obj->m_objectID);
     }
     switch (obj->m_objectType) {
         case GameObjectType::UserCoin:
@@ -4164,19 +4103,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 };
 
-// ============================================================================
-// GJGroundLayer: Clean flat ground texture when Show Layout is enabled
-// ============================================================================
-class $modify(AxisLayoutGroundHook, GJGroundLayer) {
-    static GJGroundLayer* create(int groundID, int lineType) {
-        auto& cfg = Config::get();
-        if (PlayLayer::get() && cfg.fast().showLayout && cfg.getBool("level.show_layout.ground", true)) {
-            groundID = 1;
-            lineType = 1;
-        }
-        return GJGroundLayer::create(groundID, lineType);
-    }
-};
+// GJGroundLayer Show Layout hook lives in src/Hacks/EPL/ShowLayout.cpp (EPL-2.0).
 
 // ============================================================================
 // LevelSettingsLayer: All Modes Platformer starting gamemode buttons
@@ -4321,9 +4248,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
     void applyLayoutToObject(GameObject* obj, bool colorObjs, cocos2d::ccColor3B objCol) {
         if (!obj) return;
-        if (obj->m_objectType == GameObjectType::Modifier && !isSpeedPortalId(obj->m_objectID)) return;
+        if (obj->m_objectType == GameObjectType::Modifier && !epl::isSpeedPortalId(obj->m_objectID)) return;
 
-        if (isLayoutDecoration(obj)) {
+        if (epl::isLayoutDecoration(obj)) {
             obj->m_isHide = true;
             obj->setVisible(false);
             if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
@@ -4344,7 +4271,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             obj->m_isInvisible = false;
         }
 
-        stripObjectColorForLayout(obj);
+        epl::stripObjectColorForLayout(obj);
         obj->m_areaOpacityRelated = 255;
         obj->m_areaOpacityValue = 1.0f;
         obj->m_opacityMod = 1.0f;
@@ -4470,7 +4397,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         for (int i = 0; i < activeCount; ++i) {
             auto* obj = m_activeObjects[i];
             if (!obj) continue;
-            if (isLayoutDecoration(obj)) {
+            if (epl::isLayoutDecoration(obj)) {
                 obj->m_isHide = true;
                 obj->setVisible(false);
                 if (obj->m_glowSprite) obj->m_glowSprite->setVisible(false);
@@ -4616,22 +4543,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             }
         }
 
-        // Show Layout (EclipseMenu / GDH / Scarlet Utils approach):
-        // Filter out visual/alpha/color/pulse/gradient/shader/fade triggers and
-        // strip color channels & Hide flags BEFORE PlayLayer::addObject builds batch nodes!
+        // Show Layout helper isolated under src/Hacks/EPL/ShowLayout.cpp (EPL-2.0)
         bool layoutIsDeco = false;
-        if (obj && fast.showLayout) {
-            if (kLayoutFilterIDs.contains(obj->m_objectID)) {
-                obj->m_isHide = true;
-                return;
-            }
-            layoutIsDeco = isLayoutDecoration(obj);
-            stripObjectColorForLayout(obj);
-            obj->m_isHide = layoutIsDeco;
-            if (!layoutIsDeco) {
-                obj->m_isInvisible = false;
-                obj->setOpacity(255);
-            }
+        if (epl::applyShowLayoutOnAddObject(obj, layoutIsDeco)) {
+            return;
         }
 
         PlayLayer::addObject(obj);
@@ -5488,12 +5403,12 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
     void addGlow(std::string frame) {
         GameObject::addGlow(std::move(frame));
         if (!PlayLayer::get() || !Config::get().fast().showLayout) return;
-        this->m_isHide = isLayoutDecoration(this);
+        this->m_isHide = epl::isLayoutDecoration(this);
     }
 
     void setVisible(bool visible) {
         if (visible && Config::get().fast().showLayout && PlayLayer::get()) {
-            if (isLayoutDecoration(this)) {
+            if (epl::isLayoutDecoration(this)) {
                 visible = false;
             }
         }

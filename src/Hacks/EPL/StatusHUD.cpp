@@ -1,9 +1,10 @@
-// Attributions & references:
-// - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
-//   LabelContainer sorted vertical stacking layout and edge safe-zone inset.
+// SPDX-License-Identifier: EPL-2.0
+// Copyright (c) EclipseMenu contributors (https://git.eclipse.menu/EclipseMenu/EclipseMenu)
+// Derived from EclipseMenu: https://git.eclipse.menu/EclipseMenu/EclipseMenu/src/branch/main/src/hacks/Labels/LabelContainer.cpp
+// Modifications for Axis: manual Cocos2d anchor-node vertical stacking replacing geode::AxisLayout, 20 Axis status label slots, FPS/CPS/Noclip tracking, and Axis cap-height font scaling.
 
-#include "Hacks.hpp"
-#include "../Core/Config.hpp"
+#include "../Hacks.hpp"
+#include "../../Core/Config.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>

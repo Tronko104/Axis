@@ -1,16 +1,14 @@
+// SPDX-License-Identifier: EPL-2.0
+// Copyright (c) EclipseMenu contributors (https://git.eclipse.menu/EclipseMenu/EclipseMenu)
+// Derived from EclipseMenu: https://git.eclipse.menu/EclipseMenu/EclipseMenu/src/branch/main/src/hacks/Level/LayoutMode.cpp
+// Additional ID list references: GDH (https://gitlab.com/tobyadd/GDH), Scarlet Utils (https://github.com/Mefistic/scarletutils), xdBot (https://github.com/ZiLko/xdBot).
+// Modifications for Axis: expanded trigger filter set and added GD 2.2 decoration object ID table (kLayoutDecoIDs).
+
 #pragma once
 #include <unordered_set>
 
-namespace axis::hacks {
+namespace axis::hacks::epl {
 
-// Visual/alpha/color/pulse/gradient/shader/fade triggers and particle objects
-// filtered out in PlayLayer::addObject when Show Layout is enabled.
-// Based on:
-// - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu)
-// - GDH by TobyAdd (https://gitlab.com/tobyadd/GDH, no LICENSE file in repo)
-// - Scarlet Utils by Mefistic (https://github.com/Mefistic/scarletutils, no LICENSE file in repo)
-// - xdBot by Zilko (https://github.com/ZiLko/xdBot, repository unavailable / license unverified)
-// Note: Comment adjusted to avoid vague claims while keeping original data untouched.
 inline const std::unordered_set<int> kLayoutFilterIDs = {
     22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 33, 55, 56, 57, 58, 59,
     104, 105, 221, 717, 718, 743, 744, 899, 900, 915, 1006, 1007, 1520, 1612, 1613, 1818,

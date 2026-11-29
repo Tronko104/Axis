@@ -1,8 +1,5 @@
-// Portions adapted from:
-// - EclipseMenu (Eclipse Public License 2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
-//   TPS Bypass multi-step loop pattern and Compact Lists view overrides.
-// - BetterInfo by Cvolton (https://github.com/Cvolton/betterinfo-geode, no license file in repo):
-//   Original Compact Lists LevelCell/CustomListView override concept.
+// Portions / interoperability:
+// - Compact Lists moved to src/Hacks/EPL/CompactLists.cpp (EPL-2.0).
 // - Click Between Frames by syzzi / theyareonit (MIT License, https://github.com/theyareonit/Click-Between-Frames):
 //   Runtime setting interoperability lookup only ("soft-toggle").
 
@@ -15,13 +12,11 @@
 #include <Geode/modify/CCTextInputNode.hpp>
 #include <Geode/modify/CCTransitionFade.hpp>
 #include <Geode/modify/CreatorLayer.hpp>
-#include <Geode/modify/CustomListView.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GJListLayer.hpp>
 #include <Geode/modify/GameManager.hpp>
 #include <Geode/modify/GameStatsManager.hpp>
-#include <Geode/modify/LevelCell.hpp>
 #include <Geode/modify/LevelPage.hpp>
 #include <Geode/modify/MenuGameLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
@@ -313,7 +308,7 @@ class $modify(AxisSchedulerHook, CCScheduler) {
 };
 
 // ============================================================================
-// GJBaseGameLayer: Physics TPS Bypass (Eclipse-style multi-step + hidden postUpdate)
+// GJBaseGameLayer: Physics TPS Bypass (multi-step + hidden postUpdate)
 // ============================================================================
 class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
     struct Fields {
@@ -592,49 +587,7 @@ class $modify(AxisRewardUnlockHook, RewardUnlockLayer) {
     }
 };
 
-// ============================================================================
-// CustomListView & LevelCell: Compact Lists (adapted from Eclipse / Cvolton)
-// ============================================================================
-class $modify(AxisCompactListViewHook, CustomListView) {
-    static CustomListView* create(
-        cocos2d::CCArray* entries, TableViewCellDelegate* delegate,
-        float height, float width, int page, BoomListType type, float y
-    ) {
-        if (Config::get().getBool("universal.compact_lists", false)) {
-            if (type == BoomListType::Level2) {
-                type = BoomListType::Level4;
-            } else if (type == BoomListType::Comment4) {
-                type = BoomListType::Comment2;
-            }
-        }
-        return CustomListView::create(entries, delegate, height, width, page, type, y);
-    }
-};
-
-class $modify(AxisCompactLevelCellHook, LevelCell) {
-    void onClick(CCObject* sender) {
-        if (Config::get().getBool("universal.compact_lists", false) &&
-            m_level && m_level->m_levelType == GJLevelType::Editor) {
-            CCDirector::sharedDirector()->replaceScene(
-                CCTransitionFade::create(0.5f, EditLevelLayer::scene(m_level))
-            );
-            return;
-        }
-        LevelCell::onClick(sender);
-    }
-
-    void loadLocalLevelCell() {
-        LevelCell::loadLocalLevelCell();
-        if (Config::get().getBool("universal.compact_lists", false) && m_mainLayer && m_level) {
-            m_mainLayer->setPositionY(-3.5f);
-            if (auto* lbl = m_mainLayer->getChildByType<cocos2d::CCLabelBMFont>(0)) {
-                if (std::string_view(lbl->getString()) == std::string_view(m_level->m_levelName)) {
-                    lbl->limitLabelWidth(200.0f, 0.6f, 0.01f);
-                }
-            }
-        }
-    }
-};
+// Compact Lists hooks live in src/Hacks/EPL/CompactLists.cpp (EPL-2.0)
 
 // ============================================================================
 // GJListLayer: Transparent Lists
