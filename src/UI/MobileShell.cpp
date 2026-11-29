@@ -793,7 +793,7 @@ protected:
         box->setPosition({width * 0.5f, (h - 2.0f) * 0.5f});
         this->addChild(box, 0);
 
-        auto* cap = makeLbl("Ritmo simulato", 0.44f, kDim, width - 80.0f, "chatFont.fnt");
+        auto* cap = makeLbl("Simulated tempo", 0.44f, kDim, width - 80.0f, "chatFont.fnt");
         cap->setAnchorPoint({0.0f, 0.5f});
         cap->setPosition({8.0f, h - 10.0f});
         this->addChild(cap, 1);
@@ -827,15 +827,15 @@ struct SectionDef {
 
 std::vector<SectionDef> const& sections() {
     static std::vector<SectionDef> const defs = {
-        {"Home",    "Home",             "Accesso rapido e controlli principali", "axis_ic_layout_grid.png"_spr},
-        {"Play",    "Gameplay",         "Sicurezza, Practice e collisioni",      "axis_ic_gamepad_2.png"_spr},
-        {"Speed",   "Speedhack",        "Velocita, TPS e Frame Stepper",         "axis_ic_gauge.png"_spr},
-        {"Bot",     "Bot & Macros",     "Registrazione, replay e libreria",      "axis_ic_bot.png"_spr},
-        {"Look",    "Cosmetic",         "Pulizia visiva e stile player",         "axis_ic_palette.png"_spr},
-        {"Edit",    "Creator",          "Strumenti e limiti editor",             "axis_ic_hammer.png"_spr},
-        {"Bypass",  "Bypass",           "Sblocchi client e restrizioni",         "axis_ic_lock_open.png"_spr},
-        {"UI",      "Interface",        "Tema, animazioni e pulsante FAB",       "axis_ic_settings.png"_spr},
-        {"Touch",   "Touch & Controls", "Widget touch e HUD in gioco",           "axis_ic_timer.png"_spr},
+        {"Home",    "Home",             "Quick access and core controls", "axis_ic_layout_grid.png"_spr},
+        {"Play",    "Gameplay",         "Safety, Practice and collisions",      "axis_ic_gamepad_2.png"_spr},
+        {"Speed",   "Speedhack",        "Speed, TPS and Frame Stepper",         "axis_ic_gauge.png"_spr},
+        {"Bot",     "Bot & Macros",     "Recording, replay and library",      "axis_ic_bot.png"_spr},
+        {"Look",    "Cosmetic",         "Visual cleanup and player style",         "axis_ic_palette.png"_spr},
+        {"Edit",    "Creator",          "Editor tools and limits",             "axis_ic_hammer.png"_spr},
+        {"Bypass",  "Bypass",           "Client unlocks and limits",         "axis_ic_lock_open.png"_spr},
+        {"UI",      "Interface",        "Theme, animations and floating button",       "axis_ic_settings.png"_spr},
+        {"Touch",   "Touch & Controls", "Touch widgets and in-game HUD",           "axis_ic_timer.png"_spr},
     };
     return defs;
 }
@@ -850,69 +850,69 @@ struct CatalogEntry {
 
 std::vector<CatalogEntry> const& catalog() {
     static std::vector<CatalogEntry> const entries = {
-        {"Noclip", "level.noclip", 1, "Ignora le collisioni mortali"},
-        {"Noclip Limits", "level.noclip_limits", 1, "Auto-reset su accuratezza o morti"},
-        {"Show Hitboxes", "level.show_hitboxes", 1, "Collisioni solidi e hazard"},
-        {"Hitboxes on Death", "level.show_hitboxes_on_death", 1, "Hitbox al momento della morte"},
-        {"Hitbox Trail", "level.show_hitboxes_trail", 1, "Scia persistente delle hitbox"},
-        {"Show Layout", "level.show_layout", 4, "Livello in modalita layout"},
-        {"Show Trajectory", "level.show_trajectory", 1, "Traiettoria wave e ship"},
+        {"Noclip", "level.noclip", 1, "Ignore lethal collisions"},
+        {"Noclip Limits", "level.noclip_limits", 1, "Auto reset on accuracy or deaths"},
+        {"Show Hitboxes", "level.show_hitboxes", 1, "Solid and hazard collisions"},
+        {"Hitboxes on Death", "level.show_hitboxes_on_death", 1, "Hitboxes at the moment of death"},
+        {"Hitbox Trail", "level.show_hitboxes_trail", 1, "Persistent hitbox trail"},
+        {"Show Layout", "level.show_layout", 4, "Level in layout mode"},
+        {"Show Trajectory", "level.show_trajectory", 1, "Wave and ship trajectory"},
         {"Click Between Frames", "level.cbf", 1, "Input sub-tick (CBS)"},
-        {"Frame Stepper", "level.frame_stepper", 2, "Avanza un frame alla volta"},
-        {"StartPos Switcher", "level.startpos_switcher", 1, "Scorri gli StartPos"},
-        {"Smart StartPos", "level.smart_startpos", 1, "Ripristina gamemode e speed"},
-        {"Practice Music", "level.practice_music", 1, "Musica originale in Practice"},
-        {"Auto Clicker", "level.auto_clicker", 1, "Click automatico ritmato"},
-        {"Auto Kill", "level.auto_kill", 1, "Reset automatico a una percentuale"},
-        {"Auto Pickup Coins", "level.auto_pickup_coins", 1, "Raccoglie le monete utente"},
-        {"Respawn Time", "level.respawn_time", 1, "Ritardo di respawn personalizzato"},
-        {"Random Seed", "level.random_seed", 1, "Seed fisica bloccata"},
-        {"No Collision", "level.no_collision", 1, "Disattiva categorie di collisione"},
-        {"Hitbox Multiplier", "level.hitbox_multiplier", 1, "Moltiplica le hitbox"},
-        {"Force Platformer", "level.force_platformer", 1, "Forza la modalita platformer"},
-        {"Confirm Exit", "level.confirm_exit", 1, "Chiedi conferma prima di uscire"},
-        {"Speedhack", "speedhack.enabled", 2, "Moltiplicatore velocita motore"},
-        {"Speedhack Audio", "speedhack.audio", 2, "Sincronizza il pitch FMOD"},
-        {"Gameplay Only", "speedhack.gameplay_only", 2, "Solo durante il gameplay"},
-        {"Classic Speedhack", "speedhack.classic", 2, "Modo classico senza pitch"},
-        {"Physics TPS", "display.physics_tps", 2, "Tickrate fisico override"},
-        {"Lock Delta", "display.lock_delta", 2, "Blocca il delta fisico"},
-        {"Macro Playback", "replay.state", 3, "Riproduzione macro"},
-        {"Macro Block Inputs", "replay.block_inputs", 3, "Ignora input durante il replay"},
-        {"Macro Randomness", "replay.allow_randomness", 3, "Consenti varianza fisica"},
-        {"Macro Auto Save", "replay.auto_save", 3, "Salva a fine registrazione"},
-        {"Solid Wave Trail", "cosmetic.solid_wave_trail", 4, "Scia wave solida"},
-        {"No Wave Trail", "cosmetic.no_wave_trail", 4, "Rimuove la scia wave"},
-        {"No Particles", "cosmetic.no_particles", 4, "Rimuove le particelle"},
-        {"No Glow", "cosmetic.no_glow", 4, "Rimuove il glow"},
-        {"No Pulse", "cosmetic.no_pulse", 4, "Disattiva le pulsazioni"},
-        {"No Shaders", "cosmetic.no_shaders", 4, "Disattiva gli shader"},
-        {"Hide Player", "cosmetic.hide_player", 4, "Nasconde il player"},
-        {"Accurate Percentage", "cosmetic.accurate_percentage", 4, "Percentuale precisa"},
-        {"Copy Hack", "creator.copy_hack", 5, "Copia livelli online"},
-        {"Verify Hack", "creator.verify_hack", 5, "Pubblica senza verifica"},
-        {"Level Edit", "creator.level_edit", 5, "Editor su livelli online"},
-        {"Custom Object Bypass", "creator.custom_object_bypass", 5, "Nessun limite Custom Object"},
-        {"Free Scroll", "creator.free_scroll", 5, "Scorri oltre la tela"},
-        {"Hide Grid", "creator.hide_grid", 5, "Nasconde la griglia editor"},
-        {"Smooth Editor Trail", "creator.smooth_editor_trail", 5, "Scia fluida in editor"},
-        {"Unlock Icons", "bypass.unlock_icons", 6, "Sblocca icone e colori"},
-        {"Main Levels", "bypass.main_levels", 6, "Sblocca i livelli ufficiali"},
-        {"Slider Limit", "bypass.slider_limit", 6, "Valori fuori scala"},
-        {"Text Length", "bypass.text_length", 6, "Testi oltre il limite"},
-        {"Anti Kick", "bypass.anti_kick", 6, "Evita kick automatici"},
-        {"Safe Mode", "cheat_safety.safe_mode", 0, "Blocca il salvataggio progressi"},
-        {"Auto Safe Mode", "cheat_safety.auto_safe_mode", 0, "Protezione automatica"},
-        {"FPS Counter", "status.fps", 0, "FPS live nella HUD"},
-        {"CPS Counter", "status.cps", 0, "Click al secondo e totali"},
-        {"Best Run", "status.best_run", 0, "Miglior percentuale sessione"},
-        {"Noclip Accuracy", "status.noclip_accuracy", 0, "Precisione Noclip nella HUD"},
-        {"Macro Status", "status.replay_state", 3, "Stato Bot nella HUD"},
-        {"Hide HUD", "status.hide", 8, "Nasconde tutte le etichette"},
-        {"StartPos Arrows", "level.startpos_switcher.classic_ui", 8, "Frecce touch su schermo"},
-        {"Floating Button", "home.floating_button", 7, "Pulsante flottante Axis"},
-        {"FAB In Gameplay", "home.floating_button.show_in_level", 7, "Mostra il FAB in livello"},
-        {"FAB Allow Drag", "home.floating_button.allow_drag", 7, "Sposta liberamente il FAB"},
+        {"Frame Stepper", "level.frame_stepper", 2, "Step one frame at a time"},
+        {"StartPos Switcher", "level.startpos_switcher", 1, "Cycle through StartPos"},
+        {"Smart StartPos", "level.smart_startpos", 1, "Restores gamemode and speed"},
+        {"Practice Music", "level.practice_music", 1, "Original song in Practice"},
+        {"Auto Clicker", "level.auto_clicker", 1, "Timed automatic clicks"},
+        {"Auto Kill", "level.auto_kill", 1, "Auto reset at a percentage"},
+        {"Auto Pickup Coins", "level.auto_pickup_coins", 1, "Collects user coins"},
+        {"Respawn Time", "level.respawn_time", 1, "Custom respawn delay"},
+        {"Random Seed", "level.random_seed", 1, "Locked physics seed"},
+        {"No Collision", "level.no_collision", 1, "Disable collision categories"},
+        {"Hitbox Multiplier", "level.hitbox_multiplier", 1, "Scales hitboxes"},
+        {"Force Platformer", "level.force_platformer", 1, "Force platformer mode"},
+        {"Confirm Exit", "level.confirm_exit", 1, "Ask before leaving a level"},
+        {"Speedhack", "speedhack.enabled", 2, "Engine speed multiplier"},
+        {"Speedhack Audio", "speedhack.audio", 2, "Syncs the FMOD pitch"},
+        {"Gameplay Only", "speedhack.gameplay_only", 2, "Only during gameplay"},
+        {"Classic Speedhack", "speedhack.classic", 2, "Classic mode without pitch"},
+        {"Physics TPS", "display.physics_tps", 2, "Physics tickrate override"},
+        {"Lock Delta", "display.lock_delta", 2, "Locks the physics delta"},
+        {"Macro Playback", "replay.state", 3, "Macro playback"},
+        {"Macro Block Inputs", "replay.block_inputs", 3, "Ignore input during replay"},
+        {"Macro Randomness", "replay.allow_randomness", 3, "Allow physics variance"},
+        {"Macro Auto Save", "replay.auto_save", 3, "Save when recording ends"},
+        {"Solid Wave Trail", "cosmetic.solid_wave_trail", 4, "Solid wave trail"},
+        {"No Wave Trail", "cosmetic.no_wave_trail", 4, "Removes the wave trail"},
+        {"No Particles", "cosmetic.no_particles", 4, "Removes particles"},
+        {"No Glow", "cosmetic.no_glow", 4, "Removes glow"},
+        {"No Pulse", "cosmetic.no_pulse", 4, "Disable pulsing"},
+        {"No Shaders", "cosmetic.no_shaders", 4, "Disable shaders"},
+        {"Hide Player", "cosmetic.hide_player", 4, "Hides the player"},
+        {"Accurate Percentage", "cosmetic.accurate_percentage", 4, "Accurate percentage"},
+        {"Copy Hack", "creator.copy_hack", 5, "Copy online levels"},
+        {"Verify Hack", "creator.verify_hack", 5, "Publish without verifying"},
+        {"Level Edit", "creator.level_edit", 5, "Edit online levels"},
+        {"Custom Object Bypass", "creator.custom_object_bypass", 5, "No custom object limit"},
+        {"Free Scroll", "creator.free_scroll", 5, "Scroll past the canvas"},
+        {"Hide Grid", "creator.hide_grid", 5, "Hides the editor grid"},
+        {"Smooth Editor Trail", "creator.smooth_editor_trail", 5, "Smooth trail in editor"},
+        {"Unlock Icons", "bypass.unlock_icons", 6, "Unlocks icons and colors"},
+        {"Main Levels", "bypass.main_levels", 6, "Unlocks official levels"},
+        {"Slider Limit", "bypass.slider_limit", 6, "Values past the scale"},
+        {"Text Length", "bypass.text_length", 6, "Text past the limit"},
+        {"Anti Kick", "bypass.anti_kick", 6, "Avoid automatic kicks"},
+        {"Safe Mode", "cheat_safety.safe_mode", 0, "Blocks progress saving"},
+        {"Auto Safe Mode", "cheat_safety.auto_safe_mode", 0, "Automatic protection"},
+        {"FPS Counter", "status.fps", 0, "Live FPS in the HUD"},
+        {"CPS Counter", "status.cps", 0, "Clicks per second and total"},
+        {"Best Run", "status.best_run", 0, "Best percentage this session"},
+        {"Noclip Accuracy", "status.noclip_accuracy", 0, "Noclip accuracy in the HUD"},
+        {"Macro Status", "status.replay_state", 3, "Bot status in the HUD"},
+        {"Hide HUD", "status.hide", 8, "Hides all labels"},
+        {"StartPos Arrows", "level.startpos_switcher.classic_ui", 8, "On-screen touch arrows"},
+        {"Floating Button", "home.floating_button", 7, "Axis floating button"},
+        {"FAB In Gameplay", "home.floating_button.show_in_level", 7, "Show the FAB in levels"},
+        {"FAB Allow Drag", "home.floating_button.allow_drag", 7, "Move the FAB freely"},
     };
     return entries;
 }
@@ -1207,7 +1207,7 @@ void MobileShell::buildTopbar() {
     m_titleLbl->setPosition({contentX(), topY + 16.0f});
     m_mainLayer->addChild(m_titleLbl, 3);
 
-    m_subLbl = makeLbl("Accesso rapido e controlli principali", 0.30f, kDim, 190.0f, "chatFont.fnt");
+    m_subLbl = makeLbl("Quick access and core controls", 0.30f, kDim, 190.0f, "chatFont.fnt");
     m_subLbl->setAnchorPoint({0.0f, 0.5f});
     m_subLbl->setPosition({contentX(), topY + 7.0f});
     m_mainLayer->addChild(m_subLbl, 3);
@@ -1265,7 +1265,7 @@ void MobileShell::buildTopbar() {
         s->setPosition({9.0f, 8.0f});
         pillBg->addChild(s, 1);
     }
-    auto* pillLbl = makeLbl("Cerca...", 0.28f, kDim);
+    auto* pillLbl = makeLbl("Search...", 0.28f, kDim);
     pillLbl->setAnchorPoint({0.0f, 0.5f});
     pillLbl->setPosition({17.0f, 8.0f});
     pillBg->addChild(pillLbl, 1);
@@ -1477,14 +1477,14 @@ void MobileShell::buildHome(ShellGrid& grid) {
 
     // Column 1: Noclip & Safety
     auto* c1 = grid.makeCard("Noclip & Safety", "Core");
-    c1->add(rowToggle(c1->bodyWidth(), "Noclip", "level.noclip", "Ignora collisioni mortali", true, true), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Safe Mode", "cheat_safety.safe_mode", "Blocca i progressi", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Auto Safe Mode", "cheat_safety.auto_safe_mode", "Protezione automatica", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Noclip", "level.noclip", "Ignore lethal collisions", true, true), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Safe Mode", "cheat_safety.safe_mode", "Blocks progress", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Auto Safe Mode", "cheat_safety.auto_safe_mode", "Automatic protection", false, false), 22.0f);
     grid.place(c1);
 
     // Column 2: Speed & Physics
     auto* c2 = grid.makeCard("Speed & Physics", "Engine");
-    c2->add(rowToggle(c2->bodyWidth(), "Speedhack", "speedhack.enabled", "Velocita del motore", false, true), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Speedhack", "speedhack.enabled", "Engine speed", false, true), 22.0f);
     c2->add(rowSlider(c2->bodyWidth(), "Speed", "speedhack.speed", 0.10f, 5.0f, 2, "x", 1.0f), 29.0f);
     c2->add(rowActions(c2->bodyWidth(), {
         {"0.5x", [] { applyFloat("speedhack.speed", 0.5f); }},
@@ -1492,56 +1492,56 @@ void MobileShell::buildHome(ShellGrid& grid) {
         {"1.0x", [] { applyFloat("speedhack.speed", 1.0f); }},
         {"1.5x", [] { applyFloat("speedhack.speed", 1.5f); }}
     }), 19.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "TPS Bypass", "display.physics_tps", "Tickrate fisico", false, true), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "TPS Bypass", "display.physics_tps", "Physics tickrate", false, true), 22.0f);
     c2->add(rowToggle(c2->bodyWidth(), "Click Between Frames", "level.cbf", "Input sub-tick", true, true), 22.0f);
     grid.place(c2);
 
     // Column 3: Visuals
     auto* c3 = grid.makeCard("Visuals", "Render");
-    c3->add(rowToggle(c3->bodyWidth(), "Show Hitboxes", "level.show_hitboxes", "Solidi e hazard", true, true), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Layout Mode", "level.show_layout", "Nasconde decorazioni", true, true), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Trajectory", "level.show_trajectory", "Wave e ship", true, true), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Hide Particles", "cosmetic.no_particles", "Piu FPS stabili", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Show Hitboxes", "level.show_hitboxes", "Solids and hazards", true, true), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Layout Mode", "level.show_layout", "Hides decorations", true, true), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Trajectory", "level.show_trajectory", "Wave and ship", true, true), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Hide Particles", "cosmetic.no_particles", "More stable FPS", false, false), 22.0f);
     grid.place(c3);
 
     // Column 4: Status HUD
     auto* c4 = grid.makeCard("Status HUD", "Overlay");
-    c4->add(rowToggle(c4->bodyWidth(), "FPS Counter", "status.fps", "Frame per secondo", false, false), 22.0f);
-    c4->add(rowToggle(c4->bodyWidth(), "CPS / Clicks", "status.cps", "Click al secondo", false, false), 22.0f);
-    c4->add(rowToggle(c4->bodyWidth(), "Best Run", "status.best_run", "Miglior percentuale", false, false), 22.0f);
-    c4->add(rowToggle(c4->bodyWidth(), "Noclip Accuracy", "status.noclip_accuracy", "Precisione Noclip", false, false), 22.0f);
-    c4->add(rowToggle(c4->bodyWidth(), "Macro Status", "status.replay_state", "Stato Playback/Record", false, false), 22.0f);
+    c4->add(rowToggle(c4->bodyWidth(), "FPS Counter", "status.fps", "Frames per second", false, false), 22.0f);
+    c4->add(rowToggle(c4->bodyWidth(), "CPS / Clicks", "status.cps", "Clicks per second", false, false), 22.0f);
+    c4->add(rowToggle(c4->bodyWidth(), "Best Run", "status.best_run", "Best percentage", false, false), 22.0f);
+    c4->add(rowToggle(c4->bodyWidth(), "Noclip Accuracy", "status.noclip_accuracy", "Noclip accuracy", false, false), 22.0f);
+    c4->add(rowToggle(c4->bodyWidth(), "Macro Status", "status.replay_state", "Playback/Record state", false, false), 22.0f);
     grid.place(c4);
     (void)fullW;
 }
 
 void MobileShell::buildGameplay(ShellGrid& grid) {
     auto* c1 = grid.makeCard("Noclip & Safety", "Protection");
-    c1->add(rowToggle(c1->bodyWidth(), "Noclip", "level.noclip", "Ignora collisioni mortali", true, true), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Noclip Limits", "level.noclip_limits", "Auto reset su limiti", true, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Safe Mode", "cheat_safety.safe_mode", "Impedisce salvataggio", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Auto Safe Mode", "cheat_safety.auto_safe_mode", "Attiva con moduli attivi", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Noclip", "level.noclip", "Ignore lethal collisions", true, true), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Noclip Limits", "level.noclip_limits", "Auto reset on limits", true, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Safe Mode", "cheat_safety.safe_mode", "Prevents saving", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Auto Safe Mode", "cheat_safety.auto_safe_mode", "On when modules are active", false, false), 22.0f);
     grid.place(c1);
 
     auto* c2 = grid.makeCard("Practice & StartPos", "Practice");
-    c2->add(rowToggle(c2->bodyWidth(), "Practice Music", "level.practice_music", "Musica originale", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "StartPos Switcher", "level.startpos_switcher", "Scorri gli StartPos", true, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Smart StartPos", "level.smart_startpos", "Gamemode e speed", true, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Coins in Practice", "level.collect_coins_practice", "Monete in practice", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Practice Music", "level.practice_music", "Original song", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "StartPos Switcher", "level.startpos_switcher", "Cycle through StartPos", true, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Smart StartPos", "level.smart_startpos", "Gamemode and speed", true, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Coins in Practice", "level.collect_coins_practice", "Coins in practice", false, false), 22.0f);
     grid.place(c2);
 
     auto* c3 = grid.makeCard("Hitboxes & Trajectory", "Collision");
-    c3->add(rowToggle(c3->bodyWidth(), "Show Hitboxes", "level.show_hitboxes", "Disegna solide, hazard e player", true, true), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Show on Death", "level.show_hitboxes_on_death", "Hitbox al momento della morte", true, false), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Hitbox Trail", "level.show_hitboxes_trail", "Scia persistente delle hitbox", true, false), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Show Trajectory", "level.show_trajectory", "Simula traiettoria wave e ship", true, true), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Show Triggers", "level.show_triggers", "Evidenzia i trigger", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Show Hitboxes", "level.show_hitboxes", "Draw solids, hazards and player", true, true), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Show on Death", "level.show_hitboxes_on_death", "Hitboxes at the moment of death", true, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Hitbox Trail", "level.show_hitboxes_trail", "Persistent hitbox trail", true, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Show Trajectory", "level.show_trajectory", "Simulates wave and ship trajectory", true, true), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Show Triggers", "level.show_triggers", "Highlight triggers", false, false), 22.0f);
     grid.place(c3, true);
 
     auto* c4 = grid.makeCard("Utility", "Level");
-    c4->add(rowToggle(c4->bodyWidth(), "Auto Clicker", "level.auto_clicker", "Click ritmato", true, true), 22.0f);
-    c4->add(rowToggle(c4->bodyWidth(), "Auto Kill", "level.auto_kill", "Reset a percentuale", true, false), 22.0f);
-    c4->add(rowToggle(c4->bodyWidth(), "Random Seed", "level.random_seed", "Seed fisica", true, false), 22.0f);
+    c4->add(rowToggle(c4->bodyWidth(), "Auto Clicker", "level.auto_clicker", "Timed click", true, true), 22.0f);
+    c4->add(rowToggle(c4->bodyWidth(), "Auto Kill", "level.auto_kill", "Reset at percentage", true, false), 22.0f);
+    c4->add(rowToggle(c4->bodyWidth(), "Random Seed", "level.random_seed", "Physics seed", true, false), 22.0f);
     grid.place(c4);
 
     auto* c5 = grid.makeCard("Confirm Popups", "Safety");
@@ -1553,7 +1553,7 @@ void MobileShell::buildGameplay(ShellGrid& grid) {
 
 void MobileShell::buildSpeed(ShellGrid& grid) {
     auto* c1 = grid.makeCard("Speed Control", "0.10 - 5.00x");
-    c1->add(rowToggle(c1->bodyWidth(), "Speedhack", "speedhack.enabled", "Moltiplicatore velocita", false, true), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Speedhack", "speedhack.enabled", "Speed multiplier", false, true), 22.0f);
     c1->add(rowSlider(c1->bodyWidth(), "Speed Multiplier", "speedhack.speed", 0.10f, 5.0f, 2, "x", 1.0f), 29.0f);
     c1->add(rowActions(c1->bodyWidth(), {
         {"0.25x", [] { applyFloat("speedhack.speed", 0.25f); }},
@@ -1562,21 +1562,21 @@ void MobileShell::buildSpeed(ShellGrid& grid) {
         {"1.00x", [] { applyFloat("speedhack.speed", 1.0f); }}
     }), 19.0f);
     c1->add(rowToggle(c1->bodyWidth(), "Audio Pitch Sync", "speedhack.audio", "Pitch FMOD", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Gameplay Only", "speedhack.gameplay_only", "Solo in livello", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Gameplay Only", "speedhack.gameplay_only", "In level only", false, false), 22.0f);
     grid.place(c1);
 
-    auto* c2 = grid.makeCard("Live Readout", "Metronomo");
+    auto* c2 = grid.makeCard("Live Readout", "Metronome");
     auto* meter = ShellSpeedMeter::create(c2->bodyWidth());
     if (meter) c2->add(meter, 43.0f);
-    c2->add(rowNote(c2->bodyWidth(), "Attiva Speedhack per vedere la variazione", 12.0f), 12.0f);
+    c2->add(rowNote(c2->bodyWidth(), "Enable Speedhack to see the change", 12.0f), 12.0f);
     grid.place(c2);
 
     auto* c3 = grid.makeCard("Tickrate & Frame Stepper", "Physics");
-    c3->add(rowToggle(c3->bodyWidth(), "TPS Bypass", "display.physics_tps", "Sblocca il tickrate fisico", false, true), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "TPS Bypass", "display.physics_tps", "Unlocks the physics tickrate", false, true), 22.0f);
     c3->add(rowSlider(c3->bodyWidth(), "Target TPS", "display.tps", 60.0f, 480.0f, 0, " TPS", 240.0f), 29.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Frame Stepper", "level.frame_stepper", "Avanza un frame alla volta", false, true), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Click Between Frames", "level.cbf", "Risoluzione sub-tick", true, true), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Lock Physics Delta", "display.lock_delta", "Delta fisico stabile", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Frame Stepper", "level.frame_stepper", "Step one frame at a time", false, true), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Click Between Frames", "level.cbf", "Sub-tick resolution", true, true), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Lock Physics Delta", "display.lock_delta", "Stable physics delta", false, false), 22.0f);
     grid.place(c3, true);
 }
 
@@ -1584,7 +1584,7 @@ void MobileShell::buildBot(ShellGrid& grid) {
     auto& cfg = Config::get();
     int state = cfg.getInt("replay.state", 0);
     std::string fileName = cfg.getString("replay.filename", "");
-    if (fileName.empty()) fileName = "Nessuna macro attiva";
+    if (fileName.empty()) fileName = "No active macro";
     size_t inputs = axis::hacks::getRuntimeState().replayEvents.size();
 
     auto* c1 = grid.makeCard("Bot & Transport",
@@ -1593,17 +1593,17 @@ void MobileShell::buildBot(ShellGrid& grid) {
     c1->add(rowNote(c1->bodyWidth(), fmt::format("{} input registrati", inputs), 12.0f), 12.0f);
     c1->add(rowActions(c1->bodyWidth(), {
         {"Macro Studio", [] { MobileUI::get().openXdBotPopup(); }},
-        {"Libreria", [] { MobileUI::get().openXdBotPopup(); }}
+        {"Library", [] { MobileUI::get().openXdBotPopup(); }}
     }), 19.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Block Inputs", "replay.block_inputs", "Ignora input nel replay", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Randomness", "replay.allow_randomness", "Varianza fisica", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Auto-Save", "replay.auto_save", "Salva a fine recording", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Block Inputs", "replay.block_inputs", "Ignore input during replay", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Randomness", "replay.allow_randomness", "Physics variance", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Auto-Save", "replay.auto_save", "Save when recording ends", false, false), 22.0f);
     grid.place(c1);
 
     auto* c2 = grid.makeCard("Macro Library", "GDR");
     auto files = axis::hacks::listReplays();
     if (files.empty()) {
-        c2->add(rowNote(c2->bodyWidth(), "Nessuna macro salvata", 14.0f), 14.0f);
+        c2->add(rowNote(c2->bodyWidth(), "No saved macros", 14.0f), 14.0f);
     } else {
         int shown = 0;
         for (auto const& file : files) {
@@ -1627,7 +1627,7 @@ void MobileShell::buildBot(ShellGrid& grid) {
                 if (axis::hacks::loadReplay(key)) {
                     Config::get().setString("replay.filename", key);
                     Config::get().markDirty();
-                    axis::hacks::showQuickToast(fmt::format("Caricata: {}", key),
+                    axis::hacks::showQuickToast(fmt::format("Loaded: {}", key),
                         axis::hacks::ToastIcon::Success, 0.9f);
                 }
             });
@@ -1639,74 +1639,74 @@ void MobileShell::buildBot(ShellGrid& grid) {
         }
     }
     c2->add(rowActions(c2->bodyWidth(), {
-        {"Apri Studio", [] { MobileUI::get().openXdBotPopup(); }}
+        {"Open Studio", [] { MobileUI::get().openXdBotPopup(); }}
     }), 19.0f);
     grid.place(c2);
 
     auto* c3 = grid.makeCard("Accuracy & Replay", "Sync");
-    c3->add(rowToggle(c3->bodyWidth(), "Macro Status Label", "status.replay_state", "Stato Bot nella HUD", false, false), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Noclip Accuracy Label", "status.noclip_accuracy", "Precisione nella HUD", false, false), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "Best Run Label", "status.best_run", "Miglior run sessione", false, false), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "FPS Label", "status.fps", "FPS nella HUD", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Macro Status Label", "status.replay_state", "Bot status in the HUD", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Noclip Accuracy Label", "status.noclip_accuracy", "Accuracy in the HUD", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "Best Run Label", "status.best_run", "Best run this session", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "FPS Label", "status.fps", "FPS in the HUD", false, false), 22.0f);
     grid.place(c3, true);
 }
 
 void MobileShell::buildCosmetic(ShellGrid& grid) {
     auto* c1 = grid.makeCard("World & Clarity", "Visuals");
-    c1->add(rowToggle(c1->bodyWidth(), "Layout Mode", "level.show_layout", "Massima pulizia", true, true), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Hide Particles", "cosmetic.no_particles", "FPS stabili", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "No Pulse", "cosmetic.no_pulse", "Nessuna pulsazione", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "No Glow", "cosmetic.no_glow", "Nessun glow", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Layout Mode", "level.show_layout", "Maximum cleanup", true, true), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Hide Particles", "cosmetic.no_particles", "Stable FPS", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "No Pulse", "cosmetic.no_pulse", "No pulsing", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "No Glow", "cosmetic.no_glow", "No glow", false, false), 22.0f);
     c1->add(rowToggle(c1->bodyWidth(), "No Shaders", "cosmetic.no_shaders", "Shader off", false, false), 22.0f);
     grid.place(c1);
 
     auto* c2 = grid.makeCard("Player & Trail", "Style");
-    c2->add(rowToggle(c2->bodyWidth(), "Solid Wave Trail", "cosmetic.solid_wave_trail", "Scia solida", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "No Wave Trail", "cosmetic.no_wave_trail", "Rimuove la scia", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Trail Always On", "cosmetic.trail_always_on", "Scia sempre attiva", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Hide Player", "cosmetic.hide_player", "Player invisibile", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Accurate Percentage", "cosmetic.accurate_percentage", "Percentuale precisa", true, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Solid Wave Trail", "cosmetic.solid_wave_trail", "Solid trail", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "No Wave Trail", "cosmetic.no_wave_trail", "Removes the trail", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Trail Always On", "cosmetic.trail_always_on", "Trail always on", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Hide Player", "cosmetic.hide_player", "Invisible player", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Accurate Percentage", "cosmetic.accurate_percentage", "Accurate percentage", true, false), 22.0f);
     grid.place(c2);
 
     auto* c3 = grid.makeCard("Effects", "Extra");
-    c3->add(rowToggle(c3->bodyWidth(), "No Death Effect", "cosmetic.no_death_effect", "Nessun effetto morte", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "No Death Effect", "cosmetic.no_death_effect", "No death effects", false, false), 22.0f);
     c3->add(rowToggle(c3->bodyWidth(), "No Camera Zoom", "cosmetic.no_camera_zoom", "Zoom camera off", false, false), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "No Shake", "cosmetic.no_shake", "Nessuno shake", false, false), 22.0f);
-    c3->add(rowToggle(c3->bodyWidth(), "No Orb Ring", "cosmetic.no_orb_ring", "Nessun anello orb", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "No Shake", "cosmetic.no_shake", "No shake", false, false), 22.0f);
+    c3->add(rowToggle(c3->bodyWidth(), "No Orb Ring", "cosmetic.no_orb_ring", "No orb rings", false, false), 22.0f);
     grid.place(c3);
 }
 
 void MobileShell::buildCreator(ShellGrid& grid) {
     auto* c1 = grid.makeCard("Editor Bypasses", "Unlocks");
-    c1->add(rowToggle(c1->bodyWidth(), "Copy Hack", "creator.copy_hack", "Copia livelli online", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Verify Hack", "creator.verify_hack", "Pubblica senza verifica", false, true), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Level Edit", "creator.level_edit", "Editor su livelli online", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Custom Object Bypass", "creator.custom_object_bypass", "Nessun limite", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Default Song Bypass", "creator.default_song_bypass", "Canzone di default", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Copy Hack", "creator.copy_hack", "Copy online levels", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Verify Hack", "creator.verify_hack", "Publish without verifying", false, true), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Level Edit", "creator.level_edit", "Edit online levels", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Custom Object Bypass", "creator.custom_object_bypass", "No limit", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Default Song Bypass", "creator.default_song_bypass", "Default song", false, false), 22.0f);
     grid.place(c1);
 
     auto* c2 = grid.makeCard("Editor Workspace", "Tools");
-    c2->add(rowToggle(c2->bodyWidth(), "Smooth Editor Trail", "creator.smooth_editor_trail", "Scia fluida", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Free Scroll", "creator.free_scroll", "Oltre la tela", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Hide Grid", "creator.hide_grid", "Nasconde la griglia", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Hide UI", "creator.hide_ui", "Nasconde la UI editor", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Toolbox Bypass", "creator.toolbox_button_bypass", "Pulsante toolbox", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Smooth Editor Trail", "creator.smooth_editor_trail", "Smooth trail", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Free Scroll", "creator.free_scroll", "Beyond the canvas", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Hide Grid", "creator.hide_grid", "Hides the grid", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Hide UI", "creator.hide_ui", "Hides the editor UI", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Toolbox Bypass", "creator.toolbox_button_bypass", "Toolbox button", false, false), 22.0f);
     grid.place(c2);
 }
 
 void MobileShell::buildBypass(ShellGrid& grid) {
     auto* c1 = grid.makeCard("Client Unlocks", "Content");
-    c1->add(rowToggle(c1->bodyWidth(), "Unlock Icons", "bypass.unlock_icons", "Icone, scie e colori", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Main Levels", "bypass.main_levels", "Livelli ufficiali", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Music Unlocker", "bypass.music_unlocker", "Musica personalizzata", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Unlock Shops", "bypass.unlock_shops", "Negozi sbloccati", false, false), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Unlock Vaults", "bypass.unlock_vaults", "Vault sbloccati", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Unlock Icons", "bypass.unlock_icons", "Icons, trails and colors", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Main Levels", "bypass.main_levels", "Official levels", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Music Unlocker", "bypass.music_unlocker", "Custom song", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Unlock Shops", "bypass.unlock_shops", "Shops unlocked", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Unlock Vaults", "bypass.unlock_vaults", "Vaults unlocked", false, false), 22.0f);
     grid.place(c1);
 
     auto* c2 = grid.makeCard("Limits & Protection", "Limits");
-    c2->add(rowToggle(c2->bodyWidth(), "Slider Limit", "bypass.slider_limit", "Valori fuori scala", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Text Length", "bypass.text_length", "Testi lunghi", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Anti Kick", "bypass.anti_kick", "Nessun kick locale", false, true), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Slider Limit", "bypass.slider_limit", "Values past the scale", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Text Length", "bypass.text_length", "Long text", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Anti Kick", "bypass.anti_kick", "No local kick", false, true), 22.0f);
     c2->add(rowToggle(c2->bodyWidth(), "Challenge Level", "bypass.challenge", "Challenge bypass", false, false), 22.0f);
     c2->add(rowToggle(c2->bodyWidth(), "Keymaster", "bypass.keymaster", "Keymaster bypass", false, false), 22.0f);
     grid.place(c2);
@@ -1727,7 +1727,7 @@ void MobileShell::buildInterface(ShellGrid& grid) {
     auto* c1 = grid.makeCard("Theme & Appearance", "Live");
     auto* swatchRow = CCNode::create();
     swatchRow->setContentSize({c1->bodyWidth(), 20.0f});
-    auto* swLbl = makeLbl("Accento", 0.30f, kDim);
+    auto* swLbl = makeLbl("Accent", 0.30f, kDim);
     swLbl->setAnchorPoint({0.0f, 0.5f});
     swLbl->setPosition({0.0f, 10.0f});
     swatchRow->addChild(swLbl, 1);
@@ -1763,22 +1763,22 @@ void MobileShell::buildInterface(ShellGrid& grid) {
         [](float) { MobileUI::get().refreshFloatingButton(); }), 29.0f);
     c2->add(rowSlider(c2->bodyWidth(), "Idle Opacity", "home.floating_button.opacity", 0.10f, 1.0f, 2, "", 1.0f,
         [](float) { MobileUI::get().refreshFloatingButton(); }), 29.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Show Button", "home.floating_button", "Pulsante flottante", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "In Gameplay", "home.floating_button.show_in_level", "Visibile in livello", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "In Editor", "home.floating_button.show_in_editor", "Visibile in editor", false, false), 22.0f);
-    c2->add(rowToggle(c2->bodyWidth(), "Allow Drag", "home.floating_button.allow_drag", "Sposta il pulsante", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Show Button", "home.floating_button", "Floating button", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "In Gameplay", "home.floating_button.show_in_level", "Visible in level", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "In Editor", "home.floating_button.show_in_editor", "Visible in editor", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Allow Drag", "home.floating_button.allow_drag", "Move the button", false, false), 22.0f);
     grid.place(c2);
 
     auto* c3 = grid.makeCard("Panel", "Reset");
     c3->add(rowActions(c3->bodyWidth(), {
-        {"Ripristina tema", [] {
+        {"Reset theme", [] {
             Config::get().setColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
             Config::get().setColor("home.theme.title_accent", {0.0f, 0.898f, 1.0f, 1.0f});
             applyFloat("home.anim_speed", 1.0f);
             applyFloat("interface.panel_opacity", 0.98f);
             Config::get().markDirty();
             MobileUI::get().refreshFloatingButton();
-            axis::hacks::showQuickToast("Tema ripristinato", axis::hacks::ToastIcon::Success, 0.8f);
+            axis::hacks::showQuickToast("Theme reset", axis::hacks::ToastIcon::Success, 0.8f);
         }}
     }), 19.0f);
     grid.place(c3, true);
@@ -1786,14 +1786,14 @@ void MobileShell::buildInterface(ShellGrid& grid) {
 
 void MobileShell::buildControls(ShellGrid& grid) {
     auto* c1 = grid.makeCard("On-Screen Widgets", "Overlay");
-    c1->add(rowToggle(c1->bodyWidth(), "StartPos Arrows", "level.startpos_switcher.classic_ui", "Frecce < > su schermo", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "StartPos Arrows", "level.startpos_switcher.classic_ui", "On-screen < > arrows", false, false), 22.0f);
     c1->add(rowSlider(c1->bodyWidth(), "Widget Scale", "level.startpos_switcher.ui_scale", 0.50f, 1.50f, 2, "x", 1.0f), 29.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Frame Stepper", "level.frame_stepper", "Pulsante +1 frame", false, true), 22.0f);
-    c1->add(rowToggle(c1->bodyWidth(), "Widgets in Editor", "status.show_in_editor", "HUD visibile in editor", false, false), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Frame Stepper", "level.frame_stepper", "+1 frame button", false, true), 22.0f);
+    c1->add(rowToggle(c1->bodyWidth(), "Widgets in Editor", "status.show_in_editor", "HUD visible in editor", false, false), 22.0f);
     grid.place(c1);
 
     auto* c2 = grid.makeCard("Status HUD Labels", "HUD");
-    c2->add(rowToggle(c2->bodyWidth(), "Hide All Labels", "status.hide", "Nasconde tutto", false, false), 22.0f);
+    c2->add(rowToggle(c2->bodyWidth(), "Hide All Labels", "status.hide", "Hides everything", false, false), 22.0f);
     c2->add(rowToggle(c2->bodyWidth(), "FPS", "status.fps", "", false, false), 16.0f);
     c2->add(rowToggle(c2->bodyWidth(), "CPS", "status.cps", "", false, false), 16.0f);
     c2->add(rowToggle(c2->bodyWidth(), "Percentage", "status.percentage", "", false, false), 16.0f);
@@ -1805,7 +1805,7 @@ void MobileShell::buildControls(ShellGrid& grid) {
     c3->add(rowSlider(c3->bodyWidth(), "Scale", "status.scale", 0.30f, 2.0f, 2, "x", 1.0f), 29.0f);
     c3->add(rowSlider(c3->bodyWidth(), "Opacity", "status.opacity", 0.10f, 1.0f, 2, "", 1.0f), 29.0f);
     c3->add(rowActions(c3->bodyWidth(), {
-        {"Apri Macro Studio", [] { MobileUI::get().openXdBotPopup(); }}
+        {"Open Macro Studio", [] { MobileUI::get().openXdBotPopup(); }}
     }), 19.0f);
     grid.place(c3, true);
 }
@@ -1926,7 +1926,7 @@ void MobileShell::openSheet(int kind) {
     head->setPosition({0.0f, panelH - 22.0f});
     panel->addChild(head, 2);
 
-    char const* title = kind == 1 ? "Cerca" : kind == 2 ? "Tema Rapido" : kind == 3 ? "Profili" : "Moduli Attivi";
+    char const* title = kind == 1 ? "Search" : kind == 2 ? "Quick Theme" : kind == 3 ? "Profiles" : "Active Modules";
     auto* titleLbl = makeLbl(title, 0.36f, kText, panelW - 40.0f);
     titleLbl->setAnchorPoint({0.0f, 0.5f});
     titleLbl->setPosition({10.0f, panelH - 11.0f});
@@ -1951,7 +1951,7 @@ void MobileShell::openSheet(int kind) {
     float bodyH = panelH - topReserve - 8.0f;
 
     if (search) {
-        auto* input = TextInput::create(bodyW, "Cerca modulo...");
+        auto* input = TextInput::create(bodyW, "Search modules...");
         if (input) {
             input->setScale(0.66f);
             input->setPosition({bodyW * 0.5f + 8.0f, panelH - topReserve + 8.0f});
@@ -2060,7 +2060,7 @@ void MobileShell::fillSearchSheet(CCNode* body, float w) {
     }
 
     if (shown == 0) {
-        stack->add(rowNote(w, "Nessun modulo trovato", 16.0f), 16.0f);
+        stack->add(rowNote(w, "No modules found", 16.0f), 16.0f);
     }
 
     stack->finalize();
@@ -2088,7 +2088,7 @@ void MobileShell::fillThemeSheet(CCNode* body, float w) {
     auto* swRow = CCNode::create();
     swRow->setAnchorPoint({0.0f, 0.0f});
     swRow->setContentSize({w, 22.0f});
-    auto* lbl = makeLbl("Accento", 0.30f, kDim);
+    auto* lbl = makeLbl("Accent", 0.30f, kDim);
     lbl->setAnchorPoint({0.0f, 0.5f});
     lbl->setPosition({0.0f, 11.0f});
     swRow->addChild(lbl, 1);
@@ -2119,7 +2119,7 @@ void MobileShell::fillThemeSheet(CCNode* body, float w) {
     stack->add(rowSlider(w, "FAB Opacity", "home.floating_button.opacity", 0.10f, 1.0f, 2, "", 1.0f,
         [](float) { MobileUI::get().refreshFloatingButton(); }), 29.0f);
     stack->add(rowActions(w, {
-        {"Ripristina predefiniti", [] {
+        {"Restore defaults", [] {
             Config::get().setColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
             Config::get().setColor("home.theme.title_accent", {0.0f, 0.898f, 1.0f, 1.0f});
             applyFloat("home.anim_speed", 1.0f);
@@ -2128,7 +2128,7 @@ void MobileShell::fillThemeSheet(CCNode* body, float w) {
             applyFloat("home.floating_button.opacity", 1.0f);
             Config::get().markDirty();
             MobileUI::get().refreshFloatingButton();
-            axis::hacks::showQuickToast("Tema ripristinato", axis::hacks::ToastIcon::Success, 0.8f);
+            axis::hacks::showQuickToast("Theme reset", axis::hacks::ToastIcon::Success, 0.8f);
         }}
     }), 19.0f);
 
@@ -2178,7 +2178,7 @@ void MobileShell::applyProfile(int idx) {
     MobileUI::get().refreshFloatingButton();
     this->closeSheet();
     this->refreshChrome();
-    axis::hacks::showQuickToast("Profilo applicato", axis::hacks::ToastIcon::Success, 0.8f);
+    axis::hacks::showQuickToast("Profile applied", axis::hacks::ToastIcon::Success, 0.8f);
 }
 
 void MobileShell::fillProfilesSheet(CCNode* body, float w) {
@@ -2191,9 +2191,9 @@ void MobileShell::fillProfilesSheet(CCNode* body, float w) {
 
     struct Profile { char const* name; char const* desc; };
     static Profile const profiles[] = {
-        {"Legit / Safe",   "Nessun cheat - Safe Mode, CBS, StartPos"},
+        {"Legit / Safe",   "No cheats - Safe Mode, CBS, StartPos"},
         {"Practice",       "Hitbox on Death, Practice Music, 0.75x"},
-        {"Bot / Showcase", "Block Inputs, Solid Wave, FAB visibile"},
+        {"Bot / Showcase", "Block Inputs, Solid Wave, visible FAB"},
         {"Creator",        "Copy Hack, Object Bypass, Smooth Trail"},
     };
 
@@ -2275,7 +2275,7 @@ void MobileShell::fillActiveSheet(CCNode* body, float w) {
         auto* okBg = makeBox(w, 26.0f, blend(kCard, kSuccess, 0.12f));
         okBg->setPosition({w * 0.5f, 13.0f});
         ok->addChild(okBg, 0);
-        auto* okLbl = makeLbl("Nessun modificatore attivo", 0.28f, kSuccess, w - 12.0f);
+        auto* okLbl = makeLbl("No active modifiers", 0.28f, kSuccess, w - 12.0f);
         ok->addChildAtPosition(okLbl, Anchor::Center);
         stack->add(ok, 26.0f, 4.0f);
     } else {
@@ -2294,10 +2294,10 @@ void MobileShell::fillActiveSheet(CCNode* body, float w) {
     }
 
     stack->add(rowActions(w, {
-        {"Disattiva tutti", [] {
+        {"Disable all", [] {
             Config::get().disableAllFlaggedCheats();
             Config::get().markDirty();
-            axis::hacks::showQuickToast("Cheat disattivati", axis::hacks::ToastIcon::Success, 0.8f);
+            axis::hacks::showQuickToast("Cheats disabled", axis::hacks::ToastIcon::Success, 0.8f);
         }}
     }), 19.0f, 4.0f);
 
