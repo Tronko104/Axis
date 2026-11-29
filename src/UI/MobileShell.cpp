@@ -87,7 +87,7 @@ GLubyte panelAlpha() {
 
 cocos2d::CCSprite* makeIcon(std::string const& path, float size, cocos2d::ccColor3B col = {255, 255, 255}) {
     if (path.empty()) return nullptr;
-    auto* spr = cocos2d::CCSprite::create(path);
+    auto* spr = cocos2d::CCSprite::create(path.c_str());
     if (!spr) return nullptr;
     auto sz = spr->getContentSize();
     float maxDim = std::max(sz.width, sz.height);
@@ -931,11 +931,6 @@ bool fuzzyMatch(std::string const& needle, std::string const& hay) {
     }
     return j == n.size();
 }
-
-// ============================================================================
-// Main shell
-// ============================================================================
-class MobileShell;
 
 } // anonymous namespace
 
