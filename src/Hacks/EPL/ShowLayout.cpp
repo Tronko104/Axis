@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: EPL-2.0
 // Copyright (c) EclipseMenu contributors (https://git.eclipse.menu/EclipseMenu/EclipseMenu)
 // Adapted from EclipseMenu: https://git.eclipse.menu/EclipseMenu/EclipseMenu/src/branch/main/src/hacks/Level/LayoutMode.cpp
-// Additional object/layout references: GDH (https://gitlab.com/tobyadd/GDH), Scarlet Utils (https://github.com/Mefistic/scarletutils).
-// Modifications for Axis: added speed/portal/checkpoint exemptions, decoration ID lookup (LayoutModeData.hpp), color channel clearing, and flat ground hook.
+// Modifications for Axis: added speed/portal/checkpoint exemptions, GD ObjectToolbox classification (LayoutModeData.hpp), color channel clearing, and flat ground hook.
 
 #include "ShowLayout.hpp"
 #include "LayoutModeData.hpp"
@@ -20,8 +19,19 @@ bool isSpeedPortalId(int id) {
     return id == 200 || id == 201 || id == 202 || id == 203 || id == 1334;
 }
 
+static bool isNonGameplayHitboxType(GameObjectType type) {
+    return type != GameObjectType::Solid &&
+           type != GameObjectType::Breakable &&
+           type != GameObjectType::Slope &&
+           type != GameObjectType::Hazard &&
+           type != GameObjectType::AnimatedHazard &&
+           type != GameObjectType::CollisionObject;
+}
+
 bool isLayoutDecoration(GameObject* obj) {
     if (!obj) return false;
+    rebuildLayoutIDsFromGD();
+
     int id = obj->m_objectID;
     // Never hide checkpoints (44), startpos (31), special/coin (38), teleport portals (747, 749), or speed portals
     if (id == 44 || id == 31 || id == 38 || id == 747 || id == 749 || isSpeedPortalId(id)) {
@@ -39,11 +49,14 @@ bool isLayoutDecoration(GameObject* obj) {
         return true;
     }
 #endif
+    if (typeinfo_cast<TextGameObject*>(obj) || typeinfo_cast<LabelGameObject*>(obj)) {
+        return true;
+    }
     if (obj->m_objectType == GameObjectType::Decoration ||
         obj->m_isDecoration ||
         obj->m_isDecoration2 ||
         obj->m_isNoTouch ||
-        kLayoutDecoIDs.contains(id)) {
+        (isNonGameplayHitboxType(obj->m_objectType) && kLayoutDecoIDs.contains(id))) {
         return true;
     }
     return false;
@@ -82,7 +95,11 @@ bool applyShowLayoutOnAddObject(GameObject* obj, bool& outLayoutIsDeco) {
     if (!obj || !Config::get().fast().showLayout) {
         return false;
     }
-    if (kLayoutFilterIDs.contains(obj->m_objectID)) {
+    rebuildLayoutIDsFromGD();
+
+    if (kLayoutFilterIDs.contains(obj->m_objectID) ||
+        obj->m_objectType == GameObjectType::EnterEffectObject ||
+        typeinfo_cast<EnterEffectObject*>(obj) != nullptr) {
         obj->m_isHide = true;
         return true;
     }
