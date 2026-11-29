@@ -1,310 +1,270 @@
 #include "Theme.hpp"
+#include "DashboardUI.hpp"
+#include "Menu.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/KeybindManager.hpp"
 #include "../Core/Localisation.hpp"
+#include "../Hacks/Hacks.hpp"
+
+#include <fmt/format.h>
+#include <imgui_internal.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <imgui_internal.h>
+#include <cstdio>
+#include <string>
+#include <unordered_map>
 
 namespace axis::ui {
 
-using axis::core::Config;
-using axis::core::KeybindManager;
-using axis::core::Localisation;
+using core::Config;
 
 namespace {
 
-ImVec4 getAccentColor() {
-    auto c = Config::get().getColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
-    return ImVec4(c[0], c[1], c[2], c[3]);
-}
+bool g_searchProbe = false;
+int g_probeMatches = 0;
+std::unordered_map<ImGuiID, float> g_switchAnim;
 
-ImVec4 getTitleAccentColor() {
-    auto c = Config::get().getColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
-    return ImVec4(c[0], c[1], c[2], c[3]);
-}
-
-ImVec4 getWindowBgColor() {
-    auto c = Config::get().getColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
-    return ImVec4(c[0], c[1], c[2], c[3]);
-}
-
-ImVec4 getNormalTextColor() {
-    if (Config::get().getBool("home.theme.dark_text", false)) {
-        return ImVec4(0.12f, 0.12f, 0.16f, 1.0f);
+std::string toLowerCopy(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(std::tolower(c)));
     }
-    return ImVec4(0.84f, 0.84f, 0.88f, 1.0f);
+    return out;
 }
 
-ImU32 toU32(ImVec4 c, float alphaMult = 1.0f) {
-    c.w *= ImGui::GetStyle().Alpha * alphaMult;
-    return ImGui::ColorConvertFloat4ToU32(c);
+float getUiScale() {
+    float s = Config::get().getFloat("home.scale", 1.0f);
+    return std::clamp(s, 0.5f, 2.5f);
 }
 
-float getEffectiveScale() {
-    auto& io = ImGui::GetIO();
-    float userScale = Config::get().getFloat("home.scale", 1.0f);
-    float rawResScale = (io.DisplaySize.x > 0.0f) ? (io.DisplaySize.x / 1920.0f) : 1.0f;
-    return std::clamp(rawResScale * userScale, 0.45f, 2.5f);
+ImU32 lerpColor(ImU32 a, ImU32 b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    ImVec4 va = ImGui::ColorConvertU32ToFloat4(a);
+    ImVec4 vb = ImGui::ColorConvertU32ToFloat4(b);
+    return ImGui::ColorConvertFloat4ToU32(ImVec4(
+        va.x + (vb.x - va.x) * t,
+        va.y + (vb.y - va.y) * t,
+        va.z + (vb.z - va.z) * t,
+        va.w + (vb.w - va.w) * t
+    ));
 }
 
-bool containsCaseInsensitive(std::string_view haystack, std::string_view needle) {
-    if (needle.empty()) return false;
-    if (needle.size() > haystack.size()) return false;
-    for (size_t i = 0; i <= haystack.size() - needle.size(); ++i) {
-        bool ok = true;
-        for (size_t j = 0; j < needle.size(); ++j) {
-            if (std::tolower(static_cast<unsigned char>(haystack[i + j])) !=
-                std::tolower(static_cast<unsigned char>(needle[j]))) {
-                ok = false;
-                break;
-            }
-        }
-        if (ok) return true;
+float animateSwitch(ImGuiID id, bool targetOn) {
+    float& cur = g_switchAnim[id];
+    if (cur == 0.0f && targetOn && g_switchAnim.find(id) == g_switchAnim.end()) {
+        cur = 1.0f;
     }
-    return false;
+    float target = targetOn ? 1.0f : 0.0f;
+    float dt = std::min(0.05f, ImGui::GetIO().DeltaTime);
+    cur += (target - cur) * std::min(1.0f, dt * 15.0f);
+    if (std::abs(target - cur) < 0.005f) cur = target;
+    return cur;
 }
 
-void drawActiveGradientAndBar(ImVec2 minPt, ImVec2 maxPt, bool active, float scale, bool drawRightBar = true) {
-    auto* dl = ImGui::GetWindowDrawList();
-    ImVec4 accent = getAccentColor();
-    ImVec4 bg = getWindowBgColor();
+void drawPillSwitch(ImDrawList* dl, ImVec2 topLeft, float scale, float animT, bool hovered) {
+    float swW = 38.0f * scale;
+    float swH = 20.0f * scale;
+    ImVec2 pMax(topLeft.x + swW, topLeft.y + swH);
 
-    if (active) {
-        // Active row gradient: subtle accent tint on left fading into stronger accent on right
-        ImVec4 leftTint(
-            bg.x * 0.94f + accent.x * 0.06f,
-            bg.y * 0.94f + accent.y * 0.06f,
-            bg.z * 0.94f + accent.z * 0.06f,
-            1.0f
-        );
-        ImVec4 rightTint(
-            bg.x * 0.70f + accent.x * 0.30f,
-            bg.y * 0.70f + accent.y * 0.30f,
-            bg.z * 0.70f + accent.z * 0.30f,
-            1.0f
-        );
-        dl->AddRectFilledMultiColor(
-            minPt, maxPt,
-            toU32(leftTint), toU32(rightTint),
-            toU32(rightTint), toU32(leftTint)
-        );
-    }
+    ImU32 offCol = hovered ? dash::shiftBrightness({0.18f, 0.18f, 0.21f, 1.0f}, 8, 8, 10) : dash::borderCol();
+    ImU32 onCol = hovered ? dash::accentCol() : dash::accentDimCol();
+    ImU32 trackCol = lerpColor(offCol, onCol, animT);
 
-    if (drawRightBar) {
-        ImVec4 barCol = active ? accent : ImVec4(0.24f, 0.24f, 0.30f, 0.75f);
-        float barW = std::max(1.5f, 2.5f * scale);
-        dl->AddRectFilled(
-            ImVec2(maxPt.x - barW - 1.0f, minPt.y + 1.0f),
-            ImVec2(maxPt.x - 1.0f, maxPt.y - 1.0f),
-            toU32(barCol)
-        );
-    }
+    dl->AddRectFilled(topLeft, pMax, trackCol, swH * 0.5f);
 
-    if (active && Config::get().getBool("home.indicator_dot", false)) {
-        dl->AddCircleFilled(
-            ImVec2(maxPt.x - 8.0f * scale, (minPt.y + maxPt.y) * 0.5f),
-            2.2f * scale,
-            toU32(accent)
-        );
-    }
+    float knobR = 7.5f * scale;
+    float pad = 2.5f * scale;
+    float knobX = topLeft.x + pad + knobR + animT * (swW - 2.0f * (pad + knobR));
+    float knobY = topLeft.y + swH * 0.5f;
+    dl->AddCircleFilled(ImVec2(knobX, knobY), knobR, IM_COL32(255, 255, 255, 255), 16);
 }
 
-void drawCornerTriangle(ImVec2 minPt, ImVec2 maxPt, ImVec4 col, float scale) {
-    float pad = std::max(1.5f, 2.8f * scale);
-    float bottom = maxPt.y - pad;
-    float top = minPt.y + pad + 1.5f * scale;
-    float right = maxPt.x - pad;
-    float side = std::max(3.5f * scale, bottom - top);
-    float left = right - side;
-    ImGui::GetWindowDrawList()->AddTriangleFilled(
-        ImVec2(right, top),
-        ImVec2(left, bottom),
-        ImVec2(right, bottom),
-        toU32(col)
-    );
-}
-
-void drawVectorStar(ImDrawList* dl, ImVec2 center, float outerR, ImU32 col) {
-    float innerR = outerR * 0.44f;
+void drawStarBadge(ImDrawList* dl, ImVec2 center, float r, ImU32 col) {
     ImVec2 pts[10];
-    constexpr float kPi = 3.14159265358979323846f;
     for (int i = 0; i < 10; ++i) {
-        float angle = -kPi * 0.5f + static_cast<float>(i) * (kPi / 5.0f);
-        float r = (i % 2 == 0) ? outerR : innerR;
-        pts[i] = ImVec2(center.x + std::cos(angle) * r, center.y + std::sin(angle) * r);
+        float a = static_cast<float>(i) * 0.62831853f - 1.5707963f;
+        float rad = (i % 2 == 0) ? r : r * 0.44f;
+        pts[i] = ImVec2(center.x + std::cos(a) * rad, center.y + std::sin(a) * rad);
     }
-    for (int i = 0; i < 10; ++i) {
-        dl->AddTriangleFilled(center, pts[i], pts[(i + 1) % 10], col);
+    dl->AddConvexPolyFilled(pts, 10, col);
+}
+
+std::string elideToWidth(ImFont* font, float fontSize, const std::string& text, float maxW) {
+    if (!font || text.empty() || maxW <= 12.0f) return "";
+    ImVec2 full = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, text.c_str());
+    if (full.x <= maxW) return text;
+    std::string ellipsis = "...";
+    ImVec2 ell = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, ellipsis.c_str());
+    float avail = maxW - ell.x;
+    if (avail <= 8.0f) return "";
+    size_t keep = text.size();
+    while (keep > 0) {
+        std::string sub = text.substr(0, keep);
+        if (font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, sub.c_str()).x <= avail) {
+            return sub + ellipsis;
+        }
+        --keep;
+    }
+    return "";
+}
+
+void drawToggleTextBlock(ImDrawList* dl, ImVec2 p, float maxTextW, float rowH, float scale,
+                         const char* label, const std::string& subTip, bool value, bool isFav) {
+    ImFont* font = ImGui::GetFont();
+    float baseSize = ImGui::GetFontSize();
+    float smallSize = std::max(10.0f, baseSize * 0.80f);
+
+    ImU32 titleCol = value ? dash::accentCol() : dash::textCol();
+    std::string titleFitted = elideToWidth(font, baseSize, label, isFav ? (maxTextW - 14.0f * scale) : maxTextW);
+    if (titleFitted.empty()) titleFitted = label;
+
+    if (!subTip.empty()) {
+        float totalH = baseSize + smallSize * 1.1f;
+        float yTop = p.y + (rowH - totalH) * 0.5f;
+        dl->AddText(font, baseSize, ImVec2(p.x, yTop), titleCol, titleFitted.c_str());
+        if (isFav) {
+            float tw = font->CalcTextSizeA(baseSize, FLT_MAX, 0.0f, titleFitted.c_str()).x;
+            drawStarBadge(dl, ImVec2(p.x + tw + 8.0f * scale, yTop + baseSize * 0.5f), 4.0f * scale, dash::kColWarning);
+        }
+        std::string subFitted = elideToWidth(font, smallSize, subTip, maxTextW);
+        if (!subFitted.empty()) {
+            dl->AddText(font, smallSize, ImVec2(p.x, yTop + baseSize + 1.0f * scale), dash::textDimCol(), subFitted.c_str());
+        }
+    } else {
+        float yMid = p.y + (rowH - baseSize) * 0.5f;
+        dl->AddText(font, baseSize, ImVec2(p.x, yMid), titleCol, titleFitted.c_str());
+        if (isFav) {
+            float tw = font->CalcTextSizeA(baseSize, FLT_MAX, 0.0f, titleFitted.c_str()).x;
+            drawStarBadge(dl, ImVec2(p.x + tw + 8.0f * scale, yMid + baseSize * 0.5f), 4.0f * scale, dash::kColWarning);
+        }
     }
 }
 
-ImVec2 computeClampedPopupPos(ImVec2 anchorRightTop, float scale) {
-    auto displaySize = ImGui::GetIO().DisplaySize;
-    float approxPopupW = 200.0f * scale;
-    float x = anchorRightTop.x - 2.0f * scale;
-    if (displaySize.x > 0.0f && x + approxPopupW > displaySize.x) {
-        x = std::max(4.0f, displaySize.x - approxPopupW - 4.0f);
+void drawRowDivider(ImDrawList* dl, ImVec2 p, float w, float rowH) {
+    dl->AddLine(ImVec2(p.x, p.y + rowH - 1.0f), ImVec2(p.x + w, p.y + rowH - 1.0f),
+                IM_COL32(255, 255, 255, 10), 1.0f);
+}
+
+std::string resolveTip(const std::string& tipKey) {
+    if (tipKey.empty()) return "";
+    std::string tip = core::Localisation::get().tip(tipKey);
+    if (tip == tipKey) return "";
+    // Collapse newlines so inline subtitle remains crisp
+    for (char& ch : tip) {
+        if (ch == '\n' || ch == '\r') ch = ' ';
     }
-    float y = anchorRightTop.y;
-    if (displaySize.y > 0.0f && y > displaySize.y - 80.0f * scale) {
-        y = std::max(4.0f, displaySize.y - 120.0f * scale);
+    return tip;
+}
+
+void handleFavoriteRightClick(const std::string& configKey, const char* label) {
+    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !configKey.empty()) {
+        Config::get().toggleFavorite(configKey, label);
+        bool pinned = Config::get().isFavorite(configKey);
+        hacks::showQuickToast(
+            fmt::format("{} {}", label, pinned ? "pinned to Favorites" : "removed from Favorites"),
+            hacks::ToastIcon::Info, 0.65f);
     }
-    return ImVec2(x, y);
 }
 
 } // namespace
 
-void Theme::drawCornerArrow(ImVec2 minPt, ImVec2 maxPt, float scale) {
-    drawCornerTriangle(minPt, maxPt, ImVec4(0.459f, 0.447f, 0.506f, 1.0f), scale);
+void Theme::setSearchProbe(bool enabled) {
+    g_searchProbe = enabled;
+    if (enabled) g_probeMatches = 0;
+}
+
+bool Theme::isSearchProbing() {
+    return g_searchProbe;
+}
+
+int Theme::probeMatchCount() {
+    return g_probeMatches;
 }
 
 void Theme::applyStyle(float scale) {
-    auto& style = ImGui::GetStyle();
-    style = ImGuiStyle();
-
-    style.WindowPadding = ImVec2(3.0f, 3.0f);
-    style.WindowRounding = 2.0f;
-    style.WindowBorderSize = 1.0f;
-    style.WindowMinSize = ImVec2(24.0f, 14.0f);
-    style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
-    style.WindowMenuButtonPosition = ImGuiDir_Left;
-
-    style.FramePadding = ImVec2(4.0f, 1.5f);
-    style.FrameRounding = 1.5f;
-    style.FrameBorderSize = 0.0f;
-
-    style.PopupRounding = 2.0f;
-    style.PopupBorderSize = 1.0f;
-
-    style.ItemSpacing = ImVec2(2.0f, 1.0f);
-    style.ItemInnerSpacing = ImVec2(3.0f, 1.5f);
-    style.IndentSpacing = 12.0f;
-    style.ScrollbarSize = 5.0f;
-    style.ScrollbarRounding = 2.0f;
-    style.GrabMinSize = 6.0f;
-    style.GrabRounding = 1.5f;
-
-    style.ScaleAllSizes(scale);
-
-    ImVec4 accent = getAccentColor();
-    ImVec4 titleAccent = getTitleAccentColor();
-    ImVec4 winBg = getWindowBgColor();
-    bool darkText = Config::get().getBool("home.theme.dark_text", false);
-
-    auto& colors = style.Colors;
-    colors[ImGuiCol_WindowBg] = winBg;
-    colors[ImGuiCol_ChildBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    colors[ImGuiCol_PopupBg] = ImVec4(winBg.x * 0.96f, winBg.y * 0.96f, winBg.z * 0.96f, 0.98f);
-    colors[ImGuiCol_Border] = ImVec4(0.06f, 0.06f, 0.09f, 0.95f);
-    colors[ImGuiCol_BorderShadow] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-
-    colors[ImGuiCol_TitleBg] = titleAccent;
-    colors[ImGuiCol_TitleBgActive] = titleAccent;
-    colors[ImGuiCol_TitleBgCollapsed] = titleAccent;
-
-    colors[ImGuiCol_Text] = darkText ? ImVec4(0.10f, 0.10f, 0.14f, 1.0f) : ImVec4(0.91f, 0.91f, 0.94f, 1.0f);
-    colors[ImGuiCol_TextDisabled] = ImVec4(0.54f, 0.54f, 0.60f, 1.0f);
-
-    colors[ImGuiCol_FrameBg] = ImVec4(winBg.x * 0.68f, winBg.y * 0.68f, winBg.z * 0.72f, 1.0f);
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(winBg.x * 0.85f + 0.03f, winBg.y * 0.85f + 0.03f, winBg.z * 0.88f + 0.04f, 1.0f);
-    colors[ImGuiCol_FrameBgActive] = ImVec4(winBg.x * 0.95f + 0.05f, winBg.y * 0.95f + 0.05f, winBg.z * 0.98f + 0.06f, 1.0f);
-
-    colors[ImGuiCol_Button] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    colors[ImGuiCol_ButtonHovered] = ImVec4(1.0f, 1.0f, 1.0f, 0.07f);
-    colors[ImGuiCol_ButtonActive] = ImVec4(accent.x, accent.y, accent.z, 0.18f);
-
-    colors[ImGuiCol_Header] = accent;
-    colors[ImGuiCol_HeaderHovered] = accent;
-    colors[ImGuiCol_HeaderActive] = accent;
-    colors[ImGuiCol_CheckMark] = accent;
-    colors[ImGuiCol_SliderGrab] = accent;
-    colors[ImGuiCol_SliderGrabActive] = accent;
-
-    colors[ImGuiCol_ScrollbarBg] = ImVec4(winBg.x * 0.60f, winBg.y * 0.60f, winBg.z * 0.65f, 1.0f);
-    colors[ImGuiCol_ScrollbarGrab] = ImVec4(accent.x * 0.55f, accent.y * 0.55f, accent.z * 0.55f, 0.85f);
-    colors[ImGuiCol_ScrollbarGrabHovered] = accent;
-    colors[ImGuiCol_ScrollbarGrabActive] = accent;
+    dash::applyDashboardStyle(scale);
 }
 
 bool Theme::isSearchMatch(const std::string& label, std::string& outQuery) {
     outQuery = Config::get().getString("home.search", "");
-    if (outQuery.empty()) return false;
-    return containsCaseInsensitive(label, outQuery);
+    bool match = true;
+    if (!outQuery.empty()) {
+        std::string lowLabel = toLowerCopy(label);
+        std::string lowQuery = toLowerCopy(outQuery);
+        match = (lowLabel.find(lowQuery) != std::string::npos);
+    }
+    if (g_searchProbe) {
+        if (match) ++g_probeMatches;
+        return false; // Dry run only: never submit ImGui widgets during probe
+    }
+    return match;
 }
 
-void Theme::drawTooltip(const std::string& tipKey) {
-    if (tipKey.empty()) return;
+void Theme::drawTooltip(const std::string& tipText) {
+    if (tipText.empty()) return;
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-        std::string text = Localisation::get().tip(tipKey);
-        if (text.empty()) text = tipKey;
-        if (!text.empty()) {
-            ImGui::BeginTooltip();
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22.0f);
-            ImGui::TextUnformatted(text.c_str());
-            ImGui::PopTextWrapPos();
-            ImGui::EndTooltip();
-        }
+        ImGui::SetTooltip("%s", tipText.c_str());
     }
+}
+
+void Theme::drawCornerArrow(ImVec2 minPt, ImVec2 maxPt, float scale) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float sz = 5.0f * scale;
+    ImVec2 c((minPt.x + maxPt.x) * 0.5f, (minPt.y + maxPt.y) * 0.5f);
+    dl->AddTriangleFilled(
+        ImVec2(c.x - sz * 0.5f, c.y - sz * 0.35f),
+        ImVec2(c.x + sz * 0.5f, c.y - sz * 0.35f),
+        ImVec2(c.x, c.y + sz * 0.45f),
+        dash::textDimCol());
 }
 
 bool Theme::toggle(const char* label, const std::string& configKey, const std::string& tipKey, float width) {
-    float scale = getEffectiveScale();
-    bool& value = Config::get().refBool(configKey, false);
+    std::string q;
+    if (!isSearchMatch(label, q)) return false;
 
-    std::string query;
-    bool matched = isSearchMatch(label, query);
-    bool searching = !query.empty();
+    float scale = getUiScale();
+    float avail = ImGui::GetContentRegionAvail().x;
+    float w = (width > 0.0f) ? width : avail;
+    std::string subTip = resolveTip(tipKey);
+    float rowH = (!subTip.empty() && w > 170.0f * scale) ? (40.0f * scale) : (32.0f * scale);
 
-    float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
-    ImVec2 curScreen = ImGui::GetCursorScreenPos();
-    float h = ImGui::GetFrameHeight();
+    bool value = Config::get().getBool(configKey, false);
+    bool isFav = Config::get().isFavorite(configKey);
 
-    // Pre-draw active gradient background so button text renders cleanly over it
-    drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + w, curScreen.y + h), value, scale, true);
+    ImGui::PushID(configKey.c_str());
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton("##tgl", ImVec2(w, rowH));
+    bool hovered = ImGui::IsItemHovered();
+    ImGuiID animId = ImGui::GetID("##tgl_anim");
+    float animT = animateSwitch(animId, value);
 
-    ImVec4 accent = getAccentColor();
-    ImVec4 textCol;
-    if (searching) {
-        if (matched) {
-            textCol = value ? accent : (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        } else {
-            textCol = value ? ImVec4(accent.x, accent.y, accent.z, 0.42f) : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
-        }
-    } else {
-        textCol = value ? accent : getNormalTextColor();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (hovered) {
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH - 1.0f), IM_COL32(255, 255, 255, 7), 6.0f * scale);
     }
 
-    ImGui::PushStyleColor(ImGuiCol_Text, textCol);
-    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    float swW = 38.0f * scale;
+    float swH = 20.0f * scale;
+    float textMaxW = std::max(24.0f, w - swW - 14.0f * scale);
+    drawToggleTextBlock(dl, ImVec2(p.x + 2.0f * scale, p.y), textMaxW, rowH, scale,
+                        label, (w > 170.0f * scale) ? subTip : std::string(), value, isFav);
+    drawPillSwitch(dl, ImVec2(p.x + w - swW, p.y + (rowH - swH) * 0.5f), scale, animT, hovered);
+    drawRowDivider(dl, p, w, rowH);
 
-    std::string btnId = fmt::format("{}##{}", label, configKey);
-    bool clicked = ImGui::Button(btnId.c_str(), ImVec2(w, h));
-
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
+    handleFavoriteRightClick(configKey, label);
+    drawTooltip(subTip);
 
     if (clicked) {
-        if (!KeybindManager::get().handleHackClick(configKey, label)) {
+        if (!core::KeybindManager::get().handleHackClick(configKey, label)) {
             value = !value;
-            Config::get().markAttemptCheated();
+            Config::get().setBool(configKey, value);
             Config::get().markDirty();
         }
     }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-        Config::get().toggleFavorite(configKey, label);
-    }
-    if (Config::get().isFavorite(configKey)) {
-        drawVectorStar(
-            ImGui::GetWindowDrawList(),
-            ImVec2(curScreen.x + w - 10.5f * scale, curScreen.y + h * 0.5f),
-            3.6f * scale,
-            toU32(ImVec4(1.0f, 0.84f, 0.28f, 0.95f))
-        );
-    }
 
-    drawTooltip(tipKey);
+    ImGui::PopID();
     return clicked;
 }
 
@@ -314,85 +274,91 @@ bool Theme::toggleWithPopup(
     const std::string& tipKey,
     const std::function<void()>& popupContent
 ) {
-    float scale = getEffectiveScale();
-    bool& value = Config::get().refBool(configKey, false);
+    std::string q;
+    if (!isSearchMatch(label, q)) return false;
 
-    std::string query;
-    bool matched = isSearchMatch(label, query);
-    bool searching = !query.empty();
+    float scale = getUiScale();
+    float w = ImGui::GetContentRegionAvail().x;
+    std::string subTip = resolveTip(tipKey);
+    float rowH = (!subTip.empty() && w > 170.0f * scale) ? (40.0f * scale) : (32.0f * scale);
 
-    float totalW = ImGui::GetContentRegionAvail().x;
-    float arrowW = std::max(14.0f * scale, totalW * 0.11f);
-    float btnW = totalW - arrowW;
-    float h = ImGui::GetFrameHeight();
+    bool value = Config::get().getBool(configKey, false);
+    bool isFav = Config::get().isFavorite(configKey);
 
-    ImVec2 curScreen = ImGui::GetCursorScreenPos();
-    drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + totalW, curScreen.y + h), value, scale, true);
+    ImGui::PushID(configKey.c_str());
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float swW = 38.0f * scale;
+    float swH = 20.0f * scale;
+    float gearW = 24.0f * scale;
+    float gearGap = 6.0f * scale;
 
-    ImVec4 accent = getAccentColor();
-    ImVec4 textCol;
-    if (searching) {
-        if (matched) {
-            textCol = value ? accent : (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        } else {
-            textCol = value ? ImVec4(accent.x, accent.y, accent.z, 0.42f) : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
-        }
-    } else {
-        textCol = value ? accent : getNormalTextColor();
-    }
-
-    ImGui::PushStyleColor(ImGuiCol_Text, textCol);
-    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, ImGui::GetStyle().ItemSpacing.y));
-
-    std::string btnId = fmt::format("{}##{}", label, configKey);
-    bool clicked = ImGui::Button(btnId.c_str(), ImVec2(btnW, h));
-
-    if (clicked) {
-        if (!KeybindManager::get().handleHackClick(configKey, label)) {
-            value = !value;
-            Config::get().markAttemptCheated();
-            Config::get().markDirty();
-        }
-    }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-        Config::get().toggleFavorite(configKey, label);
-    }
-    if (Config::get().isFavorite(configKey)) {
-        drawVectorStar(
-            ImGui::GetWindowDrawList(),
-            ImVec2(curScreen.x + btnW - 7.0f * scale, curScreen.y + h * 0.5f),
-            3.6f * scale,
-            toU32(ImVec4(1.0f, 0.84f, 0.28f, 0.95f))
-        );
-    }
-    drawTooltip(tipKey);
+    float leftW = std::max(30.0f, w - swW - gearW - gearGap);
+    bool leftClick = ImGui::InvisibleButton("##tgl_main", ImVec2(leftW, rowH));
+    bool leftHovered = ImGui::IsItemHovered();
+    handleFavoriteRightClick(configKey, label);
+    drawTooltip(subTip);
 
     ImGui::SameLine(0.0f, 0.0f);
-    std::string arrowId = fmt::format("##arrow_{}", configKey);
-    bool openPopup = ImGui::Button(arrowId.c_str(), ImVec2(arrowW, h));
-
-    ImVec2 arrowMin = ImGui::GetItemRectMin();
-    ImVec2 arrowMax = ImGui::GetItemRectMax();
-    ImVec4 triCol = value ? ImVec4(0.88f, 0.88f, 0.92f, 1.0f) : ImVec4(0.459f, 0.447f, 0.506f, 1.0f);
-    drawCornerTriangle(arrowMin, arrowMax, triCol, scale);
-
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor();
-
-    std::string popupName = fmt::format("##popup_{}", configKey);
-    if (openPopup) {
-        ImGui::OpenPopup(popupName.c_str());
-        ImGui::SetNextWindowPos(computeClampedPopupPos(ImVec2(arrowMax.x, arrowMin.y), scale), ImGuiCond_Appearing);
+    ImVec2 gearPos = ImGui::GetCursorScreenPos();
+    bool gearClick = ImGui::InvisibleButton("##tgl_opts", ImVec2(gearW, rowH));
+    bool gearHovered = ImGui::IsItemHovered();
+    if (gearHovered) {
+        ImGui::SetTooltip("Configure %s", label);
     }
 
-    ImGui::SetNextWindowSizeConstraints(ImVec2(175.0f * scale, 0.0f), ImVec2(330.0f * scale, 430.0f * scale));
-    if (ImGui::BeginPopup(popupName.c_str())) {
+    ImGui::SameLine(0.0f, gearGap);
+    ImVec2 swAreaPos = ImGui::GetCursorScreenPos();
+    bool swClick = ImGui::InvisibleButton("##tgl_sw", ImVec2(swW, rowH));
+    bool swHovered = ImGui::IsItemHovered();
+    handleFavoriteRightClick(configKey, label);
+
+    bool anyHover = leftHovered || swHovered;
+    ImGuiID animId = ImGui::GetID("##tgl_anim");
+    float animT = animateSwitch(animId, value);
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (anyHover) {
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH - 1.0f), IM_COL32(255, 255, 255, 7), 6.0f * scale);
+    }
+
+    drawToggleTextBlock(dl, ImVec2(p.x + 2.0f * scale, p.y), std::max(24.0f, leftW - 6.0f * scale),
+                        rowH, scale, label, (w > 170.0f * scale) ? subTip : std::string(), value, isFav);
+
+    // Gear icon button
+    float gBox = 20.0f * scale;
+    ImVec2 gMin(gearPos.x + (gearW - gBox) * 0.5f, gearPos.y + (rowH - gBox) * 0.5f);
+    ImVec2 gMax(gMin.x + gBox, gMin.y + gBox);
+    dl->AddRectFilled(gMin, gMax, gearHovered ? dash::cardHoverCol() : dash::cardCol(), 6.0f * scale);
+    dl->AddRect(gMin, gMax, gearHovered ? dash::accentDimCol() : dash::borderCol(), 6.0f * scale);
+    dash::drawIcon(dl, dash::IconGear, ImVec2((gMin.x + gMax.x) * 0.5f, (gMin.y + gMax.y) * 0.5f),
+                   12.0f * scale, gearHovered ? dash::accentCol() : dash::textDimCol());
+
+    // Pill switch
+    drawPillSwitch(dl, ImVec2(swAreaPos.x, swAreaPos.y + (rowH - swH) * 0.5f), scale, animT, anyHover);
+    drawRowDivider(dl, p, w, rowH);
+
+    bool toggled = false;
+    if (leftClick || swClick) {
+        if (!core::KeybindManager::get().handleHackClick(configKey, label)) {
+            value = !value;
+            Config::get().setBool(configKey, value);
+            Config::get().markDirty();
+            toggled = true;
+        }
+    }
+
+    if (gearClick) {
+        ImGui::OpenPopup("##opts_popup");
+    }
+    if (ImGui::BeginPopup("##opts_popup")) {
+        ImGui::TextColored(dash::col4(dash::accentCol()), "%s", label);
+        ImGui::Separator();
         if (popupContent) popupContent();
         ImGui::EndPopup();
     }
 
-    return clicked;
+    ImGui::PopID();
+    return toggled;
 }
 
 void Theme::submenuPopup(
@@ -402,45 +368,48 @@ void Theme::submenuPopup(
     const std::string& tipKey,
     float width
 ) {
-    float scale = getEffectiveScale();
-    float totalW = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
-    float h = ImGui::GetFrameHeight();
+    std::string q;
+    if (!isSearchMatch(label, q)) return;
 
-    std::string query;
-    bool matched = isSearchMatch(label, query);
-    bool searching = !query.empty();
-    ImVec4 textCol = getNormalTextColor();
-    if (searching) {
-        textCol = matched ? (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f))
-                          : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
-    }
+    float scale = getUiScale();
+    float w = (width > 0.0f) ? width : ImGui::GetContentRegionAvail().x;
+    float rowH = 30.0f * scale;
+    std::string subTip = resolveTip(tipKey);
 
-    ImGui::PushStyleColor(ImGuiCol_Text, textCol);
-    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    ImGui::PushID(popupId);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton("##sub_btn", ImVec2(w, rowH));
+    bool hovered = ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
 
-    std::string btnId = fmt::format("{}##sub_{}", label, popupId);
-    bool clicked = ImGui::Button(btnId.c_str(), ImVec2(totalW, h));
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH),
+                      hovered ? dash::cardHoverCol() : dash::bgCol(), 8.0f * scale);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + rowH),
+                hovered ? dash::accentDimCol() : dash::borderCol(), 8.0f * scale);
 
-    ImVec2 itemMin = ImGui::GetItemRectMin();
-    ImVec2 itemMax = ImGui::GetItemRectMax();
-    drawCornerTriangle(ImVec2(itemMax.x - 14.0f * scale, itemMin.y), itemMax, ImVec4(0.459f, 0.447f, 0.506f, 1.0f), scale);
+    ImFont* font = ImGui::GetFont();
+    float fontSize = ImGui::GetFontSize();
+    std::string lblFit = elideToWidth(font, fontSize, label, w - 32.0f * scale);
+    dl->AddText(font, fontSize,
+                ImVec2(p.x + 10.0f * scale, p.y + (rowH - fontSize) * 0.5f),
+                hovered ? dash::accentCol() : dash::textCol(),
+                lblFit.empty() ? label : lblFit.c_str());
 
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
+    // Chevron right arrow
+    ImVec2 ac(p.x + w - 14.0f * scale, p.y + rowH * 0.5f);
+    float s = 4.0f * scale;
+    dl->AddLine(ImVec2(ac.x - s * 0.4f, ac.y - s), ImVec2(ac.x + s * 0.5f, ac.y), dash::textDimCol(), 1.5f * scale);
+    dl->AddLine(ImVec2(ac.x + s * 0.5f, ac.y), ImVec2(ac.x - s * 0.4f, ac.y + s), dash::textDimCol(), 1.5f * scale);
 
-    drawTooltip(tipKey);
-
-    std::string pName = fmt::format("##popup_sub_{}", popupId);
+    drawTooltip(subTip);
     if (clicked) {
-        ImGui::OpenPopup(pName.c_str());
-        ImGui::SetNextWindowPos(computeClampedPopupPos(ImVec2(itemMax.x, itemMin.y), scale), ImGuiCond_Appearing);
+        ImGui::OpenPopup(popupId);
     }
-
-    ImGui::SetNextWindowSizeConstraints(ImVec2(175.0f * scale, 0.0f), ImVec2(330.0f * scale, 430.0f * scale));
-    if (ImGui::BeginPopup(pName.c_str())) {
+    if (ImGui::BeginPopup(popupId)) {
         if (popupContent) popupContent();
         ImGui::EndPopup();
     }
+    ImGui::PopID();
 }
 
 bool Theme::toggleWithColor(
@@ -449,58 +418,124 @@ bool Theme::toggleWithColor(
     const std::string& colorKey,
     const std::string& tipKey
 ) {
-    float totalW = ImGui::GetContentRegionAvail().x;
-    float h = ImGui::GetFrameHeight();
-    float swatchW = h;
-    float btnW = totalW - swatchW - 2.0f;
+    std::string q;
+    if (!isSearchMatch(label, q)) return false;
 
-    bool clicked = toggle(label, configKey, tipKey, btnW);
-    ImGui::SameLine(0.0f, 2.0f);
+    float scale = getUiScale();
+    float w = ImGui::GetContentRegionAvail().x;
+    std::string subTip = resolveTip(tipKey);
+    float rowH = (!subTip.empty() && w > 170.0f * scale) ? (40.0f * scale) : (32.0f * scale);
 
-    auto& col = Config::get().refColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
-    std::string pickerId = fmt::format("##col_{}", colorKey);
-    if (ImGui::ColorEdit4(
-        pickerId.c_str(),
-        col.data(),
-        ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
-        ImGuiColorEditFlags_PickerHueBar | ImGuiColorEditFlags_AlphaBar |
-        ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_DisplayHSV
-    )) {
-        Config::get().markDirty();
+    bool value = Config::get().getBool(configKey, false);
+    bool isFav = Config::get().isFavorite(configKey);
+
+    ImGui::PushID(configKey.c_str());
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float swW = 38.0f * scale;
+    float swH = 20.0f * scale;
+    float swatchW = 24.0f * scale;
+    float gap = 6.0f * scale;
+
+    float leftW = std::max(30.0f, w - swW - swatchW - gap);
+    bool leftClick = ImGui::InvisibleButton("##tglc_main", ImVec2(leftW, rowH));
+    bool leftHover = ImGui::IsItemHovered();
+    handleFavoriteRightClick(configKey, label);
+    drawTooltip(subTip);
+
+    ImGui::SameLine(0.0f, 0.0f);
+    ImVec2 swPos = ImGui::GetCursorScreenPos();
+    bool colorClick = ImGui::InvisibleButton("##tglc_col", ImVec2(swatchW, rowH));
+    bool colorHover = ImGui::IsItemHovered();
+    if (colorHover) ImGui::SetTooltip("Pick color for %s", label);
+
+    ImGui::SameLine(0.0f, gap);
+    ImVec2 pillArea = ImGui::GetCursorScreenPos();
+    bool pillClick = ImGui::InvisibleButton("##tglc_sw", ImVec2(swW, rowH));
+    bool pillHover = ImGui::IsItemHovered();
+    handleFavoriteRightClick(configKey, label);
+
+    bool anyHover = leftHover || pillHover;
+    ImGuiID animId = ImGui::GetID("##tgl_anim");
+    float animT = animateSwitch(animId, value);
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (anyHover) {
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH - 1.0f), IM_COL32(255, 255, 255, 7), 6.0f * scale);
     }
-    return clicked;
+
+    drawToggleTextBlock(dl, ImVec2(p.x + 2.0f * scale, p.y), std::max(24.0f, leftW - 6.0f * scale),
+                        rowH, scale, label, (w > 170.0f * scale) ? subTip : std::string(), value, isFav);
+
+    auto curCol = Config::get().getColor(colorKey, {0.0f, 0.898f, 1.0f, 1.0f});
+    ImU32 colU32 = ImGui::ColorConvertFloat4ToU32(ImVec4(curCol[0], curCol[1], curCol[2], curCol[3]));
+    float bSz = 18.0f * scale;
+    ImVec2 cMin(swPos.x + (swatchW - bSz) * 0.5f, swPos.y + (rowH - bSz) * 0.5f);
+    ImVec2 cMax(cMin.x + bSz, cMin.y + bSz);
+    dl->AddRectFilled(cMin, cMax, colU32, 5.0f * scale);
+    dl->AddRect(cMin, cMax, colorHover ? dash::accentCol() : dash::borderCol(), 5.0f * scale, 0, 1.2f);
+
+    drawPillSwitch(dl, ImVec2(pillArea.x, pillArea.y + (rowH - swH) * 0.5f), scale, animT, anyHover);
+    drawRowDivider(dl, p, w, rowH);
+
+    bool toggled = false;
+    if (leftClick || pillClick) {
+        if (!core::KeybindManager::get().handleHackClick(configKey, label)) {
+            value = !value;
+            Config::get().setBool(configKey, value);
+            Config::get().markDirty();
+            toggled = true;
+        }
+    }
+
+    if (colorClick) {
+        ImGui::OpenPopup("##color_picker_pop");
+    }
+    if (ImGui::BeginPopup("##color_picker_pop")) {
+        auto& ref = Config::get().refColor(colorKey, {0.0f, 0.898f, 1.0f, 1.0f});
+        if (ImGui::ColorPicker4("##picker", ref.data(), ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_DisplayRGB)) {
+            Config::get().markDirty();
+        }
+        ImGui::EndPopup();
+    }
+
+    ImGui::PopID();
+    return toggled;
 }
 
 bool Theme::actionButton(const char* label, const std::string& tipKey, float width) {
-    float scale = getEffectiveScale();
-    float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
-    float h = ImGui::GetFrameHeight();
+    std::string q;
+    if (!isSearchMatch(label, q)) return false;
 
-    std::string query;
-    bool matched = isSearchMatch(label, query);
-    bool searching = !query.empty();
-    ImVec4 textCol = getNormalTextColor();
-    if (searching) {
-        textCol = matched ? (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f))
-                          : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
+    float scale = getUiScale();
+    float w = (width > 0.0f) ? width : ImGui::GetContentRegionAvail().x;
+    float h = 30.0f * scale;
+    std::string subTip = resolveTip(tipKey);
+
+    ImGui::PushID(label);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton("##act_btn", ImVec2(w, h));
+    bool hovered = ImGui::IsItemHovered();
+    bool held = ImGui::IsItemActive();
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImU32 fill = held ? dash::withAlpha(dash::accentCol(), 0.22f)
+                      : (hovered ? dash::cardHoverCol() : dash::bgCol());
+    ImU32 brd = hovered ? dash::accentDimCol() : dash::borderCol();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), fill, 8.0f * scale);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), brd, 8.0f * scale);
+
+    ImFont* font = ImGui::GetFont();
+    float fontSize = ImGui::GetFontSize();
+    ImVec2 ts = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, label);
+    dl->AddText(font, fontSize,
+                ImVec2(p.x + std::max(8.0f * scale, (w - ts.x) * 0.5f), p.y + (h - fontSize) * 0.5f),
+                hovered ? dash::accentCol() : dash::textCol(), label);
+
+    drawTooltip(subTip);
+    if (clicked) {
+        core::KeybindManager::get().handleHackClick(label, label);
     }
-
-    ImGui::PushStyleColor(ImGuiCol_Text, textCol);
-    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
-
-    bool clicked = ImGui::Button(label, ImVec2(w, h));
-
-    ImVec2 minPt = ImGui::GetItemRectMin();
-    ImVec2 maxPt = ImGui::GetItemRectMax();
-    auto* dl = ImGui::GetWindowDrawList();
-    ImU32 lineCol = toU32(ImVec4(0.26f, 0.26f, 0.34f, 0.85f));
-    dl->AddLine(ImVec2(minPt.x + 1.0f, minPt.y + 1.0f), ImVec2(minPt.x + 1.0f, maxPt.y - 1.0f), lineCol, std::max(1.0f, 1.4f * scale));
-    dl->AddLine(ImVec2(maxPt.x - 1.5f, minPt.y + 1.0f), ImVec2(maxPt.x - 1.5f, maxPt.y - 1.0f), lineCol, std::max(1.0f, 1.4f * scale));
-
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-
-    drawTooltip(tipKey);
+    ImGui::PopID();
     return clicked;
 }
 
@@ -512,39 +547,145 @@ bool Theme::spinnerFloat(
     float step,
     float minVal,
     float maxVal,
-    const char* /*numberFmt*/,
+    const char* numberFmt,
     float width
 ) {
-    float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
-    float& val = Config::get().refFloat(floatKey, 1.0f);
-
-    // Clean Axis float formatting: 1.0 -> %.0f ("1"), 0.4 -> %.1f ("0.4"), 0.45 -> %.2f ("0.45")
-    const char* cleanFmt = "%.2f";
-    if (std::abs(val - std::round(val)) < 0.001f) {
-        cleanFmt = "%.0f";
-    } else if (std::abs(val * 10.0f - std::round(val * 10.0f)) < 0.01f) {
-        cleanFmt = "%.1f";
-    }
-
-    std::string fmtStr;
+    std::string q;
     if (prefix && prefix[0] != '\0') {
-        fmtStr = fmt::format("{} {}{}", prefix, cleanFmt, suffix ? suffix : "");
-    } else {
-        fmtStr = fmt::format("{}{}", cleanFmt, suffix ? suffix : "");
+        if (!isSearchMatch(prefix, q)) return false;
+    } else if (g_searchProbe) {
+        return false;
     }
 
-    ImGui::PushItemWidth(w);
-    ImGui::PushStyleColor(ImGuiCol_Text, getNormalTextColor());
-    bool changed = ImGui::DragFloat(id, &val, step, minVal, maxVal, fmtStr.c_str(), ImGuiSliderFlags_AlwaysClamp);
-    if (changed) {
-        val = std::clamp(val, minVal, maxVal);
-        Config::get().syncFastCache();
+    float scale = getUiScale();
+    float w = (width > 0.0f) ? width : ImGui::GetContentRegionAvail().x;
+    float rowH = 38.0f * scale;
+
+    float val = Config::get().getFloat(floatKey, minVal);
+    val = std::clamp(val, minVal, maxVal);
+
+    // Friendly visual range on slider track for huge-range controls (still allows typing any value)
+    float sMin = minVal;
+    float sMax = maxVal;
+    if (floatKey == "speedhack.speed" && maxVal > 10.0f) {
+        sMin = 0.1f;
+        sMax = 5.0f;
     }
-    if (ImGui::IsItemDeactivatedAfterEdit()) {
-        Config::get().markDirty();
+
+    ImGui::PushID(id);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool changed = false;
+
+    ImFont* font = ImGui::GetFont();
+    float lblSize = std::max(11.0f, ImGui::GetFontSize() * 0.88f);
+
+    char numBuf[64];
+    std::snprintf(numBuf, sizeof(numBuf), numberFmt ? numberFmt : "%.2f", val);
+    std::string valDisplay = std::string(numBuf) + (suffix ? suffix : "");
+    ImVec2 valSz = font->CalcTextSizeA(lblSize, FLT_MAX, 0.0f, valDisplay.c_str());
+
+    float topH = 18.0f * scale;
+    float pillW = valSz.x + 10.0f * scale;
+    float leftLabelW = std::max(10.0f, w - pillW - 4.0f * scale);
+
+    // Non-overlapping top value edit trigger
+    ImGui::Dummy(ImVec2(leftLabelW, topH));
+    ImGui::SameLine(0.0f, 4.0f * scale);
+    ImVec2 valPos = ImGui::GetCursorScreenPos();
+    bool valClick = ImGui::InvisibleButton("##val_btn", ImVec2(pillW, topH));
+    bool valHover = ImGui::IsItemHovered();
+    if (valHover) ImGui::SetTooltip("Click to enter exact value");
+
+    // Bottom interactive track
+    ImVec2 trkAreaPos = ImGui::GetCursorScreenPos();
+    float trkTouchH = 18.0f * scale;
+    ImGui::InvisibleButton("##trk", ImVec2(w, trkTouchH));
+    bool trkActive = ImGui::IsItemActive();
+    bool trkHover = ImGui::IsItemHovered();
+
+    if (trkActive && sMax > sMin) {
+        float mouseX = ImGui::GetIO().MousePos.x;
+        float frac = std::clamp((mouseX - (trkAreaPos.x + 6.0f * scale)) / std::max(1.0f, w - 12.0f * scale), 0.0f, 1.0f);
+        float raw = sMin + frac * (sMax - sMin);
+        if (step > 0.0001f) {
+            raw = std::round(raw / step) * step;
+        }
+        raw = std::clamp(raw, minVal, maxVal);
+        if (std::abs(raw - val) > 0.0001f) {
+            val = raw;
+            Config::get().setFloat(floatKey, val);
+            Config::get().markDirty();
+            changed = true;
+        }
     }
-    ImGui::PopStyleColor();
-    ImGui::PopItemWidth();
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (prefix && prefix[0] != '\0') {
+        dl->AddText(font, lblSize, ImVec2(p.x + 2.0f * scale, p.y + (topH - lblSize) * 0.5f),
+                    dash::textDimCol(), prefix);
+    }
+
+    // Value readout pill
+    if (valHover) {
+        dl->AddRectFilled(valPos, ImVec2(valPos.x + pillW, valPos.y + topH),
+                          dash::withAlpha(dash::accentCol(), 0.14f), 4.0f * scale);
+    }
+    dl->AddText(font, lblSize, ImVec2(valPos.x + 5.0f * scale, valPos.y + (topH - lblSize) * 0.5f),
+                dash::accentCol(), valDisplay.c_str());
+
+    // Slider track + cyan fill + crisp white thumb
+    float barH = 6.0f * scale;
+    float barY = trkAreaPos.y + (trkTouchH - barH) * 0.5f;
+    ImVec2 bMin(trkAreaPos.x + 4.0f * scale, barY);
+    ImVec2 bMax(trkAreaPos.x + w - 4.0f * scale, barY + barH);
+    dl->AddRectFilled(bMin, bMax, dash::borderCol(), barH * 0.5f);
+
+    float frac = (sMax > sMin) ? std::clamp((val - sMin) / (sMax - sMin), 0.0f, 1.0f) : 0.0f;
+    float fillEndX = bMin.x + frac * (bMax.x - bMin.x);
+    if (fillEndX > bMin.x + 2.0f) {
+        dl->AddRectFilled(bMin, ImVec2(fillEndX, bMax.y),
+                          (trkHover || trkActive) ? dash::accentCol() : dash::accentDimCol(), barH * 0.5f);
+    }
+
+    float thumbR = (trkHover || trkActive) ? 7.5f * scale : 6.5f * scale;
+    float thumbX = std::clamp(fillEndX, bMin.x + thumbR * 0.4f, bMax.x - thumbR * 0.4f);
+    float thumbY = barY + barH * 0.5f;
+    dl->AddCircleFilled(ImVec2(thumbX, thumbY), thumbR + 1.0f, IM_COL32(0, 0, 0, 90), 16);
+    dl->AddCircleFilled(ImVec2(thumbX, thumbY), thumbR, IM_COL32(255, 255, 255, 255), 16);
+
+    if (valClick) {
+        ImGui::OpenPopup("##exact_float");
+    }
+    if (ImGui::BeginPopup("##exact_float")) {
+        ImGui::SetNextItemWidth(110.0f * scale);
+        float tmp = val;
+        if (ImGui::InputFloat("##in", &tmp, step, step * 5.0f, numberFmt ? numberFmt : "%.2f",
+                              ImGuiInputTextFlags_EnterReturnsTrue)) {
+            val = std::clamp(tmp, minVal, maxVal);
+            Config::get().setFloat(floatKey, val);
+            Config::get().markDirty();
+            changed = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("-")) {
+            val = std::clamp(val - step, minVal, maxVal);
+            Config::get().setFloat(floatKey, val);
+            Config::get().markDirty();
+            changed = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("+")) {
+            val = std::clamp(val + step, minVal, maxVal);
+            Config::get().setFloat(floatKey, val);
+            Config::get().markDirty();
+            changed = true;
+        }
+        ImGui::EndPopup();
+    }
+
+    (void)rowH;
+    ImGui::PopID();
     return changed;
 }
 
@@ -558,28 +699,133 @@ bool Theme::spinnerInt(
     int maxVal,
     float width
 ) {
-    float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
-    int& val = Config::get().refInt(intKey, 0);
-
-    std::string fmtStr;
+    std::string q;
     if (prefix && prefix[0] != '\0') {
-        fmtStr = fmt::format("{} %d{}", prefix, suffix ? suffix : "");
-    } else {
-        fmtStr = fmt::format("%d{}", suffix ? suffix : "");
+        if (!isSearchMatch(prefix, q)) return false;
+    } else if (g_searchProbe) {
+        return false;
     }
 
-    ImGui::PushItemWidth(w);
-    ImGui::PushStyleColor(ImGuiCol_Text, getNormalTextColor());
-    bool changed = ImGui::DragInt(id, &val, static_cast<float>(step), minVal, maxVal, fmtStr.c_str(), ImGuiSliderFlags_AlwaysClamp);
-    if (changed) {
-        val = std::clamp(val, minVal, maxVal);
-        Config::get().syncFastCache();
+    float scale = getUiScale();
+    float w = (width > 0.0f) ? width : ImGui::GetContentRegionAvail().x;
+
+    int val = Config::get().getInt(intKey, minVal);
+    val = std::clamp(val, minVal, maxVal);
+
+    int sMin = minVal;
+    int sMax = maxVal;
+    if (intKey == "display.fps" && maxVal > 500) {
+        sMin = 30;
+        sMax = 480;
+    } else if (intKey == "display.tps" && maxVal > 500) {
+        sMin = 60;
+        sMax = 480;
     }
-    if (ImGui::IsItemDeactivatedAfterEdit()) {
-        Config::get().markDirty();
+
+    ImGui::PushID(id);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool changed = false;
+
+    ImFont* font = ImGui::GetFont();
+    float lblSize = std::max(11.0f, ImGui::GetFontSize() * 0.88f);
+
+    std::string valDisplay = fmt::format("{}{}", val, suffix ? suffix : "");
+    ImVec2 valSz = font->CalcTextSizeA(lblSize, FLT_MAX, 0.0f, valDisplay.c_str());
+
+    float topH = 18.0f * scale;
+    float pillW = valSz.x + 10.0f * scale;
+    float leftLabelW = std::max(10.0f, w - pillW - 4.0f * scale);
+
+    ImGui::Dummy(ImVec2(leftLabelW, topH));
+    ImGui::SameLine(0.0f, 4.0f * scale);
+    ImVec2 valPos = ImGui::GetCursorScreenPos();
+    bool valClick = ImGui::InvisibleButton("##val_btn_i", ImVec2(pillW, topH));
+    bool valHover = ImGui::IsItemHovered();
+    if (valHover) ImGui::SetTooltip("Click to enter exact value");
+
+    ImVec2 trkAreaPos = ImGui::GetCursorScreenPos();
+    float trkTouchH = 18.0f * scale;
+    ImGui::InvisibleButton("##trk_i", ImVec2(w, trkTouchH));
+    bool trkActive = ImGui::IsItemActive();
+    bool trkHover = ImGui::IsItemHovered();
+
+    if (trkActive && sMax > sMin) {
+        float mouseX = ImGui::GetIO().MousePos.x;
+        float frac = std::clamp((mouseX - (trkAreaPos.x + 6.0f * scale)) / std::max(1.0f, w - 12.0f * scale), 0.0f, 1.0f);
+        float raw = static_cast<float>(sMin) + frac * static_cast<float>(sMax - sMin);
+        int quant = static_cast<int>(std::round(raw / std::max(1, step)) * std::max(1, step));
+        quant = std::clamp(quant, minVal, maxVal);
+        if (quant != val) {
+            val = quant;
+            Config::get().setInt(intKey, val);
+            Config::get().markDirty();
+            changed = true;
+        }
     }
-    ImGui::PopStyleColor();
-    ImGui::PopItemWidth();
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (prefix && prefix[0] != '\0') {
+        dl->AddText(font, lblSize, ImVec2(p.x + 2.0f * scale, p.y + (topH - lblSize) * 0.5f),
+                    dash::textDimCol(), prefix);
+    }
+
+    if (valHover) {
+        dl->AddRectFilled(valPos, ImVec2(valPos.x + pillW, valPos.y + topH),
+                          dash::withAlpha(dash::accentCol(), 0.14f), 4.0f * scale);
+    }
+    dl->AddText(font, lblSize, ImVec2(valPos.x + 5.0f * scale, valPos.y + (topH - lblSize) * 0.5f),
+                dash::accentCol(), valDisplay.c_str());
+
+    float barH = 6.0f * scale;
+    float barY = trkAreaPos.y + (trkTouchH - barH) * 0.5f;
+    ImVec2 bMin(trkAreaPos.x + 4.0f * scale, barY);
+    ImVec2 bMax(trkAreaPos.x + w - 4.0f * scale, barY + barH);
+    dl->AddRectFilled(bMin, bMax, dash::borderCol(), barH * 0.5f);
+
+    float frac = (sMax > sMin) ? std::clamp(static_cast<float>(val - sMin) / static_cast<float>(sMax - sMin), 0.0f, 1.0f) : 0.0f;
+    float fillEndX = bMin.x + frac * (bMax.x - bMin.x);
+    if (fillEndX > bMin.x + 2.0f) {
+        dl->AddRectFilled(bMin, ImVec2(fillEndX, bMax.y),
+                          (trkHover || trkActive) ? dash::accentCol() : dash::accentDimCol(), barH * 0.5f);
+    }
+
+    float thumbR = (trkHover || trkActive) ? 7.5f * scale : 6.5f * scale;
+    float thumbX = std::clamp(fillEndX, bMin.x + thumbR * 0.4f, bMax.x - thumbR * 0.4f);
+    float thumbY = barY + barH * 0.5f;
+    dl->AddCircleFilled(ImVec2(thumbX, thumbY), thumbR + 1.0f, IM_COL32(0, 0, 0, 90), 16);
+    dl->AddCircleFilled(ImVec2(thumbX, thumbY), thumbR, IM_COL32(255, 255, 255, 255), 16);
+
+    if (valClick) {
+        ImGui::OpenPopup("##exact_int");
+    }
+    if (ImGui::BeginPopup("##exact_int")) {
+        ImGui::SetNextItemWidth(110.0f * scale);
+        int tmp = val;
+        if (ImGui::InputInt("##in", &tmp, step, step * 5, ImGuiInputTextFlags_EnterReturnsTrue)) {
+            val = std::clamp(tmp, minVal, maxVal);
+            Config::get().setInt(intKey, val);
+            Config::get().markDirty();
+            changed = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("-")) {
+            val = std::clamp(val - step, minVal, maxVal);
+            Config::get().setInt(intKey, val);
+            Config::get().markDirty();
+            changed = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("+")) {
+            val = std::clamp(val + step, minVal, maxVal);
+            Config::get().setInt(intKey, val);
+            Config::get().markDirty();
+            changed = true;
+        }
+        ImGui::EndPopup();
+    }
+
+    ImGui::PopID();
     return changed;
 }
 
@@ -595,14 +841,19 @@ void Theme::spinnerToggleFloat(
     const std::string& boolKey,
     const std::string& tipKey
 ) {
-    float totalW = ImGui::GetContentRegionAvail().x;
-    float leftW = totalW * 0.48f;
-    float rightW = totalW - leftW - 2.0f;
+    std::string q;
+    if (!isSearchMatch(toggleLabel, q)) return;
 
-    std::string spinId = fmt::format("##spin_{}", floatKey);
-    spinnerFloat(spinId.c_str(), prefix, suffix, floatKey, step, minVal, maxVal, numberFmt, leftW);
-    ImGui::SameLine(0.0f, 2.0f);
-    toggle(toggleLabel, boolKey, tipKey, rightW);
+    toggle(toggleLabel, boolKey, tipKey);
+    std::string spId = fmt::format("##sp_{}", floatKey);
+    const char* effPrefix = (prefix && prefix[0] != '\0') ? prefix : toggleLabel;
+    // Bypass double search filter for attached slider so matched toggle always shows its slider
+    bool prevProbe = g_searchProbe;
+    std::string savedSearch = Config::get().getString("home.search", "");
+    Config::get().setString("home.search", "");
+    spinnerFloat(spId.c_str(), effPrefix, suffix, floatKey, step, minVal, maxVal, numberFmt);
+    Config::get().setString("home.search", savedSearch);
+    g_searchProbe = prevProbe;
 }
 
 void Theme::spinnerToggleInt(
@@ -616,39 +867,66 @@ void Theme::spinnerToggleInt(
     const std::string& boolKey,
     const std::string& tipKey
 ) {
-    float totalW = ImGui::GetContentRegionAvail().x;
-    float leftW = totalW * 0.48f;
-    float rightW = totalW - leftW - 2.0f;
+    std::string q;
+    if (!isSearchMatch(toggleLabel, q)) return;
 
-    std::string spinId = fmt::format("##spin_{}", intKey);
-    spinnerInt(spinId.c_str(), prefix, suffix, intKey, step, minVal, maxVal, leftW);
-    ImGui::SameLine(0.0f, 2.0f);
-    toggle(toggleLabel, boolKey, tipKey, rightW);
+    toggle(toggleLabel, boolKey, tipKey);
+    std::string spId = fmt::format("##spi_{}", intKey);
+    const char* effPrefix = (prefix && prefix[0] != '\0') ? prefix : toggleLabel;
+    std::string savedSearch = Config::get().getString("home.search", "");
+    Config::get().setString("home.search", "");
+    spinnerInt(spId.c_str(), effPrefix, suffix, intKey, step, minVal, maxVal);
+    Config::get().setString("home.search", savedSearch);
 }
 
 void Theme::splitToggles(
     const char* label1, const std::string& key1, const std::string& tip1,
     const char* label2, const std::string& key2, const std::string& tip2
 ) {
-    float totalW = ImGui::GetContentRegionAvail().x;
-    float halfW = (totalW - 2.0f) * 0.5f;
+    std::string q1, q2;
+    bool m1 = isSearchMatch(label1, q1);
+    bool m2 = isSearchMatch(label2, q2);
+    if (!m1 && !m2) return;
 
-    toggle(label1, key1, tip1, halfW);
-    ImGui::SameLine(0.0f, 2.0f);
-    toggle(label2, key2, tip2, halfW);
+    float scale = getUiScale();
+    float avail = ImGui::GetContentRegionAvail().x;
+    if (m1 && m2) {
+        float half = (avail - 8.0f * scale) * 0.5f;
+        toggle(label1, key1, tip1, half);
+        ImGui::SameLine(0.0f, 8.0f * scale);
+        toggle(label2, key2, tip2, avail - half - 8.0f * scale);
+    } else if (m1) {
+        toggle(label1, key1, tip1, avail);
+    } else {
+        toggle(label2, key2, tip2, avail);
+    }
 }
 
 void Theme::splitToggleButton(
     const char* toggleLabel, const std::string& toggleKey,
     const char* btnLabel, const std::function<void()>& onBtnClick
 ) {
-    float totalW = ImGui::GetContentRegionAvail().x;
-    float halfW = (totalW - 2.0f) * 0.5f;
+    std::string q1, q2;
+    bool m1 = isSearchMatch(toggleLabel, q1);
+    bool m2 = isSearchMatch(btnLabel, q2);
+    if (!m1 && !m2) return;
 
-    toggle(toggleLabel, toggleKey, "", halfW);
-    ImGui::SameLine(0.0f, 2.0f);
-    if (actionButton(btnLabel, "", halfW) && onBtnClick) {
-        onBtnClick();
+    float scale = getUiScale();
+    float avail = ImGui::GetContentRegionAvail().x;
+    if (m1 && m2) {
+        float left = (avail - 8.0f * scale) * 0.56f;
+        float right = avail - left - 8.0f * scale;
+        toggle(toggleLabel, toggleKey, "", left);
+        ImGui::SameLine(0.0f, 8.0f * scale);
+        if (actionButton(btnLabel, "", right)) {
+            if (onBtnClick) onBtnClick();
+        }
+    } else if (m1) {
+        toggle(toggleLabel, toggleKey);
+    } else {
+        if (actionButton(btnLabel)) {
+            if (onBtnClick) onBtnClick();
+        }
     }
 }
 
@@ -656,54 +934,56 @@ void Theme::splitButtons(
     const char* label1, const std::function<void()>& onClick1, const std::string& tip1,
     const char* label2, const std::function<void()>& onClick2, const std::string& tip2
 ) {
-    float totalW = ImGui::GetContentRegionAvail().x;
-    float halfW = (totalW - 2.0f) * 0.5f;
+    std::string q1, q2;
+    bool m1 = isSearchMatch(label1, q1);
+    bool m2 = isSearchMatch(label2, q2);
+    if (!m1 && !m2) return;
 
-    if (actionButton(label1, tip1, halfW) && onClick1) onClick1();
-    ImGui::SameLine(0.0f, 2.0f);
-    if (actionButton(label2, tip2, halfW) && onClick2) onClick2();
+    float scale = getUiScale();
+    float avail = ImGui::GetContentRegionAvail().x;
+    if (m1 && m2) {
+        float half = (avail - 8.0f * scale) * 0.5f;
+        if (actionButton(label1, tip1, half) && onClick1) onClick1();
+        ImGui::SameLine(0.0f, 8.0f * scale);
+        if (actionButton(label2, tip2, avail - half - 8.0f * scale) && onClick2) onClick2();
+    } else if (m1) {
+        if (actionButton(label1, tip1) && onClick1) onClick1();
+    } else {
+        if (actionButton(label2, tip2) && onClick2) onClick2();
+    }
 }
 
 bool Theme::radioDotRow(const char* label, bool active, float width) {
-    float scale = getEffectiveScale();
-    float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
-    float h = ImGui::GetFrameHeight();
+    std::string q;
+    if (!isSearchMatch(label, q)) return false;
 
-    ImVec2 curScreen = ImGui::GetCursorScreenPos();
+    float scale = getUiScale();
+    float w = (width > 0.0f) ? width : ImGui::GetContentRegionAvail().x;
+    float h = 28.0f * scale;
+
+    ImGui::PushID(label);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton("##rd", ImVec2(w, h));
+    bool hovered = ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h),
+                      active ? dash::withAlpha(dash::accentCol(), 0.12f)
+                             : (hovered ? dash::cardHoverCol() : dash::bgCol()),
+                      8.0f * scale);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h),
+                active ? dash::withAlpha(dash::accentCol(), 0.40f) : dash::borderCol(), 8.0f * scale);
+
+    ImVec2 dc(p.x + 14.0f * scale, p.y + h * 0.5f);
+    dl->AddCircle(dc, 5.5f * scale, active ? dash::accentCol() : dash::textDimCol(), 12, 1.4f);
     if (active) {
-        drawActiveGradientAndBar(curScreen, ImVec2(curScreen.x + w, curScreen.y + h), true, scale, false);
+        dl->AddCircleFilled(dc, 3.0f * scale, dash::accentCol(), 10);
     }
 
-    std::string query;
-    bool matched = isSearchMatch(label, query);
-    bool searching = !query.empty();
-    ImVec4 accent = getAccentColor();
-    ImVec4 textCol;
-    if (searching) {
-        if (matched) {
-            textCol = active ? accent : (Config::get().getBool("home.theme.dark_text", false) ? getNormalTextColor() : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        } else {
-            textCol = active ? ImVec4(accent.x, accent.y, accent.z, 0.42f) : ImVec4(0.42f, 0.42f, 0.48f, 0.45f);
-        }
-    } else {
-        textCol = active ? accent : getNormalTextColor();
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, textCol);
-    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    dl->AddText(ImVec2(p.x + 26.0f * scale, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
+                active ? dash::accentCol() : dash::textCol(), label);
 
-    bool clicked = ImGui::Button(label, ImVec2(w, h));
-
-    ImVec2 minPt = ImGui::GetItemRectMin();
-    ImVec2 maxPt = ImGui::GetItemRectMax();
-    ImVec4 dotCol = active ? getAccentColor() : ImVec4(0.459f, 0.447f, 0.506f, 1.0f);
-    ImGui::GetWindowDrawList()->AddCircleFilled(
-        ImVec2(maxPt.x - 6.0f * scale, (minPt.y + maxPt.y) * 0.5f),
-        2.3f * scale,
-        toU32(dotCol)
-    );
-
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
+    ImGui::PopID();
     return clicked;
 }
 
@@ -711,72 +991,93 @@ void Theme::splitRadioDots(
     const char* label1, bool active1, const std::function<void()>& onClick1,
     const char* label2, bool active2, const std::function<void()>& onClick2
 ) {
-    float totalW = ImGui::GetContentRegionAvail().x;
-    float halfW = (totalW - 2.0f) * 0.5f;
+    std::string q1, q2;
+    bool m1 = isSearchMatch(label1, q1);
+    bool m2 = isSearchMatch(label2, q2);
+    if (!m1 && !m2) return;
 
-    if (radioDotRow(label1, active1, halfW) && onClick1) onClick1();
-    ImGui::SameLine(0.0f, 2.0f);
-    if (radioDotRow(label2, active2, halfW) && onClick2) onClick2();
+    float scale = getUiScale();
+    float avail = ImGui::GetContentRegionAvail().x;
+    if (m1 && m2) {
+        float half = (avail - 8.0f * scale) * 0.5f;
+        if (radioDotRow(label1, active1, half) && onClick1) onClick1();
+        ImGui::SameLine(0.0f, 8.0f * scale);
+        if (radioDotRow(label2, active2, avail - half - 8.0f * scale) && onClick2) onClick2();
+    } else if (m1) {
+        if (radioDotRow(label1, active1) && onClick1) onClick1();
+    } else {
+        if (radioDotRow(label2, active2) && onClick2) onClick2();
+    }
 }
 
 bool Theme::keybindBox(const char* label, const std::string& keyConfigId, float width) {
-    float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
-    float h = ImGui::GetFrameHeight();
+    std::string q;
+    if (!isSearchMatch(label, q)) return false;
 
-    int keyVal = Config::get().getInt(keyConfigId, 0);
-    std::string disp = label;
-    if (keyVal > 0 && keyVal < 512) {
-        disp = fmt::format("{}: {}", label, KeybindManager::keyToString(static_cast<cocos2d::enumKeyCodes>(keyVal)));
-    }
+    static std::string s_capturingKeyId;
+    float scale = getUiScale();
+    float w = (width > 0.0f) ? width : ImGui::GetContentRegionAvail().x;
+    float rowH = 30.0f * scale;
 
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.075f, 0.075f, 0.114f, 1.0f)); // #13131d
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.11f, 0.11f, 0.16f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.15f, 0.15f, 0.21f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.66f, 0.65f, 0.72f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
+    bool capturing = (s_capturingKeyId == keyConfigId);
+    auto curKey = static_cast<cocos2d::enumKeyCodes>(Config::get().getInt(keyConfigId, 0));
+    std::string keyText = capturing ? "Press key..."
+                                    : (curKey != cocos2d::KEY_None ? core::KeybindManager::keyToString(curKey) : "None");
 
-    std::string btnId = fmt::format("{}##kb_{}", disp, keyConfigId);
-    bool clicked = ImGui::Button(btnId.c_str(), ImVec2(w, h));
+    ImGui::PushID(keyConfigId.c_str());
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton("##kb_box", ImVec2(w, rowH));
+    bool hovered = ImGui::IsItemHovered();
 
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(4);
-
-    std::string popupName = fmt::format("##kb_popup_{}", keyConfigId);
     if (clicked) {
-        ImGui::OpenPopup(popupName.c_str());
+        s_capturingKeyId = capturing ? "" : keyConfigId;
+        capturing = !capturing;
+    }
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        Config::get().setInt(keyConfigId, 0);
+        Config::get().markDirty();
+        s_capturingKeyId.clear();
+        capturing = false;
     }
 
-    bool valueChanged = false;
-    if (ImGui::BeginPopup(popupName.c_str())) {
-        ImGui::Text("Press a key for %s (ESC to clear)...", label);
+    if (capturing) {
         for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
-            ImGuiKey ik = static_cast<ImGuiKey>(k);
-            // Ignore mouse/gamepad/modifier-meta pseudo keys
-            if (ik >= ImGuiKey_MouseLeft && ik <= ImGuiKey_MouseWheelY) continue;
-            if (ik == ImGuiMod_Ctrl || ik == ImGuiMod_Shift || ik == ImGuiMod_Alt || ik == ImGuiMod_Super) continue;
-
+            auto ik = static_cast<ImGuiKey>(k);
+            if (ik == ImGuiKey_MouseLeft || ik == ImGuiKey_MouseRight || ik == ImGuiKey_MouseMiddle) continue;
             if (ImGui::IsKeyPressed(ik, false)) {
                 if (ik == ImGuiKey_Escape) {
                     Config::get().setInt(keyConfigId, 0);
-                    Config::get().markDirty();
-                    valueChanged = true;
-                    ImGui::CloseCurrentPopup();
-                    break;
+                } else {
+                    auto ccKey = core::KeybindManager::imguiKeyToCocos(ik);
+                    Config::get().setInt(keyConfigId, static_cast<int>(ccKey));
                 }
-                auto cocosKey = KeybindManager::imguiKeyToCocos(ik);
-                if (cocosKey != cocos2d::KEY_None) {
-                    Config::get().setInt(keyConfigId, static_cast<int>(cocosKey));
-                    Config::get().markDirty();
-                    valueChanged = true;
-                    ImGui::CloseCurrentPopup();
-                    break;
-                }
+                Config::get().markDirty();
+                s_capturingKeyId.clear();
+                break;
             }
         }
-        ImGui::EndPopup();
     }
 
-    return valueChanged;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddText(ImVec2(p.x + 2.0f * scale, p.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f),
+                dash::textCol(), label);
+
+    ImVec2 kSz = ImGui::CalcTextSize(keyText.c_str());
+    float pillW = std::max(54.0f * scale, kSz.x + 18.0f * scale);
+    float pillH = 22.0f * scale;
+    ImVec2 kMin(p.x + w - pillW, p.y + (rowH - pillH) * 0.5f);
+    ImVec2 kMax(p.x + w, kMin.y + pillH);
+    dl->AddRectFilled(kMin, kMax,
+                      capturing ? dash::withAlpha(dash::accentCol(), 0.16f)
+                                : (hovered ? dash::cardHoverCol() : dash::bgCol()),
+                      6.0f * scale);
+    dl->AddRect(kMin, kMax,
+                capturing ? dash::accentCol() : dash::borderCol(), 6.0f * scale);
+    dl->AddText(ImVec2(kMin.x + (pillW - kSz.x) * 0.5f, kMin.y + (pillH - kSz.y) * 0.5f),
+                capturing ? dash::accentCol() : dash::textDimCol(), keyText.c_str());
+
+    ImGui::PopID();
+    return clicked;
 }
 
 } // namespace axis::ui

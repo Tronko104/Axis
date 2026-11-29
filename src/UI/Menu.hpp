@@ -1,91 +1,95 @@
 #pragma once
 
-#include <imgui.h>
+#include "../Hacks/Hacks.hpp"
 #include <chrono>
-#include <cstddef>
 #include <functional>
+#include <imgui.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace axis::ui {
 
-struct MoveAction {
-    size_t windowIndex = 0;
-    ImVec2 start{0.0f, 0.0f};
-    ImVec2 end{0.0f, 0.0f};
-    ImVec2 delta{0.0f, 0.0f};
-    double duration = 0.25;
-    double totalTime = 0.0;
-
-    ImVec2 evaluate(double dt);
-    bool isFinished() const;
-    double getProgress() const;
-};
-
-struct AxisWindow {
-    std::string title;
-    int column = 0;
-    int orderInColumn = 0;
-    ImVec2 pos{0.0f, 0.0f};
-    ImVec2 drawPos{0.0f, 0.0f};
-    ImVec2 size{180.0f, 100.0f};
-    bool collapsed = false;
-    bool scrollable = false;
-    std::function<void()> drawContent;
-};
-
 class Menu {
 public:
+    enum class Section : int {
+        Home = 0,
+        Gameplay,
+        Speedhack,
+        Cosmetic,
+        Creator,
+        Bypass,
+        Interface,
+        Keybinds,
+        Count
+    };
+
     static Menu& get();
 
     void init();
     void draw();
     void toggle();
+
     bool isOpen() const { return m_isOpen; }
+    bool isAnimating() const { return m_animProgress > 0.001f; }
+    float getOpenProgress() const { return m_animProgress; }
+    void requestFocusSearch() { m_focusSearchNextFrame = true; }
     void sortInterface();
 
-private:
-    Menu() = default;
-    void setupWindows();
-    void updateWindowLayout(ImVec2 displaySize, float effectiveScale);
-    void triggerWindowAnimations(bool state, ImVec2 displaySize, float effectiveScale);
-    static ImVec2 randomWindowPosition(const ImVec2& screenSize, const ImVec2& windowSize);
+    static bool isDarkText();
 
-    // Window drawers for the 16 Axis desktop panels
+    // Panel draw functions (used in category sections, search results, and settings)
     void drawAxisWindow();
     void drawScreenshotWindow();
     void drawBypassWindow();
     void drawSpeedhackWindow();
-    void drawCreatorWindow();
-    void drawCosmeticWindow();
     void drawLevelWindow();
-    void drawStatusWindow();
     void drawUniversalWindow();
+    void drawCosmeticWindow();
+    void drawFavoritesWindow();
     void drawCheatSafetyWindow();
+    void drawCreatorWindow();
     void drawInterfaceWindow();
     void drawDisplayWindow();
+    void drawStatusWindow();
+    void drawReplayWindow();
     void drawKeybindsWindow();
     void drawUtilityWindow();
-    void drawReplayWindow();
-    void drawFavoritesWindow();
+    void drawDetectMacrosPopup(float effectiveScale);
+
+private:
+    Menu() = default;
+
+    void drawShell(ImVec2 displaySize, float scale, float alpha);
+    void drawSidebar(float sideW, float shellH, float scale, float alpha);
+    void drawTopBar(float contentW, float scale, float alpha);
+    void drawBottomBar(float contentW, float scale, float alpha);
+    void drawSectionBody(float contentW, float contentH, float scale, float alpha);
+    void drawSettingsWindow(float scale);
+    void drawThemeQuickPopup(float scale);
+    void drawPanelCard(const char* id, const char* title, int icon, float width,
+                       const std::function<void()>& drawFn);
+    void drawPanelByIndex(int panelIndex);
+    bool probePanelMatches(int panelIndex);
 
     bool m_initialized = false;
     bool m_isOpen = false;
     bool m_justToggled = false;
-    bool m_pendingToggleAnim = false;
+    bool m_showSettings = false;
     bool m_focusSearchNextFrame = false;
     bool m_clearSearchInput = false;
-    bool m_hasMeasuredSizes = false;
-    int m_sortFrames = 3;
-    float m_animProgress = 0.0f;
     std::chrono::steady_clock::time_point m_lastToggleTime{};
-    ImVec2 m_lastDisplaySize{0.0f, 0.0f};
+    float m_animProgress = 0.0f;
+    int m_crashConfirmStep = 0;
+    Section m_section = Section::Home;
+
+    bool m_openDetectPopup = false;
+    std::string m_detectSearch;
+    std::vector<axis::hacks::DetectedMacroEntry> m_detectedMacros;
+
     ImFont* m_font = nullptr;
     ImFont* m_watermarkFont = nullptr;
     std::vector<std::pair<float, ImFont*>> m_sizedFonts;
-    std::vector<AxisWindow> m_windows;
-    std::vector<MoveAction> m_actions;
-    int m_crashConfirmStep = 0;
 };
 
 } // namespace axis::ui

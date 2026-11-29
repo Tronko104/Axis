@@ -9,7 +9,7 @@
 	"early-load": true,
 	"id": "axis",
 	"name": "Axis",
-	"version": "v1.1.0",
+	"version": "v1.2.0",
 	"developer": "Axis",
 	"description": "A comprehensive gameplay, creator, cosmetic, and replay mod menu for Geometry Dash.",
 	"links": {
@@ -21,8 +21,7 @@
 		],
 		"files": [
 			"resources/fonts/*.ttf",
-			"resources/langs/*.json",
-			"resources/sfx/*.wav"
+			"resources/langs/*.json"
 		]
 	},
 	"settings": {

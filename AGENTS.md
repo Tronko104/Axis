@@ -9,7 +9,7 @@ This file is the persistent source of truth for AI coding agents working on **Ax
 ---
 
 ## 2. Project Overview & Targets
-- **Mod Name / ID**: **Axis** (`"id": "axis"`, `"version": "v1.1.0"`)
+- **Mod Name / ID**: **Axis** (`"id": "axis"`, `"version": "v1.2.0"`)
 - **Description**: Comprehensive Mega Hack / Eclipse style mod menu for **Geometry Dash `2.2091`**
 - **SDK**: **Geode SDK `v6.0.0-beta.3`** (Geode CLI `>= 4.0.0`, C++20)
 - **Target Platforms**:
@@ -26,9 +26,9 @@ This file is the persistent source of truth for AI coding agents working on **Ax
    - All other chats (in both **Antigravity** and **Freebuff**) **MUST work ONLY on their own dedicated branch** and **MUST NEVER commit or push directly to `main`**:
      - `Windows` chat → branch **`windows`**
      - `Android` chat → branch **`android`**
-     - `Auto Frame Window Counter` chat → branch **`auto-frame-window-counter`**
+     - `Auto Frame Window Counter` chat → branch **`auto-frame-window-counter`** *(retired / feature removed from `main` in `v1.2.0`; only use if explicitly revived)*
    - On startup (and before starting new work), each chat **MUST** sync with remote (`git fetch origin && git checkout <branch> && git pull origin <branch>`) and only push to that branch.
-   - **Unification via Pull Request (`main`)**: Branches are unified into `main` **only** via the **Generale** chat when the user explicitly asks to merge them. When unifying the chat branches (`windows`, `android`, `auto-frame-window-counter`), **Generale** merges them into an integration branch (e.g. `merge/unify-...`) and opens a **Pull Request into `main`** for the user to review/accept and for **CodeRabbit** to review (instead of pushing unified code directly to `main`).
+   - **Unification via Pull Request (`main`)**: Branches are unified into `main` **only** via the **Generale** chat when the user explicitly asks to merge them. When unifying the chat branches, **Generale** merges them into an integration branch (e.g. `merge/unify-...`) and opens a **Pull Request into `main`** for the user to review/accept and for **CodeRabbit** to review (instead of pushing unified code directly to `main`).
    - **Post-Merge Realignment**: Once the user merges the unification PR into `main`, **Generale** realigns `windows`, `android`, and `auto-frame-window-counter` to the updated `main`. If an agent sees new commits or updated code from other platforms/features on its branch after pulling, that is expected — do **not** revert or overwrite them.
 2. **Unified Codebase (Windows + Android)**:
    - Axis is **one unified mod** across Windows and Android, not two separate menus with different hack logic.
@@ -39,7 +39,7 @@ This file is the persistent source of truth for AI coding agents working on **Ax
 3. **Keep Both UIs & Config in Sync**:
    - Whenever adding, fixing, or improving a hack or setting, update **all relevant layers**:
      - `src/Hacks/` (shared implementation)
-     - `src/UI/Menu.cpp` & `src/UI/Theme.cpp` (Desktop Dear ImGui menu via `gd-imgui-cocos`)
+     - `src/UI/` (`DashboardUI.hpp`, `Menu*.cpp`, `Panels*.cpp`, `Theme.cpp` for Desktop Dear ImGui dashboard via `gd-imgui-cocos`)
      - `src/UI/MobileUI.cpp` (Android native Cocos2d menu + draggable floating button)
      - `src/Core/Config.cpp` & `src/Core/Config.hpp` (persistent config + `FastConfig` cache)
 4. **Public Text & Localisation**:
@@ -48,7 +48,7 @@ This file is the persistent source of truth for AI coding agents working on **Ax
 ---
 
 ## 4. UI & UX Expectations
-- **Desktop (`Menu.cpp` / `Theme.cpp`)**:
+- **Desktop (`Menu*.cpp` / `Panels*.cpp` / `DashboardUI.hpp` / `Theme.cpp`)**:
   - `Tab` keybind must debounce micro double-presses so the menu opens cleanly instead of opening and immediately closing.
   - Closing the menu with `Tab` should clear previous search text so reopening shows a clean menu.
   - Search results must preserve active/selected hack highlight colours (never turn all active hacks plain white).
@@ -80,6 +80,7 @@ Axis/
 ├── about.md
 ├── README.md
 ├── logo.png
+├── LICENSE
 ├── bin/
 │   └── axis.geode            # Combined Win64 + Android64 + Android32 package
 ├── resources/
@@ -91,7 +92,8 @@ Axis/
     ├── Core/                 # Config, KeybindManager, Localisation
     ├── Hacks/                # Hacks.hpp, BypassAndUniversal, CreatorAndCosmetic,
     │                         # LevelAndReplay, LayoutModeData.hpp, StatusHUD
-    └── UI/                   # Menu (Desktop), MobileUI (Android), Theme
+    └── UI/                   # DashboardUI.hpp, Menu*.cpp, Panels*.cpp (Desktop),
+                              # MobileUI (Android), Theme
 ```
 
 ---
@@ -111,11 +113,10 @@ Axis/
 
 ---
 
-## 8. Frame Counter Architecture & Pending Tasks
-- **Auto Frame Window Counter (`FrameCounter.hpp` / `FrameCounter.cpp`, `resources/sfx/*.wav`)** *(implemented on `main`)*:
-  - Dedicated UI on Desktop (`Menu.cpp`) and Android (`MobileUI.cpp`) — **not** a regular hack toggle mixed into `Level`/`Replay`.
-  - Live HUD ("Axis Counter") showing the 9-tier colour-coded buckets, `+1` pop animations, `Raw Precision` + `With Nerves`, world-space persistent rings on `PlayerObject`, and procedural glockenspiel/chime SFX (`resources/sfx/{1f,2f,3f,4f,5-6f,7-8f,9-12f}.wav`) with polyphonic anti-clipping playback and master SFX volume control.
-- **GitHub Release (`v1.1.0`)**: Publish a GitHub Release with `bin/axis.geode` attached once `uploads.github.com` upload credentials are available.
+## 8. Notes & Pending Tasks
+- **Auto Frame Window Counter**: Removed from codebase and assets (`v1.2.0` onward).
+- **Hide Pause Menu**: Removed from codebase (`v1.2.0` onward) as it is now native in Geometry Dash `2.2091`.
+- **GitHub Release (`v1.2.0`)**: Publish a GitHub Release with `bin/axis.geode` attached once `uploads.github.com` upload credentials are available.
 
 ---
 

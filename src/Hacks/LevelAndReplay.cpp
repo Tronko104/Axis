@@ -1,5 +1,4 @@
 #include "Hacks.hpp"
-#include "FrameCounter.hpp"
 #include "LayoutModeData.hpp"
 #include "../Core/Config.hpp"
 
@@ -16,6 +15,7 @@
 #include <Geode/modify/OptionsLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
+#include <Geode/cocos/support/zip_support/ZipUtils.h>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
 #include <asp/fs/std.hpp>
@@ -27,14 +27,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -67,9 +70,8 @@ static int s_originalSectionIndex = -1;
 
 // Replay practice checkpoint rollback frames
 static std::unordered_map<CheckpointObject*, int> s_checkpointFrames;
-static bool s_resetProgressTracker = false;
-static bool s_syncCheckpointTracker = false;
-static int s_checkpointTrackerStep = -1;
+static bool s_resetTickClock = false;
+static bool s_syncTickClock = false;
 
 // Smart StartPos portal cache for the active PlayLayer
 static std::vector<GameObject*> s_gamemodePortals;
@@ -241,10 +243,6 @@ int getCurrentCPS() {
 }
 
 void showQuickToast(const std::string& message, ToastIcon icon, float duration) {
-    static geode::WeakRef<geode::Notification> s_activeToast;
-    if (auto prev = s_activeToast.lock()) {
-        prev->cancel();
-    }
     NotificationIcon nIcon = NotificationIcon::Info;
     switch (icon) {
         case ToastIcon::None:    nIcon = NotificationIcon::None; break;
@@ -256,7 +254,6 @@ void showQuickToast(const std::string& message, ToastIcon icon, float duration) 
     }
     float clamped = std::clamp(duration, 0.35f, 0.90f);
     if (auto* toast = Notification::create(message, nIcon, clamped)) {
-        s_activeToast = toast;
         toast->show();
     }
 }
@@ -769,7 +766,6 @@ bool loadReplay(const std::string& filename, bool notify) {
     }
     s_runtime.replayDirty = false;
     s_runtime.continueAfterPlayback = false;
-    frame_counter::invalidateCache();
 
     if (notify) {
         showQuickToast(
@@ -837,7 +833,6 @@ void clearCurrentReplay() {
     s_runtime.replayDirty = false;
     s_runtime.continueAfterPlayback = false;
     s_checkpointFrames.clear();
-    frame_counter::invalidateCache();
     showQuickToast("Cleared replay buffer", ToastIcon::Info, 0.65f);
 }
 
@@ -959,12 +954,1443 @@ void openReplaysFolder() {
     geode::utils::file::openFolder(getReplaysDir().string());
 }
 
-bool isCbfActive() {
+namespace {
+
+static std::string toLowerAscii(std::string s) {
+    for (char& ch : s) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return s;
+}
+
+static bool isGenericGeneratedStem(std::string const& stem) {
+    std::string low = toLowerAscii(stem);
+    if (low.empty()) return true;
+    if (low.rfind("level_", 0) == 0 || low.rfind("autosave", 0) == 0 ||
+        low.rfind("backup_", 0) == 0 || low.rfind("temp_", 0) == 0) {
+        return true;
+    }
+    bool allDigitsOrUnderscore = true;
+    for (unsigned char ch : low) {
+        if (!std::isdigit(ch) && ch != '_' && ch != '-') {
+            allDigitsOrUnderscore = false;
+            break;
+        }
+    }
+    return allDigitsOrUnderscore;
+}
+
+static std::string stripReplaySubExtensions(std::string stem) {
+    for (;;) {
+        std::string low = toLowerAscii(stem);
+        bool stripped = false;
+        for (std::string_view suf : {".gdr2", ".gdr", ".mhr", ".exported", ".slc"}) {
+            if (low.size() > suf.size() &&
+                low.compare(low.size() - suf.size(), suf.size(), suf) == 0) {
+                stem.resize(stem.size() - suf.size());
+                stripped = true;
+                break;
+            }
+        }
+        if (!stripped) break;
+    }
+    return stem;
+}
+
+static uint64_t hashMacroEvents(std::vector<ReplayInputEvent> const& evs) {
+    uint64_t h = 14695981039346656037ULL;
+    auto mix = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix(evs.size());
+    for (auto const& e : evs) {
+        mix(static_cast<uint64_t>(e.frame));
+        mix(static_cast<uint64_t>(e.button));
+        mix(e.down ? 1ULL : 2ULL);
+        mix(e.player2 ? 3ULL : 4ULL);
+        mix(static_cast<uint64_t>(std::llround(e.stepOffset * 10000.0)));
+    }
+    return h;
+}
+
+static int scaleFrameTo240(int rawFrame, double srcFps) {
+    if (srcFps <= 1.0 || std::abs(srcFps - 240.0) < 0.01) {
+        return rawFrame;
+    }
+    int scaled = static_cast<int>(std::lround(static_cast<double>(rawFrame) * (240.0 / srcFps)));
+    return (rawFrame > 0) ? std::max(1, scaled) : std::max(0, scaled);
+}
+
+struct ParsedExternalMacro {
+    std::vector<ReplayInputEvent> events;
+    std::string botTag;
+    std::string levelName;
+    std::string macroName;
+};
+
+template <typename T>
+static bool readLE(uint8_t const* data, size_t size, size_t& pos, T& out) {
+    if (pos + sizeof(T) > size) return false;
+    std::memcpy(&out, data + pos, sizeof(T));
+    pos += sizeof(T);
+    return true;
+}
+
+static bool readCString(uint8_t const* data, size_t size, size_t& pos, std::string& out) {
+    size_t start = pos;
+    while (pos < size && data[pos] != 0) {
+        if (pos - start > 4096) return false;
+        pos++;
+    }
+    if (pos >= size) return false;
+    out.assign(reinterpret_cast<char const*>(data + start), pos - start);
+    pos++; // skip '\0'
+    return true;
+}
+
+static bool readULEB128(uint8_t const* data, size_t size, size_t& pos, uint64_t& out) {
+    out = 0;
+    int shift = 0;
+    for (int i = 0; i < 10; ++i) {
+        if (pos >= size) return false;
+        uint8_t b = data[pos++];
+        out |= static_cast<uint64_t>(b & 0x7Fu) << shift;
+        if ((b & 0x80u) == 0) return true;
+        shift += 7;
+    }
+    return false;
+}
+
+// Minimal MessagePack reader for GDR1 binary / MessagePack macros
+struct MsgPackReader {
+    uint8_t const* data = nullptr;
+    size_t size = 0;
+    size_t pos = 0;
+    int depth = 0;
+
+    template <typename T>
+    bool readBE(T& out) {
+        if (pos + sizeof(T) > size) return false;
+        uint8_t buf[sizeof(T)]{};
+        for (size_t i = 0; i < sizeof(T); ++i) {
+            buf[sizeof(T) - 1 - i] = data[pos + i];
+        }
+        std::memcpy(&out, buf, sizeof(T));
+        pos += sizeof(T);
+        return true;
+    }
+
+    bool parseValue(matjson::Value& out) {
+        if (depth > 32 || pos >= size) return false;
+        uint8_t tag = data[pos++];
+
+        if (tag <= 0x7f) {
+            out = static_cast<int64_t>(tag);
+            return true;
+        }
+        if (tag >= 0xe0) {
+            out = static_cast<int64_t>(static_cast<int8_t>(tag));
+            return true;
+        }
+        if ((tag & 0xe0) == 0xa0) {
+            size_t len = tag & 0x1f;
+            if (pos + len > size) return false;
+            out = std::string(reinterpret_cast<char const*>(data + pos), len);
+            pos += len;
+            return true;
+        }
+        if ((tag & 0xf0) == 0x90) {
+            return parseArray(tag & 0x0f, out);
+        }
+        if ((tag & 0xf0) == 0x80) {
+            return parseMap(tag & 0x0f, out);
+        }
+
+        switch (tag) {
+            case 0xc0: out = nullptr; return true;
+            case 0xc2: out = false; return true;
+            case 0xc3: out = true; return true;
+            case 0xc4: { uint8_t l = 0; if (!readBE(l) || pos + l > size) return false; pos += l; out = nullptr; return true; }
+            case 0xc5: { uint16_t l = 0; if (!readBE(l) || pos + l > size) return false; pos += l; out = nullptr; return true; }
+            case 0xc6: { uint32_t l = 0; if (!readBE(l) || pos + l > size) return false; pos += l; out = nullptr; return true; }
+            case 0xca: { float v = 0; if (!readBE(v)) return false; out = static_cast<double>(v); return true; }
+            case 0xcb: { double v = 0; if (!readBE(v)) return false; out = v; return true; }
+            case 0xcc: { uint8_t v = 0; if (!readBE(v)) return false; out = static_cast<int64_t>(v); return true; }
+            case 0xcd: { uint16_t v = 0; if (!readBE(v)) return false; out = static_cast<int64_t>(v); return true; }
+            case 0xce: { uint32_t v = 0; if (!readBE(v)) return false; out = static_cast<int64_t>(v); return true; }
+            case 0xcf: { uint64_t v = 0; if (!readBE(v)) return false; out = static_cast<int64_t>(v); return true; }
+            case 0xd0: { int8_t v = 0; if (!readBE(v)) return false; out = static_cast<int64_t>(v); return true; }
+            case 0xd1: { int16_t v = 0; if (!readBE(v)) return false; out = static_cast<int64_t>(v); return true; }
+            case 0xd2: { int32_t v = 0; if (!readBE(v)) return false; out = static_cast<int64_t>(v); return true; }
+            case 0xd3: { int64_t v = 0; if (!readBE(v)) return false; out = v; return true; }
+            case 0xd9: {
+                uint8_t l = 0;
+                if (!readBE(l) || pos + l > size) return false;
+                out = std::string(reinterpret_cast<char const*>(data + pos), l);
+                pos += l;
+                return true;
+            }
+            case 0xda: {
+                uint16_t l = 0;
+                if (!readBE(l) || pos + l > size) return false;
+                out = std::string(reinterpret_cast<char const*>(data + pos), l);
+                pos += l;
+                return true;
+            }
+            case 0xdb: {
+                uint32_t l = 0;
+                if (!readBE(l) || pos + l > size) return false;
+                out = std::string(reinterpret_cast<char const*>(data + pos), l);
+                pos += l;
+                return true;
+            }
+            case 0xdc: { uint16_t n = 0; if (!readBE(n)) return false; return parseArray(n, out); }
+            case 0xdd: { uint32_t n = 0; if (!readBE(n)) return false; return parseArray(n, out); }
+            case 0xde: { uint16_t n = 0; if (!readBE(n)) return false; return parseMap(n, out); }
+            case 0xdf: { uint32_t n = 0; if (!readBE(n)) return false; return parseMap(n, out); }
+            default: return false;
+        }
+    }
+
+    bool parseArray(size_t count, matjson::Value& out) {
+        if (count > 2000000) return false;
+        depth++;
+        std::vector<matjson::Value> arr;
+        arr.reserve(std::min<size_t>(count, 4096));
+        for (size_t i = 0; i < count; ++i) {
+            matjson::Value elem;
+            if (!parseValue(elem)) { depth--; return false; }
+            arr.push_back(std::move(elem));
+        }
+        depth--;
+        out = std::move(arr);
+        return true;
+    }
+
+    bool parseMap(size_t count, matjson::Value& out) {
+        if (count > 500000) return false;
+        depth++;
+        matjson::Value obj = matjson::Value::object();
+        for (size_t i = 0; i < count; ++i) {
+            matjson::Value k, v;
+            if (!parseValue(k) || !parseValue(v)) { depth--; return false; }
+            std::string keyStr = k.isString() ? k.asString().unwrapOr("") : k.dump();
+            if (!keyStr.empty()) {
+                obj[keyStr] = std::move(v);
+            }
+        }
+        depth--;
+        out = std::move(obj);
+        return true;
+    }
+};
+
+static bool tryExtractFromJsonValue(
+    matjson::Value const& root,
+    ParsedExternalMacro& out
+) {
+    if (!root.isObject()) return false;
+
+    double srcFps = 240.0;
+    if (root.contains("framerate")) srcFps = root["framerate"].asDouble().unwrapOr(240.0);
+    else if (root.contains("fps")) srcFps = root["fps"].asDouble().unwrapOr(240.0);
+    else if (root.contains("FPS")) srcFps = root["FPS"].asDouble().unwrapOr(240.0);
+    else if (root.contains("meta") && root["meta"].isObject() && root["meta"].contains("fps")) {
+        srcFps = root["meta"]["fps"].asDouble().unwrapOr(240.0);
+    }
+    if (!std::isfinite(srcFps) || srcFps <= 1.0) srcFps = 240.0;
+
+    // Extract human-readable level/macro/bot metadata when present
+    auto pickStr = [](matjson::Value const& obj, const char* key) -> std::string {
+        if (!obj.isObject() || !obj.contains(key)) return {};
+        return obj[key].asString().unwrapOr("");
+    };
+    if (root.contains("levelInfo") && root["levelInfo"].isObject()) {
+        out.levelName = pickStr(root["levelInfo"], "name");
+    } else if (root.contains("level") && root["level"].isObject()) {
+        out.levelName = pickStr(root["level"], "name");
+    } else if (root.contains("levelName")) {
+        out.levelName = pickStr(root, "levelName");
+    } else if (root.contains("level_name")) {
+        out.levelName = pickStr(root, "level_name");
+    }
+
+    if (root.contains("macroName")) out.macroName = pickStr(root, "macroName");
+    else if (root.contains("name")) out.macroName = pickStr(root, "name");
+    else if (root.contains("title")) out.macroName = pickStr(root, "title");
+
+    std::string metaBot;
+    if (root.contains("botInfo") && root["botInfo"].isObject()) metaBot = pickStr(root["botInfo"], "name");
+    else if (root.contains("bot") && root["bot"].isObject()) metaBot = pickStr(root["bot"], "name");
+    else if (root.contains("author")) metaBot = pickStr(root, "author");
+
+    auto readBoolFlex = [](matjson::Value const& obj, const char* key, bool defVal, bool* found = nullptr) -> bool {
+        if (!obj.contains(key)) {
+            if (found) *found = false;
+            return defVal;
+        }
+        auto const& v = obj[key];
+        if (v.isBool()) {
+            if (found) *found = true;
+            return v.asBool().unwrapOr(defVal);
+        }
+        if (v.isNumber()) {
+            if (found) *found = true;
+            return v.as<int>().unwrapOr(defVal ? 1 : 0) != 0;
+        }
+        if (found) *found = false;
+        return defVal;
+    };
+
+    // 1) GDR / Axis / xdBot / GDH ("inputs"), Tristi ("actions"), or MHR ("events")
+    const char* arrKey = nullptr;
+    std::string fallbackTag;
+    if (root.contains("inputs") && root["inputs"].isArray()) {
+        arrKey = "inputs";
+        fallbackTag = "GDR";
+    } else if (root.contains("actions") && root["actions"].isArray()) {
+        arrKey = "actions";
+        fallbackTag = "Tristi";
+    } else if (root.contains("events") && root["events"].isArray()) {
+        arrKey = "events";
+        fallbackTag = "MHR";
+    }
+
+    if (arrKey) {
+        auto const& arr = root[arrKey].asArray().unwrap();
+        out.events.clear();
+        out.events.reserve(arr.size());
+        size_t explicitStateCount = 0;
+
+        for (auto const& item : arr) {
+            if (!item.isObject()) continue;
+            ReplayInputEvent ev;
+
+            int rawFrame = 0;
+            bool hasFrame = false;
+            if (item.contains("frame") && item["frame"].isNumber()) { rawFrame = item["frame"].as<int>().unwrapOr(0); hasFrame = true; }
+            else if (item.contains("f") && item["f"].isNumber()) { rawFrame = item["f"].as<int>().unwrapOr(0); hasFrame = true; }
+            if (!hasFrame || rawFrame < 0) continue;
+            ev.frame = scaleFrameTo240(rawFrame, srcFps);
+
+            bool hasDown = false;
+            if (item.contains("down")) ev.down = readBoolFlex(item, "down", true, &hasDown);
+            else if (item.contains("hold")) ev.down = readBoolFlex(item, "hold", true, &hasDown);
+            else if (item.contains("push")) ev.down = readBoolFlex(item, "push", true, &hasDown);
+            if (!hasDown) continue; // Strict filter: real replay inputs always encode press/release
+            explicitStateCount++;
+
+            if (item.contains("button")) ev.button = item["button"].as<int>().unwrapOr(1);
+            else if (item.contains("btn")) ev.button = item["btn"].as<int>().unwrapOr(1);
+            else if (item.contains("a")) ev.button = item["a"].as<int>().unwrapOr(1);
+            ev.button = std::clamp(ev.button, 1, 3);
+
+            if (item.contains("p2")) ev.player2 = readBoolFlex(item, "p2", false);
+            else if (item.contains("2p")) ev.player2 = readBoolFlex(item, "2p", false);
+            else if (item.contains("player2")) ev.player2 = readBoolFlex(item, "player2", false);
+
+            if (item.contains("stepOffset")) ev.stepOffset = item["stepOffset"].asDouble().unwrapOr(0.0);
+            else if (item.contains("step_offset")) ev.stepOffset = item["step_offset"].asDouble().unwrapOr(0.0);
+            else if (item.contains("subFrame")) ev.stepOffset = item["subFrame"].asDouble().unwrapOr(0.0);
+            else if (item.contains("subframe")) ev.stepOffset = item["subframe"].asDouble().unwrapOr(0.0);
+            if (!std::isfinite(ev.stepOffset)) ev.stepOffset = 0.0;
+            ev.stepOffset = std::clamp(ev.stepOffset, 0.0, 0.9999);
+
+            if (item.contains("x")) ev.x = static_cast<float>(item["x"].asDouble().unwrapOr(0.0));
+            if (item.contains("y")) ev.y = static_cast<float>(item["y"].asDouble().unwrapOr(0.0));
+            out.events.push_back(ev);
+        }
+
+        if (explicitStateCount < 2) return false;
+        out.botTag = !metaBot.empty() ? metaBot : fallbackTag;
+        return !out.events.empty();
+    }
+
+    // 2) Echo Replay JSON ("Echo Replay")
+    if (root.contains("Echo Replay") && root["Echo Replay"].isArray()) {
+        out.botTag = "Echo";
+        auto const& arr = root["Echo Replay"].asArray().unwrap();
+        out.events.clear();
+        out.events.reserve(arr.size());
+        for (auto const& item : arr) {
+            if (!item.isObject() || !item.contains("Frame")) continue;
+            bool hasHold = false;
+            ReplayInputEvent ev;
+            ev.frame = scaleFrameTo240(item["Frame"].as<int>().unwrapOr(0), srcFps);
+            ev.down = readBoolFlex(item, "Hold", true, &hasHold);
+            if (!hasHold) continue;
+            ev.player2 = readBoolFlex(item, "Player 2", false);
+            ev.button = item.contains("Button") ? std::clamp(item["Button"].as<int>().unwrapOr(1), 1, 3) : 1;
+            out.events.push_back(ev);
+        }
+        return out.events.size() >= 2;
+    }
+
+    // 3) TASBot JSON ("macro")
+    if (root.contains("macro") && root["macro"].isArray()) {
+        out.botTag = "TASBot";
+        auto const& arr = root["macro"].asArray().unwrap();
+        out.events.clear();
+        out.events.reserve(arr.size() * 2);
+        for (auto const& item : arr) {
+            if (!item.isObject() || !item.contains("frame")) continue;
+            int f = scaleFrameTo240(item["frame"].as<int>().unwrapOr(0), srcFps);
+            auto parseSide = [&](const char* key, bool p2) {
+                if (!item.contains(key) || !item[key].isObject()) return;
+                auto const& side = item[key];
+                int click = side.contains("click") ? side["click"].as<int>().unwrapOr(0) : 0;
+                if (click == 1 || click == 2) {
+                    ReplayInputEvent ev;
+                    ev.frame = f;
+                    ev.button = 1;
+                    ev.player2 = p2;
+                    ev.down = (click == 1);
+                    out.events.push_back(ev);
+                }
+            };
+            parseSide("player_1", false);
+            parseSide("player_2", true);
+        }
+        return out.events.size() >= 2;
+    }
+
+    return false;
+}
+
+static bool tryParseSilicateBinary(uint8_t const* data, size_t size, ParsedExternalMacro& out) {
+    if (size < 16 || std::memcmp(data, "SLCRPLY", 7) != 0) return false;
+    size_t pos = 7;
+    uint8_t version = 0;
+    if (!readLE(data, size, pos, version) || version < 3) return false;
+    double tps = 240.0;
+    uint32_t count = 0;
+    if (!readLE(data, size, pos, tps) || !readLE(data, size, pos, count)) return false;
+    if (!std::isfinite(tps) || tps < 30.0 || tps > 5000.0) tps = 240.0;
+    if (count > 2000000) return false;
+
+    out.events.clear();
+    out.events.reserve(std::min<uint32_t>(count, 4096));
+    for (uint32_t i = 0; i < count; ++i) {
+        int64_t frame = 0;
+        uint8_t flags = 0;
+        if (!readLE(data, size, pos, frame) || !readLE(data, size, pos, flags)) break;
+        if ((flags & 0x08u) != 0) {
+            double newTps = 240.0;
+            if (!readLE(data, size, pos, newTps)) break;
+            if (std::isfinite(newTps) && newTps >= 30.0) tps = newTps;
+            continue;
+        }
+        double offset = 0.0;
+        if (!readLE(data, size, pos, offset)) offset = 0.0;
+        ReplayInputEvent ev;
+        ev.frame = scaleFrameTo240(static_cast<int>(frame), tps);
+        ev.down = (flags & 0x01u) != 0;
+        ev.player2 = (flags & 0x02u) != 0;
+        ev.button = std::clamp(1 + static_cast<int>((flags >> 4) & 0x03u), 1, 3);
+        ev.stepOffset = std::isfinite(offset) ? std::clamp(offset, 0.0, 0.9999) : 0.0;
+        out.events.push_back(ev);
+    }
+    out.botTag = "Silicate";
+    return out.events.size() >= 2;
+}
+
+static bool tryParseGdrBinary(uint8_t const* data, size_t size, ParsedExternalMacro& out) {
+    if (size < 12 || std::memcmp(data, "GDR", 3) != 0) return false;
+
+    // A) Legacy fixed-struct GDR binary ("GDR\0" + uint16 version)
+    if (data[3] == 0) {
+        size_t pos = 4;
+        uint16_t fmtVer = 0;
+        if (readLE(data, size, pos, fmtVer) && (fmtVer == 1 || fmtVer == 2)) {
+            std::string author, desc;
+            float duration = 0.0f, framerate = 240.0f;
+            uint32_t numInputs = 0;
+            if (readCString(data, size, pos, author) &&
+                readCString(data, size, pos, desc) &&
+                readLE(data, size, pos, duration) &&
+                pos + 8 <= size) {
+                pos += 8;
+                if (readLE(data, size, pos, framerate) && readLE(data, size, pos, numInputs)) {
+                    double srcFps = (std::isfinite(framerate) && framerate > 1.0f) ? framerate : 240.0;
+                    if (numInputs > 0 && numInputs <= 2000000 && pos + numInputs * 7 <= size) {
+                        out.events.clear();
+                        out.events.reserve(numInputs);
+                        for (uint32_t i = 0; i < numInputs; ++i) {
+                            uint32_t f = 0;
+                            uint8_t btn = 1, p2 = 0, down = 0;
+                            if (!readLE(data, size, pos, f) || !readLE(data, size, pos, btn) ||
+                                !readLE(data, size, pos, p2) || !readLE(data, size, pos, down)) {
+                                break;
+                            }
+                            ReplayInputEvent ev;
+                            ev.frame = scaleFrameTo240(static_cast<int>(f), srcFps);
+                            ev.button = std::clamp<int>(btn, 1, 3);
+                            ev.player2 = (p2 != 0);
+                            ev.down = (down != 0);
+                            out.events.push_back(ev);
+                        }
+                        out.botTag = !author.empty() ? author : "GDR";
+                        if (out.events.size() >= 2) return true;
+                    }
+                }
+            }
+        }
+    }
+
+    // B) Modern GDR2 varint format ("GDR" + LEB128 varints)
+    size_t pos = 3;
+    uint64_t version = 0, duration = 0, gameVer = 0, fpsVar = 240, seed = 0, coins = 0;
+    uint64_t botVer = 0, levelId = 0, extSize = 0, deathCount = 0;
+    std::string inputTag, author, desc, botName, levelName;
+    uint8_t ldm = 0, platformer = 0;
+
+    if (!readULEB128(data, size, pos, version) || version > 16) return false;
+    if (!readCString(data, size, pos, inputTag)) return false;
+    if (!readCString(data, size, pos, author)) return false;
+    if (!readCString(data, size, pos, desc)) return false;
+    if (!readULEB128(data, size, pos, duration)) return false;
+    if (!readULEB128(data, size, pos, gameVer)) return false;
+    if (!readULEB128(data, size, pos, fpsVar)) return false;
+    if (!readULEB128(data, size, pos, seed)) return false;
+    if (!readULEB128(data, size, pos, coins)) return false;
+    if (!readLE(data, size, pos, ldm) || !readLE(data, size, pos, platformer)) return false;
+    if (!readCString(data, size, pos, botName)) return false;
+    if (!readULEB128(data, size, pos, botVer)) return false;
+    if (!readULEB128(data, size, pos, levelId)) return false;
+    if (!readCString(data, size, pos, levelName)) return false;
+    if (!readULEB128(data, size, pos, extSize) || pos + extSize > size) return false;
+    pos += static_cast<size_t>(extSize);
+
+    if (!readULEB128(data, size, pos, deathCount) || deathCount > 500000) return false;
+    for (uint64_t d = 0; d < deathCount; ++d) {
+        uint64_t df = 0;
+        if (!readULEB128(data, size, pos, df)) return false;
+    }
+
+    uint64_t inputCount = 0, p1Count = 0;
+    if (!readULEB128(data, size, pos, inputCount) || inputCount < 2 || inputCount > 2000000) return false;
+    if (!readULEB128(data, size, pos, p1Count) || p1Count > inputCount) return false;
+
+    double srcFps = (fpsVar > 1 && fpsVar <= 5000) ? static_cast<double>(fpsVar) : 240.0;
+    size_t inputsStartPos = pos;
+
+    // Helper to decode packed inputs using spec bit-order or LSB-first packing
+    auto decodeGdr2Inputs = [&](bool lsbPacking, bool readPerInputExt) -> std::pair<bool, int> {
+        size_t p = inputsStartPos;
+        out.events.clear();
+        out.events.reserve(std::min<uint64_t>(inputCount, 4096));
+        uint64_t prevFrameP1 = 0;
+        uint64_t prevFrameP2 = 0;
+
+        for (uint64_t i = 0; i < inputCount; ++i) {
+            bool isP2 = (i >= p1Count);
+            uint64_t delta = 0;
+            bool down = false;
+            uint8_t btn = 1;
+
+            if (!lsbPacking) {
+                // GDReplayFormat README byte-0 layout: [cont:1 | down:1 | (btn:2?) | lowDelta]
+                if (p >= size) return {false, -1};
+                uint8_t b0 = data[p++];
+                down = (b0 & 0x40u) != 0;
+                int shift = 6;
+                if (platformer) {
+                    btn = static_cast<uint8_t>((b0 >> 4) & 0x03u);
+                    if (btn < 1 || btn > 3) btn = 1;
+                    delta = (b0 & 0x0Fu);
+                    shift = 4;
+                } else {
+                    delta = (b0 & 0x3Fu);
+                }
+                if ((b0 & 0x80u) != 0) {
+                    for (int k = 0; k < 9; ++k) {
+                        if (p >= size) return {false, -1};
+                        uint8_t bx = data[p++];
+                        delta |= static_cast<uint64_t>(bx & 0x7Fu) << shift;
+                        if ((bx & 0x80u) == 0) break;
+                        shift += 7;
+                    }
+                }
+            } else {
+                uint64_t packed = 0;
+                if (!readULEB128(data, size, p, packed)) return {false, -1};
+                down = (packed & 1ULL) != 0;
+                if (platformer) {
+                    btn = static_cast<uint8_t>((packed >> 1) & 0x03u);
+                    if (btn < 1 || btn > 3) btn = 1;
+                    delta = (packed >> 3);
+                } else {
+                    delta = (packed >> 1);
+                }
+            }
+
+            if (readPerInputExt) {
+                uint64_t inExt = 0;
+                if (!readULEB128(data, size, p, inExt) || p + inExt > size) return {false, -1};
+                p += static_cast<size_t>(inExt);
+            }
+
+            uint64_t& acc = isP2 ? prevFrameP2 : prevFrameP1;
+            acc += delta;
+
+            ReplayInputEvent ev;
+            ev.frame = scaleFrameTo240(static_cast<int>(std::min<uint64_t>(acc, 100000000ULL)), srcFps);
+            ev.button = btn;
+            ev.player2 = isP2;
+            ev.down = down;
+            out.events.push_back(ev);
+        }
+
+        if (p != size) return {false, -1};
+        int score = 0;
+        for (size_t i = 1; i < out.events.size(); ++i) {
+            if (out.events[i].player2 == out.events[i - 1].player2 &&
+                out.events[i].button == out.events[i - 1].button) {
+                score += (out.events[i].down != out.events[i - 1].down) ? 1 : -1;
+            }
+        }
+        return {true, score};
+    };
+
+    bool hasExt = !inputTag.empty();
+    int bestScore = -1000000;
+    bool bestLsb = false;
+    bool bestExt = hasExt;
+    bool foundAny = false;
+
+    for (bool tryExt : {hasExt, !hasExt}) {
+        for (bool tryLsb : {false, true}) {
+            auto [ok, sc] = decodeGdr2Inputs(tryLsb, tryExt);
+            if (ok && (!foundAny || sc > bestScore)) {
+                foundAny = true;
+                bestScore = sc;
+                bestLsb = tryLsb;
+                bestExt = tryExt;
+            }
+        }
+        if (foundAny) break;
+    }
+    if (!foundAny) return false;
+
+    decodeGdr2Inputs(bestLsb, bestExt);
+    out.botTag = !botName.empty() ? botName : (!author.empty() ? author : "GDR2");
+    out.levelName = levelName;
+    return out.events.size() >= 2;
+}
+
+static bool tryParsePathfinderBinary(uint8_t const* data, size_t size, ParsedExternalMacro& out) {
+    if (size < 18) return false;
+    size_t pos = 0;
+    int32_t tps = 240;
+    uint32_t n = 0;
+    if (!readLE(data, size, pos, tps) || !readLE(data, size, pos, n)) return false;
+    if (tps < 60 || tps > 2400 || n < 2 || n > 1000000) return false;
+    if (pos + static_cast<size_t>(n) * 5 != size) return false;
+
+    out.events.clear();
+    out.events.reserve(n);
+    for (uint32_t i = 0; i < n; ++i) {
+        int32_t f = 0;
+        uint8_t hold = 0;
+        if (!readLE(data, size, pos, f) || !readLE(data, size, pos, hold)) break;
+        ReplayInputEvent ev;
+        ev.frame = scaleFrameTo240(f, static_cast<double>(tps));
+        ev.down = (hold != 0);
+        ev.button = 1;
+        out.events.push_back(ev);
+    }
+    out.botTag = "Pathfinder";
+    return out.events.size() >= 2;
+}
+
+static bool tryParseTristiFwm(std::string const& content, ParsedExternalMacro& out) {
+    std::istringstream in(content);
+    std::string header;
+    if (!std::getline(in, header)) return false;
+    if (!header.empty() && header.back() == '\r') header.pop_back();
+    if (header != "FW1") return false;
+
+    size_t totalFrames = 0, actionCount = 0;
+    if (!(in >> totalFrames >> actionCount) || actionCount < 2 || actionCount > 2000000) return false;
+    out.events.clear();
+    out.events.reserve(actionCount);
+    for (size_t i = 0; i < actionCount; ++i) {
+        int frame = 0, pushInt = 0, btn = 1, p2Int = 0;
+        if (!(in >> frame >> pushInt >> btn >> p2Int)) return false;
+        ReplayInputEvent ev;
+        ev.frame = std::max(0, frame);
+        ev.down = (pushInt != 0);
+        ev.button = std::clamp(btn, 1, 3);
+        ev.player2 = (p2Int != 0);
+        out.events.push_back(ev);
+    }
+    out.botTag = "Razy/Tristi";
+    return out.events.size() >= 2;
+}
+
+static bool isMacroFolderPath(std::filesystem::path const& filePath) {
+    std::string p = toLowerAscii(filePath.parent_path().string());
+    return p.find("macro") != std::string::npos ||
+           p.find("replay") != std::string::npos ||
+           p.find("xdbot") != std::string::npos ||
+           p.find("xdnako") != std::string::npos ||
+           p.find("ybot") != std::string::npos ||
+           p.find("tasbot") != std::string::npos ||
+           p.find("silicate") != std::string::npos ||
+           p.find("echobot") != std::string::npos ||
+           p.find("tcbot") != std::string::npos ||
+           p.find("gdh") != std::string::npos;
+}
+
+static bool tryParseCmlBinary(uint8_t const* data, size_t size, ParsedExternalMacro& out) {
+    if (size < 6) return false;
+
+    bool encodedStrings = false;
+    if (data[0] == 0xd7 && data[1] == 0x8a && data[2] == 0x3e && data[3] == 0x91) {
+        encodedStrings = true;
+    } else if (data[0] == 'C' && data[1] == 'M' && data[2] == 'L' && data[3] == '\0') {
+        encodedStrings = false;
+    } else {
+        return false;
+    }
+
+    auto stringKey = [](size_t index) -> uint8_t {
+        uint64_t i = static_cast<uint64_t>(index);
+        return static_cast<uint8_t>((i * 0x3du + 0xa7u + ((i >> 1) * 0x11u)) & 0xffu);
+    };
+
+    struct CmlByteReader {
+        uint8_t const* d;
+        size_t sz;
+        size_t pos;
+        bool enc;
+
+        bool readU8(uint8_t& v) {
+            if (pos >= sz) return false;
+            v = d[pos++];
+            return true;
+        }
+        bool readBool(bool& v) {
+            uint8_t b = 0;
+            if (!readU8(b)) return false;
+            v = (b != 0);
+            return true;
+        }
+        bool readF32(float& v) {
+            if (pos + 4 > sz) return false;
+            uint32_t raw = static_cast<uint32_t>(d[pos]) |
+                           (static_cast<uint32_t>(d[pos + 1]) << 8) |
+                           (static_cast<uint32_t>(d[pos + 2]) << 16) |
+                           (static_cast<uint32_t>(d[pos + 3]) << 24);
+            pos += 4;
+            std::memcpy(&v, &raw, sizeof(float));
+            return true;
+        }
+        bool readVarU64(uint64_t& v) {
+            v = 0;
+            uint32_t shift = 0;
+            while (true) {
+                if (shift > 63) return false;
+                uint8_t b = 0;
+                if (!readU8(b)) return false;
+                v |= static_cast<uint64_t>(b & 0x7fu) << shift;
+                if ((b & 0x80u) == 0) return true;
+                shift += 7;
+            }
+        }
+        bool readVarI64(int64_t& v) {
+            uint64_t u = 0;
+            if (!readVarU64(u)) return false;
+            v = static_cast<int64_t>(u >> 1) ^ (-static_cast<int64_t>(u & 1ULL));
+            return true;
+        }
+        bool readString(std::string& s) {
+            uint64_t len64 = 0;
+            if (!readVarU64(len64) || len64 > 1048576ULL) return false;
+            size_t len = static_cast<size_t>(len64);
+            if (pos + len > sz) return false;
+            s.resize(len);
+            for (size_t i = 0; i < len; ++i) {
+                uint8_t b = d[pos + i];
+                if (enc) b ^= static_cast<uint8_t>((static_cast<uint64_t>(i) * 0x3du + 0xa7u + ((static_cast<uint64_t>(i) >> 1) * 0x11u)) & 0xffu);
+                s[i] = static_cast<char>(b);
+            }
+            pos += len;
+            return true;
+        }
+    };
+
+    struct CmlBitReader {
+        uint8_t const* d;
+        size_t sz;
+        size_t pos = 0;
+        uint8_t buf = 0;
+        uint32_t bitsLeft = 0;
+        bool enc = false;
+
+        bool readBit(bool& outBit) {
+            if (bitsLeft == 0) {
+                if (pos >= sz) return false;
+                buf = d[pos++];
+                bitsLeft = 8;
+            }
+            bitsLeft--;
+            outBit = ((buf >> bitsLeft) & 1u) != 0;
+            return true;
+        }
+        bool readBits(uint32_t count, uint64_t& outVal) {
+            outVal = 0;
+            for (uint32_t i = 0; i < count; ++i) {
+                bool bit = false;
+                if (!readBit(bit)) return false;
+                outVal = (outVal << 1) | (bit ? 1ULL : 0ULL);
+            }
+            return true;
+        }
+        bool readByte(uint8_t& v) {
+            uint64_t x = 0;
+            if (!readBits(8, x)) return false;
+            v = static_cast<uint8_t>(x);
+            return true;
+        }
+        bool readF32(float& v) {
+            uint64_t x = 0;
+            if (!readBits(32, x)) return false;
+            uint32_t raw = static_cast<uint32_t>(x);
+            std::memcpy(&v, &raw, sizeof(float));
+            return true;
+        }
+        bool readVarU64(uint64_t& v) {
+            v = 0;
+            uint32_t shift = 0;
+            while (true) {
+                if (shift > 63) return false;
+                bool cont = false;
+                uint64_t chunk = 0;
+                if (!readBit(cont) || !readBits(7, chunk)) return false;
+                v |= chunk << shift;
+                if (!cont) return true;
+                shift += 7;
+            }
+        }
+        bool readVarI64(int64_t& v) {
+            uint64_t u = 0;
+            if (!readVarU64(u)) return false;
+            v = static_cast<int64_t>(u >> 1) ^ (-static_cast<int64_t>(u & 1ULL));
+            return true;
+        }
+        bool readString(std::string& s) {
+            uint64_t len64 = 0;
+            if (!readVarU64(len64) || len64 > 1048576ULL) return false;
+            size_t len = static_cast<size_t>(len64);
+            s.resize(len);
+            for (size_t i = 0; i < len; ++i) {
+                uint8_t b = 0;
+                if (!readByte(b)) return false;
+                if (enc) b ^= static_cast<uint8_t>((static_cast<uint64_t>(i) * 0x3du + 0xa7u + ((static_cast<uint64_t>(i) >> 1) * 0x11u)) & 0xffu);
+                s[i] = static_cast<char>(b);
+            }
+            return true;
+        }
+    };
+
+    CmlByteReader topReader{data, size, 4, encodedStrings};
+    uint64_t version = 0;
+    if (!topReader.readVarU64(version)) return false;
+    if (!((version >= 1 && version <= 3) || (version >= 5 && version <= 7))) return false;
+
+    std::vector<uint8_t> decompressed;
+    uint8_t const* payloadPtr = data + topReader.pos;
+    size_t payloadSize = size - topReader.pos;
+
+    if (version >= 5 && version <= 7) {
+        uint64_t decompressedSize = 0;
+        if (!topReader.readVarU64(decompressedSize)) return false;
+        if (decompressedSize == 0 || decompressedSize > 128ULL * 1024ULL * 1024ULL) return false;
+        if (topReader.pos >= size) return false;
+
+        unsigned int hint = static_cast<unsigned int>(std::clamp<uint64_t>(decompressedSize + 256ULL, 4096ULL, 64ULL * 1024ULL * 1024ULL));
+        unsigned char* inflated = nullptr;
+        int outLen = cocos2d::ZipUtils::ccInflateMemoryWithHint(
+            const_cast<unsigned char*>(reinterpret_cast<unsigned char const*>(data + topReader.pos)),
+            static_cast<unsigned int>(size - topReader.pos),
+            &inflated,
+            hint
+        );
+        if (outLen <= 0 || !inflated) {
+            delete[] inflated;
+            return false;
+        }
+        decompressed.assign(inflated, inflated + outLen);
+        if (static_cast<unsigned int>(outLen) <= hint) {
+            delete[] inflated;
+        } else {
+            std::free(inflated);
+        }
+        payloadPtr = decompressed.data();
+        payloadSize = decompressed.size();
+    }
+
+    std::string author, description, botName, botVersion, macroName;
+    float f1 = 0.0f, f2 = 0.0f, f3 = 0.0f, fps = 240.0f;
+    int64_t unkA = 0, unkB = 0, lastFrame = 0;
+    bool unkFlag = false;
+    uint64_t seed = 0, inputCount = 0;
+
+    if (version == 7) {
+        constexpr int64_t kCmlSubtickScale = 1000000LL;
+        CmlBitReader br{payloadPtr, payloadSize, 0, 0, 0, encodedStrings};
+        if (!br.readString(author) || !br.readString(description) ||
+            !br.readF32(f1) || !br.readF32(f2) || !br.readF32(f3) || !br.readF32(fps) ||
+            !br.readVarI64(unkA) || !br.readVarI64(unkB) || !br.readBit(unkFlag) ||
+            !br.readVarI64(lastFrame) || !br.readString(botName) || !br.readString(botVersion) ||
+            !br.readVarU64(seed) || !br.readString(macroName) ||
+            !br.readVarU64(inputCount)) {
+            return false;
+        }
+        if (inputCount == 0 || inputCount > 2000000ULL) return false;
+        double srcFps = (std::isfinite(fps) && fps > 1.0f && fps <= 5000.0f) ? static_cast<double>(fps) : 240.0;
+
+        out.events.clear();
+        out.events.reserve(std::min<size_t>(static_cast<size_t>(inputCount), 8192));
+        int64_t subtick = 0;
+        for (uint64_t i = 0; i < inputCount; ++i) {
+            bool isExactFrame = false;
+            int64_t delta = 0;
+            if (!br.readBit(isExactFrame)) return false;
+            if (isExactFrame) {
+                delta = kCmlSubtickScale;
+            } else if (!br.readVarI64(delta)) {
+                return false;
+            }
+            subtick = static_cast<int64_t>(static_cast<uint64_t>(subtick) + static_cast<uint64_t>(delta));
+            int64_t clamped = std::max<int64_t>(0, subtick);
+            int64_t rawF = clamped / kCmlSubtickScale;
+            int64_t rem = clamped % kCmlSubtickScale;
+            if (rawF > 100000000LL) return false;
+
+            uint8_t flags = 0;
+            if (!br.readByte(flags)) return false;
+            int btnIdx = static_cast<int>((flags >> 2) & 0x0fu);
+
+            ReplayInputEvent ev;
+            double scaledTotal = (static_cast<double>(rawF) + static_cast<double>(rem) / 1000000.0) * (240.0 / srcFps);
+            int scaledFrame = static_cast<int>(std::floor(scaledTotal + 1e-9));
+            ev.frame = std::max(0, scaledFrame);
+            ev.stepOffset = std::clamp(scaledTotal - static_cast<double>(scaledFrame), 0.0, 0.9999);
+            ev.button = (btnIdx == 2 || btnIdx == 3) ? btnIdx : 1;
+            ev.player2 = (flags & 0x02u) != 0;
+            ev.down = (flags & 0x01u) != 0;
+            out.events.push_back(ev);
+        }
+    } else {
+        CmlByteReader br{payloadPtr, payloadSize, 0, encodedStrings};
+        if (!br.readString(author) || !br.readString(description) ||
+            !br.readF32(f1) || !br.readF32(f2) || !br.readF32(f3) || !br.readF32(fps) ||
+            !br.readVarI64(unkA) || !br.readVarI64(unkB) || !br.readBool(unkFlag) ||
+            !br.readVarI64(lastFrame) || !br.readString(botName) || !br.readString(botVersion) ||
+            !br.readVarU64(seed) || !br.readString(macroName) ||
+            !br.readVarU64(inputCount)) {
+            return false;
+        }
+        if (inputCount == 0 || inputCount > 2000000ULL) return false;
+        double srcFps = (std::isfinite(fps) && fps > 1.0f && fps <= 5000.0f) ? static_cast<double>(fps) : 240.0;
+
+        out.events.clear();
+        out.events.reserve(std::min<size_t>(static_cast<size_t>(inputCount), 8192));
+        int64_t frame = 0;
+        for (uint64_t i = 0; i < inputCount; ++i) {
+            int64_t delta = 0;
+            uint8_t flags = 0;
+            if (!br.readVarI64(delta) || !br.readU8(flags)) return false;
+            frame += delta;
+            if (frame < 0) return false;
+            int btnIdx = static_cast<int>((flags >> 2) & 0x0fu);
+
+            int64_t rawF = 0;
+            int64_t rem = 0;
+            if (version >= 5 && version <= 6) {
+                rawF = frame / 1000000LL;
+                rem = frame % 1000000LL;
+            } else {
+                rawF = frame;
+            }
+            if (rawF > 100000000LL) return false;
+
+            ReplayInputEvent ev;
+            double scaledTotal = (static_cast<double>(rawF) + static_cast<double>(rem) / 1000000.0) * (240.0 / srcFps);
+            int scaledFrame = static_cast<int>(std::floor(scaledTotal + 1e-9));
+            ev.frame = std::max(0, scaledFrame);
+            ev.stepOffset = std::clamp(scaledTotal - static_cast<double>(scaledFrame), 0.0, 0.9999);
+            ev.button = (btnIdx == 2 || btnIdx == 3) ? btnIdx : 1;
+            ev.player2 = (flags & 0x02u) != 0;
+            ev.down = (flags & 0x01u) != 0;
+            out.events.push_back(ev);
+        }
+    }
+
+    (void)stringKey;
+    out.macroName = macroName;
+    out.botTag = !botName.empty() ? botName : (!author.empty() ? author : "xdBot");
+    return !out.events.empty();
+}
+
+static bool tryParsePlainTextMacro(
+    std::string const& content,
+    bool inMacroFolder,
+    ParsedExternalMacro& out
+) {
+    std::istringstream iss(content);
+    std::string line;
+    double fps = 240.0;
+    bool hasFpsHeader = false;
+    std::vector<ReplayInputEvent> parsed;
+    int lineIdx = 0;
+    int prevFrame = -1;
+
+    while (std::getline(iss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        if (line[0] == '#' || line[0] == '/') continue;
+
+        if (lineIdx == 0) {
+            std::string low = toLowerAscii(line);
+            if (low.find("fps") != std::string::npos) {
+                std::string digits;
+                for (char ch : line) {
+                    if (std::isdigit(static_cast<unsigned char>(ch)) || ch == '.') digits.push_back(ch);
+                }
+                if (!digits.empty()) {
+                    try {
+                        fps = std::stod(digits);
+                        hasFpsHeader = true;
+                    } catch (...) {}
+                }
+                lineIdx++;
+                continue;
+            }
+            bool onlyNum = true;
+            for (char ch : line) {
+                if (!std::isdigit(static_cast<unsigned char>(ch)) && ch != '.') { onlyNum = false; break; }
+            }
+            if (onlyNum) {
+                try {
+                    double v = std::stod(line);
+                    if (v >= 30.0 && v <= 5000.0) {
+                        fps = v;
+                        hasFpsHeader = true;
+                    }
+                } catch (...) {}
+                lineIdx++;
+                continue;
+            }
+        }
+        lineIdx++;
+
+        std::istringstream ls(line);
+        int f = 0, downInt = 0, p2Int = 0, btn = 1;
+        if (!(ls >> f >> downInt)) {
+            return false;
+        }
+        if (f < 0 || f < prevFrame || (downInt != 0 && downInt != 1)) return false;
+        prevFrame = f;
+
+        if (ls >> p2Int) {
+            if (p2Int != 0 && p2Int != 1) return false;
+            if (ls >> btn) {
+                if (btn < 1 || btn > 3) btn = 1;
+            }
+        }
+        ReplayInputEvent ev;
+        ev.frame = scaleFrameTo240(f, fps);
+        ev.down = (downInt != 0);
+        ev.player2 = (p2Int != 0);
+        ev.button = btn;
+        parsed.push_back(ev);
+    }
+
+    // Outside known macro/bot folders, require an explicit FPS header + at least 6 inputs
+    // so non-macro stats/cache .txt files (e.g. level_<id>_v3.txt) never false-positive.
+    if (!inMacroFolder && (!hasFpsHeader || parsed.size() < 6)) return false;
+    if (parsed.size() < 2) return false;
+    out.events = std::move(parsed);
+    out.botTag = "Text";
+    return true;
+}
+
+static bool tryParseAnyBotMacroFile(
+    std::filesystem::path const& filePath,
+    ParsedExternalMacro& out
+) {
+    out = ParsedExternalMacro{};
+    std::error_code ec;
+    auto fsize = std::filesystem::file_size(filePath, ec);
+    if (ec || fsize < 8 || fsize > 24 * 1024 * 1024) return false;
+
+    std::ifstream ifs(filePath, std::ios::binary);
+    if (!ifs.is_open()) return false;
+    std::string content(static_cast<size_t>(fsize), '\0');
+    if (!ifs.read(content.data(), static_cast<std::streamsize>(fsize))) return false;
+
+    auto const* bytes = reinterpret_cast<uint8_t const*>(content.data());
+    size_t len = content.size();
+    std::string ext = toLowerAscii(filePath.extension().string());
+
+    auto sortEvents = [&]() {
+        std::stable_sort(out.events.begin(), out.events.end(), [](ReplayInputEvent const& a, ReplayInputEvent const& b) {
+            if (a.frame != b.frame) return a.frame < b.frame;
+            return a.stepOffset < b.stepOffset;
+        });
+    };
+
+    // 1) Binary magic headers (Silicate, GDR1/2, xdBot CML v1-v7, Tristi, Pathfinder)
+    if (len >= 6 &&
+        ((bytes[0] == 0xd7 && bytes[1] == 0x8a && bytes[2] == 0x3e && bytes[3] == 0x91) ||
+         std::memcmp(bytes, "CML\0", 4) == 0)) {
+        if (tryParseCmlBinary(bytes, len, out)) { sortEvents(); return true; }
+    }
+    if (len >= 8 && std::memcmp(bytes, "SLCRPLY", 7) == 0) {
+        if (tryParseSilicateBinary(bytes, len, out)) { sortEvents(); return true; }
+    }
+    if (len >= 12 && std::memcmp(bytes, "GDR", 3) == 0) {
+        if (tryParseGdrBinary(bytes, len, out)) { sortEvents(); return true; }
+    }
+    if (len >= 4 && std::memcmp(bytes, "FW1", 3) == 0 && (bytes[3] == '\n' || bytes[3] == '\r')) {
+        if (tryParseTristiFwm(content, out)) { sortEvents(); return true; }
+    }
+    if (ext == ".pf" && tryParsePathfinderBinary(bytes, len, out)) {
+        sortEvents();
+        return true;
+    }
+
+    // 2) Trim leading UTF-8 BOM / whitespace for JSON vs MessagePack vs text
+    size_t startPos = 0;
+    if (len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
+        startPos = 3;
+    }
+    while (startPos < len && std::isspace(static_cast<unsigned char>(content[startPos]))) {
+        startPos++;
+    }
+    if (startPos >= len) return false;
+
+    uint8_t firstByte = bytes[startPos];
+    if (firstByte == '{') {
+        auto parsed = matjson::parse(std::string_view(content).substr(startPos));
+        if (parsed.isOk() && tryExtractFromJsonValue(parsed.unwrap(), out)) {
+            sortEvents();
+            return true;
+        }
+        return false;
+    }
+
+    // 3) MessagePack GDR1 (.gdr)
+    if ((firstByte >= 0x80 && firstByte <= 0x8f) || firstByte == 0xde || firstByte == 0xdf) {
+        MsgPackReader reader{bytes, len, 0, 0};
+        matjson::Value decoded;
+        if (reader.parseValue(decoded) && tryExtractFromJsonValue(decoded, out)) {
+            sortEvents();
+            return true;
+        }
+    }
+
+    // 4) Plain-text macro formats (.ybot / .txt / .re / .macro)
+    if (ext == ".ybot" || ext == ".txt" || ext == ".re" || ext == ".macro") {
+        if (tryParsePlainTextMacro(content, isMacroFolderPath(filePath), out)) {
+            sortEvents();
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool isExcludedNonMacroFile(std::filesystem::path const& p) {
+    std::string fname = toLowerAscii(p.filename().string());
+    if (fname == "mod.json" || fname == "config.json" || fname == "settings.json" ||
+        fname == "en-gb.json" || fname == "achievements.json" || fname == "manifest.json" ||
+        fname == "package.json" || fname == "geode.json") {
+        return true;
+    }
+    return false;
+}
+
+static bool isExcludedScanDir(std::string const& dname) {
+    return dname == "resources" || dname == "logs" || dname == "crashlogs" ||
+           dname == "temp" || dname == "index" || dname == "unzipped" ||
+           dname == "playbacks" || dname == "thumbnails" || dname == "cache" ||
+           dname == ".git" ||
+           dname == "alphalaneous.level-storage-api" ||
+           dname == "elohmrow.death_tracker" ||
+           dname == "hjfod.gdshare" ||
+           dname == "cvolton.betterinfo" ||
+           dname == "fbmod.fb-counter" ||
+           dname == "firee.goldenbest" ||
+           dname == "dankmeme.globed2" ||
+           dname == "cdc.level_thumbnails";
+}
+
+static bool isMacroCandidateExtension(std::filesystem::path const& p) {
+    std::string ext = toLowerAscii(p.extension().string());
+    return ext == ".cml" || ext == ".gdr" || ext == ".gdr2" || ext == ".json" ||
+           ext == ".mhr" || ext == ".slc" || ext == ".pf" || ext == ".fwm" ||
+           ext == ".xd" || ext == ".echo" || ext == ".ybot" || ext == ".macro" ||
+           ext == ".re" || ext == ".txt";
+}
+
+static std::string resolveOriginalDisplayName(
+    std::filesystem::path const& filePath,
+    ParsedExternalMacro const& parsed
+) {
+    std::string rawStem = stripReplaySubExtensions(filePath.stem().string());
+    if (!parsed.macroName.empty() && !isGenericGeneratedStem(parsed.macroName)) {
+        return sanitizeFilename(parsed.macroName);
+    }
+    if (isGenericGeneratedStem(rawStem) && !parsed.levelName.empty()) {
+        std::string lvl = sanitizeFilename(parsed.levelName);
+        if (!lvl.empty()) return lvl;
+    }
+    std::string clean = sanitizeFilename(rawStem);
+    if (!clean.empty()) return clean;
+    if (!parsed.levelName.empty()) return sanitizeFilename(parsed.levelName);
+    return "macro";
+}
+
+} // namespace
+
+std::vector<DetectedMacroEntry> detectAllGameMacros() {
+    auto replaysDir = getReplaysDir();
+    std::error_code ec;
+    std::string replaysCanon = std::filesystem::weakly_canonical(replaysDir, ec).string();
+
+    // Index existing Axis replays by hash so we can show Already-Imported status cleanly
+    std::unordered_set<uint64_t> existingHashes;
+    for (auto const& ent : std::filesystem::directory_iterator(replaysDir, ec)) {
+        if (ec) break;
+        if (!ent.is_regular_file(ec)) continue;
+        ParsedExternalMacro ex;
+        if (tryParseAnyBotMacroFile(ent.path(), ex)) {
+            existingHashes.insert(hashMacroEvents(ex.events));
+        }
+    }
+
+    // Gather all Geometry Dash + Geode roots (Win64 + Android) and deduplicate
+    std::vector<std::filesystem::path> rawRoots = {
+        std::filesystem::path(geode::dirs::getGameDir().native()),
+        std::filesystem::path(geode::dirs::getGeodeDir().native()),
+        std::filesystem::path(geode::dirs::getSaveDir().native()),
+        std::filesystem::path(geode::dirs::getModsSaveDir().native())
+    };
+    std::vector<std::filesystem::path> scanRoots;
+    std::unordered_set<std::string> seenRoots;
+    for (auto const& r : rawRoots) {
+        if (r.empty()) continue;
+        std::error_code rec;
+        if (!std::filesystem::exists(r, rec) || !std::filesystem::is_directory(r, rec)) continue;
+        std::string canon = std::filesystem::weakly_canonical(r, rec).string();
+        if (canon.empty()) canon = r.string();
+        bool covered = false;
+        for (auto const& existing : seenRoots) {
+            if (canon == existing ||
+                (canon.size() > existing.size() &&
+                 canon.compare(0, existing.size(), existing) == 0 &&
+                 (canon[existing.size()] == '/' || canon[existing.size()] == '\\'))) {
+                covered = true;
+                break;
+            }
+        }
+        if (!covered && seenRoots.insert(canon).second) {
+            scanRoots.push_back(r);
+        }
+    }
+
+    std::vector<DetectedMacroEntry> found;
+    std::unordered_set<std::string> seenFileCanons;
+
+    for (auto const& root : scanRoots) {
+        std::error_code itEc;
+        std::filesystem::recursive_directory_iterator it(
+            root,
+            std::filesystem::directory_options::skip_permission_denied,
+            itEc
+        );
+        std::filesystem::recursive_directory_iterator end;
+
+        while (!itEc && it != end) {
+            auto const& entry = *it;
+            std::error_code stEc;
+            if (entry.is_directory(stEc)) {
+                std::string dname = toLowerAscii(entry.path().filename().string());
+                std::string dcanon = std::filesystem::weakly_canonical(entry.path(), stEc).string();
+                if (isExcludedScanDir(dname) ||
+                    (!replaysCanon.empty() && dcanon == replaysCanon)) {
+                    it.disable_recursion_pending();
+                }
+            } else if (entry.is_regular_file(stEc)) {
+                auto const& p = entry.path();
+                if (!isExcludedNonMacroFile(p) && isMacroCandidateExtension(p)) {
+                    std::string fcanon = std::filesystem::weakly_canonical(p, stEc).string();
+                    if (fcanon.empty()) fcanon = p.string();
+                    if (seenFileCanons.insert(fcanon).second) {
+                        ParsedExternalMacro parsed;
+                        if (tryParseAnyBotMacroFile(p, parsed)) {
+                            uint64_t h = hashMacroEvents(parsed.events);
+                            std::string pathLow = toLowerAscii(p.string());
+                            std::string stemRaw = p.stem().string();
+                            bool isAuto = (pathLow.find("autosave") != std::string::npos ||
+                                           isGenericGeneratedStem(stemRaw));
+
+                            DetectedMacroEntry d;
+                            d.displayName = resolveOriginalDisplayName(p, parsed);
+                            d.fileName = p.filename().string();
+                            d.botTag = parsed.botTag;
+                            d.levelName = parsed.levelName;
+                            d.filePath = p.string();
+                            d.inputCount = static_cast<int>(parsed.events.size());
+                            d.alreadyImported = (existingHashes.count(h) != 0);
+                            d.isAutosave = isAuto;
+                            found.push_back(std::move(d));
+                        }
+                    }
+                }
+            }
+            it.increment(itEc);
+        }
+    }
+
+    // Sort user-named macros first, then alphabetically by original name
+    std::sort(found.begin(), found.end(), [](DetectedMacroEntry const& a, DetectedMacroEntry const& b) {
+        if (a.isAutosave != b.isAutosave) return !a.isAutosave;
+        std::string al = toLowerAscii(a.displayName);
+        std::string bl = toLowerAscii(b.displayName);
+        if (al != bl) return al < bl;
+        return a.inputCount > b.inputCount;
+    });
+
+    return found;
+}
+
+bool importDetectedMacro(
+    const DetectedMacroEntry& entry,
+    const std::string& customName,
+    bool loadNow,
+    bool notify
+) {
+    ParsedExternalMacro parsed;
+    std::filesystem::path srcPath(entry.filePath);
+    if (!tryParseAnyBotMacroFile(srcPath, parsed) || parsed.events.empty()) {
+        if (notify) {
+            showQuickToast(fmt::format("Failed to parse '{}'", entry.fileName), ToastIcon::Error, 1.0f);
+        }
+        return false;
+    }
+
+    std::string chosen = customName.empty() ? entry.displayName : customName;
+    if (chosen.empty()) chosen = stripReplaySubExtensions(srcPath.stem().string());
+    std::string cleanBase = sanitizeFilename(chosen);
+    if (cleanBase.empty()) cleanBase = "imported_macro";
+
+    auto replaysDir = getReplaysDir();
+    std::error_code ec;
+    std::unordered_set<std::string> existingNames;
+    for (auto const& ent : std::filesystem::directory_iterator(replaysDir, ec)) {
+        if (ec) break;
+        if (ent.is_regular_file(ec)) {
+            existingNames.insert(toLowerAscii(ent.path().stem().string()));
+        }
+    }
+
+    std::string finalName = cleanBase;
+    int suffix = 2;
+    while (existingNames.count(toLowerAscii(finalName))) {
+        finalName = fmt::format("{} ({})", cleanBase, suffix++);
+    }
+
+    matjson::Value out = matjson::Value::object();
+    out["format"] = "axis-replay-v2";
+    out["fps"] = 240;
+    out["importedFrom"] = parsed.botTag;
+    if (!parsed.levelName.empty()) out["levelName"] = parsed.levelName;
+
+    std::vector<matjson::Value> arr;
+    arr.reserve(parsed.events.size());
+    for (auto const& ev : parsed.events) {
+        matjson::Value item = matjson::Value::object();
+        item["frame"] = ev.frame;
+        item["button"] = ev.button;
+        item["p2"] = ev.player2;
+        item["down"] = ev.down;
+        if (ev.stepOffset > 0.0001) item["stepOffset"] = ev.stepOffset;
+        arr.push_back(std::move(item));
+    }
+    out["inputs"] = std::move(arr);
+
+    if (!writeTextAtomic(replaysDir / (finalName + ".json"), out.dump(2))) {
+        if (notify) {
+            showQuickToast(fmt::format("Could not save '{}'", finalName), ToastIcon::Error, 1.0f);
+        }
+        return false;
+    }
+
+    log::info("[ReplayImport] Imported '{}' ({}, {} inputs) from {}",
+              finalName, parsed.botTag, parsed.events.size(), entry.filePath);
+
+    if (loadNow) {
+        Config::get().setString("replay.filename", finalName);
+        Config::get().markDirty();
+        loadReplay(finalName, false);
+    }
+
+    if (notify) {
+        showQuickToast(
+            fmt::format("Imported '{}' ({} inputs)", finalName, parsed.events.size()),
+            ToastIcon::Success,
+            1.0f
+        );
+    }
+    return true;
+}
+
+int scanAllGameMacros(bool notify) {
+    auto found = detectAllGameMacros();
+    int importedCount = 0;
+    int alreadyPresent = 0;
+    for (auto const& d : found) {
+        if (d.alreadyImported) {
+            alreadyPresent++;
+            continue;
+        }
+        if (importDetectedMacro(d, "", importedCount == 0 && s_runtime.replayEvents.empty(), false)) {
+            importedCount++;
+        }
+    }
+    if (notify) {
+        if (importedCount > 0) {
+            showQuickToast(fmt::format("Imported {} macro(s)", importedCount), ToastIcon::Success, 1.0f);
+        } else if (alreadyPresent > 0) {
+            showQuickToast(fmt::format("All {} macro(s) already in library", alreadyPresent), ToastIcon::Info, 1.0f);
+        } else {
+            showQuickToast("No external bot macros found", ToastIcon::Warning, 1.0f);
+        }
+    }
+    return importedCount;
+}
+
+bool isExternalCbfModActive() {
     if (auto* cbfMod = Loader::get()->getLoadedMod("syzzi.click_between_frames")) {
         bool softOff = cbfMod->hasSetting("soft-toggle") && cbfMod->getSettingValue<bool>("soft-toggle");
         return !softOff;
     }
-    return Config::get().getBool("level.cbf", false) || GameManager::sharedState()->getGameVariable("0171");
+    return Config::get().getBool("level.cbf", false);
+}
+
+bool isVanillaCbsActive() {
+    auto* gm = GameManager::sharedState();
+    return gm && gm->getGameVariable("0177");
+}
+
+bool isCbfActive() {
+    return isExternalCbfModActive() || isVanillaCbsActive();
 }
 
 // ============================================================================
@@ -1425,7 +2851,7 @@ static bool isTrajectorySimPlayer(PlayerObject* p) {
 }
 
 bool isTrajectorySimulating() {
-    return s_trajectorySimulating || frame_counter::isSimulating();
+    return s_trajectorySimulating;
 }
 
 static void applyTrajectorySpecialCollision(GJBaseGameLayer* bgl, PlayerObject* player, GameObject* obj) {
@@ -1897,9 +3323,16 @@ static bool cbfCanAct(PlayerObject* p) {
 }
 
 static void cbfAdvancePlayer(PlayLayer* pl, PlayerObject* p, float d, float stepDelta) {
-    if (!pl || !p) return;
+    if (!pl || !p || d <= 1e-6f) return;
+    bool wasOnGround = p->m_isOnGround;
+    cocos2d::CCPoint prevPos = p->getPosition();
     p->update(d);
-    pl->checkCollisions(p, (p->m_isOnSlope && !p->m_isDart) ? stepDelta : 0.0f, true);
+    pl->checkCollisions(p, stepDelta > 0.0f ? stepDelta : d, true);
+    if (wasOnGround && !p->m_isOnGround && p->m_yVelocity <= 0.0 && !p->m_isDead &&
+        !p->m_isShip && !p->m_isBird && !p->m_isDart && !p->m_isSwing &&
+        std::abs(p->getPositionY() - prevPos.y) < 0.35f) {
+        p->m_isOnGround = true;
+    }
     p->updateRotation(d);
     if (p->m_collisionLogTop) p->m_collisionLogTop->removeAllObjects();
     if (p->m_collisionLogBottom) p->m_collisionLogBottom->removeAllObjects();
@@ -1962,11 +3395,35 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         PlayerObject::incrementJumps();
     }
 
-    void playerDestroyed(bool noEffects) {
-        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(this)) {
-            frame_counter::onSimPlayerDestroyed(this);
+    void activateStreak() {
+        if (isTrajectorySimulating()) {
             return;
         }
+        PlayerObject::activateStreak();
+    }
+
+    void spawnCircle() {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayerObject::spawnCircle();
+    }
+
+    void spawnDualCircle() {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayerObject::spawnDualCircle();
+    }
+
+    void playBumpEffect(int objectType, GameObject* object) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayerObject::playBumpEffect(objectType, object);
+    }
+
+    void playerDestroyed(bool noEffects) {
         if (s_trajectorySimulating && isTrajectorySimPlayer(this)) {
             this->m_isDead = true;
             s_trajectoryDead = true;
@@ -1982,7 +3439,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
 
     void stopDashing() {
         PlayerObject::stopDashing();
-        if (((s_trajectorySimulating && isTrajectorySimPlayer(this)) || frame_counter::isSimPlayer(this)) && m_dashFireSprite) {
+        if (s_trajectorySimulating && isTrajectorySimPlayer(this) && m_dashFireSprite) {
             m_dashFireSprite->setVisible(false);
         }
     }
@@ -2000,9 +3457,9 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
             this->togglePlatformerMode(true);
         }
 
-        if (s_trajectorySimulating || frame_counter::isSimulating()) {
+        if (s_trajectorySimulating) {
             PlayerObject::update(dt);
-            if (s_trajectorySimulating && isTrajectorySimPlayer(this)) {
+            if (isTrajectorySimPlayer(this)) {
                 hideSimPlayerEffects(this);
             }
             return;
@@ -2014,8 +3471,8 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
         } else if (!s_cbfMidStep && pl && fast.replayState == 2 && !s_cbfStepInputs.empty() &&
             this == pl->m_player1) {
             PlayerObject* p2 = pl->m_player2;
-            s_cbfP1Split = cbfCanAct(this);
-            s_cbfP2Split = pl->m_gameState.m_isDualMode && cbfCanAct(p2);
+            s_cbfP1Split = true;
+            s_cbfP2Split = pl->m_gameState.m_isDualMode && (p2 != nullptr);
             s_cbfP1Pos = this->getPosition();
             if (p2) s_cbfP2Pos = p2->getPosition();
 
@@ -2031,7 +3488,6 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
                     else recordClickUp();
                 }
                 pl->handleButton(s.down, s.button, s.isPlayer1);
-                frame_counter::onPlaybackInput(s.eventIndex, s.isPlayer1);
                 s_runtime.isReplayingInput = false;
                 prev = s.alpha;
             }
@@ -2073,7 +3529,7 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void updateRotation(float t) {
-        if (s_trajectorySimulating) {
+        if (isTrajectorySimulating()) {
             PlayerObject::updateRotation(t);
             return;
         }
@@ -2092,7 +3548,8 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     bool pushButton(PlayerButton btn) {
-        if (!s_trajectorySimulating && Config::get().getBool("level.shipcopter", false) && m_isShip) {
+        if (!isTrajectorySimulating() &&
+            Config::get().getBool("level.shipcopter", false) && m_isShip) {
             this->flipGravity(!m_isUpsideDown, true);
         }
         return PlayerObject::pushButton(btn);
@@ -2112,13 +3569,32 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     };
 
     struct Fields {
-        int m_lastProgressStep = -1;
+        bool m_inSecondHalfTick = false;
+        int m_lastInjectedTick = 0;
         int m_lastFrameSeen = 0;
         bool m_hasRecordedBtn[2][4]{};
         bool m_lastRecordedDown[2][4]{};
         std::deque<QueuedBtnMeta> m_captureQueued;
-        std::deque<QueuedBtnMeta> m_playbackQueued;
     };
+
+    void syncTickClockState() {
+        if (s_resetTickClock) {
+            s_resetTickClock = false;
+            s_syncTickClock = false;
+            m_fields->m_inSecondHalfTick = false;
+            m_fields->m_lastInjectedTick = 0;
+            m_fields->m_lastFrameSeen = 0;
+            std::memset(m_fields->m_hasRecordedBtn, 0, sizeof(m_fields->m_hasRecordedBtn));
+            std::memset(m_fields->m_lastRecordedDown, 0, sizeof(m_fields->m_lastRecordedDown));
+        } else if (s_syncTickClock) {
+            s_syncTickClock = false;
+            m_fields->m_inSecondHalfTick = false;
+            m_fields->m_lastInjectedTick = s_runtime.totalFrames;
+            m_fields->m_lastFrameSeen = s_runtime.totalFrames;
+            std::memset(m_fields->m_hasRecordedBtn, 0, sizeof(m_fields->m_hasRecordedBtn));
+            std::memset(m_fields->m_lastRecordedDown, 0, sizeof(m_fields->m_lastRecordedDown));
+        }
+    }
 
     void checkContinueTransition() {
         auto& cfg = Config::get();
@@ -2135,11 +3611,12 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void recordEventTransition(bool down, int button, bool isPlayer1, double stepOffset) {
-        if (s_runtime.totalFrames < m_fields->m_lastFrameSeen) {
+        int targetFrame = s_runtime.totalFrames + 1;
+        if (targetFrame < m_fields->m_lastFrameSeen) {
             std::memset(m_fields->m_hasRecordedBtn, 0, sizeof(m_fields->m_hasRecordedBtn));
             std::memset(m_fields->m_lastRecordedDown, 0, sizeof(m_fields->m_lastRecordedDown));
         }
-        m_fields->m_lastFrameSeen = s_runtime.totalFrames;
+        m_fields->m_lastFrameSeen = targetFrame;
 
         int pIdx = isPlayer1 ? 0 : 1;
         if (button >= 1 && button <= 3) {
@@ -2155,7 +3632,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
         PlayerObject* p = isPlayer1 ? m_player1 : m_player2;
         ReplayInputEvent ev;
-        ev.frame = s_runtime.totalFrames;
+        ev.frame = targetFrame;
         ev.button = button;
         ev.player2 = !isPlayer1;
         ev.down = down;
@@ -2176,33 +3653,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
         bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead;
 
         m_fields->m_captureQueued.clear();
-        m_fields->m_playbackQueued.clear();
-
-        bool newPhysicsStep = false;
         if (livePlay) {
-            if (s_resetProgressTracker || s_runtime.totalFrames == 0) {
-                s_resetProgressTracker = false;
-                s_syncCheckpointTracker = false;
-                m_fields->m_lastProgressStep = -1;
-                std::memset(m_fields->m_hasRecordedBtn, 0, sizeof(m_fields->m_hasRecordedBtn));
-                std::memset(m_fields->m_lastRecordedDown, 0, sizeof(m_fields->m_lastRecordedDown));
-            } else if (s_syncCheckpointTracker) {
-                s_syncCheckpointTracker = false;
-                m_fields->m_lastProgressStep = s_checkpointTrackerStep;
-                std::memset(m_fields->m_hasRecordedBtn, 0, sizeof(m_fields->m_hasRecordedBtn));
-                std::memset(m_fields->m_lastRecordedDown, 0, sizeof(m_fields->m_lastRecordedDown));
-            }
-
-            // Advance physics-step frame counter once per physics step using m_currentProgress
-            // (m_currentStep remains 0 during normal play in GD 2.2081!)
-            int curStep = static_cast<int>((m_gameState.m_currentProgress + 1) / 2);
-            if (curStep != m_fields->m_lastProgressStep) {
-                m_fields->m_lastProgressStep = curStep;
-                s_runtime.totalFrames++;
-                s_cbfStepInputs.clear();
-                newPhysicsStep = true;
-            }
-
+            syncTickClockState();
             checkContinueTransition();
         }
 
@@ -2212,14 +3664,20 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
         // Capture live queued inputs for CPS (all live modes unless blocked by Ignore Inputs) and recording
         if (livePlay && !(isPlayingNow && fast.replayBlockInputs)) {
-            bool cbfOn = isRecordingNow && isCbfActive();
+            bool extCbfOn = isRecordingNow && isExternalCbfModActive();
+            bool vanillaCbsOn = isRecordingNow && !extCbfOn && isVanillaCbsActive();
             double denom = std::max(static_cast<double>(dt), 1e-6);
             for (auto const& cmd : m_queuedButtons) {
                 if (!clearInputQueue && cmd.m_timestamp >= m_timestamp + dt) {
                     break;
                 }
                 int btn = static_cast<int>(cmd.m_button);
-                double off = cbfOn ? std::clamp((cmd.m_timestamp - m_timestamp) / denom, 0.0, 0.9999) : 0.0;
+                double off = 0.0;
+                if (extCbfOn) {
+                    off = std::clamp((cmd.m_timestamp - m_timestamp) / denom, 0.0, 0.9999);
+                } else if (vanillaCbsOn && m_fields->m_inSecondHalfTick) {
+                    off = 0.5;
+                }
                 m_fields->m_captureQueued.push_back({btn, cmd.m_isPush, cmd.m_isPlayer2, off});
             }
         }
@@ -2245,90 +3703,24 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             }
         }
 
-        if (livePlay && newPhysicsStep) {
-            // Auto Clicker (Hold / Release / Offset / Mode)
-            if (fast.autoClicker) {
-                auto& cfg = Config::get();
-                int holdFrames = std::max(1, cfg.getInt("level.auto_clicker.hold", 1));
-                int relFrames = std::max(1, cfg.getInt("level.auto_clicker.release", 5));
-                int offsetFrames = std::max(0, cfg.getInt("level.auto_clicker.offset", 0));
-                int cycle = holdFrames + relFrames;
-                if (s_runtime.totalFrames >= offsetFrames) {
-                    int posInCycle = (s_runtime.totalFrames - offsetFrames) % cycle;
-                    int mode = cfg.getInt("level.auto_clicker.mode", 0); // 0=Both, 1=P1, 2=P2
-                    if (posInCycle == 0) {
-                        if (mode == 0 || mode == 1) this->handleButton(true, 1, true);
-                        if (mode == 0 || mode == 2) this->handleButton(true, 1, false);
-                    } else if (posInCycle == holdFrames) {
-                        if (mode == 0 || mode == 1) this->handleButton(false, 1, true);
-                        if (mode == 0 || mode == 2) this->handleButton(false, 1, false);
-                    }
-                }
-            }
-
-            // Deterministic Replay Playback (with optional CBF sub-step splitting)
-            if (isPlayingNow) {
-                bool cbfOn = isCbfActive();
-                struct ReplayGuard {
-                    ReplayGuard() { s_runtime.isReplayingInput = true; }
-                    ~ReplayGuard() { s_runtime.isReplayingInput = false; }
-                } guard;
-                while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size() &&
-                       s_runtime.replayEvents[s_runtime.replayPlaybackCursor].frame <= s_runtime.totalFrames) {
-                    auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
-                    bool p2 = ev.player2;
-                    if (!m_levelSettings || !m_levelSettings->m_twoPlayerMode) {
-                        p2 = false;
-                    }
-                    if (cbfOn && ev.frame == s_runtime.totalFrames && ev.stepOffset > 0.0001 && ev.button >= 1 && ev.button <= 3) {
-                        s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2, s_runtime.replayPlaybackCursor});
-                    } else {
-                        if (ev.button == 1) {
-                            if (ev.down) recordClickDown();
-                            else recordClickUp();
-                        }
-                        GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
-                        frame_counter::onPlaybackInput(s_runtime.replayPlaybackCursor, !p2);
-                    }
-                    s_runtime.replayPlaybackCursor++;
-                }
-                checkContinueTransition();
-            }
-        }
-
         m_fields->m_captureQueued.clear();
-        m_fields->m_playbackQueued.clear();
     }
 
     void handleButton(bool down, int button, bool isPlayer1) {
-        if (s_trajectorySimulating || frame_counter::isSimulating()) {
+        if (s_trajectorySimulating) {
             GJBaseGameLayer::handleButton(down, button, isPlayer1);
             return;
         }
         auto const& fast = Config::get().fast();
 
-        // Recognize macro inputs dispatched out of m_queuedButtons (CBF/CBS playback)
-        bool matchedQueuedMacro = false;
-        if (fast.replayState == 2 && !s_runtime.isReplayingInput && !m_fields->m_playbackQueued.empty()) {
-            bool p2 = !isPlayer1;
-            auto it = std::find_if(m_fields->m_playbackQueued.begin(), m_fields->m_playbackQueued.end(),
-                [button, down, p2](QueuedBtnMeta const& m) {
-                    return m.button == button && m.down == down && m.player2 == p2;
-                });
-            if (it != m_fields->m_playbackQueued.end()) {
-                m_fields->m_playbackQueued.erase(it);
-                matchedQueuedMacro = true;
-            }
-        }
-
         // Block live user inputs during Replay playback (before CPS tracking and before GD handles click!)
         if (fast.replayState == 2 && !s_runtime.replayEvents.empty() &&
-            fast.replayBlockInputs && !s_runtime.isReplayingInput && !matchedQueuedMacro) {
+            fast.replayBlockInputs && !s_runtime.isReplayingInput) {
             return;
         }
 
         double off = 0.0;
-        if (!s_runtime.isReplayingInput && !matchedQueuedMacro && !m_fields->m_captureQueued.empty()) {
+        if (!s_runtime.isReplayingInput && !m_fields->m_captureQueued.empty()) {
             bool p2 = !isPlayer1;
             auto it = std::find_if(m_fields->m_captureQueued.begin(), m_fields->m_captureQueued.end(),
                 [button, down, p2](QueuedBtnMeta const& m) {
@@ -2338,9 +3730,13 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
                 off = it->stepOffset;
                 m_fields->m_captureQueued.erase(it);
             }
+        } else if (!s_runtime.isReplayingInput &&
+                   !isExternalCbfModActive() && isVanillaCbsActive() &&
+                   m_fields->m_inSecondHalfTick) {
+            off = 0.5;
         }
 
-        if (button == 1 && !matchedQueuedMacro && !s_runtime.isReplayingInput) {
+        if (button == 1 && !s_runtime.isReplayingInput) {
             if (down) recordClickDown();
             else recordClickUp();
         }
@@ -2353,11 +3749,107 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        (void)isLastTick;
         auto const& fast = Config::get().fast();
         auto* pl = PlayLayer::get();
         auto* ed = (!pl) ? LevelEditorLayer::get() : nullptr;
 
+        bool livePlay = pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && pl->m_started && !s_runtime.isDead && (dt > 0.0f);
+        bool isFirstHalfOnly = false;
+        bool isSecondHalf = false;
+        if (livePlay) {
+            syncTickClockState();
+            int currentTick = s_runtime.totalFrames + 1;
+            isFirstHalfOnly = (isHalfTick && !m_fields->m_inSecondHalfTick);
+            isSecondHalf = (isHalfTick && m_fields->m_inSecondHalfTick);
+            bool isNewTick = !m_fields->m_inSecondHalfTick && (currentTick != m_fields->m_lastInjectedTick);
+
+            if (isNewTick) {
+                m_fields->m_lastInjectedTick = currentTick;
+                s_cbfStepInputs.clear();
+                checkContinueTransition();
+
+                // Auto Clicker (Hold / Release / Offset / Mode)
+                if (fast.autoClicker) {
+                    auto& cfg = Config::get();
+                    int holdFrames = std::max(1, cfg.getInt("level.auto_clicker.hold", 1));
+                    int relFrames = std::max(1, cfg.getInt("level.auto_clicker.release", 5));
+                    int offsetFrames = std::max(0, cfg.getInt("level.auto_clicker.offset", 0));
+                    int cycle = holdFrames + relFrames;
+                    if (currentTick >= offsetFrames) {
+                        int posInCycle = (currentTick - offsetFrames) % cycle;
+                        int mode = cfg.getInt("level.auto_clicker.mode", 0); // 0=Both, 1=P1, 2=P2
+                        if (posInCycle == 0) {
+                            if (mode == 0 || mode == 1) this->handleButton(true, 1, true);
+                            if (mode == 0 || mode == 2) this->handleButton(true, 1, false);
+                        } else if (posInCycle == holdFrames) {
+                            if (mode == 0 || mode == 1) this->handleButton(false, 1, true);
+                            if (mode == 0 || mode == 2) this->handleButton(false, 1, false);
+                        }
+                    }
+                }
+            }
+
+            // Deterministic Replay Playback synchronized 1:1 with the 240Hz processCommands tick clock
+            if (fast.replayState == 2 && !s_runtime.replayEvents.empty()) {
+                bool extCbfOn = isExternalCbfModActive();
+                struct ReplayGuard {
+                    ReplayGuard() { s_runtime.isReplayingInput = true; }
+                    ~ReplayGuard() { s_runtime.isReplayingInput = false; }
+                } guard;
+
+                bool pressedThisTick[2][4]{};
+                while (s_runtime.replayPlaybackCursor < s_runtime.replayEvents.size()) {
+                    auto const& ev = s_runtime.replayEvents[s_runtime.replayPlaybackCursor];
+                    if (ev.frame > currentTick) break;
+                    // On first half of a vanilla CBS split tick, defer >= 0.25 sub-frame events to second half
+                    if (isFirstHalfOnly && ev.frame == currentTick && ev.stepOffset >= 0.25) {
+                        break;
+                    }
+
+                    bool p2 = ev.player2;
+                    if (!m_levelSettings || !m_levelSettings->m_twoPlayerMode || !m_gameState.m_isDualMode) {
+                        p2 = false;
+                    }
+                    int pIdx = p2 ? 1 : 0;
+                    int btn = std::clamp(ev.button, 1, 3);
+
+                    if (!isHalfTick &&
+                        extCbfOn &&
+                        ev.frame == currentTick &&
+                        ev.stepOffset > 0.005 &&
+                        ev.button >= 1 && ev.button <= 3) {
+                        s_cbfStepInputs.push_back({ev.stepOffset, ev.down, ev.button, !p2, s_runtime.replayPlaybackCursor});
+                    } else if (!isSecondHalf || ev.frame <= currentTick) {
+                        // Never press and immediately release in the same processCommands step before PlayerObject::update()
+                        if (ev.frame == currentTick && !ev.down && pressedThisTick[pIdx][btn]) {
+                            break;
+                        }
+                        if (ev.down) {
+                            pressedThisTick[pIdx][btn] = true;
+                        }
+                        if (ev.button == 1) {
+                            if (ev.down) recordClickDown();
+                            else recordClickUp();
+                        }
+                        GJBaseGameLayer::handleButton(ev.down, ev.button, !p2);
+                    }
+                    s_runtime.replayPlaybackCursor++;
+                }
+                checkContinueTransition();
+            }
+        }
+
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+
+        if (livePlay) {
+            if (isFirstHalfOnly) {
+                m_fields->m_inSecondHalfTick = true;
+            } else {
+                m_fields->m_inSecondHalfTick = false;
+                s_runtime.totalFrames++;
+            }
+        }
 
         bool editorPlaying = ed && ed->m_playbackMode == PlaybackMode::Playing;
         if (!pl && !editorPlaying) return;
@@ -2439,8 +3931,8 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void update(float dt) {
-        auto const& fast = Config::get().fast();
         auto* pl = PlayLayer::get();
+        auto const& fast = Config::get().fast();
 
         // Stop Triggers on Death
         if (fast.stopTriggersOnDeath && pl) {
@@ -2519,9 +4011,6 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
-        if (frame_counter::isSimulating()) {
-            return !frame_counter::isSimObjectActivated(object);
-        }
         if (s_trajectorySimulating) {
             return false;
         }
@@ -2529,14 +4018,24 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
     }
 
     void playerTouchedRing(PlayerObject* player, RingObject* object) {
-        if (frame_counter::isSimulating()) {
-            GJBaseGameLayer::playerTouchedRing(player, object);
-            return;
-        }
         if (s_trajectorySimulating) {
             return;
         }
         GJBaseGameLayer::playerTouchedRing(player, object);
+    }
+
+    void gameEventTriggered(GJGameEvent event, int material, int playerID) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        GJBaseGameLayer::gameEventTriggered(event, material, playerID);
+    }
+
+    void playExitDualEffect(PlayerObject* player) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        GJBaseGameLayer::playExitDualEffect(player);
     }
 
     void activateSFXTrigger(SFXTriggerGameObject* object) {
@@ -2555,7 +4054,7 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
 
     void flipGravity(PlayerObject* player, bool flip, bool noEffects) {
         if (isTrajectorySimulating()) {
-            if (isTrajectorySimPlayer(player) || frame_counter::isSimPlayer(player)) {
+            if (isTrajectorySimPlayer(player)) {
                 GJBaseGameLayer::flipGravity(player, flip, true);
             }
             return;
@@ -3025,8 +4524,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.noclipDeaths = 0;
         s_runtime.noclipFrames = 0;
         s_runtime.totalFrames = 0;
-        s_resetProgressTracker = true;
-        s_syncCheckpointTracker = false;
+        s_resetTickClock = true;
+        s_syncTickClock = false;
         s_runtime.noclipAccuracy = 100.0f;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
@@ -3082,8 +4581,6 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (Config::get().fast().forcePlatformer) {
             applyForcePlatformer(true);
         }
-
-        frame_counter::onPlayLayerInit(this);
 
         return true;
     }
@@ -3238,8 +4735,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         PlayLayer::loadFromCheckpoint(cp);
         if (cpFrame >= 0) {
             s_runtime.totalFrames = cpFrame;
-            s_checkpointTrackerStep = static_cast<int>((this->m_gameState.m_currentProgress + 1) / 2);
-            s_syncCheckpointTracker = true;
+            s_syncTickClock = true;
             int rState = Config::get().fast().replayState;
             if (rState == 1) {
                 auto& evs = s_runtime.replayEvents;
@@ -3301,15 +4797,10 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_dualPortals.clear();
         s_mirrorPortals.clear();
         s_lastEditedTrigger = nullptr;
-        frame_counter::onPlayLayerQuit(this);
         PlayLayer::onQuit();
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
-        if (frame_counter::isSimulating() && frame_counter::isSimPlayer(player)) {
-            frame_counter::onSimPlayerDestroyed(player);
-            return;
-        }
         if (s_trajectorySimulating && isTrajectorySimPlayer(player)) {
             if (player) player->m_isDead = true;
             s_trajectoryDead = true;
@@ -3387,7 +4878,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (cfg.getBool("level.respawn_time", false)) {
             int ms = std::clamp(cfg.getInt("level.respawn_time.ms", 500), 0, 10000);
             float delay = static_cast<float>(ms) / 1000.0f;
-            if (cfg.getBool("level.respawn_time.ignore_speedhack", false) && fast.speedhackEnabled && fast.speedhackSpeed > 0.01f) {
+            if (cfg.getBool("level.respawn_time.ignore_speedhack", false) &&
+                fast.speedhackEnabled && fast.speedhackSpeed > 0.01f &&
+                !fast.speedhackGameplayOnly) {
                 delay *= fast.speedhackSpeed;
             }
             if (auto* respawnSeq = this->getActionByTag(0x10)) {
@@ -3401,6 +4894,20 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 this->runAction(newSeq);
             }
         }
+    }
+
+    void playGravityEffect(bool flip) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayLayer::playGravityEffect(flip);
+    }
+
+    void spawnCircle() {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        PlayLayer::spawnCircle();
     }
 
     void playEndAnimationToPos(cocos2d::CCPoint position) {
@@ -3420,7 +4927,6 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void pauseGame(bool p0) {
-        frame_counter::setPaused(true);
         // Release active holds cleanly when pausing during macro recording (xdBot style)
         if (Config::get().fast().replayState == 1 && !s_runtime.isReplayingInput) {
             auto releaseForPlayer = [&](PlayerObject* p, bool isP1) {
@@ -3566,8 +5072,6 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (cfg.getBool("interface.hide_attempt", false) && m_attemptLabel) {
             m_attemptLabel->setVisible(false);
         }
-
-        frame_counter::updateVisuals(this, dt);
     }
 
     void resetLevel() {
@@ -3623,8 +5127,8 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.noclipDeaths = 0;
         s_runtime.noclipFrames = 0;
         s_runtime.totalFrames = 0;
-        s_resetProgressTracker = true;
-        s_syncCheckpointTracker = false;
+        s_resetTickClock = true;
+        s_syncTickClock = false;
         s_runtime.noclipAccuracy = 100.0f;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
@@ -3688,10 +5192,13 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
 
         s_runtime.currentRunStart = this->getCurrentPercent();
-        frame_counter::onPlayLayerReset(this);
     }
 
     void levelComplete() {
+        if (s_trajectorySimulating) {
+            s_trajectoryDead = true;
+            return;
+        }
         auto& cfg = Config::get();
 
         m_fields->m_completedRun = true;

@@ -116,7 +116,7 @@ class $modify(AxisShareLevelLayerHook, ShareLevelLayer) {
 };
 
 // ============================================================================
-// PauseLayer & EditorPauseLayer: Native Level Edit, Hide Pause Menu,
+// PauseLayer & EditorPauseLayer: Native Level Edit,
 // Confirm Exit / Restart / Full Reset / Practice / Normal (with recursion guards)
 // ============================================================================
 class $modify(AxisPauseLayerHook, PauseLayer) {
@@ -126,55 +126,7 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
         bool m_confirmRestartFull = false;
         bool m_confirmPractice = false;
         bool m_confirmNormal = false;
-        bool m_pauseHidden = false;
-        GLubyte m_savedBgOpacity = 75;
-        std::vector<std::pair<CCNode*, bool>> m_savedChildVis;
-        CCMenu* m_hideToggleMenu = nullptr;
-        CCSprite* m_hideBg = nullptr;
-        CCSprite* m_eyeOpenSpr = nullptr;
-        CCSprite* m_eyeClosedSpr = nullptr;
     };
-
-    void togglePauseMenuHidden() {
-        auto* f = m_fields.self();
-        if (!f->m_pauseHidden) {
-            f->m_pauseHidden = true;
-            f->m_savedBgOpacity = this->getOpacity();
-            this->setOpacity(0);
-            f->m_savedChildVis.clear();
-            if (auto* children = this->getChildren()) {
-                for (unsigned int i = 0; i < children->count(); ++i) {
-                    auto* node = static_cast<CCNode*>(children->objectAtIndex(i));
-                    if (!node || node == f->m_hideToggleMenu) continue;
-                    f->m_savedChildVis.push_back({node, node->isVisible()});
-                    node->setVisible(false);
-                }
-            }
-            if (f->m_hideBg) f->m_hideBg->setOpacity(55);
-            if (f->m_eyeOpenSpr) f->m_eyeOpenSpr->setVisible(false);
-            if (f->m_eyeClosedSpr) {
-                f->m_eyeClosedSpr->setVisible(true);
-                f->m_eyeClosedSpr->setOpacity(135);
-            }
-        } else {
-            f->m_pauseHidden = false;
-            this->setOpacity(f->m_savedBgOpacity);
-            if (auto* children = this->getChildren()) {
-                for (auto const& entry : f->m_savedChildVis) {
-                    if (entry.first && children->containsObject(entry.first)) {
-                        entry.first->setVisible(entry.second);
-                    }
-                }
-            }
-            f->m_savedChildVis.clear();
-            if (f->m_hideBg) f->m_hideBg->setOpacity(105);
-            if (f->m_eyeOpenSpr) {
-                f->m_eyeOpenSpr->setVisible(true);
-                f->m_eyeOpenSpr->setOpacity(195);
-            }
-            if (f->m_eyeClosedSpr) f->m_eyeClosedSpr->setVisible(false);
-        }
-    }
 
     void customSetup() {
         auto* bgl = GJBaseGameLayer::get();
@@ -201,64 +153,6 @@ class $modify(AxisPauseLayerHook, PauseLayer) {
             if (auto* btn2 = this->getChildByIDRecursive("garage-button")) {
                 btn2->setVisible(false);
             }
-        }
-
-        if (cfg.getBool("cosmetic.hide_pause_menu", false) || cfg.getBool("interface.hide_pause_menu", false)) {
-            auto* f = m_fields.self();
-            auto* dir = CCDirector::sharedDirector();
-            CCPoint btnPos{dir->getScreenRight() - 36.0f, dir->getScreenTop() - 36.0f};
-
-            auto* toggleMenu = CCMenu::create();
-            toggleMenu->setID("axis-hide-pause-menu"_spr);
-            toggleMenu->setPosition({0.0f, 0.0f});
-            this->addChild(toggleMenu, 999);
-            f->m_hideToggleMenu = toggleMenu;
-
-            constexpr float kDia = 28.0f;
-            auto* wrap = CCNode::create();
-            wrap->setContentSize({kDia, kDia});
-
-            if (auto* bg = CCSprite::create("axis_ic_circle_bg.png"_spr)) {
-                auto sz = bg->getContentSize();
-                float maxD = std::max(sz.width, sz.height);
-                if (maxD > 0.01f) bg->setScale(kDia / maxD);
-                bg->setColor({28, 30, 44});
-                bg->setOpacity(190);
-                bg->setPosition({kDia * 0.5f, kDia * 0.5f});
-                wrap->addChild(bg, 0);
-                f->m_hideBg = bg;
-            }
-
-            if (auto* openIc = CCSprite::create("axis_ic_eye.png"_spr)) {
-                auto sz = openIc->getContentSize();
-                float maxD = std::max(sz.width, sz.height);
-                if (maxD > 0.01f) openIc->setScale(14.0f / maxD);
-                openIc->setColor({235, 238, 250});
-                openIc->setOpacity(195);
-                openIc->setPosition({kDia * 0.5f, kDia * 0.5f});
-                wrap->addChild(openIc, 1);
-                f->m_eyeOpenSpr = openIc;
-            }
-
-            if (auto* closedIc = CCSprite::create("axis_ic_eye_off.png"_spr)) {
-                auto sz = closedIc->getContentSize();
-                float maxD = std::max(sz.width, sz.height);
-                if (maxD > 0.01f) closedIc->setScale(14.0f / maxD);
-                closedIc->setColor({235, 238, 250});
-                closedIc->setOpacity(135);
-                closedIc->setPosition({kDia * 0.5f, kDia * 0.5f});
-                closedIc->setVisible(false);
-                wrap->addChild(closedIc, 1);
-                f->m_eyeClosedSpr = closedIc;
-            }
-
-            auto* btn = CCMenuItemExt::createSpriteExtra(wrap, [this](CCObject*) {
-                togglePauseMenuHidden();
-            });
-            btn->setID("axis-hide-pause-toggle"_spr);
-            btn->m_scaleMultiplier = 1.08f;
-            btn->setPosition(btnPos);
-            toggleMenu->addChild(btn);
         }
     }
 

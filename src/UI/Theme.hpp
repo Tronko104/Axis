@@ -10,10 +10,15 @@ class Theme {
 public:
     static void applyStyle(float scale);
 
+    // Used by MenuSections global search probe to discover matching panels with 0 ImGui side effects
+    static void setSearchProbe(bool enabled);
+    static bool isSearchProbing();
+    static int probeMatchCount();
+
     static bool isSearchMatch(const std::string& label, std::string& outQuery);
     static void drawTooltip(const std::string& tipText);
 
-    // Core Axis ImGui widgets
+    // Core Axis ImGui widgets (Dashboard / HTML Mockup styled)
     static bool toggle(const char* label, const std::string& configKey, const std::string& tipKey = "", float width = 0.0f);
 
     static bool toggleWithPopup(
