@@ -16,6 +16,7 @@ public:
         Home = 0,
         Gameplay,
         Speedhack,
+        Bot,
         Cosmetic,
         Creator,
         Bypass,
@@ -53,6 +54,7 @@ public:
     void drawDisplayWindow();
     void drawStatusWindow();
     void drawReplayWindow();
+    void drawBotWindow();
     void drawKeybindsWindow();
     void drawUtilityWindow();
     void drawDetectMacrosPopup(float effectiveScale);

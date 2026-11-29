@@ -111,6 +111,23 @@ static cocos2d::ccColor3B toCCColor3B(std::array<float, 4> const& col) {
     };
 }
 
+// A single-frame hazard touch is invisible at high TPS. Keep the noclip tint
+// fully lit for a short minimum window (like the CPS green click flash), then
+// fade it out so even the tiniest hit is clearly readable.
+static void updateNoclipTintFade(float& alpha, float& hold, bool colliding, float dt) {
+    if (colliding) {
+        alpha = 1.0f;
+        hold = 0.12f;
+        return;
+    }
+    if (hold > 0.0f) {
+        hold = std::max(0.0f, hold - dt);
+        alpha = std::max(alpha, 0.85f);
+        return;
+    }
+    alpha = std::max(0.0f, alpha - dt * 5.0f);
+}
+
 LevelRuntimeState& getRuntimeState() {
     return s_runtime;
 }
@@ -3940,11 +3957,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 m_uiLayer->addChild(tint, 900);
                 m_fields->m_noclipTintLayer = tint;
             }
-            if (s_runtime.noclipCollidingNow) {
-                m_fields->m_noclipTintAlpha = std::min(1.0f, m_fields->m_noclipTintAlpha + std::max(0.25f, dt * 12.0f));
-            } else {
-                m_fields->m_noclipTintAlpha = std::max(0.0f, m_fields->m_noclipTintAlpha - dt * 5.0f);
-            }
+            updateNoclipTintFade(
+                m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
+                s_runtime.noclipCollidingNow, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
             float maxOp = std::clamp(fast.noclipTintColor[3], 0.05f, 1.0f) * 95.0f;
@@ -4071,7 +4086,14 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (m_fields->m_noclipTintLayer) {
             m_fields->m_noclipTintLayer->setOpacity(0);
             m_fields->m_noclipTintAlpha = 0.0f;
+            m_fields->m_noclipTintHold = 0.0f;
         }
+
+        // CPS max / total are per-attempt stats: reset them on every fresh attempt.
+        s_runtime.maxCPS = 0;
+        s_runtime.totalClicks = 0;
+        s_runtime.clickTimestamps.clear();
+        s_runtime.clickFlashUntil = 0.0;
 
         bool wantPlat = cfg.fast().forcePlatformer || (m_levelSettings && m_levelSettings->m_platformerMode);
         if (wantPlat != m_isPlatformer) {
@@ -4168,6 +4190,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
     struct Fields {
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
         float m_noclipTintAlpha = 0.0f;
+        float m_noclipTintHold = 0.0f;
     };
 
     bool init(GJGameLevel* level, bool noUI) {
@@ -4247,11 +4270,9 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
                 m_uiLayer->addChild(tint, 900);
                 m_fields->m_noclipTintLayer = tint;
             }
-            if (s_runtime.noclipCollidingNow) {
-                m_fields->m_noclipTintAlpha = std::min(1.0f, m_fields->m_noclipTintAlpha + std::max(0.25f, dt * 12.0f));
-            } else {
-                m_fields->m_noclipTintAlpha = std::max(0.0f, m_fields->m_noclipTintAlpha - dt * 5.0f);
-            }
+            updateNoclipTintFade(
+                m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
+                s_runtime.noclipCollidingNow, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
             float maxOp = std::clamp(fast.noclipTintColor[3], 0.05f, 1.0f) * 95.0f;

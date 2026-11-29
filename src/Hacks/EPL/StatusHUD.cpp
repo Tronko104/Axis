@@ -17,6 +17,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace geode::prelude;
@@ -105,6 +106,29 @@ static void sortAnchorChildren(CCNode* anchorNode, CCPoint anchorPt) {
     }
 }
 
+// The game draws its own "Testmode" text when playing from a StartPos. As soon
+// as any Axis HUD label is visible, that native text must disappear completely
+// so it never overlaps / duplicates the Axis Testmode label.
+// Only scans direct children: PlayLayer adds its HUD labels straight to the
+// layer / UILayer, and recursing into the object graph every frame would be
+// far too expensive on large levels.
+static CCLabelBMFont* findNativeTestModeLabel(CCNode* node, CCNode* exclude) {
+    if (!node || node == exclude) return nullptr;
+    auto* children = node->getChildren();
+    if (!children) return nullptr;
+    for (unsigned int i = 0; i < children->count(); ++i) {
+        auto* child = static_cast<CCNode*>(children->objectAtIndex(i));
+        if (!child || child == exclude) continue;
+        if (auto* label = typeinfo_cast<CCLabelBMFont*>(child)) {
+            char const* text = label->getString();
+            if (text && (std::string_view(text) == "Testmode" || std::string_view(text) == "TESTMODE")) {
+                return label;
+            }
+        }
+    }
+    return nullptr;
+}
+
 class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
     static constexpr int kSlotCount = 20;
 
@@ -155,6 +179,8 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         float m_lastScale = -1.0f;
         GLubyte m_lastOpacity = 255;
         bool m_hasAppliedStyle = false;
+        Ref<CCLabelBMFont> m_nativeTestModeLabel = nullptr;
+        bool m_nativeTestModeWasVisible = false;
     };
 
     void ensureHUDNodes() {
@@ -244,6 +270,44 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             m_fields->m_slots[s].label = lbl;
             m_fields->m_slots[s].anchorIdx = 0;
             m_fields->m_slots[s].visible = false;
+        }
+    }
+
+    void syncNativeTestModeLabel(bool hide) {
+        if (m_fields->m_nativeTestModeLabel && !m_fields->m_nativeTestModeLabel->getParent()) {
+            m_fields->m_nativeTestModeLabel = nullptr;
+        }
+
+        // If the node is reused for other text (e.g. attempts), stop hiding it.
+        if (m_fields->m_nativeTestModeLabel) {
+            char const* current = m_fields->m_nativeTestModeLabel->getString();
+            bool stillTestmode = current &&
+                (std::string_view(current) == "Testmode" || std::string_view(current) == "TESTMODE");
+            if (!stillTestmode) {
+                m_fields->m_nativeTestModeLabel->setVisible(m_fields->m_nativeTestModeWasVisible);
+                m_fields->m_nativeTestModeLabel = nullptr;
+            }
+        }
+
+        if (hide) {
+            if (!m_fields->m_nativeTestModeLabel) {
+                CCLabelBMFont* label = findNativeTestModeLabel(this, m_fields->m_hudContainer);
+                if (!label && m_uiLayer) {
+                    label = findNativeTestModeLabel(m_uiLayer, m_fields->m_hudContainer);
+                }
+                if (label) {
+                    m_fields->m_nativeTestModeLabel = label;
+                    m_fields->m_nativeTestModeWasVisible = label->isVisible();
+                } else {
+                    return;
+                }
+            }
+            if (m_fields->m_nativeTestModeLabel && m_fields->m_nativeTestModeLabel->isVisible()) {
+                m_fields->m_nativeTestModeLabel->setVisible(false);
+            }
+        } else if (m_fields->m_nativeTestModeLabel) {
+            m_fields->m_nativeTestModeLabel->setVisible(m_fields->m_nativeTestModeWasVisible);
+            m_fields->m_nativeTestModeLabel = nullptr;
         }
     }
 
@@ -535,6 +599,15 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             desired[19].anchor = 0;
             desired[19].text = std::move(customCombined);
         }
+
+        bool anyLabelActive = false;
+        for (auto const& d : desired) {
+            if (d.active) {
+                anyLabelActive = true;
+                break;
+            }
+        }
+        syncNativeTestModeLabel(anyLabelActive);
 
         // Apply diffs per slot & track which anchor containers need re-stacking
         std::array<bool, 9> dirtyAnchors{};
