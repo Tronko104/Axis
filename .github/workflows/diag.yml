@@ -19,13 +19,28 @@ jobs:
           build-config: Release
           target: Android64
 
-      - name: Surface compile errors as annotations
+      - name: Surface build tail as annotation
         if: always()
         shell: bash
         run: |
           set +e
-          cmake --build build --config Release -- -k 0 2>&1 | tee /tmp/b.log
-          grep -E "^[^ ]+\.(cpp|hpp):[0-9]+:[0-9]+: (error|fatal error)" /tmp/b.log | head -10 | while IFS= read -r line; do
-            echo "::error title=axis::$line"
-          done
+          echo "=== workspace ==="
+          ls -la
+          echo "=== build dir ==="
+          ls build 2>&1 | head -20
+          cmake --build build --config Release > /tmp/b.log 2>&1
+          echo "cmake --build exit: $?"
+          wc -l /tmp/b.log
+          tail -n 40 /tmp/b.log
+          python3 - <<'PY'
+import io, os
+p = '/tmp/b.log'
+lines = io.open(p, errors='replace').read().splitlines() if os.path.exists(p) else []
+errs = [l for l in lines if 'error' in l.lower()]
+sel = errs[:30] or lines[-30:]
+msg = '\n'.join(sel) if sel else 'no build log at all'
+msg = msg.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+msg = msg.replace('::', ': :')
+print('::error title=axis-build::' + msg[:60000])
+PY
           exit 0
