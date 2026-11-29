@@ -12,6 +12,7 @@
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <random>
@@ -530,6 +531,8 @@ void Menu::draw() {
         ImGui::PopStyleVar();
     }
 
+    drawDetectMacrosPopup(effectiveScale);
+
     if (activeFont) {
         ImGui::PopFont();
     }
@@ -741,6 +744,7 @@ void Menu::drawSpeedhackWindow() {
         "Speed", "x", "speedhack.speed", 0.05f, 0.01f, 100.0f, "%.1f",
         "Enabled", "speedhack.enabled", "SPEEDHACK/LAYOUT/HACK_SPEEDHACK"
     );
+    Theme::toggle("Gameplay Only", "speedhack.gameplay_only", "SPEEDHACK/HACK_SPEEDHACK_GAMEPLAY_ONLY");
     Theme::toggle("Speedhack Audio", "speedhack.audio", "SPEEDHACK/HACK_SPEEDHACK_AUDIO");
     Theme::toggle("Classic Mode", "speedhack.classic", "SPEEDHACK/HACK_SPEEDHACK_CLASSIC/HACK_SPEEDHACK");
 }
@@ -1377,10 +1381,139 @@ void Menu::drawReplayWindow() {
         "Delete",   [] { hacks::deleteCurrentReplay(); }, "",
         "Folder",   [] { hacks::openReplaysFolder(); }, ""
     );
-    if (Theme::actionButton("Macro Studio")) {
+    if (Theme::actionButton("Detect Macros", "Scan Geometry Dash & Geode folders and choose which macro to import")) {
+        m_detectedMacros = hacks::detectAllGameMacros();
+        m_detectSearch.clear();
+        m_openDetectPopup = true;
+    }
+    if (Theme::actionButton("Macro Studio", "Open the dedicated Macro Studio popup")) {
         toggle();
         MobileUI::get().openXdBotPopup();
     }
+}
+
+void Menu::drawDetectMacrosPopup(float effectiveScale) {
+    if (m_openDetectPopup) {
+        ImGui::OpenPopup("Detected Macros##detect_macros_popup");
+        m_openDetectPopup = false;
+    }
+
+    auto& io = ImGui::GetIO();
+    ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    float modalW = std::clamp(580.0f * effectiveScale, 360.0f, std::max(380.0f, io.DisplaySize.x * 0.88f));
+    float modalH = std::clamp(440.0f * effectiveScale, 280.0f, std::max(300.0f, io.DisplaySize.y * 0.82f));
+    ImGui::SetNextWindowSize(ImVec2(modalW, modalH), ImGuiCond_Appearing);
+
+    auto cTitle = Config::get().getColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4(cTitle[0] * 0.85f, cTitle[1] * 0.85f, cTitle[2] * 0.85f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.09f, 0.09f, 0.13f, 0.98f));
+
+    bool open = true;
+    if (ImGui::BeginPopupModal("Detected Macros##detect_macros_popup", &open, ImGuiWindowFlags_NoSavedSettings)) {
+        float refreshW = 78.0f * effectiveScale;
+        float searchW = std::max(120.0f, ImGui::GetContentRegionAvail().x - refreshW - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::PushItemWidth(searchW);
+        ImGui::InputTextWithHint("##detect_search", "Filter by macro name, bot, or level...", &m_detectSearch);
+        ImGui::PopItemWidth();
+        ImGui::SameLine();
+        if (ImGui::Button("Refresh", ImVec2(refreshW, 0.0f))) {
+            m_detectedMacros = hacks::detectAllGameMacros();
+        }
+
+        ImGui::TextDisabled("Select a macro to import into Axis (.cml, .gdr, .gdr2, .slc, .pf, .json, .txt)");
+        ImGui::Separator();
+
+        auto icContains = [](std::string const& hay, std::string const& needle) -> bool {
+            if (needle.empty()) return true;
+            auto it = std::search(
+                hay.begin(), hay.end(),
+                needle.begin(), needle.end(),
+                [](unsigned char a, unsigned char b) {
+                    return std::tolower(a) == std::tolower(b);
+                }
+            );
+            return it != hay.end();
+        };
+
+        float footerH = ImGui::GetFrameHeightWithSpacing() + 8.0f * effectiveScale;
+        if (ImGui::BeginChild("##detect_list", ImVec2(0.0f, -footerH), ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
+            int shown = 0;
+            for (size_t i = 0; i < m_detectedMacros.size(); ++i) {
+                auto const& entry = m_detectedMacros[i];
+                if (!m_detectSearch.empty() &&
+                    !icContains(entry.displayName, m_detectSearch) &&
+                    !icContains(entry.botTag, m_detectSearch) &&
+                    !icContains(entry.levelName, m_detectSearch) &&
+                    !icContains(entry.fileName, m_detectSearch)) {
+                    continue;
+                }
+                shown++;
+                ImGui::PushID(static_cast<int>(i));
+
+                float btnW = 104.0f * effectiveScale;
+                float rowAvail = ImGui::GetContentRegionAvail().x;
+                float textMaxW = std::max(100.0f, rowAvail - btnW - 12.0f * effectiveScale);
+
+                std::string badges;
+                if (entry.isAutosave) badges += " [Autosave]";
+                if (entry.alreadyImported) badges += " [In Library]";
+
+                ImGui::BeginGroup();
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textMaxW);
+                ImGui::TextColored(ImVec4(cTitle[0], cTitle[1], cTitle[2], 1.0f), "[%s]", entry.botTag.c_str());
+                ImGui::SameLine();
+                ImGui::TextUnformatted((entry.displayName + badges).c_str());
+
+                std::string sub = fmt::format("{} inputs", entry.inputCount);
+                if (!entry.levelName.empty()) {
+                    sub += fmt::format("  |  {}", entry.levelName);
+                }
+                if (!entry.fileName.empty() && entry.fileName != entry.displayName) {
+                    sub += fmt::format("  |  {}", entry.fileName);
+                }
+                ImGui::TextDisabled("%s", sub.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndGroup();
+
+                ImGui::SameLine(std::max(0.0f, rowAvail - btnW));
+                const char* btnLabel = entry.alreadyImported ? "Load / Re-import" : "Import & Load";
+                if (ImGui::Button(btnLabel, ImVec2(btnW, 30.0f * effectiveScale))) {
+                    if (hacks::importDetectedMacro(entry, "", true, true)) {
+                        m_detectedMacros = hacks::detectAllGameMacros();
+                    }
+                }
+                if (ImGui::IsItemHovered() && !entry.filePath.empty()) {
+                    ImGui::SetTooltip("%s", entry.filePath.c_str());
+                }
+
+                ImGui::Separator();
+                ImGui::PopID();
+            }
+
+            if (m_detectedMacros.empty()) {
+                ImGui::Spacing();
+                ImGui::TextDisabled("No external macros found in Geometry Dash / Geode folders.");
+                ImGui::TextDisabled("Supported: .cml, .gdr, .gdr2, .gdr.json, .slc, .pf, .mhr, .echo, .ybot, .txt");
+            } else if (shown == 0) {
+                ImGui::Spacing();
+                ImGui::TextDisabled("No macros match the current filter.");
+            }
+        }
+        ImGui::EndChild();
+
+        ImGui::Separator();
+        ImGui::TextDisabled("Found %zu macro(s)", m_detectedMacros.size());
+        float closeW = 86.0f * effectiveScale;
+        ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionAvail().x - closeW + ImGui::GetCursorPosX()));
+        if (ImGui::Button("Close", ImVec2(closeW, 0.0f))) {
+            ImGui::CloseCurrentPopup();
+        }
+
+        ImGui::EndPopup();
+    }
+
+    ImGui::PopStyleColor(2);
 }
 
 // ============================================================================

@@ -1,5 +1,5 @@
 {
-	"geode": "6.0.0-beta.3",
+	"geode": "6.0.0",
 	"gd": {
 		"win": "2.2091",
 		"android": "2.2091",
@@ -21,8 +21,7 @@
 		],
 		"files": [
 			"resources/fonts/*.ttf",
-			"resources/langs/*.json",
-			"resources/sfx/*.wav"
+			"resources/langs/*.json"
 		]
 	},
 	"settings": {

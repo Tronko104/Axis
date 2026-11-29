@@ -538,7 +538,7 @@ bool Theme::spinnerFloat(
     bool changed = ImGui::DragFloat(id, &val, step, minVal, maxVal, fmtStr.c_str(), ImGuiSliderFlags_AlwaysClamp);
     if (changed) {
         val = std::clamp(val, minVal, maxVal);
-        Config::get().syncFastCache();
+        Config::get().markDirty();
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         Config::get().markDirty();
@@ -573,7 +573,7 @@ bool Theme::spinnerInt(
     bool changed = ImGui::DragInt(id, &val, static_cast<float>(step), minVal, maxVal, fmtStr.c_str(), ImGuiSliderFlags_AlwaysClamp);
     if (changed) {
         val = std::clamp(val, minVal, maxVal);
-        Config::get().syncFastCache();
+        Config::get().markDirty();
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         Config::get().markDirty();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Hacks/Hacks.hpp"
 #include <imgui.h>
 #include <chrono>
 #include <cstddef>
@@ -68,6 +69,7 @@ private:
     void drawUtilityWindow();
     void drawReplayWindow();
     void drawFavoritesWindow();
+    void drawDetectMacrosPopup(float effectiveScale);
 
     bool m_initialized = false;
     bool m_isOpen = false;
@@ -86,6 +88,10 @@ private:
     std::vector<AxisWindow> m_windows;
     std::vector<MoveAction> m_actions;
     int m_crashConfirmStep = 0;
+
+    bool m_openDetectPopup = false;
+    std::string m_detectSearch;
+    std::vector<axis::hacks::DetectedMacroEntry> m_detectedMacros;
 };
 
 } // namespace axis::ui

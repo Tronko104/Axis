@@ -58,6 +58,49 @@ double getSteadyMs() {
     using namespace std::chrono;
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
 }
+
+bool isSpeedhackEffectiveNow(axis::core::FastConfig const& fast) {
+    if (!fast.speedhackEnabled) return false;
+
+    if (fast.speedhackGameplayOnly) {
+        if (auto* pl = PlayLayer::get()) {
+            if (pl->m_isPaused || pl->m_hasCompletedLevel || pl->m_levelEndAnimationStarted) {
+                return false;
+            }
+            if (getRuntimeState().isDead) {
+                return false;
+            }
+            if (pl->m_player1 && pl->m_player1->m_isDead) {
+                return false;
+            }
+            if (pl->m_gameState.m_isDualMode && pl->m_player2 && pl->m_player2->m_isDead) {
+                return false;
+            }
+            return true;
+        }
+        if (auto* lel = LevelEditorLayer::get()) {
+            if (lel->m_playbackMode != PlaybackMode::Playing) {
+                return false;
+            }
+            if (lel->m_player1 && lel->m_player1->m_isDead) {
+                return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    if (fast.speedhackClassic) {
+        return true;
+    }
+    if (auto* pl = PlayLayer::get()) {
+        return !pl->m_isPaused && !pl->m_hasCompletedLevel;
+    }
+    if (auto* lel = LevelEditorLayer::get()) {
+        return (lel->m_playbackMode == PlaybackMode::Playing);
+    }
+    return true;
+}
 } // namespace
 
 bool isPhysicsTpsHiddenSubstep() {
@@ -155,9 +198,10 @@ void updateDisplayAndSpeedhack(float /*dt*/) {
     }
 
     // 2. Speedhack Audio (only writes master channel pitch when value changes!)
+    cfg.flushSave(false);
     if (auto* fmod = FMODAudioEngine::sharedEngine()) {
         float desiredAudioPitch = 1.0f;
-        if (fast.speedhackEnabled && fast.speedhackAudio) {
+        if (fast.speedhackAudio && isSpeedhackEffectiveNow(fast)) {
             desiredAudioPitch = std::clamp(fast.speedhackSpeed, 0.05f, 10.0f);
         }
 
@@ -246,24 +290,12 @@ class $modify(AxisSchedulerHook, CCScheduler) {
             dt = 1.0f / fps;
         }
 
-        // Speedhack (classic applies globally to CCScheduler; non-classic skips while menu open or paused)
-        if (fast.speedhackEnabled) {
-            bool applySpeed = fast.speedhackClassic;
-            if (!applySpeed) {
-                if (auto* pl = PlayLayer::get()) {
-                    applySpeed = !pl->m_isPaused && !pl->m_hasCompletedLevel;
-                } else if (auto* lel = LevelEditorLayer::get()) {
-                    applySpeed = (lel->m_playbackMode == PlaybackMode::Playing);
-                } else {
-                    applySpeed = true;
-                }
-            }
-            if (applySpeed) {
-                dt *= fast.speedhackSpeed;
-                if (isCbfActive()) {
-                    if (auto* dir = CCDirector::sharedDirector()) {
-                        dir->setActualDeltaTime(dir->getActualDeltaTime() * fast.speedhackSpeed);
-                    }
+        // Speedhack
+        if (isSpeedhackEffectiveNow(fast)) {
+            dt *= fast.speedhackSpeed;
+            if (isCbfActive()) {
+                if (auto* dir = CCDirector::sharedDirector()) {
+                    dir->setActualDeltaTime(dir->getActualDeltaTime() * fast.speedhackSpeed);
                 }
             }
         }
@@ -498,7 +530,7 @@ class $modify(AxisTransitionHook, CCTransitionFade) {
 };
 
 // ============================================================================
-// FMODAudioEngine: No Music Fade Out
+// FMODAudioEngine: No Music Fade Out & Analysis Audio Suppression
 // ============================================================================
 class $modify(AxisFMODAudioHook, FMODAudioEngine) {
     void fadeOutMusic(float duration, int channel) {
@@ -506,6 +538,36 @@ class $modify(AxisFMODAudioHook, FMODAudioEngine) {
             return;
         }
         FMODAudioEngine::fadeOutMusic(duration, channel);
+    }
+
+    int playEffect(std::string path) {
+        return FMODAudioEngine::playEffect(std::move(path));
+    }
+
+    int playEffect(std::string path, float speed, float unknown, float volume) {
+        return FMODAudioEngine::playEffect(std::move(path), speed, unknown, volume);
+    }
+
+    int playEffectAdvanced(
+        std::string path, float speed, float unknown, float volume, float pitch,
+        bool fastFourierTransform, bool reverb, int startMillis, int endMillis,
+        int fadeIn, int fadeOut, bool loopEnabled, int effectID, bool override,
+        bool noPreload, int channelID, int uniqueID, float minInterval, int sfxGroup
+    ) {
+        return FMODAudioEngine::playEffectAdvanced(
+            std::move(path), speed, unknown, volume, pitch,
+            fastFourierTransform, reverb, startMillis, endMillis,
+            fadeIn, fadeOut, loopEnabled, effectID, override,
+            noPreload, channelID, uniqueID, minInterval, sfxGroup
+        );
+    }
+
+    void playMusic(std::string path, bool shouldLoop, float fadeInTime, int channel) {
+        FMODAudioEngine::playMusic(std::move(path), shouldLoop, fadeInTime, channel);
+    }
+
+    void loadAndPlayMusic(std::string path, unsigned int time, int musicID) {
+        FMODAudioEngine::loadAndPlayMusic(std::move(path), time, musicID);
     }
 };
 

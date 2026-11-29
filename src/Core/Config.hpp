@@ -37,6 +37,7 @@ struct FastConfig {
     bool speedhackEnabled = false;
     bool speedhackAudio = true;
     bool speedhackClassic = false;
+    bool speedhackGameplayOnly = true;
     float speedhackSpeed = 0.4f;
     bool lockDelta = false;
     bool realTime = false;
@@ -133,14 +134,6 @@ struct FastConfig {
     bool accuratePercentageBetter = true;
     int accuratePercentageDecimals = 2;
     bool smoothEditorTrail = false;
-
-    // Frame Window Showcase internal settings (not a global mod-menu hack)
-    float frameCounterHudScale = 1.0f;
-    float frameCounterHudOpacity = 0.0f;
-    bool frameCounterWorldMarkers = true;
-    bool frameCounterIncludeReleases = true;
-    bool frameCounterSfxEnabled = true;
-    float frameCounterSfxVolume = 0.85f;
 };
 
 class Config {
