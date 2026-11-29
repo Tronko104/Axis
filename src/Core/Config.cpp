@@ -33,17 +33,17 @@ void Config::init() {
 }
 
 void Config::applyDefaults() {
-    m_ints["config.version"] = 3;
+    m_ints["config.version"] = 13;
 
     // Home / Axis defaults
     m_strings["home.search"] = "";
     m_bools["home.auto_select"] = false;
     m_bools["home.auto_update"] = false;
     m_strings["home.language"] = "en-GB";
-    m_ints["home.theme"] = 0; // 0 = Axis Mauve (#cba6f7 / #1e1e2e)
-    m_colors["home.theme.accent"] = {0.796f, 0.651f, 0.969f, 1.0f};       // #cba6f7
-    m_colors["home.theme.title_accent"] = {0.796f, 0.651f, 0.969f, 1.0f}; // #cba6f7
-    m_colors["home.theme.background"] = {0.118f, 0.118f, 0.180f, 1.0f};   // #1e1e2e
+    m_ints["home.theme"] = 0; // 0 = Axis Cyan (#00e5ff / #0a0a0c)
+    m_colors["home.theme.accent"] = {0.0f, 0.898f, 1.0f, 1.0f};         // #00e5ff
+    m_colors["home.theme.title_accent"] = {0.0f, 0.898f, 1.0f, 1.0f};   // #00e5ff
+    m_colors["home.theme.background"] = {0.039f, 0.039f, 0.047f, 1.0f}; // #0a0a0c
     m_bools["home.theme.dark_text"] = false;
     m_floats["home.scale"] = 1.0f;       // Interface Scale 1x
     m_bools["home.auto_scale"] = false;
@@ -592,6 +592,21 @@ void Config::load() {
     if (ver < 12) {
         m_ints["config.version"] = 12;
         m_bools["speedhack.gameplay_only"] = true;
+        save();
+    }
+    if (ver < 13) {
+        m_ints["config.version"] = 13;
+        int t = getInt("home.theme", 0);
+        auto ac = getColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
+        bool wasLegacyMauve = (t == 0 && std::abs(ac[0] - 0.796f) < 0.03f && std::abs(ac[1] - 0.651f) < 0.03f && std::abs(ac[2] - 0.969f) < 0.03f);
+        if (wasLegacyMauve) {
+            m_ints["home.theme"] = 0;
+            m_colors["home.theme.accent"] = {0.0f, 0.898f, 1.0f, 1.0f};
+            m_colors["home.theme.title_accent"] = {0.0f, 0.898f, 1.0f, 1.0f};
+            m_colors["home.theme.background"] = {0.039f, 0.039f, 0.047f, 1.0f};
+        } else {
+            m_ints["home.theme"] = std::clamp(t + 1, 1, 6);
+        }
         save();
     }
 
