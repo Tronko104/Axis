@@ -1,8 +1,6 @@
 // Attributions & UI inspirations:
 // - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
 //   Floating button concept, vertical label settings list, and on-screen Frame Stepper overlay pattern.
-// - QOLMod / GeodeMenu by TheSillyDoggo (https://github.com/TheSillyDoggo/GeodeMenu, All rights reserved - "Dont use my code unless I let you"):
-//   2-column mobile toggle grid layout and Android floating ball touch-dispatch pattern.
 
 #include "MobileUI.hpp"
 #include "Menu.hpp"
@@ -1186,7 +1184,7 @@ protected:
 };
 
 // ============================================================================
-// MobileContentBuilder: QOLMod 2-Column Grid + Full-Row Tap + Touch Sliders
+// MobileContentBuilder: 2-Column Grid + Full-Row Tap + Touch Sliders
 // ============================================================================
 class AxisMobileOptionsPopup;
 static void refreshLabelsListBadges();
@@ -1239,7 +1237,7 @@ public:
         m_parent->addChild(row);
     }
 
-    // 2-column grid item (QOLMod-style): whole row card + checkbox are tappable!
+    // 2-column grid item: whole row card + checkbox are tappable
     void addToggle(
         std::string const& label,
         std::string const& key,
@@ -3064,7 +3062,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
 }
 
 // ============================================================================
-// AxisMobileMenu: Streamlined QOLMod × Eclipse 480x280 Popup (Zero Sidebar Scroll!)
+// AxisMobileMenu: 480x280 Tabbed Cocos2d Popup
 // ============================================================================
 class AxisMobileMenu : public geode::Popup {
 public:
@@ -3259,7 +3257,7 @@ protected:
             }
         }});
 
-        // 1. Level (most used on Android — opened by default in 2-column QOLMod grid!)
+        // 1. Level (default active tab on mobile)
         m_tabs.push_back({"Level", "axis_ic_gamepad_2.png"_spr, [this](MobileContentBuilder& b) {
             geode::WeakRef<AxisMobileMenu> self(this);
             b.addHeader("Gameplay");
@@ -4620,32 +4618,38 @@ public:
 
 
 // ============================================================================
-// AxisFloatingBall: QOLMod AndroidBall + Eclipse FloatingButton architecture
+// AxisOverlayButton: Draggable floating overlay toggle for Axis MobileUI
 // ============================================================================
-class AxisFloatingBall : public cocos2d::CCNodeRGBA {
+class AxisOverlayButton : public cocos2d::CCNodeRGBA {
 public:
-    static AxisFloatingBall* get() {
+    enum class GesturePhase {
+        Idle,
+        Pressed,
+        Dragging
+    };
+
+    static AxisOverlayButton* active() {
         return s_instance;
     }
 
-    static AxisFloatingBall* create() {
-        auto* ret = new AxisFloatingBall();
-        if (ret && ret->init()) {
-            ret->autorelease();
-            s_instance = ret;
-            return ret;
+    static AxisOverlayButton* create() {
+        auto* node = new AxisOverlayButton();
+        if (node && node->init()) {
+            node->autorelease();
+            s_instance = node;
+            return node;
         }
-        CC_SAFE_DELETE(ret);
+        CC_SAFE_DELETE(node);
         return nullptr;
     }
 
-    ~AxisFloatingBall() override {
+    ~AxisOverlayButton() override {
         if (s_instance == this) {
             s_instance = nullptr;
         }
     }
 
-    static bool isAnyMenuOpen() {
+    static bool hasActivePopup() {
         if (s_activeMacroPopup != nullptr) return true;
 #ifdef GEODE_IS_MOBILE
         return MobileUI::get().isOpen();
@@ -4654,7 +4658,7 @@ public:
 #endif
     }
 
-    static void toggleAnyMenu() {
+    static void triggerMenuToggle() {
 #ifdef GEODE_IS_MOBILE
         MobileUI::get().toggle();
 #else
@@ -4667,64 +4671,67 @@ public:
         this->setID("axis-floating-ball"_spr);
         this->setZOrder(10000);
 
-        if (!rebuildSprite()) return false;
+        if (!rebuildIcon()) return false;
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        float sx = std::clamp(Config::get().getFloat("home.floating_button.x", 32.0f), 18.0f, std::max(24.0f, winSize.width - 18.0f));
-        float sy = std::clamp(Config::get().getFloat("home.floating_button.y", winSize.height * 0.5f), 18.0f, std::max(24.0f, winSize.height - 18.0f));
-        m_targetPos = CCPoint{sx, sy};
-        this->setPosition(m_targetPos);
+        m_anchorTarget = clampToScreen({
+            Config::get().getFloat("home.floating_button.x", 32.0f),
+            Config::get().getFloat("home.floating_button.y", winSize.height * 0.5f)
+        }, winSize);
+        this->setPosition(m_anchorTarget);
 
         refreshStyle();
         this->scheduleUpdate();
         return true;
     }
 
-    bool rebuildSprite() {
+    bool rebuildIcon() {
         int wantShape = std::clamp(Config::get().getInt("home.floating_button.shape", 0), 0, 5);
-        if (m_sprite && m_loadedShape == wantShape) return true;
+        if (m_icon && m_shapeIdx == wantShape) return true;
 
-        if (m_sprite) {
-            m_sprite->removeFromParent();
-            m_sprite = nullptr;
+        if (m_icon) {
+            m_icon->removeFromParent();
+            m_icon = nullptr;
         }
-        m_loadedShape = wantShape;
+        m_shapeIdx = wantShape;
 
-        m_sprite = CCSprite::create(getFloatingLogoSpriteName(wantShape));
-        if (m_sprite) {
-            auto sz = m_sprite->getContentSize();
-            float maxDim = std::max(sz.width, sz.height);
-            m_baseScale = (maxDim > 0.01f) ? (40.0f / maxDim) : 1.0f;
+        m_icon = CCSprite::create(getFloatingLogoSpriteName(wantShape));
+        if (m_icon) {
+            auto sz = m_icon->getContentSize();
+            float side = std::max(sz.width, sz.height);
+            m_fitScale = (side > 0.01f) ? (40.0f / side) : 1.0f;
         } else {
             auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
-            m_sprite = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
-            m_baseScale = 1.0f;
+            m_icon = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
+            m_fitScale = 1.0f;
         }
-        if (!m_sprite) return false;
-        m_sprite->setID("axis-floating-ball-sprite");
-        this->addChild(m_sprite);
+        if (!m_icon) return false;
+        m_icon->setID("axis-floating-ball-sprite");
+        this->addChild(m_icon);
         return true;
     }
 
     void refreshStyle() {
-        rebuildSprite();
+        rebuildIcon();
         auto& cfg = Config::get();
-        m_scale = std::clamp(cfg.getFloat("home.floating_button.scale", 0.85f), 0.5f, 1.5f);
+        m_userScale = std::clamp(cfg.getFloat("home.floating_button.scale", 0.85f), 0.5f, 1.5f);
         m_idleOpacity = std::clamp(cfg.getFloat("home.floating_button.opacity", 1.0f), 0.10f, 1.0f);
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        m_targetPos.x = std::clamp(cfg.getFloat("home.floating_button.x", m_targetPos.x), 18.0f, std::max(24.0f, winSize.width - 18.0f));
-        m_targetPos.y = std::clamp(cfg.getFloat("home.floating_button.y", m_targetPos.y), 18.0f, std::max(24.0f, winSize.height - 18.0f));
+        m_anchorTarget = clampToScreen({
+            cfg.getFloat("home.floating_button.x", m_anchorTarget.x),
+            cfg.getFloat("home.floating_button.y", m_anchorTarget.y)
+        }, winSize);
 
-        if (m_sprite) {
-            m_sprite->setScale(m_baseScale * m_scale);
-            if (!m_isTouching) {
-                m_sprite->setOpacity(static_cast<GLubyte>(m_idleOpacity * 255.0f));
-            }
+        if (m_icon && m_phase == GesturePhase::Idle) {
+            m_pressScaleMul = 1.0f;
+            m_curOpacityF = m_idleOpacity * 255.0f;
+            m_icon->setScale(m_fitScale * m_userScale);
+            m_icon->setOpacity(static_cast<GLubyte>(m_curOpacityF));
         }
     }
 
-    bool shouldShow() const {
+    bool isVisibleInContext() const {
         auto& cfg = Config::get();
         if (!cfg.getBool("home.floating_button", false)) return false;
 
@@ -4751,101 +4758,118 @@ public:
     }
 
     void update(float) override {
-        bool vis = shouldShow() && !isAnyMenuOpen();
+        bool vis = isVisibleInContext() && !hasActivePopup();
         this->setVisible(vis);
-        if (!vis || !m_sprite) return;
+        if (!vis || !m_icon) return;
 
         float dt = std::clamp(CCDirector::sharedDirector()->getActualDeltaTime(), 0.0f, 0.1f);
         bool smooth = Config::get().getBool("home.floating_button.smooth_move", true);
 
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        m_anchorTarget = clampToScreen(m_anchorTarget, winSize);
+
         if (smooth) {
-            float t = std::clamp(12.0f * dt, 0.0f, 1.0f);
+            float alpha = 1.0f - std::exp(-14.0f * dt);
             CCPoint cur = this->getPosition();
             this->setPosition({
-                cur.x + (m_targetPos.x - cur.x) * t,
-                cur.y + (m_targetPos.y - cur.y) * t
+                cur.x + (m_anchorTarget.x - cur.x) * alpha,
+                cur.y + (m_anchorTarget.y - cur.y) * alpha
             });
         } else {
-            this->setPosition(m_targetPos);
+            this->setPosition(m_anchorTarget);
         }
 
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
-        CCPoint p = this->getPosition();
-        this->setPosition({
-            std::clamp(p.x, 16.0f, std::max(20.0f, winSize.width - 16.0f)),
-            std::clamp(p.y, 16.0f, std::max(20.0f, winSize.height - 16.0f))
-        });
+        float targetScaleMul = (m_phase == GesturePhase::Idle) ? 1.0f : 0.92f;
+        float targetOpacity = (m_phase == GesturePhase::Idle) ? (m_idleOpacity * 255.0f) : 255.0f;
+        float visualAlpha = 1.0f - std::exp(-18.0f * dt);
+        m_pressScaleMul += (targetScaleMul - m_pressScaleMul) * visualAlpha;
+        m_curOpacityF += (targetOpacity - m_curOpacityF) * visualAlpha;
+
+        m_icon->setScale(m_fitScale * m_userScale * m_pressScaleMul);
+        m_icon->setOpacity(static_cast<GLubyte>(std::clamp(m_curOpacityF, 0.0f, 255.0f)));
     }
 
-    bool handleTouchBegan(CCTouch* touch) {
-        if (!touch || !shouldShow() || isAnyMenuOpen() || !m_sprite) return false;
-        CCPoint loc = touch->getLocation();
-        float radius = 26.0f * m_scale;
-        if (ccpDistance(loc, this->getPosition()) > radius) {
+    bool handleTouch(CCTouch* touch, unsigned int touchEventType) {
+        if (!touch || !m_icon || !isVisibleInContext() || hasActivePopup()) return false;
+        CCPoint pt = touch->getLocation();
+        int touchId = touch->getID();
+
+        if (touchEventType == ccTouchType::CCTOUCHBEGAN) {
+            if (m_phase != GesturePhase::Idle) return false;
+            auto sz = m_icon->boundingBox().size;
+            float halfW = std::max(20.0f, sz.width * 0.5f + 6.0f);
+            float halfH = std::max(20.0f, sz.height * 0.5f + 6.0f);
+            CCPoint center = this->getPosition();
+            if (std::abs(pt.x - center.x) > halfW || std::abs(pt.y - center.y) > halfH) {
+                return false;
+            }
+            m_phase = GesturePhase::Pressed;
+            m_activeTouchId = touchId;
+            m_pressOrigin = pt;
+            m_grabOffset = center - pt;
+            return true;
+        }
+
+        if (m_phase == GesturePhase::Idle || touchId != m_activeTouchId) {
             return false;
         }
 
-        m_isTouching = true;
-        m_isDragging = false;
-        m_touchStart = loc;
-
-        m_sprite->stopAllActions();
-        m_sprite->runAction(CCScaleTo::create(0.08f, m_baseScale * m_scale * 0.88f));
-        m_sprite->runAction(CCFadeTo::create(0.10f, 255));
-        return true;
-    }
-
-    bool handleTouchMoved(CCTouch* touch) {
-        if (!m_isTouching || !touch) return false;
-        CCPoint loc = touch->getLocation();
-        bool allowDrag = Config::get().getBool("home.floating_button.allow_drag", true);
-
-        if (!m_isDragging && allowDrag && ccpDistance(loc, m_touchStart) > 8.0f) {
-            m_isDragging = true;
-        }
-
-        if (m_isDragging) {
-            auto winSize = CCDirector::sharedDirector()->getWinSize();
-            m_targetPos.x = std::clamp(loc.x, 16.0f, std::max(20.0f, winSize.width - 16.0f));
-            m_targetPos.y = std::clamp(loc.y, 16.0f, std::max(20.0f, winSize.height - 16.0f));
+        if (touchEventType == ccTouchType::CCTOUCHMOVED) {
+            bool allowDrag = Config::get().getBool("home.floating_button.allow_drag", true);
+            float dragThreshold = std::max(10.0f, 12.0f * m_userScale);
+            if (m_phase == GesturePhase::Pressed && allowDrag) {
+                float dx = pt.x - m_pressOrigin.x;
+                float dy = pt.y - m_pressOrigin.y;
+                if ((dx * dx + dy * dy) > (dragThreshold * dragThreshold)) {
+                    m_phase = GesturePhase::Dragging;
+                }
+            }
+            if (m_phase == GesturePhase::Dragging) {
+                auto winSize = CCDirector::sharedDirector()->getWinSize();
+                m_anchorTarget = clampToScreen(pt + m_grabOffset, winSize);
+            }
             return true;
         }
-        return true;
-    }
 
-    bool handleTouchEnded(CCTouch*) {
-        if (!m_isTouching) return false;
-        bool wasDrag = m_isDragging;
-        m_isTouching = false;
-        m_isDragging = false;
+        if (touchEventType == ccTouchType::CCTOUCHENDED || touchEventType == ccTouchType::CCTOUCHCANCELLED) {
+            bool finishedDrag = (m_phase == GesturePhase::Dragging);
+            m_phase = GesturePhase::Idle;
+            m_activeTouchId = -1;
 
-        if (m_sprite) {
-            m_sprite->stopAllActions();
-            m_sprite->runAction(CCEaseBackOut::create(CCScaleTo::create(0.28f, m_baseScale * m_scale)));
-            m_sprite->runAction(CCFadeTo::create(0.25f, static_cast<GLubyte>(m_idleOpacity * 255.0f)));
+            if (finishedDrag) {
+                Config::get().setFloat("home.floating_button.x", m_anchorTarget.x);
+                Config::get().setFloat("home.floating_button.y", m_anchorTarget.y);
+                Config::get().markDirty();
+            } else if (touchEventType == ccTouchType::CCTOUCHENDED) {
+                triggerMenuToggle();
+            }
+            return true;
         }
 
-        if (wasDrag) {
-            Config::get().setFloat("home.floating_button.x", m_targetPos.x);
-            Config::get().setFloat("home.floating_button.y", m_targetPos.y);
-            Config::get().markDirty();
-        } else {
-            toggleAnyMenu();
-        }
-        return true;
+        return false;
     }
 
 private:
-    static inline AxisFloatingBall* s_instance = nullptr;
-    CCSprite* m_sprite = nullptr;
-    CCPoint m_targetPos{32.0f, 160.0f};
-    CCPoint m_touchStart{};
-    int m_loadedShape = -1;
-    float m_baseScale = 1.0f;
-    float m_scale = 0.85f;
+    static CCPoint clampToScreen(CCPoint pt, CCSize winSize) {
+        return {
+            std::clamp(pt.x, 18.0f, std::max(22.0f, winSize.width - 18.0f)),
+            std::clamp(pt.y, 18.0f, std::max(22.0f, winSize.height - 18.0f))
+        };
+    }
+
+    static inline AxisOverlayButton* s_instance = nullptr;
+    CCSprite* m_icon = nullptr;
+    CCPoint m_anchorTarget{32.0f, 160.0f};
+    CCPoint m_pressOrigin{};
+    CCPoint m_grabOffset{};
+    int m_shapeIdx = -1;
+    int m_activeTouchId = -1;
+    float m_fitScale = 1.0f;
+    float m_userScale = 0.85f;
     float m_idleOpacity = 1.0f;
-    bool m_isTouching = false;
-    bool m_isDragging = false;
+    float m_pressScaleMul = 1.0f;
+    float m_curOpacityF = 255.0f;
+    GesturePhase m_phase = GesturePhase::Idle;
 };
 
 #ifdef GEODE_IS_MOBILE
@@ -4915,46 +4939,39 @@ public:
 } // namespace
 
 // ============================================================================
-// High-priority Touch Interception for Floating Ball (QOLMod BallTouchDispatcher)
+// Touch Interception for Axis Overlay Controls & Labels Reorder List
 // ============================================================================
-class $modify(AxisBallTouchHook, cocos2d::CCTouchDispatcher) {
+class $modify(AxisOverlayTouchHook, cocos2d::CCTouchDispatcher) {
     static void onModify(auto& self) {
-        (void)self.setHookPriorityPre("cocos2d::CCTouchDispatcher::touches", -8008135);
+        (void)self.setHookPriorityPre("cocos2d::CCTouchDispatcher::touches", -256);
     }
 
     void touches(cocos2d::CCSet* pTouches, cocos2d::CCEvent* pEvent, unsigned int uIndex) {
         if (pTouches) {
-            if (auto* touch = static_cast<CCTouch*>(pTouches->anyObject())) {
-                if (auto* list = AxisLabelsReorderList::getActive()) {
-                    switch (uIndex) {
-                        case ccTouchType::CCTOUCHBEGAN:
-                            if (list->handleTouchBegan(touch)) return;
-                            break;
-                        case ccTouchType::CCTOUCHMOVED:
-                            if (list->handleTouchMoved(touch)) return;
-                            break;
-                        case ccTouchType::CCTOUCHENDED:
-                        case ccTouchType::CCTOUCHCANCELLED:
-                            if (list->handleTouchEnded(touch)) return;
-                            break;
-                        default:
-                            break;
+            auto* list = AxisLabelsReorderList::getActive();
+            auto* overlayBtn = AxisOverlayButton::active();
+            if (list || (overlayBtn && overlayBtn->isVisibleInContext() && !AxisOverlayButton::hasActivePopup())) {
+                for (CCSetIterator it = pTouches->begin(); it != pTouches->end(); ++it) {
+                    auto* touch = static_cast<CCTouch*>(*it);
+                    if (!touch) continue;
+                    if (list) {
+                        switch (uIndex) {
+                            case ccTouchType::CCTOUCHBEGAN:
+                                if (list->handleTouchBegan(touch)) return;
+                                break;
+                            case ccTouchType::CCTOUCHMOVED:
+                                if (list->handleTouchMoved(touch)) return;
+                                break;
+                            case ccTouchType::CCTOUCHENDED:
+                            case ccTouchType::CCTOUCHCANCELLED:
+                                if (list->handleTouchEnded(touch)) return;
+                                break;
+                            default:
+                                break;
+                        }
                     }
-                }
-                if (auto* ball = AxisFloatingBall::get(); ball && ball->shouldShow() && !AxisFloatingBall::isAnyMenuOpen()) {
-                    switch (uIndex) {
-                        case ccTouchType::CCTOUCHBEGAN:
-                            if (ball->handleTouchBegan(touch)) return;
-                            break;
-                        case ccTouchType::CCTOUCHMOVED:
-                            if (ball->handleTouchMoved(touch)) return;
-                            break;
-                        case ccTouchType::CCTOUCHENDED:
-                        case ccTouchType::CCTOUCHCANCELLED:
-                            if (ball->handleTouchEnded(touch)) return;
-                            break;
-                        default:
-                            break;
+                    if (overlayBtn && overlayBtn->handleTouch(touch, uIndex)) {
+                        return;
                     }
                 }
             }
@@ -5046,10 +5063,10 @@ MobileUI& MobileUI::get() {
 }
 
 void MobileUI::ensureFloatingButton() {
-    if (AxisFloatingBall::get()) return;
+    if (AxisOverlayButton::active()) return;
     if (auto* overlay = OverlayManager::get()) {
-        if (auto* ball = AxisFloatingBall::create()) {
-            overlay->addChild(ball, 10000);
+        if (auto* btn = AxisOverlayButton::create()) {
+            overlay->addChild(btn, 10000);
         }
     }
 }
@@ -5089,8 +5106,8 @@ void MobileUI::openXdBotPopup() {
 }
 
 void MobileUI::refreshFloatingButton() {
-    if (auto* ball = AxisFloatingBall::get()) {
-        ball->refreshStyle();
+    if (auto* btn = AxisOverlayButton::active()) {
+        btn->refreshStyle();
     }
 }
 

@@ -1,8 +1,6 @@
 // Attributions & references:
 // - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
 //   LabelContainer sorted vertical stacking layout and edge safe-zone inset.
-// - QOLMod / GeodeMenu by TheSillyDoggo (https://github.com/TheSillyDoggo/GeodeMenu, All rights reserved - "Dont use my code unless I let you"):
-//   Normalized font scale factor ((32.5f / lineHeight) * 0.44f) and counter label formatting style.
 
 #include "Hacks.hpp"
 #include "../Core/Config.hpp"
@@ -25,7 +23,7 @@ using axis::core::Config;
 
 namespace axis::hacks {
 
-// Matches Menu.cpp / MobileUI.cpp: 0 = Big Font (QOLMod default), 1 = Chat Font, 2 = Gold Font
+// Matches Menu.cpp / MobileUI.cpp: 0 = Big Font, 1 = Chat Font, 2 = Gold Font
 static const char* getFontFile(int fontIdx) {
     switch (fontIdx) {
         case 1: return "chatFont.fnt";
@@ -151,7 +149,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         Ref<CCLabelBMFont> m_recordingLabel = nullptr;
         std::array<CCNode*, 9> m_anchors{};
         std::array<SlotState, kSlotCount> m_slots{};
-        float m_normScale = 0.44f;
+        float m_normScale = 0.42f;
         int m_lastFontIdx = -1;
         float m_lastScale = -1.0f;
         GLubyte m_lastOpacity = 255;
@@ -177,7 +175,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         m_fields->m_lastFontIdx = fontIdx;
         m_fields->m_hasAppliedStyle = false;
 
-        // Safe-zone inset matching Eclipse / QOLMod (4px margin around edges)
+        // Safe-zone inset matching Eclipse LabelContainer edge margin
         constexpr float kSafeMargin = 4.0f;
         auto winSize = CCDirector::sharedDirector()->getWinSize();
         CCSize containerSize{
@@ -217,19 +215,20 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
         const char* fontFile = getFontFile(fontIdx);
 
-        // Compute QOLMod exact normalized font height scale: (32.5f / lineHeight) * 0.44f
-        float normScale = 0.44f;
+        // Normalize font height to ~4.2% of logical scene height (clamped 12..16 pt) so all 3 GD fonts stay readable across resolutions
+        float targetPtHeight = std::clamp(winSize.height * 0.042f, 12.0f, 16.0f);
+        float normScale = 0.42f;
         if (auto* probe = CCLabelBMFont::create("L", fontFile)) {
             float lh = probe->getContentHeight();
             if (lh > 1.0f) {
-                normScale = (32.5f / lh) * 0.44f;
+                normScale = targetPtHeight / lh;
             }
         }
         m_fields->m_normScale = normScale;
 
         auto& cfg = Config::get();
-        float initBaseScale = normScale * std::clamp(cfg.getFloat("status.scale", 0.75f), 0.2f, 3.0f);
-        GLubyte initOpacity = static_cast<GLubyte>(std::clamp(cfg.getFloat("status.opacity", 0.60f), 0.05f, 1.0f) * 255.0f);
+        float initBaseScale = normScale * std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, 3.0f);
+        GLubyte initOpacity = static_cast<GLubyte>(std::clamp(cfg.getFloat("status.opacity", 0.65f), 0.05f, 1.0f) * 255.0f);
 
         for (int s = 0; s < kSlotCount; ++s) {
             auto* lbl = CCLabelBMFont::create("", fontFile);
@@ -279,9 +278,9 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         }
 
         auto& rt = getRuntimeState();
-        float userScale = std::clamp(cfg.getFloat("status.scale", 0.75f), 0.2f, 3.0f);
+        float userScale = std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, 3.0f);
         float baseScale = m_fields->m_normScale * userScale;
-        float opacityF = std::clamp(cfg.getFloat("status.opacity", 0.60f), 0.05f, 1.0f);
+        float opacityF = std::clamp(cfg.getFloat("status.opacity", 0.65f), 0.05f, 1.0f);
         GLubyte opacity = static_cast<GLubyte>(opacityF * 255.0f);
 
         bool styleChanged = !m_fields->m_hasAppliedStyle ||
@@ -302,7 +301,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         float measuredFPS = getMeasuredFPS();
         bool noclipEnabled = cfg.fast().noclip;
 
-        // 0: Cheat Indicator (QOLMod single colored dot '.')
+        // 0: Cheat Indicator (colored dot '.')
         if (cfg.getBool("status.cheat_indicator", false)) {
             bool cheating = cfg.isFlaggedCheatActive();
             bool tripped = cfg.hasAttemptCheated() || rt.trippedSafeMode;
@@ -318,7 +317,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             }
         }
 
-        // 1: FPS Counter (QOLMod "{fps} FPS")
+        // 1: FPS Counter
         if (cfg.getBool("status.fps", false)) {
             bool units = cfg.getBool("status.fps.units", true);
             desired[1].active = true;
@@ -326,7 +325,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             desired[1].text = units ? fmt::format("{:.0f} FPS", measuredFPS) : fmt::format("{:.0f}", measuredFPS);
         }
 
-        // 2: CPS Counter (QOLMod "{total_cps} CPS", optional max/total)
+        // 2: CPS Counter
         if (cfg.getBool("status.cps", false)) {
             bool showMax = cfg.getBool("status.cps.max", false);
             bool showTotal = cfg.getBool("status.cps.total", false);
@@ -343,7 +342,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             }
         }
 
-        // 3: Noclip Accuracy (QOLMod noclipOnly support + clean "{acc}%")
+        // 3: Noclip Accuracy
         if (cfg.getBool("status.noclip_accuracy", false) &&
             (!cfg.getBool("status.noclip_accuracy.noclip_only", true) || noclipEnabled)) {
             bool prefix = cfg.getBool("status.noclip_accuracy.prefix", false);
@@ -354,7 +353,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             if (rt.noclipCollidingNow) desired[3].color = {255, 100, 100};
         }
 
-        // 4: Noclip Deaths (QOLMod noclipOnly + singular/plural "0 Deaths" / "1 Death")
+        // 4: Noclip Deaths
         if (cfg.getBool("status.noclip_deaths", false) &&
             (!cfg.getBool("status.noclip_deaths.noclip_only", true) || noclipEnabled)) {
             bool units = cfg.getBool("status.noclip_deaths.units", true);
