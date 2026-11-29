@@ -14,7 +14,6 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: geode-sdk/build-geode-mod@main
-        continue-on-error: true
         with:
           build-config: Release
           target: Android64
@@ -30,7 +29,8 @@ jobs:
             echo "=== build dir ==="
             ls build 2>&1 | head -20
             echo "=== rebuild ==="
-            cmake --build build --config Release 2>&1 | tail -n 400
+            ls build/*.so 2>&1
+            cmake --build build --config Release 2>&1 | tail -n 250
             echo "cmake exit: $?"
           } > diag-report.txt 2>&1
           wc -l diag-report.txt
