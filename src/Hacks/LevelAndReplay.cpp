@@ -202,6 +202,15 @@ int getCurrentCPS() {
     return static_cast<int>(ts.size());
 }
 
+// Max CPS and total clicks are per-attempt stats. Used by both the normal
+// PlayLayer attempt reset and the LevelEditorLayer playtest attempt/respawn.
+static void resetAttemptCpsStats() {
+    s_runtime.maxCPS = 0;
+    s_runtime.totalClicks = 0;
+    s_runtime.clickTimestamps.clear();
+    s_runtime.clickFlashUntil = 0.0;
+}
+
 void showQuickToast(const std::string& message, ToastIcon icon, float duration) {
     NotificationIcon nIcon = NotificationIcon::Info;
     switch (icon) {
@@ -3529,10 +3538,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.currentRunStart = 0.0f;
         s_runtime.bestRunStart = 0.0f;
         s_runtime.bestRunEnd = 0.0f;
-        s_runtime.totalClicks = 0;
-        s_runtime.maxCPS = 0;
-        s_runtime.clickTimestamps.clear();
-        s_runtime.clickFlashUntil = 0.0;
+        resetAttemptCpsStats();
         s_runtime.isDead = false;
         s_runtime.trippedSafeMode = isSafeModeEnforced();
         s_runtime.replayPlaybackCursor = 0;
@@ -4093,10 +4099,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         }
 
         // CPS max / total are per-attempt stats: reset them on every fresh attempt.
-        s_runtime.maxCPS = 0;
-        s_runtime.totalClicks = 0;
-        s_runtime.clickTimestamps.clear();
-        s_runtime.clickFlashUntil = 0.0;
+        resetAttemptCpsStats();
 
         bool wantPlat = cfg.fast().forcePlatformer || (m_levelSettings && m_levelSettings->m_platformerMode);
         if (wantPlat != m_isPlatformer) {
@@ -4194,9 +4197,11 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
         float m_noclipTintAlpha = 0.0f;
         float m_noclipTintHold = 0.0f;
+        bool m_playtestWasDead = false;
     };
 
     bool init(GJGameLevel* level, bool noUI) {
+        resetAttemptCpsStats();
         s_runtime.editorDead = false;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
@@ -4207,6 +4212,9 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
     }
 
     void onPlaytest() {
+        // A fresh playtest is a fresh attempt: Show Max / Show Total start at 0.
+        resetAttemptCpsStats();
+        m_fields->m_playtestWasDead = false;
         s_runtime.editorDead = false;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
@@ -4239,8 +4247,14 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             return;
         }
         LevelEditorLayer::playerTookDamage(player);
-        if ((m_player1 && m_player1->m_isDead) || (m_player2 && m_player2->m_isDead) ||
-            this->m_playbackMode != PlaybackMode::Playing) {
+        bool anyDead = (m_player1 && m_player1->m_isDead) || (m_player2 && m_player2->m_isDead);
+        if (anyDead && !m_fields->m_playtestWasDead) {
+            // The attempt just ended (also covers an editor that respawns the
+            // player before our next postUpdate sees the dead state).
+            resetAttemptCpsStats();
+            m_fields->m_playtestWasDead = true;
+        }
+        if (anyDead || this->m_playbackMode != PlaybackMode::Playing) {
             s_runtime.editorDead = true;
         }
     }
@@ -4263,6 +4277,24 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         }
 
         LevelEditorLayer::postUpdate(dt);
+
+        // Editor playtest attempts: after a death the editor respawns the
+        // player automatically. Reset the per-attempt CPS stats at that
+        // transition, so a new attempt starts from zero just like PlayLayer.
+        if (isPlaying) {
+            bool anyDead = (m_player1 && m_player1->m_isDead) || (m_player2 && m_player2->m_isDead);
+            if (anyDead && !m_fields->m_playtestWasDead) {
+                // Attempt ended: clear immediately, even if the editor never
+                // respawns the player (e.g. user leaves the playtest).
+                resetAttemptCpsStats();
+                m_fields->m_playtestWasDead = true;
+            } else if (!anyDead && m_fields->m_playtestWasDead) {
+                // A new attempt is starting: clear any clicks made during the
+                // death transition as well.
+                resetAttemptCpsStats();
+                m_fields->m_playtestWasDead = false;
+            }
+        }
 
         // Noclip Tint during editor playtest
         if (isPlaying && fast.noclip && fast.noclipTint && m_uiLayer) {
