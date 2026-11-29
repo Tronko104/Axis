@@ -3064,7 +3064,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
 // ============================================================================
 // Rich option popup bridge (used by the new MobileShell.cpp shell)
 // ============================================================================
-void openHackOptionsPopup(std::string const& key, std::string const& title) {
+void openHackOptionsPopupImpl(std::string const& key, std::string const& title) {
     OptionsBuilderFn builder = nullptr;
     if (key == "level.noclip") builder = makeNoclipOptions();
     else if (key == "level.noclip_limits") builder = makeNoclipLimitsOptions();
@@ -4214,6 +4214,10 @@ public:
 #endif
 
 } // namespace
+
+void openHackOptionsPopup(std::string const& key, std::string const& title) {
+    openHackOptionsPopupImpl(key, title);
+}
 
 // ============================================================================
 // High-priority Touch Interception for Floating Ball (QOLMod BallTouchDispatcher)
