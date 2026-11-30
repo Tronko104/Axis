@@ -1447,6 +1447,7 @@ public:
 
     bool isClosing() const { return m_closing; }
     void closeNow();
+    void finishCloseAnim();
     void onClose(CCObject* sender) override;
     void openSheet(int kind);
 
@@ -2719,7 +2720,7 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
             }
         }, -1100), S(56.0f), S(6.0f));
     addRow(rowSlider(bw, "FAB Size", "home.floating_button.scale", 0.50f, 1.50f, 2, "x", 1.0f,
-        [] { MobileUI::get().refreshFloatingButton(); }, -1100), S(56.0f), S(6.0f));
+        [](float) { MobileUI::get().refreshFloatingButton(); }, -1100), S(56.0f), S(6.0f));
     addRow(rowButtons(bw, {{
         "Restore defaults", [] {
             Config::get().setColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
@@ -2896,12 +2897,14 @@ void MobileShell::closeNow() {
             cocos2d::CCFadeTo::create(0.16f, 0),
             cocos2d::CCMoveTo::create(0.20f, target),
             nullptr),
-        cocos2d::CCCallFunc::create([this]() {
-            if (m_closed) return;
-            m_closed = true;
-            Popup::onClose(nullptr);
-        }),
+        cocos2d::CCCallFunc::create(this, callfunc_selector(MobileShell::finishCloseAnim)),
         nullptr));
+}
+
+void MobileShell::finishCloseAnim() {
+    if (m_closed) return;
+    m_closed = true;
+    Popup::onClose(nullptr);
 }
 
 void MobileShell::onClose(CCObject* sender) {
@@ -2987,7 +2990,7 @@ cocos2d::CCNode* miniButton(std::string const& icon, std::function<void()> cb,
 }
 
 // Rounded inset container (prototype .transport-box / .metro-box).
-cocos2d::CCNode* insetBox(float w, float h) {
+cocos2d::CCDrawNode* insetBox(float w, float h) {
     auto* box = rounded(w, h, S(10.0f), kInset, 255, kBorder, 1.0f, 255);
     return box;
 }
@@ -3345,9 +3348,9 @@ void MobileShell::buildInterface(Grid& grid) {
 
     auto* c2 = grid.card("Floating Button (FAB)", "Android", "axis_ic_gamepad_2.png"_spr);
     c2->add(rowSlider(c2->bodyW(), "FAB Size", "home.floating_button.scale", 0.50f, 1.50f, 2, "x", 1.0f,
-        [] { MobileUI::get().refreshFloatingButton(); }));
+        [](float) { MobileUI::get().refreshFloatingButton(); }));
     c2->add(rowSlider(c2->bodyW(), "Idle Opacity", "home.floating_button.opacity", 0.25f, 1.0f, 2, "", 1.0f,
-        [] { MobileUI::get().refreshFloatingButton(); }));
+        [](float) { MobileUI::get().refreshFloatingButton(); }));
     c2->add(rowToggle(c2->bodyW(), "Snap to Edge", "home.floating_button.snap_to_edge",
                       "Magnetic left/right edge snapping"));
     c2->add(rowToggle(c2->bodyW(), "Lock FAB Position", "home.floating_button.locked",
