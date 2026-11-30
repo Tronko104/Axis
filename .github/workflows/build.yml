@@ -43,6 +43,10 @@ jobs:
           combine: true
           export-pdb: true
           target: ${{ matrix.config.target }}
+          # Pinned: bindings main 28efafb (2026-11-30) declares
+          # LevelSettingsLayer::create as returning void, which breaks the Windows
+          # build. Bump this hash once upstream ships a fixed bindings revision.
+          bindings-ref: 90f0dbe5390da4eef726d553a0159deeb96312fd
 
   package:
     name: Package Builds
