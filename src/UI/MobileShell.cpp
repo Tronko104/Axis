@@ -2905,7 +2905,7 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
     }
 
     auto* offAll = rowButtons(bw, {{
-        "Disable all", [] {
+        "Disable All", [] {
             Config::get().disableAllFlaggedCheats();
             Config::get().markDirty();
             Config::get().syncFastCache();
