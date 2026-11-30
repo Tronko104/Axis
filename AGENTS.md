@@ -1,0 +1,152 @@
+# AGENTS.md — Axis (`Tronko104/Axis`)
+
+This file is the persistent source of truth for AI coding agents working on **Axis** across different chats, tools, and sessions.
+
+## 1. Keeping Context Up to Date
+- Whenever the user states an important workflow rule, architectural decision, UI/UX preference, planned feature specification, or persistent technical constraint, **update `AGENTS.md`** (with user confirmation or when requested) so future sessions never lose context.
+- Keep entries accurate, concise, and aligned with `origin/main`.
+
+---
+
+## 2. Project Overview & Targets
+- **Mod Name / ID**: **Axis** (`"id": "axis"`, `"version": "v1.3.0"`)
+- **Description**: Comprehensive Mega Hack / Eclipse style mod menu for **Geometry Dash `2.2091`**
+- **SDK**: **Geode SDK `v6.0.0-beta.3`** (Geode CLI `>= 4.0.0`, C++20)
+- **Target Platforms**:
+  - **Windows 64-bit** (`windows` → `axis.dll`)
+  - **Android ARM64** (`android64` → `axis.android64.so`)
+  - **Android ARMv7** (`android32` → `axis.android32.so`)
+- **Distribution Package**: `bin/axis.geode` (must bundle all 3 updated binaries + resources).
+
+---
+
+## 3. Core Working Rules (Non-Negotiable)
+1. **Strict Branch-per-Chat Workflow**:
+   - `main` is the stable unified branch managed exclusively by the **Generale** chat.
+   - All other chats (in both **Antigravity** and **Freebuff**) **MUST work ONLY on their own dedicated branch** and **MUST NEVER commit or push directly to `main`**:
+     - `Windows` chat → branch **`windows`**
+     - `Android` chat → branch **`android`**
+     - `Auto Frame Window Counter` chat → branch **`auto-frame-window-counter`** *(retired / feature removed from `main` in `v1.2.0`; only use if explicitly revived)*
+   - On startup (and before starting new work), each chat **MUST** sync with remote (`git fetch origin && git checkout <branch> && git pull origin <branch>`) and only push to that branch.
+   - **Unification via Pull Request (`main`)**: Branches are unified into `main` **only** via the **Generale** chat when the user explicitly asks to merge them. When unifying the chat branches, **Generale** merges them into an integration branch (e.g. `merge/unify-...`) and opens a **Pull Request into `main`** for the user to review/accept and for **CodeRabbit** to review (instead of pushing unified code directly to `main`).
+   - **Post-Merge Realignment**: Once the user merges the unification PR into `main`, **Generale** realigns `windows`, `android`, and `auto-frame-window-counter` to the updated `main`. If an agent sees new commits or updated code from other platforms/features on its branch after pulling, that is expected — do **not** revert or overwrite them.
+2. **Unified Codebase (Windows + Android)**:
+   - Axis is **one unified mod** across Windows and Android, not two separate menus with different hack logic.
+   - All gameplay, cosmetic, bypass, creator, replay, and HUD logic lives in `src/Hacks/` and must share the same solid implementation across both platforms.
+   - **CRITICAL**: Even when working inside the `windows` or `android` branch, if a shared hack (e.g., `Noclip`, `Hitboxes`, `Trajectory`, `Show Layout`, `Replay`, etc.) stops working or needs a fix that applies to both platforms, you **MUST** fix it for **both Windows and Android** — never leave the other platform broken!
+   - Never leave Windows with worse or divergent hack implementations compared to Android.
+   - Only exclude features on Android if they are strictly platform-specific and unsupported there (e.g., FPS Bypass, Borderless/Exclusive Fullscreen, Resolution selector).
+3. **Keep Both UIs & Config in Sync**:
+   - Whenever adding, fixing, or improving a hack or setting, update **all relevant layers**:
+     - `src/Hacks/` (shared implementation)
+     - `src/UI/` (`DashboardUI.hpp`, `Menu*.cpp`, `Panels*.cpp`, `Theme.cpp` for Desktop Dear ImGui dashboard via `gd-imgui-cocos`)
+     - `src/UI/MobileUI.cpp` (Android native Cocos2d menu + draggable floating button)
+     - `src/Core/Config.cpp` & `src/Core/Config.hpp` (persistent config + `FastConfig` cache)
+4. **Public Text & Localisation**:
+   - Keep all public documentation (`README.md`, `about.md`, `mod.json`), GitHub release notes, and in-game strings (`resources/langs/en-GB.json`) in clear, natural English.
+
+---
+
+## 4. UI & UX Expectations
+- **Desktop (`Menu*.cpp` / `Panels*.cpp` / `DashboardUI.hpp` / `Theme.cpp`)**:
+  - `Tab` keybind must debounce micro double-presses so the menu opens cleanly instead of opening and immediately closing.
+  - Closing the menu with `Tab` should clear previous search text so reopening shows a clean menu.
+  - Search results must preserve active/selected hack highlight colours (never turn all active hacks plain white).
+  - Avoid empty dark/black walls in tabs such as `Favorites`.
+- **Android (`MobileUI.cpp`)**:
+  - Native Cocos2d UI opened from the draggable floating Axis button.
+  - Keep all `ScrollLayer` instances anchored at `{0.0f, 0.0f}` (see Geode v6 notes below) so content stays inside its container and clips properly.
+
+---
+
+## 5. Geode v6 & GD `2.2091` Technical Constraints
+- **Removed `gd::` containers**: `gd::string` and `gd::vector` were removed in Geode v6 — always use `std::string` and `std::vector`.
+- **Filesystem (`asp::fs::Path`)**: `Mod::get()->getSaveDir()` and `Mod::get()->getResourcesDir()` return `asp::fs::Path` in Geode v6. Convert via `.native()` for `std::filesystem::path` or `.string()` for `PathView` APIs (e.g. `geode::utils::file::openFolder`).
+- **`geode::ScrollLayer` Anchor Point**: Defaults to `{0.5f, 0.5f}` in Geode v6 (was `{0.0f, 0.0f}` in v5). Always call `scroll->setAnchorPoint({0.0f, 0.0f})` when positioning with bottom-left coordinates.
+- **`PlayLayer` & `GJBaseGameLayer` (`2.2091`)**:
+  - `PlayLayer::init` signature is `bool init(GJGameLevel* level, bool dontCreateObjects)` (the `useReplay` argument was removed).
+  - Use `pl->removeAllCheckpoints()`, `pl->getLastCheckpoint()`, and `pl->setActiveStartPosObject(sp)` (`m_currentCheckpoint`, `setStartPosObject`, and `m_allowedButtons` were removed/renamed).
+- **Windows `2.2091` Bindings Gap**: `EditorOptionsLayer` (`onButtonRows` / `onButtonsPerRow`) bindings are not yet present on Windows in Geode `v6.0.0-beta.3` and are guarded with `#ifndef GEODE_IS_WINDOWS` in `src/Hacks/CreatorAndCosmetic.cpp`.
+- **Geode CMake Binary Path**: `geode-sdk/geode` links against `bin/<PROJECT_VERSION>/` (`bin/6.0.0/` for `v6.0.0-beta.3`).
+
+---
+
+## 6. Repository Structure
+```text
+Axis/
+├── AGENTS.md                 # Persistent agent instructions & context (this file)
+├── CMakeLists.txt
+├── mod.json
+├── about.md
+├── README.md
+├── THIRD_PARTY.md            # Third-party attributions and licenses
+├── LICENSES/
+│   └── EPL-2.0.txt           # Eclipse Public License v2.0 text
+├── logo.png
+├── LICENSE                   # MIT License
+├── resources/
+│   ├── fonts/Poppins.ttf
+│   ├── icons/
+│   └── langs/en-GB.json
+└── src/
+    ├── main.cpp              # Entry point, keybinds (open-menu-keybind -> Tab), init
+    ├── Core/                 # Config, KeybindManager, Localisation
+    ├── Hacks/                # Hacks.hpp, BypassAndUniversal, CreatorAndCosmetic,
+    │   │                     # LevelAndReplay, Hitboxes, Trajectory
+    │   └── EPL/              # CompactLists, ShowLayout, StatusHUD (EPL-2.0 derived)
+    └── UI/                   # DashboardUI.hpp, Menu*.cpp, Panels*.cpp (Desktop),
+                              # MobileShell (Android shell), MobileUI (Android bridges), Theme
+```
+
+---
+
+## 7. Build & Packaging Workflow
+1. **Build targets in Release mode (Windows, Android64, Android32)**:
+   ```bash
+   geode build -p windows --config Release
+   geode build -p android64 --config Release
+   geode build -p android32 --config Release
+   ```
+2. **Releases & Artifacts**:
+   - `bin/` is git-ignored and untracked. Mod binaries (`axis.geode`) are built and distributed via GitHub Actions CI / GitHub Releases artifacts.
+3. **Clean Workspace**: Never commit `build/`, `build-win/`, `build-android64/`, or `build-android32/` directories.
+
+---
+
+## 8. Notes & Recent Changes
+- **Clean-room Hitboxes & Trajectory**: Reimplemented from scratch using GD / Geode SDK APIs (no third-party proprietary dependencies).
+- **EPL-2.0 Isolation**: EclipseMenu-derived components isolated in `src/Hacks/EPL/` with license headers and `LICENSES/EPL-2.0.txt`.
+- **macOS Target**: Dropped from CI matrix (Windows and Android supported).
+- **Auto Frame Window Counter**: Removed from codebase and assets (`v1.2.0` onward).
+- **Hide Pause Menu**: Removed from codebase (`v1.2.0` onward) as it is now native in Geometry Dash `2.2091`.
+- **Axis Mobile 1.1 shell (`v1.3.0`)**: Android menu rebuilt as `src/UI/MobileShell.{hpp,cpp}` (nav rail, card grid, slide-over sheets). `MobileUI.cpp` keeps the floating overlay button, macro studio, frame stepper and the rich option-popup bridge (`openHackOptionsPopup`).
+- **Desktop dashboard rework (`v1.3.0`)**: Modular dashboard chrome/frames/sections with a Bot tab, per-attempt HUD stats and corrected Testmode label hiding on Windows.
+- **Unified release `v1.3.0`**: `windows` and `android` were merged through `merge/unify-android-windows`; the Android shell was kept while porting `AxisOverlayButton` (gesture phases, screen clamping, multi-touch hook) from the Windows branch.
+
+---
+
+## 9. GitHub-First / Low-Resource VM Mode (Freebuff & Constrained VMs Only)
+> **Scope**: Follow this section **ONLY** if you are running on **Freebuff** or inside a **small / resource-constrained VM** (limited disk space, RAM, or CPU). On full-capacity environments (such as Antigravity with preconfigured toolchains), normal local builds are allowed when needed.
+
+1. **GitHub as the Primary Workspace**:
+   - Treat the connected GitHub repository (`Tronko104/Axis`) as the single source of truth.
+   - Use your dedicated branch and commits to organize and persist all work immediately.
+   - Do not create duplicate clones of the repository or store large local files/artifacts.
+2. **Minimize VM Resource Usage**:
+   - **Do NOT** use the VM to compile, build, link libraries, or generate packages locally.
+   - **Do NOT** install heavy SDKs, compilers, toolchains (e.g. Android NDK, LLVM, xwin, Geode SDK), or large dependencies on the VM.
+   - Avoid CPU-, RAM-, or disk-heavy commands, and do not create large `build*` or temporary cache directories. Clean up any unavoidable temporary files immediately.
+   - Prefer lightweight GitHub API / `gh` operations over downloading heavy archives.
+3. **Remote Building & CI Debugging (GitHub Actions)**:
+   - Use **GitHub Actions** (`.github/workflows/build.yml`) as the default build and packaging environment for all target platforms.
+   - When remote builds fail, inspect the CI logs remotely (`gh run view --log-failed`), fix the source code, push to your dedicated branch, and trigger/verify a new remote run — **do NOT** fall back to local compilation on the constrained VM.
+   - Never download entire build environments or heavy artifacts just to inspect simple compiler errors.
+4. **Strict Priority Order**:
+   1. Lightweight GitHub API / remote repository operations.
+   2. GitHub Actions for compilation, packaging, and automated checks.
+   3. Minimal VM operations for tasks that cannot be delegated remotely.
+   4. Heavy VM operations **only** as an absolute last resort, **after explaining why** and **obtaining explicit user approval first**.
+5. **Integrity & Honesty**:
+   - Never overwrite existing work without checking remote branch state first, and never delete branches/history unnecessarily.
+   - Always verify that changes were actually committed and pushed to your branch on GitHub.
+   - Never claim a build succeeded without verifying the actual CI/build result.

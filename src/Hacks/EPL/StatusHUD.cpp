@@ -1,23 +1,24 @@
-// Attributions & references:
-// - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
-//   LabelContainer sorted vertical stacking layout and edge safe-zone inset.
-// - QOLMod / GeodeMenu by TheSillyDoggo (https://github.com/TheSillyDoggo/GeodeMenu, All rights reserved - "Dont use my code unless I let you"):
-//   Normalized font scale factor ((32.5f / lineHeight) * 0.44f) and counter label formatting style.
+// SPDX-License-Identifier: EPL-2.0
+// Copyright (c) EclipseMenu contributors (https://git.eclipse.menu/EclipseMenu/EclipseMenu)
+// Derived from EclipseMenu: https://git.eclipse.menu/EclipseMenu/EclipseMenu/src/branch/main/src/hacks/Labels/LabelContainer.cpp
+// Modifications for Axis: manual Cocos2d anchor-node vertical stacking replacing geode::AxisLayout, 20 Axis status label slots, FPS/CPS/Noclip tracking, and Axis cap-height font scaling.
 
-#include "Hacks.hpp"
-#include "../Core/Config.hpp"
+#include "../Hacks.hpp"
+#include "../../Core/Config.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace geode::prelude;
@@ -25,7 +26,7 @@ using axis::core::Config;
 
 namespace axis::hacks {
 
-// Matches Menu.cpp / MobileUI.cpp: 0 = Big Font (QOLMod default), 1 = Chat Font, 2 = Gold Font
+// Matches Menu.cpp / MobileUI.cpp: 0 = Big Font, 1 = Chat Font, 2 = Gold Font
 static const char* getFontFile(int fontIdx) {
     switch (fontIdx) {
         case 1: return "chatFont.fnt";
@@ -106,6 +107,33 @@ static void sortAnchorChildren(CCNode* anchorNode, CCPoint anchorPt) {
     }
 }
 
+// The game draws its own "Testmode" text when playing from a StartPos. As soon
+// as any Axis HUD label is visible, that native text must disappear completely
+// so it never overlaps / duplicates the Axis Testmode label.
+//
+// This is a CONTENT check, not a "hide this label" check: a label is only ever
+// touched while its own text is exactly "testmode" (case-insensitive, outer
+// whitespace ignored). Attempts, percentage, status text, etc. are left alone,
+// and a hidden label is restored as soon as its text changes.
+static bool isTestModeText(char const* text) {
+    if (!text) return false;
+    std::string_view value(text);
+    auto isSpace = [](char c) {
+        return std::isspace(static_cast<unsigned char>(c)) != 0;
+    };
+    while (!value.empty() && isSpace(value.front())) value.remove_prefix(1);
+    while (!value.empty() && isSpace(value.back())) value.remove_suffix(1);
+
+    static constexpr std::string_view kTestMode = "testmode";
+    if (value.size() != kTestMode.size()) return false;
+    for (size_t i = 0; i < kTestMode.size(); ++i) {
+        if (static_cast<char>(std::tolower(static_cast<unsigned char>(value[i]))) != kTestMode[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
     static constexpr int kSlotCount = 20;
 
@@ -151,11 +179,17 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         Ref<CCLabelBMFont> m_recordingLabel = nullptr;
         std::array<CCNode*, 9> m_anchors{};
         std::array<SlotState, kSlotCount> m_slots{};
-        float m_normScale = 0.44f;
+        float m_normScale = 0.42f;
         int m_lastFontIdx = -1;
         float m_lastScale = -1.0f;
         GLubyte m_lastOpacity = 255;
         bool m_hasAppliedStyle = false;
+
+        struct HiddenTestModeLabel {
+            Ref<CCLabelBMFont> label = nullptr;
+            bool wasVisible = true;
+        };
+        std::vector<HiddenTestModeLabel> m_hiddenTestModeLabels;
     };
 
     void ensureHUDNodes() {
@@ -177,7 +211,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         m_fields->m_lastFontIdx = fontIdx;
         m_fields->m_hasAppliedStyle = false;
 
-        // Safe-zone inset matching Eclipse / QOLMod (4px margin around edges)
+        // Safe-zone inset matching Eclipse LabelContainer edge margin
         constexpr float kSafeMargin = 4.0f;
         auto winSize = CCDirector::sharedDirector()->getWinSize();
         CCSize containerSize{
@@ -217,19 +251,20 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
         const char* fontFile = getFontFile(fontIdx);
 
-        // Compute QOLMod exact normalized font height scale: (32.5f / lineHeight) * 0.44f
-        float normScale = 0.44f;
+        // Normalize font height to ~4.2% of logical scene height (clamped 12..16 pt) so all 3 GD fonts stay readable across resolutions
+        float targetPtHeight = std::clamp(winSize.height * 0.042f, 12.0f, 16.0f);
+        float normScale = 0.42f;
         if (auto* probe = CCLabelBMFont::create("L", fontFile)) {
             float lh = probe->getContentHeight();
             if (lh > 1.0f) {
-                normScale = (32.5f / lh) * 0.44f;
+                normScale = targetPtHeight / lh;
             }
         }
         m_fields->m_normScale = normScale;
 
         auto& cfg = Config::get();
-        float initBaseScale = normScale * std::clamp(cfg.getFloat("status.scale", 0.75f), 0.2f, 3.0f);
-        GLubyte initOpacity = static_cast<GLubyte>(std::clamp(cfg.getFloat("status.opacity", 0.60f), 0.05f, 1.0f) * 255.0f);
+        float initBaseScale = normScale * std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, 3.0f);
+        GLubyte initOpacity = static_cast<GLubyte>(std::clamp(cfg.getFloat("status.opacity", 0.65f), 0.05f, 1.0f) * 255.0f);
 
         for (int s = 0; s < kSlotCount; ++s) {
             auto* lbl = CCLabelBMFont::create("", fontFile);
@@ -247,6 +282,66 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         }
     }
 
+    void syncNativeTestModeLabel(bool hide) {
+        auto& hidden = m_fields->m_hiddenTestModeLabels;
+
+        // Re-evaluate every hidden node first. Restore it immediately when it
+        // was repurposed for another text (attempts, percentage, ...), was
+        // detached, or Axis labels are no longer shown.
+        for (auto it = hidden.begin(); it != hidden.end(); ) {
+            auto* label = static_cast<CCLabelBMFont*>(it->label);
+            bool attached = label && label->getParent();
+            bool stillTestmode = attached && isTestModeText(label->getString());
+            if (!attached || !hide || !stillTestmode) {
+                if (attached) label->setVisible(it->wasVisible);
+                it = hidden.erase(it);
+            } else {
+                if (label->isVisible()) label->setVisible(false);
+                ++it;
+            }
+        }
+
+        if (!hide) return;
+
+        auto alreadyHidden = [&](CCLabelBMFont* label) {
+            for (auto& entry : hidden) {
+                if (static_cast<CCLabelBMFont*>(entry.label) == label) return true;
+            }
+            return false;
+        };
+        auto consider = [&](CCLabelBMFont* label) {
+            if (!label || !label->getParent() || !isTestModeText(label->getString())) return;
+            if (alreadyHidden(label)) return;
+
+            Fields::HiddenTestModeLabel entry;
+            entry.label = label;
+            entry.wasVisible = label->isVisible();
+            label->setVisible(false);
+            hidden.push_back(entry);
+        };
+
+        // Known PlayLayer HUD labels: only hidden when their own text is
+        // "testmode". m_infoLabel keeps showing the attempt counter otherwise.
+        consider(m_statusLabel);
+        consider(m_infoLabel);
+
+        // Fallback for a separate native label added directly to the layer or
+        // UILayer. Never recurse into the object graph, and never touch the
+        // Axis HUD container.
+        auto scan = [&](CCNode* root) {
+            if (!root) return;
+            auto* children = root->getChildren();
+            if (!children) return;
+            for (unsigned int i = 0; i < children->count(); ++i) {
+                auto* child = static_cast<CCNode*>(children->objectAtIndex(i));
+                if (!child || child == m_fields->m_hudContainer) continue;
+                consider(typeinfo_cast<CCLabelBMFont*>(child));
+            }
+        };
+        scan(this);
+        if (m_uiLayer) scan(m_uiLayer);
+    }
+
     void postUpdate(float dt) {
         if (isPhysicsTpsHiddenSubstep()) {
             return;
@@ -257,7 +352,10 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         PlayLayer::postUpdate(dt);
 
         ensureHUDNodes();
-        if (!m_fields->m_hudContainer) return;
+        if (!m_fields->m_hudContainer) {
+            syncNativeTestModeLabel(false);
+            return;
+        }
 
         auto& cfg = Config::get();
 
@@ -272,6 +370,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             if (m_fields->m_hudContainer->isVisible()) {
                 m_fields->m_hudContainer->setVisible(false);
             }
+            syncNativeTestModeLabel(false);
             return;
         }
         if (!m_fields->m_hudContainer->isVisible()) {
@@ -279,9 +378,9 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         }
 
         auto& rt = getRuntimeState();
-        float userScale = std::clamp(cfg.getFloat("status.scale", 0.75f), 0.2f, 3.0f);
+        float userScale = std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, 3.0f);
         float baseScale = m_fields->m_normScale * userScale;
-        float opacityF = std::clamp(cfg.getFloat("status.opacity", 0.60f), 0.05f, 1.0f);
+        float opacityF = std::clamp(cfg.getFloat("status.opacity", 0.65f), 0.05f, 1.0f);
         GLubyte opacity = static_cast<GLubyte>(opacityF * 255.0f);
 
         bool styleChanged = !m_fields->m_hasAppliedStyle ||
@@ -302,7 +401,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         float measuredFPS = getMeasuredFPS();
         bool noclipEnabled = cfg.fast().noclip;
 
-        // 0: Cheat Indicator (QOLMod single colored dot '.')
+        // 0: Cheat Indicator (colored dot '.')
         if (cfg.getBool("status.cheat_indicator", false)) {
             bool cheating = cfg.isFlaggedCheatActive();
             bool tripped = cfg.hasAttemptCheated() || rt.trippedSafeMode;
@@ -318,7 +417,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             }
         }
 
-        // 1: FPS Counter (QOLMod "{fps} FPS")
+        // 1: FPS Counter
         if (cfg.getBool("status.fps", false)) {
             bool units = cfg.getBool("status.fps.units", true);
             desired[1].active = true;
@@ -326,7 +425,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             desired[1].text = units ? fmt::format("{:.0f} FPS", measuredFPS) : fmt::format("{:.0f}", measuredFPS);
         }
 
-        // 2: CPS Counter (QOLMod "{total_cps} CPS", optional max/total)
+        // 2: CPS Counter
         if (cfg.getBool("status.cps", false)) {
             bool showMax = cfg.getBool("status.cps.max", false);
             bool showTotal = cfg.getBool("status.cps.total", false);
@@ -343,7 +442,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             }
         }
 
-        // 3: Noclip Accuracy (QOLMod noclipOnly support + clean "{acc}%")
+        // 3: Noclip Accuracy
         if (cfg.getBool("status.noclip_accuracy", false) &&
             (!cfg.getBool("status.noclip_accuracy.noclip_only", true) || noclipEnabled)) {
             bool prefix = cfg.getBool("status.noclip_accuracy.prefix", false);
@@ -354,7 +453,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             if (rt.noclipCollidingNow) desired[3].color = {255, 100, 100};
         }
 
-        // 4: Noclip Deaths (QOLMod noclipOnly + singular/plural "0 Deaths" / "1 Death")
+        // 4: Noclip Deaths
         if (cfg.getBool("status.noclip_deaths", false) &&
             (!cfg.getBool("status.noclip_deaths.noclip_only", true) || noclipEnabled)) {
             bool units = cfg.getBool("status.noclip_deaths.units", true);
@@ -535,6 +634,15 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             desired[19].anchor = 0;
             desired[19].text = std::move(customCombined);
         }
+
+        bool anyLabelActive = false;
+        for (auto const& d : desired) {
+            if (d.active) {
+                anyLabelActive = true;
+                break;
+            }
+        }
+        syncNativeTestModeLabel(anyLabelActive);
 
         // Apply diffs per slot & track which anchor containers need re-stacking
         std::array<bool, 9> dirtyAnchors{};

@@ -644,22 +644,6 @@ class $modify(AxisUILayerHook, UILayer) {
 // ============================================================================
 class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
     void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
-        if (isTrajectorySimulating()) {
-            if (!sectionObjects || !player) {
-                GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
-                return;
-            }
-            std::vector<GameObject*> filtered;
-            filterTrajectoryCollisionObjects(this, player, sectionObjects, objectCount, &filtered);
-            GJBaseGameLayer::collisionCheckObjects(
-                player,
-                &filtered,
-                static_cast<int>(filtered.size()),
-                dt
-            );
-            return;
-        }
-
         auto const& fast = Config::get().fast();
 
         if (m_isPracticeMode && fast.collectCoinsPractice && sectionObjects && player) {

@@ -125,8 +125,9 @@ void Menu::drawStatusWindow() {
     }, false);
     statusItem("FPS Counter", "status.fps");
     statusItem("CPS Counter", "status.cps", [] {
-        Theme::toggle("Show max", "status.cps.max");
-        Theme::toggle("Show total", "status.cps.total");
+        Theme::toggle("Show Max", "status.cps.max");
+        Theme::toggle("Show Total", "status.cps.total");
+        ImGui::TextDisabled("Max CPS and Total clicks reset on every attempt.");
     });
     statusItem("Best Run", "status.best_run", [] {
         Theme::toggle("Accurate Percentage", "status.best_run.accurate");

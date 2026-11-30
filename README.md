@@ -4,8 +4,7 @@ Mod menu and macro bot for Geometry Dash 2.2091 built on [Geode](https://geode-s
 
 ## Platforms
 
-- Windows (64-bit) and Android (ARM64, ARMv7) are the tested targets.
-- macOS compiles in CI and has not been runtime-tested on hardware.
+- Configured build targets: Windows (64-bit), Android (ARM64, ARMv7).
 
 ## Features
 
@@ -36,11 +35,11 @@ geode build -p android32 -- -DCMAKE_BUILD_TYPE=Release
 
 - [Geode SDK](https://github.com/geode-sdk/geode) by the Geode Team (`BSL-1.0`)
 - [gd-imgui-cocos](https://github.com/matcool/gd-imgui-cocos) by matcool (`MIT`) and [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut (`MIT`)
-- [EclipseMenu](https://git.eclipse.menu/EclipseMenu/EclipseMenu) by ninXout, FireMario211, Prevter, maxnut (`EPL-2.0`) — referenced/adapted for TPS Bypass, Compact Lists, Show Layout, Frame Stepper, and label stacking
-- [Click Between Frames](https://github.com/theyareonit/Click-Between-Frames) by syzzi / theyareonit (`MIT`) — runtime setting interoperability
+- [EclipseMenu](https://git.eclipse.menu/EclipseMenu/EclipseMenu) by ninXout, FireMario211, Prevter, maxnut, and contributors (`EPL-2.0`) — isolated in `src/Hacks/EPL/`
+- [Click Between Frames](https://github.com/theyareonit/Click-Between-Frames) by syzzi / theyareonit (`MIT`)
 - [Lucide Icons](https://github.com/lucide-icons/lucide) (`ISC`), [Feather Icons](https://github.com/feathericons/feather) by Cole Bemis (`MIT`), and [Poppins](https://github.com/itfoundry/Poppins) by Indian Type Foundry (`SIL OFL-1.1`)
-- Additional format/UI references (GDH by TobyAdd, QOLMod by TheSillyDoggo, BetterInfo by Cvolton, Scarlet Utils by Mefistic, GDReplayFormat by maxnut, xdBot by ZiLko) are detailed with license notes in [THIRD_PARTY.md](THIRD_PARTY.md).
+- Remaining third-party references and open attribution items are documented in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 
-Licensed under the [MIT License](LICENSE). See [THIRD_PARTY.md](THIRD_PARTY.md) for third-party licenses and unresolved attribution notes.
+Axis is licensed under the [MIT License](LICENSE), except the files under `src/Hacks/EPL/` (`CompactLists.cpp`, `LayoutModeData.hpp`, `ShowLayout.hpp`, `ShowLayout.cpp`, `StatusHUD.cpp`), which remain licensed under the Eclipse Public License v2.0 ([LICENSES/EPL-2.0.txt](LICENSES/EPL-2.0.txt)). See [THIRD_PARTY.md](THIRD_PARTY.md) for details.

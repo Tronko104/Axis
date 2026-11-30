@@ -21,11 +21,8 @@ jobs:
       matrix:
         config:
           - name: Windows
-            os: windows-latest
+            os: windows-2022
             target: Win64
-          - name: macOS
-            os: macos-latest
-            target: MacOS
           - name: Android64
             os: ubuntu-latest
             target: Android64

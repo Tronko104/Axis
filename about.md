@@ -12,3 +12,5 @@
 - **Speedhack & Display**: Speedhack with audio pitch sync, FPS Unlocker, TPS Bypass, VSync, and resolution/fullscreen controls.
 - **Bypass, Creator & Cosmetic**: Icon/Shop/Vault/Music/Slider bypasses, Editor Extension, Copy/Verify Hack, 30+ visual modifiers, and Safe Mode / Auto Safe Mode with ruleset support.
 - **Keybinds & Customisation**: Full keybind manager, theme customiser, interface scaling, and search.
+
+Source code for EPL-2.0 components (`src/Hacks/EPL/`) is available in the Axis repository: https://github.com/Tronko104/Axis/tree/main/src/Hacks/EPL

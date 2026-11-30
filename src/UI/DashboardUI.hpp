@@ -117,6 +117,12 @@ enum IconKind : int {
     IconMonitor,
     IconUser,
     IconReplay,
+    IconBot,
+    IconCpu,
+    IconVolume,
+    IconList,
+    IconEye,
+    IconChevron,
 };
 
 inline void drawIcon(ImDrawList* dl, int kind, ImVec2 c, float s, ImU32 col) {
@@ -231,6 +237,61 @@ inline void drawIcon(ImDrawList* dl, int kind, ImVec2 c, float s, ImU32 col) {
                 ImVec2(c.x - h * 0.25f, c.y + h * 0.35f), col);
             break;
         }
+        case IconBot: { // Bot head with antenna
+            dl->AddLine(ImVec2(c.x, c.y - h * 0.95f), ImVec2(c.x, c.y - h * 0.62f), col, th);
+            dl->AddCircleFilled(ImVec2(c.x, c.y - h), std::max(1.2f, th * 0.75f), col, 8);
+            dl->AddRect(ImVec2(c.x - h * 0.85f, c.y - h * 0.55f), ImVec2(c.x + h * 0.85f, c.y + h * 0.9f), col, 2.5f, 0, th);
+            dl->AddCircleFilled(ImVec2(c.x - h * 0.38f, c.y + h * 0.14f), std::max(1.4f, th * 0.95f), col, 8);
+            dl->AddCircleFilled(ImVec2(c.x + h * 0.38f, c.y + h * 0.14f), std::max(1.4f, th * 0.95f), col, 8);
+            dl->AddLine(ImVec2(c.x - h * 0.3f, c.y + h * 0.52f), ImVec2(c.x + h * 0.3f, c.y + h * 0.52f), col, th);
+            break;
+        }
+        case IconCpu: { // Processor chip
+            dl->AddRect(ImVec2(c.x - h * 0.62f, c.y - h * 0.62f), ImVec2(c.x + h * 0.62f, c.y + h * 0.62f), col, 2.0f, 0, th);
+            dl->AddRect(ImVec2(c.x - h * 0.24f, c.y - h * 0.24f), ImVec2(c.x + h * 0.24f, c.y + h * 0.24f), col, 1.0f, 0, th * 0.8f);
+            for (int i = -1; i <= 1; ++i) {
+                float o = static_cast<float>(i) * h * 0.42f;
+                dl->AddLine(ImVec2(c.x + o, c.y - h * 0.95f), ImVec2(c.x + o, c.y - h * 0.62f), col, th);
+                dl->AddLine(ImVec2(c.x + o, c.y + h * 0.62f), ImVec2(c.x + o, c.y + h * 0.95f), col, th);
+                dl->AddLine(ImVec2(c.x - h * 0.95f, c.y + o), ImVec2(c.x - h * 0.62f, c.y + o), col, th);
+                dl->AddLine(ImVec2(c.x + h * 0.62f, c.y + o), ImVec2(c.x + h * 0.95f, c.y + o), col, th);
+            }
+            break;
+        }
+        case IconVolume: { // Speaker with sound wave
+            ImVec2 pts[4] = {
+                ImVec2(c.x - h * 0.9f, c.y - h * 0.3f), ImVec2(c.x - h * 0.45f, c.y - h * 0.3f),
+                ImVec2(c.x + h * 0.05f, c.y - h * 0.85f), ImVec2(c.x + h * 0.05f, c.y + h * 0.85f)
+            };
+            dl->AddConvexPolyFilled(pts, 4, col);
+            dl->AddRectFilled(ImVec2(c.x - h * 0.95f, c.y - h * 0.3f), ImVec2(c.x - h * 0.45f, c.y + h * 0.3f), col);
+            dl->PathArcTo(ImVec2(c.x + h * 0.15f, c.y), h * 0.62f, -1.0f, 1.0f, 10);
+            dl->PathStroke(col, 0, th);
+            break;
+        }
+        case IconList: { // Bulleted list
+            for (int r = -1; r <= 1; ++r) {
+                float y = c.y + static_cast<float>(r) * h * 0.62f;
+                dl->AddCircleFilled(ImVec2(c.x - h * 0.75f, y), std::max(1.3f, th * 0.8f), col, 8);
+                dl->AddLine(ImVec2(c.x - h * 0.42f, y), ImVec2(c.x + h * 0.9f, y), col, th * 0.95f);
+            }
+            break;
+        }
+        case IconEye: { // Eye outline with pupil
+            ImVec2 pts[20];
+            for (int i = 0; i < 20; ++i) {
+                float a = static_cast<float>(i) * 0.31415926f;
+                pts[i] = ImVec2(c.x + std::cos(a) * h, c.y + std::sin(a) * h * 0.62f);
+            }
+            dl->AddPolyline(pts, 20, col, ImDrawFlags_Closed, th);
+            dl->AddCircleFilled(c, std::max(1.6f, h * 0.30f), col, 12);
+            break;
+        }
+        case IconChevron: { // Downward chevron
+            dl->AddLine(ImVec2(c.x - h * 0.6f, c.y - h * 0.25f), ImVec2(c.x, c.y + h * 0.35f), col, th * 1.1f);
+            dl->AddLine(ImVec2(c.x, c.y + h * 0.35f), ImVec2(c.x + h * 0.6f, c.y - h * 0.25f), col, th * 1.1f);
+            break;
+        }
         case IconClose: { // Crisp X
             dl->AddLine(ImVec2(c.x - h * 0.72f, c.y - h * 0.72f), ImVec2(c.x + h * 0.72f, c.y + h * 0.72f), col, th * 1.15f);
             dl->AddLine(ImVec2(c.x + h * 0.72f, c.y - h * 0.72f), ImVec2(c.x - h * 0.72f, c.y + h * 0.72f), col, th * 1.15f);
@@ -307,6 +368,50 @@ inline bool quickChip(const char* label, const std::string& key, float scale, fl
         Config::get().setBool(key, !value);
         Config::get().markDirty();
     }
+    ImGui::PopID();
+    return clicked;
+}
+
+inline bool quickChipEx(const char* label, const char* meta, bool active, float scale, float alpha) {
+    ImGui::PushID(label);
+    ImVec2 ts = ImGui::CalcTextSize(label);
+    float h = 30.0f * scale;
+    float metaW = (meta && *meta) ? (ImGui::CalcTextSize(meta).x + 13.0f * scale) : 0.0f;
+    float w = ts.x + 34.0f * scale + (metaW > 0.0f ? metaW + 4.0f * scale : 0.0f);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton("##chip", ImVec2(w, h));
+    bool hovered = ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    ImU32 acc = accentCol();
+    ImU32 bg = active ? withAlpha(acc, 0.11f * alpha)
+                      : withAlpha(hovered ? cardHoverCol() : cardCol(), alpha);
+    ImU32 border = active ? withAlpha(acc, 0.42f * alpha)
+                          : withAlpha(hovered ? shiftBrightness({0.26f, 0.26f, 0.29f, 1.0f}, 0, 0, 0) : borderCol(), alpha);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bg, h * 0.5f);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), border, h * 0.5f);
+
+    ImVec2 dotPos(p.x + 13.0f * scale, p.y + h * 0.5f);
+    if (active) {
+        dl->AddCircleFilled(dotPos, 5.5f * scale, withAlpha(acc, 0.24f * alpha), 12);
+    }
+    ImU32 dot = active ? withAlpha(acc, alpha) : withAlpha(IM_COL32(72, 72, 82, 255), alpha);
+    dl->AddCircleFilled(dotPos, 3.0f * scale, dot, 10);
+    dl->AddText(
+        ImVec2(p.x + 22.0f * scale, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
+        withAlpha(active ? acc : textCol(), alpha), label);
+
+    if (metaW > 0.0f) {
+        float metaX = p.x + w - metaW - 6.0f * scale;
+        dl->AddRectFilled(
+            ImVec2(metaX, p.y + 7.0f * scale),
+            ImVec2(p.x + w - 6.0f * scale, p.y + h - 7.0f * scale),
+            withAlpha(active ? acc : IM_COL32(255, 255, 255, 255), 0.09f * alpha), 99.0f);
+        dl->AddText(
+            ImVec2(metaX + 6.0f * scale, p.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
+            withAlpha(active ? acc : textDimCol(), alpha), meta);
+    }
+
     ImGui::PopID();
     return clicked;
 }

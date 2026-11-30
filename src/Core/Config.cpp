@@ -215,10 +215,10 @@ void Config::applyDefaults() {
     m_bools["level.startpos_switcher.switch_after_death"] = false;
     m_bools["level.startpos_switcher.quick_switch"] = false;
 
-    // Status defaults (QOLMod-style clean outlined bigFont counters)
-    m_ints["status.font"] = 0;           // 0=Big Font (QOLMod crisp outlined default), 1=Chat Font, 2=Gold Font
-    m_floats["status.scale"] = 0.75f;    // Compact clean QOLMod scale
-    m_floats["status.opacity"] = 0.60f;  // Subtle translucent QOLMod opacity
+    // Status HUD defaults
+    m_ints["status.font"] = 0;           // 0=Big Font, 1=Chat Font, 2=Gold Font
+    m_floats["status.scale"] = 0.85f;
+    m_floats["status.opacity"] = 0.65f;
     m_bools["status.hide"] = false;
     m_bools["status.cheat_indicator"] = true;
     m_bools["status.cheat_indicator.hide_legit"] = false;
@@ -226,7 +226,7 @@ void Config::applyDefaults() {
     m_bools["status.fps"] = true;
     m_bools["status.fps.units"] = true;
     m_ints["status.fps.pos"] = 0;
-    m_bools["status.cps"] = true;        // Clean "0 CPS" by default like QOLMod
+    m_bools["status.cps"] = true;
     m_bools["status.cps.units"] = true;
     m_bools["status.cps.max"] = false;
     m_bools["status.cps.total"] = false;
@@ -254,6 +254,7 @@ void Config::applyDefaults() {
     m_bools["status.frame.units"] = true;
     m_bools["status.show_in_editor"] = true;
     m_bools["status.hide_recording_label"] = false;
+    m_bools["interface.show_bottom_bar"] = true;
 
     // Universal defaults matching screenshot
     m_colors["universal.custom_bg.color"] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -529,8 +530,8 @@ void Config::load() {
     if (ver < 4) {
         m_ints["config.version"] = 4;
         m_ints["status.font"] = 0;
-        m_floats["status.scale"] = 0.75f;
-        m_floats["status.opacity"] = 0.60f;
+        m_floats["status.scale"] = 0.85f;
+        m_floats["status.opacity"] = 0.65f;
         m_bools["status.cheat_indicator"] = true;
         m_bools["status.cps.max"] = false;
         m_bools["status.cps.total"] = false;

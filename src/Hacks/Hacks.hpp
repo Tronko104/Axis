@@ -4,6 +4,10 @@
 #include <string>
 #include <vector>
 
+class GJBaseGameLayer;
+class GameObject;
+class PlayerObject;
+
 namespace axis::hacks {
 
 struct ReplayInputEvent {
@@ -132,8 +136,18 @@ void applyDisplayFullscreen();
 bool isPhysicsTpsHiddenSubstep();
 float getPhysicsTpsRealDelta();
 
-// Show Trajectory simulation guards & object filter bridge
+// Trajectory & Hitboxes integration helpers
 bool isTrajectorySimulating();
-void filterTrajectoryCollisionObjects(void* bglPtr, void* playerPtr, void* srcVecPtr, int objectCount, void* outVecPtr);
+bool isTrajectorySimPlayer(PlayerObject* player);
+void markTrajectorySimHit();
+
+void updateHitboxesAndTrail(GJBaseGameLayer* layer, bool isPlaying);
+void recordHitboxTrailTick(GJBaseGameLayer* layer, bool isHalfTick, bool editorPlaying);
+void recordHitboxDeathObject(GJBaseGameLayer* layer, GameObject* obj);
+void resetHitboxTrail(GJBaseGameLayer* layer);
+void clearHitboxesState(GJBaseGameLayer* layer);
+
+void updateTrajectoryPreview(GJBaseGameLayer* layer, bool allowDraw);
+void clearTrajectoryState(GJBaseGameLayer* layer);
 
 } // namespace axis::hacks
