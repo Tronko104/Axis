@@ -11,12 +11,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace geode::prelude;
@@ -105,6 +107,33 @@ static void sortAnchorChildren(CCNode* anchorNode, CCPoint anchorPt) {
     }
 }
 
+// The game draws its own "Testmode" text when playing from a StartPos. As soon
+// as any Axis HUD label is visible, that native text must disappear completely
+// so it never overlaps / duplicates the Axis Testmode label.
+//
+// This is a CONTENT check, not a "hide this label" check: a label is only ever
+// touched while its own text is exactly "testmode" (case-insensitive, outer
+// whitespace ignored). Attempts, percentage, status text, etc. are left alone,
+// and a hidden label is restored as soon as its text changes.
+static bool isTestModeText(char const* text) {
+    if (!text) return false;
+    std::string_view value(text);
+    auto isSpace = [](char c) {
+        return std::isspace(static_cast<unsigned char>(c)) != 0;
+    };
+    while (!value.empty() && isSpace(value.front())) value.remove_prefix(1);
+    while (!value.empty() && isSpace(value.back())) value.remove_suffix(1);
+
+    static constexpr std::string_view kTestMode = "testmode";
+    if (value.size() != kTestMode.size()) return false;
+    for (size_t i = 0; i < kTestMode.size(); ++i) {
+        if (static_cast<char>(std::tolower(static_cast<unsigned char>(value[i]))) != kTestMode[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
     static constexpr int kSlotCount = 20;
 
@@ -155,6 +184,12 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         float m_lastScale = -1.0f;
         GLubyte m_lastOpacity = 255;
         bool m_hasAppliedStyle = false;
+
+        struct HiddenTestModeLabel {
+            Ref<CCLabelBMFont> label = nullptr;
+            bool wasVisible = true;
+        };
+        std::vector<HiddenTestModeLabel> m_hiddenTestModeLabels;
     };
 
     void ensureHUDNodes() {
@@ -247,6 +282,66 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         }
     }
 
+    void syncNativeTestModeLabel(bool hide) {
+        auto& hidden = m_fields->m_hiddenTestModeLabels;
+
+        // Re-evaluate every hidden node first. Restore it immediately when it
+        // was repurposed for another text (attempts, percentage, ...), was
+        // detached, or Axis labels are no longer shown.
+        for (auto it = hidden.begin(); it != hidden.end(); ) {
+            auto* label = static_cast<CCLabelBMFont*>(it->label);
+            bool attached = label && label->getParent();
+            bool stillTestmode = attached && isTestModeText(label->getString());
+            if (!attached || !hide || !stillTestmode) {
+                if (attached) label->setVisible(it->wasVisible);
+                it = hidden.erase(it);
+            } else {
+                if (label->isVisible()) label->setVisible(false);
+                ++it;
+            }
+        }
+
+        if (!hide) return;
+
+        auto alreadyHidden = [&](CCLabelBMFont* label) {
+            for (auto& entry : hidden) {
+                if (static_cast<CCLabelBMFont*>(entry.label) == label) return true;
+            }
+            return false;
+        };
+        auto consider = [&](CCLabelBMFont* label) {
+            if (!label || !label->getParent() || !isTestModeText(label->getString())) return;
+            if (alreadyHidden(label)) return;
+
+            Fields::HiddenTestModeLabel entry;
+            entry.label = label;
+            entry.wasVisible = label->isVisible();
+            label->setVisible(false);
+            hidden.push_back(entry);
+        };
+
+        // Known PlayLayer HUD labels: only hidden when their own text is
+        // "testmode". m_infoLabel keeps showing the attempt counter otherwise.
+        consider(m_statusLabel);
+        consider(m_infoLabel);
+
+        // Fallback for a separate native label added directly to the layer or
+        // UILayer. Never recurse into the object graph, and never touch the
+        // Axis HUD container.
+        auto scan = [&](CCNode* root) {
+            if (!root) return;
+            auto* children = root->getChildren();
+            if (!children) return;
+            for (unsigned int i = 0; i < children->count(); ++i) {
+                auto* child = static_cast<CCNode*>(children->objectAtIndex(i));
+                if (!child || child == m_fields->m_hudContainer) continue;
+                consider(typeinfo_cast<CCLabelBMFont*>(child));
+            }
+        };
+        scan(this);
+        if (m_uiLayer) scan(m_uiLayer);
+    }
+
     void postUpdate(float dt) {
         if (isPhysicsTpsHiddenSubstep()) {
             return;
@@ -257,7 +352,10 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         PlayLayer::postUpdate(dt);
 
         ensureHUDNodes();
-        if (!m_fields->m_hudContainer) return;
+        if (!m_fields->m_hudContainer) {
+            syncNativeTestModeLabel(false);
+            return;
+        }
 
         auto& cfg = Config::get();
 
@@ -272,6 +370,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             if (m_fields->m_hudContainer->isVisible()) {
                 m_fields->m_hudContainer->setVisible(false);
             }
+            syncNativeTestModeLabel(false);
             return;
         }
         if (!m_fields->m_hudContainer->isVisible()) {
@@ -535,6 +634,15 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             desired[19].anchor = 0;
             desired[19].text = std::move(customCombined);
         }
+
+        bool anyLabelActive = false;
+        for (auto const& d : desired) {
+            if (d.active) {
+                anyLabelActive = true;
+                break;
+            }
+        }
+        syncNativeTestModeLabel(anyLabelActive);
 
         // Apply diffs per slot & track which anchor containers need re-stacking
         std::array<bool, 9> dirtyAnchors{};

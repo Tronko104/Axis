@@ -11,6 +11,7 @@
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace axis::ui {
 
@@ -28,6 +29,8 @@ void Menu::drawThemeQuickPopup(float scale) {
     };
     int curPreset = Config::get().getInt("home.theme", 0);
     ImGui::TextColored(dash::col4(dash::accentCol()), "Theme Presets");
+    ImGui::SameLine();
+    ImGui::TextDisabled("Live");
     ImGui::Separator();
     for (int i = 0; i < 7; ++i) {
         if (ImGui::RadioButton(kPresets[i], curPreset == i)) {
@@ -73,10 +76,10 @@ void Menu::drawThemeQuickPopup(float scale) {
         }
     }
     ImGui::Separator();
-    ImGui::SetNextItemWidth(160.0f * scale);
+    ImGui::SetNextItemWidth(180.0f * scale);
     auto& acc = Config::get().refColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
     if (ImGui::ColorEdit3("Accent", acc.data())) Config::get().markDirty();
-    ImGui::SetNextItemWidth(160.0f * scale);
+    ImGui::SetNextItemWidth(180.0f * scale);
     auto& bg = Config::get().refColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
     if (ImGui::ColorEdit3("Background", bg.data())) Config::get().markDirty();
     Theme::toggle("Dark Text", "home.theme.dark_text");
@@ -85,22 +88,28 @@ void Menu::drawThemeQuickPopup(float scale) {
 void Menu::drawTopBar(float width, float scale, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float barH = 56.0f * scale;
+    float barH = 54.0f * scale;
+    ImFont* font = ImGui::GetFont();
 
-    // Topbar divider
     dl->AddLine(ImVec2(p.x, p.y + barH - 1.0f), ImVec2(p.x + width, p.y + barH - 1.0f),
                 dash::withAlpha(dash::borderCol(), alpha), 1.0f);
 
-    float padX = 20.0f * scale;
+    float padX = 18.0f * scale;
     float btnSz = 34.0f * scale;
     float btnGap = 8.0f * scale;
-    float rightActionsW = btnSz * 3.0f + btnGap * 2.0f;
+    float actionsW = btnSz * 3.0f + btnGap * 2.0f;
 
-    // Search box (max-width 380px, height 36px, rounded 10px)
-    float boxW = std::clamp(380.0f * scale, 180.0f, width - padX * 2.0f - rightActionsW - 16.0f * scale);
-    float boxH = 36.0f * scale;
+    // Profile pill next to the search field
+    const char* profileName = "Default";
+    float profileTextW = font->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, profileName).x;
+    float profileW = profileTextW + 36.0f * scale;
+    float profileH = 30.0f * scale;
+
+    float searchMax = width - padX * 2.0f - actionsW - profileW - 24.0f * scale;
+    float searchW = std::clamp(390.0f * scale, 120.0f, std::max(120.0f, searchMax));
+    float boxH = 35.0f * scale;
     ImVec2 boxMin(p.x + padX, p.y + (barH - boxH) * 0.5f);
-    ImVec2 boxMax(boxMin.x + boxW, boxMin.y + boxH);
+    ImVec2 boxMax(boxMin.x + searchW, boxMin.y + boxH);
 
     auto& searchStr = Config::get().refString("home.search", "");
     static bool s_searchFocused = false;
@@ -117,12 +126,13 @@ void Menu::drawTopBar(float width, float scale, float alpha) {
         m_focusSearchNextFrame = true;
     }
 
-    float badgeReserve = 58.0f * scale;
-    ImGui::SetCursorScreenPos(ImVec2(boxMin.x + 32.0f * scale, boxMin.y + (boxH - ImGui::GetTextLineHeight()) * 0.5f - 1.0f));
+    float badgeReserve = 60.0f * scale;
+    ImGui::SetCursorScreenPos(ImVec2(boxMin.x + 32.0f * scale,
+                                     boxMin.y + (boxH - ImGui::GetTextLineHeight()) * 0.5f - 1.0f));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 1.0f));
-    ImGui::SetNextItemWidth(std::max(40.0f, boxW - 32.0f * scale - badgeReserve));
+    ImGui::SetNextItemWidth(std::max(40.0f, searchW - 32.0f * scale - badgeReserve));
     if (m_focusSearchNextFrame) {
         ImGui::SetKeyboardFocusHere();
         m_focusSearchNextFrame = false;
@@ -132,18 +142,17 @@ void Menu::drawTopBar(float width, float scale, float alpha) {
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
-    // Right-aligned <kbd>Ctrl K</kbd> or clear button inside search box
+    // <kbd>Ctrl K</kbd> or a clear button inside the search box
     if (searchStr.empty()) {
         const char* kbdTxt = "Ctrl K";
-        ImFont* font = ImGui::GetFont();
         float kbdSz = std::max(10.0f, ImGui::GetFontSize() * 0.78f);
         ImVec2 tSz = font->CalcTextSizeA(kbdSz, FLT_MAX, 0.0f, kbdTxt);
         float kW = tSz.x + 12.0f * scale;
         float kH = kbdSz + 6.0f * scale;
         ImVec2 kMin(boxMax.x - 10.0f * scale - kW, boxMin.y + (boxH - kH) * 0.5f);
         ImVec2 kMax(kMin.x + kW, kMin.y + kH);
-        dl->AddRectFilled(kMin, kMax, dash::withAlpha(IM_COL32(34, 34, 38, 255), alpha), 4.0f * scale);
-        dl->AddRect(kMin, kMax, dash::withAlpha(IM_COL32(55, 55, 62, 255), alpha), 4.0f * scale);
+        dl->AddRectFilled(kMin, kMax, dash::withAlpha(IM_COL32(35, 35, 43, 255), alpha), 5.0f * scale);
+        dl->AddRect(kMin, kMax, dash::withAlpha(IM_COL32(55, 55, 64, 255), alpha), 5.0f * scale);
         dl->AddText(font, kbdSz, ImVec2(kMin.x + 6.0f * scale, kMin.y + (kH - kbdSz) * 0.5f),
                     dash::withAlpha(dash::textDimCol(), alpha), kbdTxt);
     } else {
@@ -162,8 +171,25 @@ void Menu::drawTopBar(float width, float scale, float alpha) {
                        10.0f * scale, dash::withAlpha(cHover ? dash::accentCol() : dash::textDimCol(), alpha));
     }
 
-    // Top-right 3 action buttons matching HTML: Sun (Theme), Gear/Profile (Settings), X (Close)
-    float rightX = p.x + width - padX - rightActionsW;
+    // Profile pill
+    ImVec2 profMin(boxMax.x + 10.0f * scale, p.y + (barH - profileH) * 0.5f);
+    ImVec2 profMax(profMin.x + profileW, profMin.y + profileH);
+    ImGui::SetCursorScreenPos(profMin);
+    bool profClicked = ImGui::InvisibleButton("##axis_profile_pill", ImVec2(profileW, profileH));
+    bool profHovered = ImGui::IsItemHovered();
+    dl->AddRectFilled(profMin, profMax,
+                      dash::withAlpha(profHovered ? dash::cardHoverCol() : IM_COL32(24, 24, 29, 255), alpha),
+                      profileH * 0.5f);
+    dl->AddRect(profMin, profMax,
+                dash::withAlpha(profHovered ? dash::accentDimCol() : dash::borderCol(), alpha),
+                profileH * 0.5f);
+    dl->AddCircleFilled(ImVec2(profMin.x + 12.0f * scale, profMin.y + profileH * 0.5f),
+                        3.0f * scale, dash::withAlpha(dash::accentCol(), alpha), 10);
+    dl->AddText(ImVec2(profMin.x + 20.0f * scale, profMin.y + (profileH - ImGui::GetFontSize()) * 0.5f),
+                dash::withAlpha(dash::textDimCol(), alpha), profileName);
+
+    // Top-right actions: Theme, Profiles, Close
+    float rightX = p.x + width - padX - actionsW;
     float btnY = p.y + (barH - btnSz) * 0.5f;
 
     ImGui::SetCursorScreenPos(ImVec2(rightX, btnY));
@@ -171,25 +197,53 @@ void Menu::drawTopBar(float width, float scale, float alpha) {
     if (dash::iconButton("##top_theme", dash::IconSun, scale, alpha, themeOpen)) {
         ImGui::OpenPopup("##axis_quick_theme");
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Theme & Colors");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quick Theme");
+
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, dash::col4(dash::sidebarCol()));
+    ImGui::PushStyleColor(ImGuiCol_Border, dash::col4(IM_COL32(53, 53, 67, 255)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * scale, 14.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 13.0f * scale);
     if (ImGui::BeginPopup("##axis_quick_theme")) {
         drawThemeQuickPopup(scale);
         ImGui::EndPopup();
     }
 
     ImGui::SetCursorScreenPos(ImVec2(rightX + btnSz + btnGap, btnY));
-    if (dash::iconButton("##top_settings", dash::IconGear, scale, alpha, m_showSettings)) {
-        m_showSettings = !m_showSettings;
+    bool profilesOpen = ImGui::IsPopupOpen("##axis_profiles_popover");
+    if (dash::iconButton("##top_profiles", dash::IconUser, scale, alpha, profilesOpen)) {
+        ImGui::OpenPopup("##axis_profiles_popover");
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Axis Settings");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Profiles");
+
+    if (profClicked) {
+        ImGui::OpenPopup("##axis_profiles_popover");
+    }
+
+    ImGui::SetNextWindowSize(ImVec2(300.0f * scale, 0.0f), ImGuiCond_Always);
+    if (ImGui::BeginPopup("##axis_profiles_popover")) {
+        ImGui::TextColored(dash::col4(dash::textCol()), "Profiles");
+        ImGui::SameLine();
+        ImGui::TextDisabled("1");
+        ImGui::Separator();
+        ImGui::TextColored(dash::col4(dash::accentCol()), "Default");
+        ImGui::TextDisabled("Active configuration");
+        ImGui::Spacing();
+        if (ImGui::Button("Open Axis Settings", ImVec2(-1.0f, 0.0f))) {
+            m_showSettings = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
 
     ImGui::SetCursorScreenPos(ImVec2(rightX + (btnSz + btnGap) * 2.0f, btnY));
     if (dash::iconButton("##top_close", dash::IconClose, scale, alpha)) {
         toggle();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Close (Tab)");
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
 
-    // Advance ImGui cursor deterministically below TopBar
+    // Advance the ImGui cursor deterministically below the top bar
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + barH));
     ImGui::Dummy(ImVec2(width, 0.0f));
 }
@@ -198,6 +252,7 @@ void Menu::drawBottomBar(float width, float scale, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float barH = 36.0f * scale;
     ImVec2 p = ImGui::GetCursorScreenPos();
+    ImFont* font = ImGui::GetFont();
 
     dl->AddRectFilled(p, ImVec2(p.x + width, p.y + barH),
                       dash::withAlpha(dash::sidebarCol(), alpha),
@@ -205,49 +260,61 @@ void Menu::drawBottomBar(float width, float scale, float alpha) {
     dl->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + width, p.y),
                 dash::withAlpha(dash::borderCol(), alpha), 1.0f);
 
-    ImFont* font = ImGui::GetFont();
-    float smallSz = std::max(10.5f, ImGui::GetFontSize() * 0.82f);
+    float smallSz = std::max(10.0f, ImGui::GetFontSize() * 0.80f);
     float midY = p.y + (barH - smallSz) * 0.5f;
-    float curX = p.x + 20.0f * scale;
+    float curX = p.x + 16.0f * scale;
 
-    // Green live dot + "Live"
+    auto& cfg = Config::get();
+    auto names = cfg.getActiveCheatNames();
+    ImU32 statusCol = dash::kColSuccess;
+    std::string statusText = "Legit";
+    if (!names.empty()) {
+        statusCol = dash::kColDanger;
+        statusText = (names.size() == 1) ? "1 cheat" : fmt::format("{} cheats", names.size());
+    } else if (cfg.isSafeModeActive()) {
+        statusCol = dash::kColWarning;
+        statusText = "Safe";
+    }
+
     dl->AddCircleFilled(ImVec2(curX + 3.0f * scale, p.y + barH * 0.5f), 3.0f * scale,
-                        dash::withAlpha(dash::kColSuccess, alpha), 10);
+                        dash::withAlpha(statusCol, alpha), 10);
     curX += 11.0f * scale;
-    dl->AddText(font, smallSz, ImVec2(curX, midY), dash::withAlpha(dash::textDimCol(), alpha), "Live");
-    curX += font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, "Live").x + 14.0f * scale;
+    dl->AddText(font, smallSz, ImVec2(curX, midY), dash::withAlpha(statusCol, alpha), statusText.c_str());
+    curX += font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, statusText.c_str()).x + 14.0f * scale;
 
-    auto drawStatPair = [&](const char* lbl, const std::string& val) {
+    auto drawStat = [&](const char* lbl) {
         dl->AddText(font, smallSz, ImVec2(curX, midY), dash::withAlpha(dash::textDimCol(), alpha), lbl);
-        curX += font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, lbl).x + 4.0f * scale;
-        dl->AddText(font, smallSz, ImVec2(curX, midY), dash::withAlpha(dash::textCol(), alpha), val.c_str());
-        curX += font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, val.c_str()).x + 14.0f * scale;
+        curX += font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, lbl).x + 14.0f * scale;
     };
 
     float fps = hacks::getMeasuredFPS();
     if (fps < 1.0f) fps = ImGui::GetIO().Framerate;
-    int cps = hacks::getCurrentCPS();
-    auto const& rt = hacks::getRuntimeState();
+    drawStat(fmt::format("FPS {:.0f}", fps).c_str());
+    drawStat(fmt::format("TPS {}", cfg.getInt("display.tps", 240)).c_str());
+    drawStat(fmt::format("Speed {:.2f}x", cfg.getFloat("speedhack.speed", 1.0f)).c_str());
 
-    drawStatPair("FPS", fmt::format("{:.0f}", fps));
-    drawStatPair("CPS", fmt::format("{}", cps));
-    drawStatPair("Best", fmt::format("{:.0f}%", rt.bestRunEnd));
-
-    if (rt.trippedSafeMode) {
-        dl->AddText(font, smallSz, ImVec2(curX, midY), dash::withAlpha(dash::kColWarning, alpha), "Safe Mode Active");
+    int replayState = cfg.getInt("replay.state", 0);
+    if (replayState != 0) {
+        bool rec = (replayState == 1);
+        const char* tag = rec ? "REC" : "PLAY";
+        ImU32 tagCol = rec ? dash::kColDanger : dash::accentCol();
+        float tagSz = std::max(9.5f, ImGui::GetFontSize() * 0.74f);
+        float tagW = font->CalcTextSizeA(tagSz, FLT_MAX, 0.0f, tag).x + 14.0f * scale;
+        float tagH = tagSz + 6.0f * scale;
+        ImVec2 tMin(curX, p.y + (barH - tagH) * 0.5f);
+        dl->AddRectFilled(tMin, ImVec2(tMin.x + tagW, tMin.y + tagH),
+                          dash::withAlpha(tagCol, 0.13f * alpha), 5.0f * scale);
+        dl->AddRect(tMin, ImVec2(tMin.x + tagW, tMin.y + tagH),
+                    dash::withAlpha(tagCol, 0.34f * alpha), 5.0f * scale);
+        dl->AddText(font, tagSz, ImVec2(tMin.x + 7.0f * scale, tMin.y + (tagH - tagSz) * 0.5f),
+                    dash::withAlpha(tagCol, alpha), tag);
     }
 
-    // Right side version string ("Axis v1.1.0 • Geode")
     std::string verNum = geode::Mod::get()->getVersion().toVString();
-    std::string prefix = "Axis ";
-    std::string suffix = " • Geode";
-    float w1 = font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, prefix.c_str()).x;
-    float w2 = font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, verNum.c_str()).x;
-    float w3 = font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, suffix.c_str()).x;
-    float rightStart = p.x + width - 20.0f * scale - (w1 + w2 + w3);
-    dl->AddText(font, smallSz, ImVec2(rightStart, midY), dash::withAlpha(dash::textDimCol(), alpha), prefix.c_str());
-    dl->AddText(font, smallSz, ImVec2(rightStart + w1, midY), dash::withAlpha(dash::accentCol(), alpha), verNum.c_str());
-    dl->AddText(font, smallSz, ImVec2(rightStart + w1 + w2, midY), dash::withAlpha(dash::textDimCol(), alpha), suffix.c_str());
+    std::string right = fmt::format("Axis {} \xE2\x80\xA2 Geode", verNum);
+    float rightW = font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, right.c_str()).x;
+    dl->AddText(font, smallSz, ImVec2(p.x + width - 16.0f * scale - rightW, midY),
+                dash::withAlpha(dash::textDimCol(), alpha), right.c_str());
 
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + barH));
     ImGui::Dummy(ImVec2(width, 0.0f));

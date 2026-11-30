@@ -9,7 +9,7 @@ This file is the persistent source of truth for AI coding agents working on **Ax
 ---
 
 ## 2. Project Overview & Targets
-- **Mod Name / ID**: **Axis** (`"id": "axis"`, `"version": "v1.2.0"`)
+- **Mod Name / ID**: **Axis** (`"id": "axis"`, `"version": "v1.3.0"`)
 - **Description**: Comprehensive Mega Hack / Eclipse style mod menu for **Geometry Dash `2.2091`**
 - **SDK**: **Geode SDK `v6.0.0-beta.3`** (Geode CLI `>= 4.0.0`, C++20)
 - **Target Platforms**:
@@ -95,7 +95,7 @@ Axis/
     │   │                     # LevelAndReplay, Hitboxes, Trajectory
     │   └── EPL/              # CompactLists, ShowLayout, StatusHUD (EPL-2.0 derived)
     └── UI/                   # DashboardUI.hpp, Menu*.cpp, Panels*.cpp (Desktop),
-                              # MobileUI (Android), Theme
+                              # MobileShell (Android shell), MobileUI (Android bridges), Theme
 ```
 
 ---
@@ -119,6 +119,9 @@ Axis/
 - **macOS Target**: Dropped from CI matrix (Windows and Android supported).
 - **Auto Frame Window Counter**: Removed from codebase and assets (`v1.2.0` onward).
 - **Hide Pause Menu**: Removed from codebase (`v1.2.0` onward) as it is now native in Geometry Dash `2.2091`.
+- **Axis Mobile 1.1 shell (`v1.3.0`)**: Android menu rebuilt as `src/UI/MobileShell.{hpp,cpp}` (nav rail, card grid, slide-over sheets). `MobileUI.cpp` keeps the floating overlay button, macro studio, frame stepper and the rich option-popup bridge (`openHackOptionsPopup`).
+- **Desktop dashboard rework (`v1.3.0`)**: Modular dashboard chrome/frames/sections with a Bot tab, per-attempt HUD stats and corrected Testmode label hiding on Windows.
+- **Unified release `v1.3.0`**: `windows` and `android` were merged through `merge/unify-android-windows`; the Android shell was kept while porting `AxisOverlayButton` (gesture phases, screen clamping, multi-touch hook) from the Windows branch.
 
 ---
 

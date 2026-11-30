@@ -1,8 +1,11 @@
 // Attributions & UI inspirations:
 // - EclipseMenu (EPL-2.0, https://git.eclipse.menu/EclipseMenu/EclipseMenu):
 //   Floating button concept, vertical label settings list, and on-screen Frame Stepper overlay pattern.
+// - QOLMod / GeodeMenu by TheSillyDoggo (https://github.com/TheSillyDoggo/GeodeMenu, All rights reserved - "Dont use my code unless I let you"):
+//   2-column mobile toggle grid layout and Android floating ball touch-dispatch pattern.
 
 #include "MobileUI.hpp"
+#include "MobileShell.hpp"
 #include "Menu.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/Localisation.hpp"
@@ -633,11 +636,8 @@ protected:
     }
 };
 
-class AxisMobileMenu;
 class AxisMacroPopup;
-static AxisMobileMenu* s_activeMenu = nullptr;
 static AxisMacroPopup* s_activeMacroPopup = nullptr;
-static int s_selectedTabIndex = 1; // 0 = Favorites, 1 = Level (opened by default)
 
 // ============================================================================
 // AxisValueEditPopup: Tap any slider's numeric badge to type an exact value
@@ -1184,7 +1184,7 @@ protected:
 };
 
 // ============================================================================
-// MobileContentBuilder: 2-Column Grid + Full-Row Tap + Touch Sliders
+// MobileContentBuilder: QOLMod 2-Column Grid + Full-Row Tap + Touch Sliders
 // ============================================================================
 class AxisMobileOptionsPopup;
 static void refreshLabelsListBadges();
@@ -1237,7 +1237,7 @@ public:
         m_parent->addChild(row);
     }
 
-    // 2-column grid item: whole row card + checkbox are tappable
+    // 2-column grid item (QOLMod-style): whole row card + checkbox are tappable!
     void addToggle(
         std::string const& label,
         std::string const& key,
@@ -2324,7 +2324,7 @@ protected:
     CCPoint m_lastTouchWorld{};
 
     static bool isMainMenuTopModal() {
-        auto* menuNode = reinterpret_cast<CCNode*>(s_activeMenu);
+        auto* menuNode = mobileShellNode();
         if (!menuNode || !menuNode->isVisible()) return false;
         auto* scene = CCScene::get();
         if (!scene) return false;
@@ -3062,741 +3062,44 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
 }
 
 // ============================================================================
-// AxisMobileMenu: 480x280 Tabbed Cocos2d Popup
+// Rich option popup bridge (used by the new MobileShell.cpp shell)
 // ============================================================================
-class AxisMobileMenu : public geode::Popup {
-public:
-    bool isClosing() const { return m_closing; }
-    void markClosing() { m_closing = true; }
-
-    static AxisMobileMenu* create() {
-        auto* ret = new AxisMobileMenu();
-        if (ret && ret->initMobile()) {
-            ret->autorelease();
-            return ret;
-        }
-        CC_SAFE_DELETE(ret);
-        return nullptr;
-    }
-
-    void closeNow() {
-        if (m_closing) return;
-        if (auto inp = m_searchInput.lock()) {
-            inp->unfocus();
-            inp->setCallback(nullptr);
-            inp->setEnterCallback(nullptr);
-        }
-        m_searchInput = {};
-        if (s_activeMenu == this) s_activeMenu = nullptr;
-        safeClosePopupDeferred(this);
-    }
-
-protected:
-    struct TabDef {
-        std::string name;
-        char const* icon;
-        std::function<void(MobileContentBuilder&)> draw;
-    };
-
-    std::vector<TabDef> m_tabs;
-    std::vector<NineSlice*> m_tabBgs;
-    std::vector<CCLabelBMFont*> m_tabLabels;
-    std::vector<CCSprite*> m_tabIcons;
-    CCNode* m_contentHost = nullptr;
-    CCLabelBMFont* m_headerSubtitle = nullptr;
-    CCLabelBMFont* m_statusBadgeLbl = nullptr;
-    NineSlice* m_statusBadgeBg = nullptr;
-    NineSlice* m_borderBg = nullptr;
-    NineSlice* m_panelBg = nullptr;
-    NineSlice* m_sidebarBg = nullptr;
-    NineSlice* m_contentBg = nullptr;
-    bool m_searchMode = false;
-    bool m_closing = false;
-    bool m_closed = false;
-    std::string m_searchQuery;
-    geode::WeakRef<TextInput> m_searchInput;
-
-    ~AxisMobileMenu() override {
-        if (s_activeMenu == this) {
-            s_activeMenu = nullptr;
-        }
-    }
-
-    void applyThemePreset(int preset) {
-        Config::get().setInt("home.theme", preset);
-        switch (preset) {
-            case 0: // Axis Cyan (Default)
-                Config::get().setColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
-                Config::get().setColor("home.theme.title_accent", {0.0f, 0.898f, 1.0f, 1.0f});
-                Config::get().setColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
-                break;
-            case 1: // Axis Mauve
-                Config::get().setColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
-                Config::get().setColor("home.theme.title_accent", {0.796f, 0.651f, 0.969f, 1.0f});
-                Config::get().setColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
-                break;
-            case 2: // Axis Rose
-                Config::get().setColor("home.theme.accent", {0.910f, 0.220f, 0.400f, 1.0f});
-                Config::get().setColor("home.theme.title_accent", {0.910f, 0.220f, 0.400f, 1.0f});
-                Config::get().setColor("home.theme.background", {0.165f, 0.165f, 0.165f, 1.0f});
-                break;
-            case 3: // Axis Teal
-                Config::get().setColor("home.theme.accent", {0.302f, 0.749f, 0.612f, 1.0f});
-                Config::get().setColor("home.theme.title_accent", {0.302f, 0.749f, 0.612f, 1.0f});
-                Config::get().setColor("home.theme.background", {0.161f, 0.161f, 0.161f, 1.0f});
-                break;
-            case 4: // Classic Dark
-                Config::get().setColor("home.theme.accent", {0.85f, 0.85f, 0.85f, 1.0f});
-                Config::get().setColor("home.theme.title_accent", {0.22f, 0.22f, 0.22f, 1.0f});
-                Config::get().setColor("home.theme.background", {0.12f, 0.12f, 0.12f, 1.0f});
-                break;
-            case 5: // Crimson
-                Config::get().setColor("home.theme.accent", {0.92f, 0.18f, 0.22f, 1.0f});
-                Config::get().setColor("home.theme.title_accent", {0.92f, 0.18f, 0.22f, 1.0f});
-                Config::get().setColor("home.theme.background", {0.15f, 0.14f, 0.14f, 1.0f});
-                break;
-            case 6: // Royal Blue
-                Config::get().setColor("home.theme.accent", {0.25f, 0.56f, 0.96f, 1.0f});
-                Config::get().setColor("home.theme.title_accent", {0.25f, 0.56f, 0.96f, 1.0f});
-                Config::get().setColor("home.theme.background", {0.14f, 0.15f, 0.18f, 1.0f});
-                break;
-        }
-        Config::get().markDirty();
-        refreshChromeColors();
-        MobileUI::get().refreshFloatingButton();
-        selectTab(s_selectedTabIndex);
-    }
-
-    void refreshChromeColors() {
-        auto acc = getAccentColor();
-        auto bg = getPanelBgColor();
-        auto sub = getSubPanelBgColor();
-        if (m_borderBg) m_borderBg->setColor(acc);
-        if (m_panelBg) m_panelBg->setColor(bg);
-        if (m_sidebarBg) m_sidebarBg->setColor(sub);
-        if (m_contentBg) m_contentBg->setColor(sub);
-        if (m_headerSubtitle) m_headerSubtitle->setColor(acc);
-        updateTabHighlights();
-        updateStatusBadge();
-    }
-
-    void updateStatusBadge() {
-        if (!m_statusBadgeLbl || !m_statusBadgeBg) return;
-        auto& cfg = Config::get();
-        bool cheating = cfg.isFlaggedCheatActive();
-        bool safe = cfg.isSafeModeActive();
-        if (cheating) {
-            m_statusBadgeLbl->setString("Cheating");
-            m_statusBadgeBg->setColor({180, 50, 75});
-        } else if (safe) {
-            m_statusBadgeLbl->setString("Safe Mode");
-            m_statusBadgeBg->setColor({195, 115, 45});
-        } else {
-            m_statusBadgeLbl->setString("Legit");
-            m_statusBadgeBg->setColor({55, 145, 85});
-        }
-    }
-
-    void updateTabHighlights() {
-        auto acc = getAccentColor();
-        auto rowBg = getCardBgColor(false);
-        for (size_t i = 0; i < m_tabBgs.size(); ++i) {
-            bool active = (!m_searchMode && static_cast<int>(i) == s_selectedTabIndex);
-            if (m_tabBgs[i]) {
-                m_tabBgs[i]->setColor(active ? acc : rowBg);
-                m_tabBgs[i]->setOpacity(active ? 245 : 140);
-            }
-            if (m_tabLabels[i]) {
-                m_tabLabels[i]->setColor(active ? ccColor3B{20, 20, 34} : ccColor3B{235, 238, 250});
-            }
-            if (i < m_tabIcons.size() && m_tabIcons[i]) {
-                m_tabIcons[i]->setColor(active ? ccColor3B{20, 20, 34} : acc);
-            }
-        }
-    }
-
-    void registerTabs() {
-        m_tabs.clear();
-
-        // 0. Favorites (pinned hacks with 1-tap star on any card)
-        m_tabs.push_back({"Favorites", "axis_ic_star_fill.png"_spr, [this](MobileContentBuilder& b) {
-            geode::WeakRef<AxisMobileMenu> self(this);
-            b.setFavoriteCallback([self] {
-                geode::Loader::get()->queueInMainThread([self] {
-                    if (auto p = self.lock(); p && !p->m_searchMode && s_selectedTabIndex == 0) {
-                        p->selectTab(0);
-                    }
-                });
-            });
-            b.addHeader("Saved Favorites");
-            auto favs = Config::get().getFavorites();
-            if (favs.empty()) {
-                b.addNote("Tap the star icon on any hack to save it here.");
-                return;
-            }
-            auto catalog = getAllSearchableHacks();
-            for (auto const& fav : favs) {
-                SearchableHack const* match = nullptr;
-                for (auto const& h : catalog) {
-                    if (h.key == fav.key) {
-                        match = &h;
-                        break;
-                    }
-                }
-                if (match) {
-                    auto onChg = match->onChanged;
-                    b.addToggle(match->label, match->key, match->optionsFn, [self, onChg](bool v) {
-                        if (onChg) onChg(v);
-                        if (auto p = self.lock()) p->updateStatusBadge();
-                    });
-                } else {
-                    b.addToggle(fav.label, fav.key, nullptr, [self](bool) {
-                        if (auto p = self.lock()) p->updateStatusBadge();
-                    });
-                }
-            }
-        }});
-
-        // 1. Level (default active tab on mobile)
-        m_tabs.push_back({"Level", "axis_ic_gamepad_2.png"_spr, [this](MobileContentBuilder& b) {
-            geode::WeakRef<AxisMobileMenu> self(this);
-            b.addHeader("Gameplay");
-            b.addToggle("Noclip", "level.noclip", makeNoclipOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Noclip Limits", "level.noclip_limits", makeNoclipLimitsOptions());
-            b.addToggle("Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions());
-            b.addToggle("Show Hitbox Trail", "level.show_hitboxes_trail", makeShowHitboxesTrailOptions());
-            b.addToggle("No Collision", "level.no_collision", makeNoCollisionOptions());
-            b.addToggle("Click Between Frames", "level.cbf", makeCbfOptions(), [self](bool) {
-                hacks::syncCBFSettings();
-                if (!Config::get().getBool("level.cbf", false)) {
-                    geode::Loader::get()->queueInMainThread([self] {
-                        if (auto p = self.lock()) p->selectTab(s_selectedTabIndex);
-                    });
-                }
-                if (auto p = self.lock()) p->updateStatusBadge();
-            });
-            b.addToggle("StartPos Switcher", "level.startpos_switcher", makeStartPosOptions());
-            b.addToggle("Smart StartPos", "level.smart_startpos", makeSmartStartPosOptions());
-            b.addToggle("Jump Hack", "level.jump_hack", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Instant Complete", "level.instant_complete", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Hitbox Multiplier", "level.hitbox_multiplier", makeHitboxMultOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Frame Stepper", "level.frame_stepper", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Auto Clicker", "level.auto_clicker", makeAutoClickerOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Auto Kill", "level.auto_kill", makeAutoKillOptions());
-            b.addToggle("Auto Pickup Coins", "level.auto_pickup_coins", makeAutoCoinsOptions());
-            b.addToggle("Auto Song Download", "level.auto_song_download");
-
-            b.addHeader("Practice & Utility");
-            b.addToggle("Practice Music", "level.practice_music");
-            b.addToggle("0% Practice Complete", "level.0_practice_complete");
-            b.addToggle("Collect Coins in Practice", "level.collect_coins_practice");
-            b.addToggle("No Checkpoint Limit", "level.checkpoint_limit_bypass");
-            b.addToggle("All Modes Platformer", "level.all_modes_platformer");
-            b.addToggle("Force Platformer", "level.force_platformer");
-            b.addToggle("Show Layout", "level.show_layout", makeShowLayoutOptions());
-            b.addToggle("Show Trajectory", "level.show_trajectory", makeShowTrajectoryOptions(), [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Show Triggers", "level.show_triggers");
-            b.addToggle("Respawn Time", "level.respawn_time", makeRespawnTimeOptions());
-            b.addToggle("Random Seed", "level.random_seed", makeRandomSeedOptions());
-            b.addToggle("Force Ice", "level.force_ice", [](MobileContentBuilder& sb) {
-                sb.addToggle("Disable Ice", "level.force_ice.disable");
-            });
-            b.addToggle("Shipcopter", "level.shipcopter");
-            b.addToggle("Pause During Complete", "level.pause_during_complete");
-            b.addToggle("Allow Pause Buffering", "level.allow_pause_buffering");
-            b.addToggle("Replay Last Checkpoint", "level.replay_last_checkpoint");
-
-            b.addHeader("Confirm Popups");
-            b.addToggle("Confirm Exit", "level.confirm_exit");
-            b.addToggle("Confirm Reset", "level.confirm_reset");
-            b.addToggle("Confirm Full Reset", "level.confirm_full_reset");
-            b.addToggle("Confirm Practice", "level.confirm_practice");
-            b.addToggle("Confirm Normal", "level.confirm_normal");
-        }});
-
-        // 2. Cosmetic (no stubs)
-        m_tabs.push_back({"Cosmetic", "axis_ic_palette.png"_spr, [](MobileContentBuilder& b) {
-            b.addHeader("Wave & Trails");
-            b.addToggle("Solid Wave Trail", "cosmetic.solid_wave_trail");
-            b.addToggle("Wave Pulse Size", "cosmetic.wave_pulse_size", makeWavePulseOptions());
-            b.addToggle("No Wave Pulse", "cosmetic.no_wave_pulse");
-            b.addToggle("No Wave Trail", "cosmetic.no_wave_trail");
-            b.addToggle("No Trail Behind Wave", "cosmetic.no_trail_behind_wave");
-            b.addToggle("No Trail", "cosmetic.no_trail");
-            b.addToggle("Trail Always On", "cosmetic.trail_always_on");
-            b.addToggle("Trail Cutting", "cosmetic.trail_cutting", makeTrailCuttingOptions());
-
-            b.addHeader("Effects & HUD");
-            b.addToggle("Accurate Percentage", "cosmetic.accurate_percentage", makeAccuratePctOptions());
-            b.addToggle("Show Total Attempts", "cosmetic.show_total_attempts");
-            b.addToggle("No Particles", "cosmetic.no_particles");
-            b.addToggle("No Glow", "cosmetic.no_glow");
-            b.addToggle("No Shaders", "cosmetic.no_shaders");
-            b.addToggle("No Pulse", "cosmetic.no_pulse");
-            b.addToggle("No Shake", "cosmetic.no_shake");
-            b.addToggle("No Mirror", "cosmetic.no_mirror");
-            b.addToggle("No Camera Zoom", "cosmetic.no_camera_zoom");
-            b.addToggle("No Death Effect", "cosmetic.no_death_effect");
-            b.addToggle("No Respawn Flash", "cosmetic.no_respawn_flash");
-            b.addToggle("No Spider Dash", "cosmetic.no_spider_dash");
-            b.addToggle("No Ghost Trail", "cosmetic.no_ghost_trail");
-            b.addToggle("No Orb Ring", "cosmetic.no_orb_ring");
-            b.addToggle("No Portal Circle", "cosmetic.no_portal_circle");
-            b.addToggle("No Portal Lightning", "cosmetic.no_portal_lightning");
-            b.addToggle("No Dash Fire", "cosmetic.no_dash_fire");
-            b.addToggle("No Robot Fire", "cosmetic.no_robot_fire");
-            b.addToggle("No Swing Fire", "cosmetic.no_swing_fire");
-            b.addToggle("No New Best Popup", "cosmetic.no_new_best_popup");
-            b.addToggle("Hide Player", "cosmetic.hide_player");
-            b.addToggle("Player on Top", "cosmetic.player_on_top");
-            b.addToggle("Player 1 on Top", "cosmetic.player_1_on_top");
-            b.addToggle("StartPos Reset Camera", "cosmetic.startpos_reset_camera");
-            b.addToggle("Stop Triggers on Death", "cosmetic.stop_triggers_on_death");
-            b.addToggle("Hide Pause Button", "cosmetic.hide_pause_button");
-        }});
-
-        // 3. Speed / TPS (Speedhack + Physics TPS, no desktop-only FPS unlocker on mobile)
-        m_tabs.push_back({"Speed / TPS", "axis_ic_gauge.png"_spr, [this](MobileContentBuilder& b) {
-            geode::WeakRef<AxisMobileMenu> self(this);
-            b.addHeader("Speedhack");
-            b.addToggle("Speedhack", "speedhack.enabled", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Gameplay Only", "speedhack.gameplay_only");
-            b.addToggle("Speedhack Audio", "speedhack.audio");
-            b.addToggle("Classic Mode", "speedhack.classic");
-            b.addFloatSlider("Speed Multiplier", "speedhack.speed", 0.05f, 3.0f, 2, "x");
-            b.addButtonRow({
-                {"0.25x", [self] { Config::get().setFloat("speedhack.speed", 0.25f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }},
-                {"0.5x",  [self] { Config::get().setFloat("speedhack.speed", 0.50f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }},
-                {"0.75x", [self] { Config::get().setFloat("speedhack.speed", 0.75f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }},
-                {"1.0x",  [self] { Config::get().setFloat("speedhack.speed", 1.00f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }},
-                {"1.5x",  [self] { Config::get().setFloat("speedhack.speed", 1.50f); Config::get().markDirty(); if (auto p = self.lock()) p->selectTab(s_selectedTabIndex); }}
-            });
-
-            b.addHeader("Physics");
-            b.addToggle("Physics TPS", "display.physics_tps", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addIntSlider("Physics TPS", "display.tps", 60, 480, " Hz");
-        }});
-
-        // 4. Bypass
-        m_tabs.push_back({"Bypass", "axis_ic_lock_open.png"_spr, [](MobileContentBuilder& b) {
-            b.addHeader("Unlocks & Limits");
-            b.addToggle("Unlock Icons", "bypass.unlock_icons");
-            b.addToggle("Main Levels", "bypass.main_levels");
-            b.addToggle("Music Customiser", "bypass.music_unlocker");
-            b.addToggle("Slider Limit", "bypass.slider_limit");
-            b.addToggle("Text Length", "bypass.text_length");
-            b.addToggle("Challenge Level", "bypass.challenge");
-            b.addToggle("Keymaster", "bypass.keymaster");
-            b.addToggle("Treasure Room", "bypass.treasure_room");
-            b.addToggle("Unlock Shops", "bypass.unlock_shops");
-            b.addToggle("Unlock Vaults", "bypass.unlock_vaults");
-        }});
-
-        // 5. Creator
-        m_tabs.push_back({"Creator", "axis_ic_hammer.png"_spr, [](MobileContentBuilder& b) {
-            b.addHeader("Level & Editor");
-            b.addToggle("Copy Hack", "creator.copy_hack");
-            b.addToggle("Verify Hack", "creator.verify_hack");
-            b.addToggle("Level Edit", "creator.level_edit");
-            b.addToggle("No Copy Mark", "creator.no_c_mark");
-            b.addToggle("Custom Object Bypass", "creator.custom_object_bypass");
-            b.addToggle("Default Song Bypass", "creator.default_song_bypass");
-            b.addToggle("Free Scroll", "creator.free_scroll");
-            b.addToggle("Hide Editor UI", "creator.hide_ui");
-            b.addToggle("Hide Grid", "creator.hide_grid");
-            b.addToggle("Smooth Editor Trail", "creator.smooth_editor_trail");
-            b.addToggle("Toolbox Button Bypass", "creator.toolbox_button_bypass");
-        }});
-
-        // 6. Labels (Vertical stacked Eclipse-style list: hold ≡ on far left to drag-reorder, checkbox on left, options on right)
-        m_tabs.push_back({"Labels", "axis_ic_tag.png"_spr, [](MobileContentBuilder& b) {
-            b.addHeader("Appearance & Visibility");
-            b.addToggle("Hide All Labels", "status.hide");
-            b.addToggle("Hide Rec Label", "status.hide_recording_label");
-            b.addCycle("Font", "status.font", {"Big Font", "Chat Font", "Gold Font"});
-            b.addFloatSlider("Label Scale", "status.scale", 0.3f, 2.0f, 2, "x");
-            b.addFloatSlider("Label Opacity", "status.opacity", 0.1f, 1.0f, 2, "");
-
-            b.addHeader("Status Labels (Hold = to Reorder)");
-            if (auto* list = AxisLabelsReorderList::create(b.contentWidth(), b.scrollLayer())) {
-                b.addCustomNode(list);
-            }
-        }});
-
-        // 7. Settings (Cheat Safety + Universal Audio/Visual + Floating Ball + Theme + Quick Actions)
-        m_tabs.push_back({"Settings", "axis_ic_settings.png"_spr, [this](MobileContentBuilder& b) {
-            geode::WeakRef<AxisMobileMenu> self(this);
-            b.addHeader("Cheat Safety");
-            b.addToggle("Safe Mode", "cheat_safety.safe_mode", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Auto Safe Mode", "cheat_safety.auto_safe_mode", nullptr, [self](bool) { if (auto p = self.lock()) p->updateStatusBadge(); });
-            b.addToggle("Safe Mode Popup", "cheat_safety.safe_mode_popup");
-            b.addToggle("Hide Endscreen Cheats", "interface.hide_endscreen_cheats");
-            b.addCycle("Ruleset", "cheat_safety.ruleset", {"Axis", "Demon List", "Leaderboards", "None"}, [self](int) {
-                if (auto p = self.lock()) p->updateStatusBadge();
-            });
-            b.addButton("Disable All Flagged Cheats", [self] {
-                Config::get().disableAllFlaggedCheats();
-                if (auto p = self.lock()) p->updateStatusBadge();
-                hacks::showQuickToast("Disabled all flagged cheats", hacks::ToastIcon::Success, 0.75f);
-            }, true, "axis_ic_shield.png"_spr);
-
-            b.addHeader("Quick Actions");
-            b.addButtonRow({
-                {"Restart", [self] { if (auto p = self.lock()) p->closeNow(); hacks::restartCurrentLevel(); }},
-                {"Practice", [self] { if (auto p = self.lock()) p->closeNow(); hacks::togglePracticeMode(); }},
-                {"Screenshot", [self] {
-                    Config::get().setInt("screenshot.mode", 2);
-                    if (auto p = self.lock()) p->closeNow();
-                    Loader::get()->queueInMainThread([] { hacks::takeScreenshot(); });
-                }}
-            });
-            b.addSplitButtons(
-                "Uncomplete Level", [] { hacks::uncompleteCurrentLevel(); },
-                "GD Settings", [self] { if (auto p = self.lock()) p->closeNow(); hacks::openGameSettings(); },
-                false, false,
-                "axis_ic_trash_2.png"_spr, "axis_ic_settings.png"_spr
-            );
-
-            b.addHeader("Universal & Audio");
-            b.addToggle("Fast Chests", "universal.fast_chests");
-            b.addToggle("Compact Lists", "universal.compact_lists");
-            b.addToggle("Transparent Lists", "universal.transparent_lists");
-            b.addToggle("Main Menu Play", "universal.main_menu_play");
-            b.addToggle("No Music Fade Out", "universal.no_music_fade_out");
-            b.addToggle("No Transition", "universal.no_transition");
-            b.addToggle("Allow Low Volume", "universal.allow_low_volume");
-            b.addToggle("Pitch Shifter", "universal.pitch_shifter", [](MobileContentBuilder& sb) {
-                sb.addFloatSlider("Semitones", "universal.pitch_shifter.semitones", -12.0f, 12.0f, 1, "");
-            });
-            b.addToggleWithColor("Custom Background", "universal.custom_bg", "universal.custom_bg.color");
-
-            b.addHeader("Floating Button");
-            b.addToggle("Show Button", "home.floating_button", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
-            b.addToggle("Show in Gameplay", "home.floating_button.show_in_level", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
-            b.addToggle("Show in Editor", "home.floating_button.show_in_editor", nullptr, [](bool) { MobileUI::get().refreshFloatingButton(); });
-            b.addToggle("Allow Dragging", "home.floating_button.allow_drag");
-            b.addToggle("Smooth Move", "home.floating_button.smooth_move");
-            b.addCycle("Button Shape", "home.floating_button.shape", {
-                "Circle", "Squircle", "Rounded", "Square", "Oval", "M3 Cookie"
-            }, [](int) { MobileUI::get().refreshFloatingButton(); });
-            b.addFloatSlider("Button Scale", "home.floating_button.scale", 0.5f, 1.5f, 2, "x", [](float) {
-                MobileUI::get().refreshFloatingButton();
-            });
-            b.addFloatSlider("Button Opacity", "home.floating_button.opacity", 0.10f, 1.0f, 2, "", [](float) {
-                MobileUI::get().refreshFloatingButton();
-            });
-            b.addButton("Reset Ball Position", [] {
-                auto ws = CCDirector::sharedDirector()->getWinSize();
-                Config::get().setFloat("home.floating_button.x", 32.0f);
-                Config::get().setFloat("home.floating_button.y", ws.height * 0.5f);
-                Config::get().markDirty();
-                MobileUI::get().refreshFloatingButton();
-            }, false, "axis_ic_layout_grid.png"_spr);
-
-            b.addHeader("Theme");
-            b.addCycle("Preset", "home.theme", {
-                "Axis Cyan", "Mauve v9", "Pink", "Teal v8", "Classic Dark", "Crimson", "Royal Blue"
-            }, [self](int preset) { if (auto p = self.lock()) p->applyThemePreset(preset); });
-            b.addColor("Accent Color", "home.theme.accent", [self] {
-                if (auto p = self.lock()) p->refreshChromeColors();
-                MobileUI::get().refreshFloatingButton();
-            });
-            b.addColor("Background", "home.theme.background", [self] {
-                if (auto p = self.lock()) p->refreshChromeColors();
-            });
-        }});
-    }
-
-    void openSearchView() {
-        if (m_closing) return;
-        m_searchMode = true;
-        updateTabHighlights();
-        if (m_headerSubtitle) m_headerSubtitle->setString("Search");
-        if (!m_contentHost) return;
-        if (auto oldInp = m_searchInput.lock()) {
-            oldInp->unfocus();
-            oldInp->setCallback(nullptr);
-            oldInp->setEnterCallback(nullptr);
-        }
-        m_searchInput = {};
-        disableInteractiveSubtree(m_contentHost);
-        m_contentHost->removeAllChildren();
-
-        CCSize hostSize = m_contentHost->getContentSize();
-        auto* searchInput = TextInput::create(hostSize.width - 14.0f, "Type to search hacks...");
-        searchInput->setScale(0.86f);
-        searchInput->setString(m_searchQuery);
-        searchInput->setPosition({hostSize.width * 0.5f, hostSize.height - 17.0f});
-        m_contentHost->addChild(searchInput, 4);
-        m_searchInput = geode::WeakRef<TextInput>(searchInput);
-
-        CCSize listSize{hostSize.width - 10.0f, hostSize.height - 38.0f};
-        auto* scroll = ScrollLayer::create(listSize);
-        scroll->setAnchorPoint({0.0f, 0.0f});
-        scroll->setStealingTouches(true);
-        scroll->setCancelTouchLimit(8.0f);
-        scroll->setPosition({2.0f, 2.0f});
-        m_contentHost->addChild(scroll, 2);
-
-        auto* scrollbar = Scrollbar::create(scroll);
-        scrollbar->setPosition({hostSize.width - 4.0f, 2.0f + listSize.height * 0.5f});
-        m_contentHost->addChild(scrollbar, 3);
-
-        geode::WeakRef<AxisMobileMenu> self(this);
-        geode::WeakRef<ScrollLayer> weakScroll(scroll);
-        auto populateResults = [self, weakScroll, listSize](std::string const& query) {
-            auto p = self.lock();
-            auto sc = weakScroll.lock();
-            if (!p || p->isClosing() || !p->m_searchMode || !sc || !sc->m_contentLayer) return;
-            disableInteractiveSubtree(sc->m_contentLayer);
-            sc->m_contentLayer->removeAllChildren();
-            {
-                MobileContentBuilder builder(sc->m_contentLayer, listSize.width - 6.0f);
-                std::string needle = toLowerAscii(query);
-
-                int shown = 0;
-                for (auto const& h : getAllSearchableHacks()) {
-                    if (!needle.empty()) {
-                        std::string hay = toLowerAscii(h.label + " " + h.category);
-                        if (hay.find(needle) == std::string::npos) continue;
-                    }
-                    auto onChg = h.onChanged;
-                    builder.addToggle(h.label, h.key, h.optionsFn, [self, onChg](bool v) {
-                        if (onChg) onChg(v);
-                        if (auto menuPtr = self.lock(); menuPtr && !menuPtr->isClosing()) menuPtr->updateStatusBadge();
-                    });
-                    shown++;
-                    if (needle.empty() && shown >= 24) break;
-                }
-                if (shown == 0) {
-                    builder.addNote("No matching hacks found.");
-                }
-                builder.finalize();
-            }
-            sc->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
-            sc->scrollToTop();
+void openHackOptionsPopupImpl(std::string const& key, std::string const& title) {
+    OptionsBuilderFn builder = nullptr;
+    if (key == "level.noclip") builder = makeNoclipOptions();
+    else if (key == "level.noclip_limits") builder = makeNoclipLimitsOptions();
+    else if (key == "level.no_collision") builder = makeNoCollisionOptions();
+    else if (key == "level.show_hitboxes") builder = makeShowHitboxesOptions();
+    else if (key == "level.show_hitboxes_on_death") builder = makeShowHitboxesOnDeathOptions();
+    else if (key == "level.show_hitboxes_trail") builder = makeShowHitboxesTrailOptions();
+    else if (key == "level.show_layout") builder = makeShowLayoutOptions();
+    else if (key == "level.show_trajectory") builder = makeShowTrajectoryOptions();
+    else if (key == "level.startpos_switcher") builder = makeStartPosOptions();
+    else if (key == "level.smart_startpos") builder = makeSmartStartPosOptions();
+    else if (key == "level.auto_clicker") builder = makeAutoClickerOptions();
+    else if (key == "level.auto_kill") builder = makeAutoKillOptions();
+    else if (key == "level.auto_pickup_coins") builder = makeAutoCoinsOptions();
+    else if (key == "level.hitbox_multiplier") builder = makeHitboxMultOptions();
+    else if (key == "level.respawn_time") builder = makeRespawnTimeOptions();
+    else if (key == "level.random_seed") builder = makeRandomSeedOptions();
+    else if (key == "level.cbf") builder = makeCbfOptions();
+    else if (key == "cosmetic.accurate_percentage") builder = makeAccuratePctOptions();
+    else if (key == "cosmetic.wave_pulse_size") builder = makeWavePulseOptions();
+    else if (key == "cosmetic.trail_cutting") builder = makeTrailCuttingOptions();
+    else if (key == "level.force_ice") {
+        builder = [](MobileContentBuilder& b) {
+            b.addToggle("Disable Ice", "level.force_ice.disable");
         };
-
-        populateResults(m_searchQuery);
-
-        searchInput->setCallback([self, populateResults](std::string const& text) {
-            auto p = self.lock();
-            if (!p || p->isClosing()) return;
-            p->m_searchQuery = text;
-            populateResults(text);
-        });
     }
 
-    void selectTab(int idx) {
-        if (m_closing || m_tabs.empty()) return;
-        m_searchMode = false;
-        idx = std::clamp(idx, 0, static_cast<int>(m_tabs.size()) - 1);
-        s_selectedTabIndex = idx;
-        updateTabHighlights();
-        updateStatusBadge();
-
-        if (m_headerSubtitle) {
-            m_headerSubtitle->setString(m_tabs[idx].name.c_str());
-        }
-        if (!m_contentHost) return;
-
-        if (auto oldInp = m_searchInput.lock()) {
-            oldInp->unfocus();
-            oldInp->setCallback(nullptr);
-            oldInp->setEnterCallback(nullptr);
-        }
-        m_searchInput = {};
-        disableInteractiveSubtree(m_contentHost);
-        m_contentHost->removeAllChildren();
-        CCSize hostSize = m_contentHost->getContentSize();
-        CCSize listSize{hostSize.width - 10.0f, hostSize.height - 6.0f};
-
-        auto* scroll = ScrollLayer::create(listSize);
-        scroll->setAnchorPoint({0.0f, 0.0f});
-        scroll->setStealingTouches(true);
-        scroll->setCancelTouchLimit(8.0f);
-        scroll->setPosition({2.0f, 3.0f});
-
-        {
-            MobileContentBuilder builder(scroll->m_contentLayer, listSize.width - 6.0f, scroll);
-            m_tabs[idx].draw(builder);
-            builder.finalize();
-        }
-
-        scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
-        scroll->scrollToTop();
-        m_contentHost->addChild(scroll, 2);
-
-        auto* scrollbar = Scrollbar::create(scroll);
-        scrollbar->setPosition({hostSize.width - 4.0f, 3.0f + listSize.height * 0.5f});
-        m_contentHost->addChild(scrollbar, 3);
+    if (!builder) {
+        hacks::showQuickToast("Nessuna opzione extra per questo modulo", hacks::ToastIcon::Info, 0.8f);
+        return;
     }
-
-    bool initMobile() {
-        if (!Popup::init(480.0f, 280.0f)) return false;
-        s_activeMenu = this;
-
-        m_bgSprite->setVisible(false);
-        if (m_closeBtn) m_closeBtn->setVisible(false);
-
-        registerTabs();
-
-        // Outer Accent Border + Main Panel (Axis Mauve Dark)
-        m_borderBg = NineSlice::create("square02b_001.png");
-        m_borderBg->setContentSize(m_size + CCSize{3.0f, 3.0f});
-        m_borderBg->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(m_borderBg, Anchor::Center);
-
-        m_panelBg = NineSlice::create("square02b_001.png");
-        m_panelBg->setContentSize(m_size);
-        m_panelBg->setColor(getPanelBgColor());
-        m_mainLayer->addChildAtPosition(m_panelBg, Anchor::Center);
-
-        // Top Header Bar: Title + Subtitle + 1-Tap Search + Safety Pill + Close Button
-        auto* headerMenu = CCMenu::create();
-        headerMenu->setContentSize({m_size.width, 30.0f});
-        m_mainLayer->addChildAtPosition(headerMenu, Anchor::Top, {0.0f, -15.0f});
-
-        auto* titleLbl = CCLabelBMFont::create("Axis", "bigFont.fnt");
-        titleLbl->setScale(0.56f);
-        titleLbl->setAnchorPoint({0.0f, 0.5f});
-        headerMenu->addChildAtPosition(titleLbl, Anchor::Left, {12.0f, 0.0f});
-
-        m_headerSubtitle = CCLabelBMFont::create("Level", "bigFont.fnt");
-        m_headerSubtitle->setScale(0.42f);
-        m_headerSubtitle->setAnchorPoint({0.0f, 0.5f});
-        m_headerSubtitle->setColor(getAccentColor());
-        headerMenu->addChildAtPosition(m_headerSubtitle, Anchor::Left, {56.0f, -1.0f});
-
-        // 1-Tap Search pill button with crisp Lucide icon
-        auto* searchBg = NineSlice::create("square02b_001.png");
-        searchBg->setContentSize({72.0f, 19.0f});
-        searchBg->setColor(getCardBgColor(false));
-        if (auto* searchIcon = makeIconSprite("axis_ic_search.png"_spr, 11.0f, getAccentColor())) {
-            searchBg->addChildAtPosition(searchIcon, Anchor::Left, {11.0f, 0.0f});
-        }
-        auto* searchLbl = CCLabelBMFont::create("Search", "bigFont.fnt");
-        searchLbl->setScale(0.32f);
-        searchBg->addChildAtPosition(searchLbl, Anchor::Center, {7.0f, 0.0f});
-        geode::WeakRef<AxisMobileMenu> self(this);
-        auto* searchBtn = CCMenuItemExt::createSpriteExtra(searchBg, [self](auto) {
-            geode::Loader::get()->queueInMainThread([self] {
-                if (auto p = self.lock()) p->openSearchView();
-            });
-        });
-        headerMenu->addChildAtPosition(searchBtn, Anchor::Right, {-150.0f, 0.0f});
-
-        // Clickable Cheat Safety status pill with crisp shield icon
-        m_statusBadgeBg = NineSlice::create("square02b_001.png");
-        m_statusBadgeBg->setContentSize({74.0f, 19.0f});
-        if (auto* shieldIcon = makeIconSprite("axis_ic_shield.png"_spr, 10.5f, {255, 255, 255})) {
-            m_statusBadgeBg->addChildAtPosition(shieldIcon, Anchor::Left, {10.0f, 0.0f});
-        }
-        m_statusBadgeLbl = CCLabelBMFont::create("Legit", "bigFont.fnt");
-        m_statusBadgeLbl->setScale(0.29f);
-        m_statusBadgeBg->addChildAtPosition(m_statusBadgeLbl, Anchor::Center, {6.0f, 0.0f});
-        auto* badgeBtn = CCMenuItemExt::createSpriteExtra(m_statusBadgeBg, [self](auto) {
-            geode::Loader::get()->queueInMainThread([self] {
-                if (auto p = self.lock()) p->selectTab(7); // Settings / Safety tab
-            });
-        });
-        headerMenu->addChildAtPosition(badgeBtn, Anchor::Right, {-69.0f, 0.0f});
-
-        // Sleek easy-to-tap Close button on top-right with crisp Lucide X logo
-        auto* closeBg = NineSlice::create("square02b_001.png");
-        closeBg->setContentSize({20.0f, 20.0f});
-        closeBg->setColor({175, 50, 75});
-        if (auto* xIcon = makeIconSprite("axis_ic_x.png"_spr, 12.0f, {255, 255, 255})) {
-            closeBg->addChildAtPosition(xIcon, Anchor::Center);
-        }
-        auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeBg, [self](auto) {
-            if (auto p = self.lock()) p->closeNow();
-        });
-        headerMenu->addChildAtPosition(closeBtn, Anchor::Right, {-14.0f, 0.0f});
-
-        // Left Sidebar: All 8 compact categories with crisp icons fit on screen WITHOUT scrolling!
-        CCSize sideSize{108.0f, 236.0f};
-        m_sidebarBg = NineSlice::create("square02b_001.png");
-        m_sidebarBg->setContentSize(sideSize);
-        m_sidebarBg->setColor(getSubPanelBgColor());
-        m_mainLayer->addChildAtPosition(m_sidebarBg, Anchor::BottomLeft, {sideSize.width * 0.5f + 8.0f, sideSize.height * 0.5f + 10.0f});
-
-        auto* tabMenu = CCMenu::create();
-        tabMenu->setContentSize(sideSize);
-        tabMenu->setPosition({8.0f, 10.0f});
-        tabMenu->setAnchorPoint({0.0f, 0.0f});
-        m_mainLayer->addChild(tabMenu, 2);
-
-        m_tabBgs.clear();
-        m_tabLabels.clear();
-        m_tabIcons.clear();
-        int count = static_cast<int>(m_tabs.size());
-        float slotH = (sideSize.height - 12.0f) / static_cast<float>(std::max(1, count));
-        for (int i = 0; i < count; ++i) {
-            auto* tBg = NineSlice::create("square02b_001.png");
-            tBg->setContentSize({sideSize.width - 10.0f, std::min(25.0f, slotH - 3.0f)});
-
-            CCSprite* tIcon = makeIconSprite(m_tabs[i].icon, 11.5f, getAccentColor());
-            if (tIcon) {
-                tBg->addChildAtPosition(tIcon, Anchor::Left, {11.0f, 0.0f});
-            }
-
-            auto* tLbl = CCLabelBMFont::create(m_tabs[i].name.c_str(), "bigFont.fnt");
-            tLbl->setAnchorPoint({0.0f, 0.5f});
-            tLbl->limitLabelWidth(sideSize.width - 34.0f, 0.34f, 0.17f);
-            tBg->addChildAtPosition(tLbl, Anchor::Left, {22.0f, 0.0f});
-
-            m_tabBgs.push_back(tBg);
-            m_tabLabels.push_back(tLbl);
-            m_tabIcons.push_back(tIcon);
-
-            auto* btn = CCMenuItemExt::createSpriteExtra(tBg, [self, i](auto) {
-                geode::Loader::get()->queueInMainThread([self, i] {
-                    if (auto p = self.lock()) p->selectTab(i);
-                });
-            });
-            btn->m_scaleMultiplier = 1.04f;
-            float cy = sideSize.height - 6.0f - (static_cast<float>(i) + 0.5f) * slotH;
-            btn->setPosition({sideSize.width * 0.5f, cy});
-            tabMenu->addChild(btn);
-        }
-
-        // Right Content Area
-        CCSize contentSize{350.0f, 236.0f};
-        m_contentBg = NineSlice::create("square02b_001.png");
-        m_contentBg->setContentSize(contentSize);
-        m_contentBg->setColor(getSubPanelBgColor());
-        m_mainLayer->addChildAtPosition(m_contentBg, Anchor::BottomRight, {-(contentSize.width * 0.5f + 8.0f), contentSize.height * 0.5f + 10.0f});
-
-        m_contentHost = CCNode::create();
-        m_contentHost->setContentSize(contentSize);
-        m_contentHost->setPosition({m_size.width - contentSize.width - 8.0f, 10.0f});
-        m_mainLayer->addChild(m_contentHost, 2);
-
-        selectTab(s_selectedTabIndex);
-        return true;
+    if (auto* pop = AxisMobileOptionsPopup::create(title, builder)) {
+        pop->show();
     }
-
-public:
-    void onClose(CCObject* sender) override {
-        if (m_closed) return;
-        m_closed = true;
-        m_closing = true;
-        if (auto inp = m_searchInput.lock()) {
-            inp->unfocus();
-            inp->setCallback(nullptr);
-            inp->setEnterCallback(nullptr);
-        }
-        m_searchInput = {};
-        disableInteractiveSubtree(this);
-        Config::get().flushSave(true);
-        if (s_activeMenu == this) {
-            s_activeMenu = nullptr;
-        }
-        Popup::onClose(sender);
-    }
-};
+}
 
 // ============================================================================
 // AxisDetectMacrosPopup: Interactive Picker for External Bot Macros
@@ -4938,6 +4241,10 @@ public:
 
 } // namespace
 
+void openHackOptionsPopup(std::string const& key, std::string const& title) {
+    openHackOptionsPopupImpl(key, title);
+}
+
 // ============================================================================
 // Touch Interception for Axis Overlay Controls & Labels Reorder List
 // ============================================================================
@@ -5072,16 +4379,11 @@ void MobileUI::ensureFloatingButton() {
 }
 
 void MobileUI::open() {
-    if (s_activeMenu || isPopupTypeOpen<AxisMobileMenu>()) return;
-    if (auto* pop = AxisMobileMenu::create()) {
-        pop->show();
-    }
+    openMobileShell();
 }
 
 void MobileUI::close() {
-    if (s_activeMenu) {
-        s_activeMenu->closeNow();
-    }
+    closeMobileShell();
 }
 
 void MobileUI::toggle() {
@@ -5093,7 +4395,7 @@ void MobileUI::toggle() {
 }
 
 bool MobileUI::isOpen() const {
-    return s_activeMenu != nullptr;
+    return isMobileShellOpen();
 }
 
 void MobileUI::openXdBotPopup() {

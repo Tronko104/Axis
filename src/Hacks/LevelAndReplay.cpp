@@ -111,6 +111,23 @@ static cocos2d::ccColor3B toCCColor3B(std::array<float, 4> const& col) {
     };
 }
 
+// A single-frame hazard touch is invisible at high TPS. Keep the noclip tint
+// fully lit for a short minimum window (like the CPS green click flash), then
+// fade it out so even the tiniest hit is clearly readable.
+static void updateNoclipTintFade(float& alpha, float& hold, bool colliding, float dt) {
+    if (colliding) {
+        alpha = 1.0f;
+        hold = 0.12f;
+        return;
+    }
+    if (hold > 0.0f) {
+        hold = std::max(0.0f, hold - dt);
+        alpha = std::max(alpha, 0.85f);
+        return;
+    }
+    alpha = std::max(0.0f, alpha - dt * 5.0f);
+}
+
 LevelRuntimeState& getRuntimeState() {
     return s_runtime;
 }
@@ -183,6 +200,15 @@ int getCurrentCPS() {
         ts.pop_front();
     }
     return static_cast<int>(ts.size());
+}
+
+// Max CPS and total clicks are per-attempt stats. Used by both the normal
+// PlayLayer attempt reset and the LevelEditorLayer playtest attempt/respawn.
+static void resetAttemptCpsStats() {
+    s_runtime.maxCPS = 0;
+    s_runtime.totalClicks = 0;
+    s_runtime.clickTimestamps.clear();
+    s_runtime.clickFlashUntil = 0.0;
 }
 
 void showQuickToast(const std::string& message, ToastIcon icon, float duration) {
@@ -3218,6 +3244,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         cocos2d::CCLayerColor* m_layoutBgLayer = nullptr;
         AxisStartPosSwitcherNode* m_startPosSwitcher = nullptr;
         float m_noclipTintAlpha = 0.0f;
+        float m_noclipTintHold = 0.0f;
         std::unordered_set<GameObject*> m_unhiddenLayoutObjects;
         std::unordered_set<GameObject*> m_invisibleLayoutObjects;
     };
@@ -3511,8 +3538,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.currentRunStart = 0.0f;
         s_runtime.bestRunStart = 0.0f;
         s_runtime.bestRunEnd = 0.0f;
-        s_runtime.totalClicks = 0;
-        s_runtime.maxCPS = 0;
+        resetAttemptCpsStats();
         s_runtime.isDead = false;
         s_runtime.trippedSafeMode = isSafeModeEnforced();
         s_runtime.replayPlaybackCursor = 0;
@@ -3940,11 +3966,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 m_uiLayer->addChild(tint, 900);
                 m_fields->m_noclipTintLayer = tint;
             }
-            if (s_runtime.noclipCollidingNow) {
-                m_fields->m_noclipTintAlpha = std::min(1.0f, m_fields->m_noclipTintAlpha + std::max(0.25f, dt * 12.0f));
-            } else {
-                m_fields->m_noclipTintAlpha = std::max(0.0f, m_fields->m_noclipTintAlpha - dt * 5.0f);
-            }
+            updateNoclipTintFade(
+                m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
+                s_runtime.noclipCollidingNow, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
             float maxOp = std::clamp(fast.noclipTintColor[3], 0.05f, 1.0f) * 95.0f;
@@ -4071,7 +4095,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (m_fields->m_noclipTintLayer) {
             m_fields->m_noclipTintLayer->setOpacity(0);
             m_fields->m_noclipTintAlpha = 0.0f;
+            m_fields->m_noclipTintHold = 0.0f;
         }
+
+        // CPS max / total are per-attempt stats: reset them on every fresh attempt.
+        resetAttemptCpsStats();
 
         bool wantPlat = cfg.fast().forcePlatformer || (m_levelSettings && m_levelSettings->m_platformerMode);
         if (wantPlat != m_isPlatformer) {
@@ -4168,9 +4196,12 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
     struct Fields {
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
         float m_noclipTintAlpha = 0.0f;
+        float m_noclipTintHold = 0.0f;
+        bool m_playtestWasDead = false;
     };
 
     bool init(GJGameLevel* level, bool noUI) {
+        resetAttemptCpsStats();
         s_runtime.editorDead = false;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
@@ -4181,6 +4212,9 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
     }
 
     void onPlaytest() {
+        // A fresh playtest is a fresh attempt: Show Max / Show Total start at 0.
+        resetAttemptCpsStats();
+        m_fields->m_playtestWasDead = false;
         s_runtime.editorDead = false;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
@@ -4213,8 +4247,14 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             return;
         }
         LevelEditorLayer::playerTookDamage(player);
-        if ((m_player1 && m_player1->m_isDead) || (m_player2 && m_player2->m_isDead) ||
-            this->m_playbackMode != PlaybackMode::Playing) {
+        bool anyDead = (m_player1 && m_player1->m_isDead) || (m_player2 && m_player2->m_isDead);
+        if (anyDead && !m_fields->m_playtestWasDead) {
+            // The attempt just ended (also covers an editor that respawns the
+            // player before our next postUpdate sees the dead state).
+            resetAttemptCpsStats();
+            m_fields->m_playtestWasDead = true;
+        }
+        if (anyDead || this->m_playbackMode != PlaybackMode::Playing) {
             s_runtime.editorDead = true;
         }
     }
@@ -4238,6 +4278,24 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
 
         LevelEditorLayer::postUpdate(dt);
 
+        // Editor playtest attempts: after a death the editor respawns the
+        // player automatically. Reset the per-attempt CPS stats at that
+        // transition, so a new attempt starts from zero just like PlayLayer.
+        if (isPlaying) {
+            bool anyDead = (m_player1 && m_player1->m_isDead) || (m_player2 && m_player2->m_isDead);
+            if (anyDead && !m_fields->m_playtestWasDead) {
+                // Attempt ended: clear immediately, even if the editor never
+                // respawns the player (e.g. user leaves the playtest).
+                resetAttemptCpsStats();
+                m_fields->m_playtestWasDead = true;
+            } else if (!anyDead && m_fields->m_playtestWasDead) {
+                // A new attempt is starting: clear any clicks made during the
+                // death transition as well.
+                resetAttemptCpsStats();
+                m_fields->m_playtestWasDead = false;
+            }
+        }
+
         // Noclip Tint during editor playtest
         if (isPlaying && fast.noclip && fast.noclipTint && m_uiLayer) {
             if (!m_fields->m_noclipTintLayer) {
@@ -4247,11 +4305,9 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
                 m_uiLayer->addChild(tint, 900);
                 m_fields->m_noclipTintLayer = tint;
             }
-            if (s_runtime.noclipCollidingNow) {
-                m_fields->m_noclipTintAlpha = std::min(1.0f, m_fields->m_noclipTintAlpha + std::max(0.25f, dt * 12.0f));
-            } else {
-                m_fields->m_noclipTintAlpha = std::max(0.0f, m_fields->m_noclipTintAlpha - dt * 5.0f);
-            }
+            updateNoclipTintFade(
+                m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
+                s_runtime.noclipCollidingNow, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
             float maxOp = std::clamp(fast.noclipTintColor[3], 0.05f, 1.0f) * 95.0f;
