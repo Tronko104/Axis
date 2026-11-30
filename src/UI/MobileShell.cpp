@@ -207,6 +207,22 @@ cocos2d::CCDrawNode* rounded(float w, float h, float radius, cocos2d::ccColor3B 
     return node;
 }
 
+// CCMenuItemSprite places the node it hosts on the centre of the item's content
+// box. A node still anchored at (0, 0) is therefore drawn (and hit-tested) half
+// a size off in both axes: that is how a working layout still looks broken, with
+// labels under the wrong row, switches outside their pill and taps landing next
+// to the button. Every menu entry in the shell goes through here so the node
+// anchor and the item anchor always agree.
+auto menuItem(cocos2d::CCNode* visual, std::function<void()> cb) {
+    if (!visual) return nullptr;
+    visual->setAnchorPoint({0.5f, 0.5f});
+    auto* item = CCMenuItemExt::createSpriteExtra(visual, [cb](CCObject*) {
+        if (cb) cb();
+    });
+    if (item) item->m_scaleMultiplier = 1.0f;
+    return item;
+}
+
 // Every divider/border in the shell is the #2A2A30 token, never white.
 cocos2d::CCDrawNode* hairline(float w, GLubyte a = 255,
                              cocos2d::ccColor3B col = kBorder) {
@@ -673,13 +689,12 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
 
     auto* hit = cocos2d::CCNode::create();
     hit->setContentSize({textW, h});
-    auto* item = CCMenuItemExt::createSpriteExtra(hit, [key, getState, setState](CCObject*) {
+    auto* item = menuItem(hit, [key, getState, setState] {
         bool nv = getState ? !getState() : !Config::get().getBool(key, false);
         if (setState) setState(nv); else applyBool(key, nv);
         syncVisuals();
     });
-    item->m_scaleMultiplier = 1.0f;
-    item->setPosition({textW * 0.5f, h * 0.5f});
+    if (item) item->setPosition({textW * 0.5f, h * 0.5f});
     menu->addChild(item, 1);
 
     auto* sw = ShellSwitch::create();
@@ -689,14 +704,13 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
         row->addChild(sw, 3);
         auto* swHit = cocos2d::CCNode::create();
         swHit->setContentSize({swW, swW});
-        auto* swItem = CCMenuItemExt::createSpriteExtra(swHit, [key, sw, getState, setState](CCObject*) {
+        auto* swItem = menuItem(swHit, [key, sw, getState, setState] {
             bool nv = getState ? !getState() : !Config::get().getBool(key, false);
             if (sw) sw->setOn(nv, true);
             if (setState) setState(nv); else applyBool(key, nv);
             syncVisuals();
         });
-        swItem->m_scaleMultiplier = 1.0f;
-        swItem->setPosition({w - swW * 0.5f, h * 0.5f});
+        if (swItem) swItem->setPosition({w - swW * 0.5f, h * 0.5f});
         menu->addChild(swItem, 2);
     }
 
@@ -705,12 +719,8 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
         if (auto* gearIcon = makeIcon("axis_ic_settings.png"_spr, 15.0f, kDim)) {
             gearBg->addChildAtPosition(gearIcon, Anchor::Center);
         }
-        auto cb = onGear;
-        auto* gearItem = CCMenuItemExt::createSpriteExtra(gearBg, [cb](CCObject*) {
-            if (cb) cb();
-        });
-        gearItem->m_scaleMultiplier = 1.0f;
-        gearItem->setPosition({w - swW - gearW * 0.5f, h * 0.5f});
+        auto* gearItem = menuItem(gearBg, onGear);
+        if (gearItem) gearItem->setPosition({w - swW - gearW * 0.5f, h * 0.5f});
         menu->addChild(gearItem, 3);
     }
 
@@ -790,12 +800,12 @@ cocos2d::CCNode* rowPresets(float w, std::string const& key,
         bg->addChild(lbl, 2);
 
         float val = presets[i].second;
-        auto* item = CCMenuItemExt::createSpriteExtra(bg, [key, val, onPick](CCObject*) {
+        auto* item = menuItem(bg, [key, val, onPick] {
             applyFloat(key, val);
             if (onPick) onPick();
             rebuildTab();
         });
-        item->m_scaleMultiplier = 1.0f;
+        if (!item) continue;
         item->setPosition({btnW * 0.5f + static_cast<float>(i) * (btnW + gap), S(19.0f)});
         menu->addChild(item, 2);
     }
@@ -845,11 +855,8 @@ cocos2d::CCNode* rowButtons(float w, std::vector<BtnSpec> buttons, float extraTo
         lbl->setPosition({startX + (b.icon.empty() ? 0.0f : S(16.0f)), S(18.0f)});
         bg->addChild(lbl, 2);
 
-        auto cb = b.onClick;
-        auto* item = CCMenuItemExt::createSpriteExtra(bg, [cb](CCObject*) {
-            if (cb) cb();
-        });
-        item->m_scaleMultiplier = 1.0f;
+        auto* item = menuItem(bg, b.onClick);
+        if (!item) continue;
         item->setPosition({btnW * 0.5f + static_cast<float>(i) * (btnW + gap), extraTop + S(18.0f)});
         menu->addChild(item, 2);
     }
@@ -1121,10 +1128,10 @@ protected:
             auto* hit = cocos2d::CCNode::create();
             hit->setContentSize({m_btnW, m_h - S(6.0f)});
             std::string v = options[i].value;
-            auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, v](CCObject*) {
+            auto* item = menuItem(hit, [this, v] {
                 if (m_onSelect) m_onSelect(v);
             });
-            item->m_scaleMultiplier = 1.0f;
+            if (!item) continue;
             item->setPosition({S(3.0f) + m_btnW * (static_cast<float>(i) + 0.5f), m_h * 0.5f});
             menu->addChild(item, 1);
         }
@@ -1438,9 +1445,6 @@ int botMode() {
 // ============================================================================
 class MobileShell : public geode::Popup {
 public:
-    static constexpr float kWinW = 462.0f;
-    static constexpr float kWinH = 268.0f;
-
     static MobileShell* create() {
         auto* ret = new MobileShell();
         if (ret && ret->initShell()) {
@@ -1461,6 +1465,9 @@ protected:
     bool m_closing = false;
     bool m_closed = false;
     int m_tab = 0;
+    bool m_pendingRebuild = false;
+    bool m_sheetScheduled = false;
+    int m_pendingSheet = 0;
 
     float m_panelX = 0.0f;
     float m_panelY = 0.0f;
@@ -1509,7 +1516,12 @@ protected:
     void buildTelemetry();
     void selectTab(int idx, bool animate, std::string const& flashKey = "");
     void rebuildContent(bool animate);
+    void scheduleRebuild();
+    void doScheduledRebuild();
+    void scheduleSheet(int kind);
+    void doScheduledSheet();
     void refreshRail(bool animate);
+    void refreshStatusPill();
     void refreshTelemetry();
     void refreshChipsAndRail();
 
@@ -1540,7 +1552,12 @@ MobileShell* s_open = nullptr;
 }
 
 bool MobileShell::initShell() {
-    if (!Popup::init(kWinW, kWinH)) return false;
+    // Full-screen shell: the prototype is a complete landscape app, not a small
+    // centred dialog. Sizing the popup to the real window keeps the rail on the
+    // left edge and the topbar on the top edge like the HTML instead of showing
+    // a 462 x 268 card floating in the middle of the level.
+    auto shellWin = cocos2d::CCDirector::sharedDirector()->getWinSize();
+    if (!Popup::init(shellWin.width, shellWin.height)) return false;
     s_open = this;
     this->setID("axis-mobile-shell"_spr);
     if (m_bgSprite) m_bgSprite->setVisible(false);
@@ -1597,7 +1614,7 @@ bool MobileShell::initShell() {
     buildTelemetry();
 
     g_syncVisuals = [this]() { this->refreshChipsAndRail(); this->refreshTelemetry(); };
-    g_rebuildTab = [this]() { this->rebuildContent(false); };
+    g_rebuildTab = [this]() { this->scheduleRebuild(); };
 
     selectTab(0, false);
     this->scheduleUpdate();
@@ -1668,10 +1685,10 @@ void MobileShell::buildRail() {
         lbl->setPosition({m_railW * 0.5f, S(6.0f)});
         hit->addChild(lbl, 2);
 
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, i](CCObject*) {
+        auto* item = menuItem(hit, [this, i] {
             this->selectTab(static_cast<int>(i), true);
         });
-        item->m_scaleMultiplier = 1.0f;
+        if (!item) continue;
         item->setPosition({m_railW * 0.5f, m_railItemH * 0.5f});
         menu->addChild(item, 2);
         m_railHost->addChild(menu, 3);
@@ -1701,11 +1718,10 @@ void MobileShell::buildRail() {
     statusMenu->setPosition({(m_railW - statusW) * 0.5f, S(8.0f)});
     auto* statusHit = cocos2d::CCNode::create();
     statusHit->setContentSize({statusW, statusH});
-    auto* statusItem = CCMenuItemExt::createSpriteExtra(statusHit, [this](CCObject*) {
+    auto* statusItem = menuItem(statusHit, [this] {
         this->openSheet(4);
     });
-    statusItem->m_scaleMultiplier = 1.0f;
-    statusItem->setPosition({statusW * 0.5f, statusH * 0.5f});
+    if (statusItem) statusItem->setPosition({statusW * 0.5f, statusH * 0.5f});
     statusMenu->addChild(statusItem);
     m_railHost->addChild(statusMenu, 4);
 
@@ -1762,11 +1778,10 @@ void MobileShell::buildTopbar() {
     pillMenu->setPosition({pillX, barCenter - pillH * 0.5f});
     auto* pillHit = cocos2d::CCNode::create();
     pillHit->setContentSize({pillW, pillH});
-    auto* pillItem = CCMenuItemExt::createSpriteExtra(pillHit, [this](CCObject*) {
+    auto* pillItem = menuItem(pillHit, [this] {
         this->openSheet(1);
     });
-    pillItem->m_scaleMultiplier = 1.0f;
-    pillItem->setPosition({pillW * 0.5f, pillH * 0.5f});
+    if (pillItem) pillItem->setPosition({pillW * 0.5f, pillH * 0.5f});
     pillMenu->addChild(pillItem);
     m_mainLayer->addChild(pillMenu, 5);
 
@@ -1785,10 +1800,8 @@ void MobileShell::buildTopbar() {
         menu->setPosition({x, barCenter - btn * 0.5f});
         auto* hit = cocos2d::CCNode::create();
         hit->setContentSize({btn, btn});
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb](CCObject*) {
-            if (cb) cb();
-        });
-        item->m_scaleMultiplier = 1.0f;
+        auto* item = menuItem(hit, cb);
+        if (!item) return;
         item->setPosition({btn * 0.5f, btn * 0.5f});
         menu->addChild(item);
         m_mainLayer->addChild(menu, 5);
@@ -1837,6 +1850,41 @@ void MobileShell::buildTelemetry() {
     refreshTelemetry();
 }
 
+void MobileShell::scheduleRebuild() {
+    if (m_closing || m_pendingRebuild) return;
+    m_pendingRebuild = true;
+    this->runAction(cocos2d::CCSequence::create(
+        cocos2d::CCDelayTime::create(0.03f),
+        cocos2d::CCCallFunc::create(this, callfunc_selector(MobileShell::doScheduledRebuild)),
+        nullptr));
+}
+
+void MobileShell::doScheduledRebuild() {
+    m_pendingRebuild = false;
+    if (m_closing) return;
+    rebuildContent(false);
+}
+
+void MobileShell::scheduleSheet(int kind) {
+    if (m_closing) return;
+    m_pendingSheet = kind;
+    if (m_sheetScheduled) return;
+    m_sheetScheduled = true;
+    this->runAction(cocos2d::CCSequence::create(
+        cocos2d::CCDelayTime::create(0.03f),
+        cocos2d::CCCallFunc::create(this, callfunc_selector(MobileShell::doScheduledSheet)),
+        nullptr));
+}
+
+void MobileShell::doScheduledSheet() {
+    m_sheetScheduled = false;
+    int kind = m_pendingSheet;
+    m_pendingSheet = 0;
+    if (m_closing) return;
+    closeSheet(false);
+    if (kind > 0) openSheet(kind);
+}
+
 void MobileShell::refreshRail(bool animate) {
     auto const& defs = sections();
     auto acc = accentCol();
@@ -1873,6 +1921,10 @@ void MobileShell::refreshRail(bool animate) {
         }
     }
 
+    refreshStatusPill();
+}
+
+void MobileShell::refreshStatusPill() {
     auto active = Config::get().getActiveCheatNames();
     bool safe = Config::get().isSafeModeActive();
     cocos2d::ccColor3B badge = kSuccess;
@@ -2248,11 +2300,8 @@ cocos2d::CCNode* sheetHeader(float w, std::string const& title, std::function<vo
     menu->setContentSize({w, h});
     auto* hit = cocos2d::CCNode::create();
     hit->setContentSize({btn + S(8.0f), btn + S(8.0f)});
-    auto cb = onClose;
-    auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb](CCObject*) {
-        if (cb) cb();
-    });
-    item->m_scaleMultiplier = 1.0f;
+    auto* item = menuItem(hit, onClose);
+    if (!item) return node;
     item->setPosition({w - S(10.0f) - btn * 0.5f, h * 0.5f});
     menu->addChild(item, 1);
     node->addChild(menu, 3);
@@ -2306,9 +2355,9 @@ void MobileShell::applyProfile(int idx) {
     }
     Config::get().markDirty();
     MobileUI::get().refreshFloatingButton();
-    closeSheet(false);
+    closeSheet(true);
     refreshRail(false);
-    rebuildContent(false);
+    scheduleRebuild();
     toast("Profile applied", axis::hacks::ToastIcon::Success);
 }
 
@@ -2407,7 +2456,7 @@ void MobileShell::openSheet(int kind) {
         clearMenu->setContentSize({sheetW, barH});
         auto* clearHit = cocos2d::CCNode::create();
         clearHit->setContentSize({clearSize + S(6.0f), clearSize + S(6.0f)});
-        auto* clearItem = CCMenuItemExt::createSpriteExtra(clearHit, [this](CCObject*) {
+        auto* clearItem = menuItem(clearHit, [this] {
             m_query.clear();
             if (auto inputRef = m_searchInput.lock()) inputRef->setString("");
             if (auto scroll = m_searchScroll.lock()) {
@@ -2415,7 +2464,7 @@ void MobileShell::openSheet(int kind) {
                 scroll->scrollToTop();
             }
         });
-        clearItem->m_scaleMultiplier = 1.0f;
+        if (!clearItem) return;
         clearItem->setPosition({sheetW - S(10.0f) - clearSize * 0.5f, barH * 0.5f});
         clearMenu->addChild(clearItem);
         bar->addChild(clearMenu, 3);
@@ -2454,16 +2503,14 @@ void MobileShell::openSheet(int kind) {
             int value = f.value;
             auto* hit = cocos2d::CCNode::create();
             hit->setContentSize({chipW, S(28.0f)});
-            auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, value](CCObject*) {
+            // Reopening the sheet from inside the chip's own callback deleted the
+            // chip (and this function's state) mid-dispatch. The rebuild is queued
+            // for the next frame instead.
+            auto* item = menuItem(hit, [this, value] {
                 m_filter = value;
-                if (auto scroll = m_searchScroll.lock()) {
-                    fillSearch(scroll->m_contentLayer, scroll->getContentSize().width);
-                    scroll->scrollToTop();
-                }
-                m_sheetKind = -1;
-                this->openSheet(1);
+                this->scheduleSheet(1);
             });
-            item->m_scaleMultiplier = 1.0f;
+            if (!item) continue;
             item->setPosition({cx + chipW * 0.5f, chipsH * 0.5f});
             chips->addChild(item, 2);
             cx += chipW + S(6.0f);
@@ -2549,6 +2596,7 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
     stack->setAnchorPoint({0.0f, 1.0f});
     float y = 0.0f;
     float pad = S(10.0f);
+    float topPad = S(6.0f);
     float rowW = w - pad * 2.0f;
     float rowH = S(46.0f);
 
@@ -2604,24 +2652,24 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
         auto* hit = cocos2d::CCNode::create();
         hit->setContentSize({rowW - S(60.0f), rowH});
         int tab = entry.tab;
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, key, tab](CCObject*) {
+        auto* item = menuItem(hit, [this, key, tab] {
             this->closeSheet(true);
             this->selectTab(tab, true, key);
         });
-        item->m_scaleMultiplier = 1.0f;
+        if (!item) continue;
         item->setPosition({(rowW - S(60.0f)) * 0.5f, rowH * 0.5f});
         menu->addChild(item, 1);
 
         if (sw) {
             auto* swHit = cocos2d::CCNode::create();
             swHit->setContentSize({S(50.0f), rowH});
-            auto* swItem = CCMenuItemExt::createSpriteExtra(swHit, [this, key, sw](CCObject*) {
+            auto* swItem = menuItem(swHit, [this, key, sw] {
                 bool nv = !Config::get().getBool(key, false);
                 applyBool(key, nv);
                 if (sw) sw->setOn(nv, true);
                 this->refreshChipsAndRail();
             });
-            swItem->m_scaleMultiplier = 1.0f;
+            if (!swItem) continue;
             swItem->setPosition({rowW - S(30.0f), rowH * 0.5f});
             menu->addChild(swItem, 2);
         }
@@ -2631,7 +2679,7 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
         line->setPosition({0.0f, 0.0f});
         row->addChild(line, 1);
 
-        row->setPosition({pad, -(y + rowH)});
+        row->setPosition({pad, -(topPad + y + rowH)});
         stack->addChild(row, 1);
         y += rowH + S(2.0f);
         ++shown;
@@ -2651,7 +2699,9 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
     if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
         viewH = scroll->getContentSize().height;
     }
-    float layerH = std::max(y + S(12.0f), viewH);
+    // Top and bottom breathing room: without the bottom padding the last row
+    // ended flush against the clip edge and looked cut in half.
+    float layerH = std::max(topPad + y + S(18.0f), viewH);
     body->setContentSize({w, layerH});
     stack->setAnchorPoint({0.0f, 1.0f});
     stack->setPosition({0.0f, layerH});
@@ -2699,11 +2749,11 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
                       std::abs(current[2] - rgb[2]) < 0.01f;
         auto* sw = rounded(box, box, S(7.0f), toC3B(rgb), 255,
                            active ? cocos2d::ccColor3B{255, 255, 255} : toC3B(rgb), 2.0f, 255);
-        auto* item = CCMenuItemExt::createSpriteExtra(sw, [this, rgb](CCObject*) {
+        auto* item = menuItem(sw, [this, rgb] {
             this->applyAccent(rgb);
             toast("Accent updated", axis::hacks::ToastIcon::Success);
         });
-        item->m_scaleMultiplier = 1.0f;
+        if (!item) continue;
         item->setPosition({startX + static_cast<float>(i) * (box + gap) + box * 0.5f, rowH * 0.5f});
         swMenu->addChild(item, 1);
     }
@@ -2740,7 +2790,7 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
             applyFloat("home.floating_button.opacity", 1.0f);
             MobileUI::get().refreshFloatingButton();
             toast("Theme restored", axis::hacks::ToastIcon::Success);
-            if (auto* shell = s_open) shell->rebuildContent(false);
+            if (auto* shell = s_open) shell->scheduleRebuild();
         }, 0
     }}, S(8.0f)), S(44.0f), S(0.0f));
 
@@ -2750,7 +2800,7 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
     if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
         viewH = scroll->getContentSize().height;
     }
-    float layerH = std::max(y + S(12.0f), viewH);
+    float layerH = std::max(y + S(18.0f), viewH);
     body->setContentSize({w, layerH});
     stack->setAnchorPoint({0.0f, 1.0f});
     stack->setPosition({0.0f, layerH});
@@ -2802,15 +2852,23 @@ void MobileShell::fillProfiles(cocos2d::CCNode* body, float w) {
             }
         }
 
-        auto* item = CCMenuItemExt::createSpriteExtra(row, [this, i](CCObject*) {
+        // The row used to be handed to CCMenuItemSpriteExtra while the menu that
+        // hosted the item was added as a child of that same row: row -> menu ->
+        // item -> row. That cycle made visit() recurse until the game froze as
+        // soon as the Profiles sheet opened. A transparent hit node has no such
+        // problem and keeps the row as a normal, single-parent node.
+        auto* hit = cocos2d::CCNode::create();
+        hit->setContentSize({bw, rowH});
+        auto* item = menuItem(hit, [this, i] {
             this->applyProfile(i);
         });
-        item->m_scaleMultiplier = 1.0f;
         auto* menu = CCMenu::create();
         menu->setAnchorPoint({0.0f, 0.0f});
         menu->setContentSize({bw, rowH});
-        item->setPosition({bw * 0.5f, rowH * 0.5f});
-        menu->addChild(item);
+        if (item) {
+            item->setPosition({bw * 0.5f, rowH * 0.5f});
+            menu->addChild(item);
+        }
         row->addChild(menu, 4);
 
         row->setPosition({padX, -(y + rowH)});
@@ -2851,6 +2909,21 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
     };
 
     // Every module that is actually on right now, with a live switch on each row.
+    // Turning a row off applies the toggle immediately and rebuilds the sheet on
+    // the next frame, so the module really disappears from the list instead of
+    // sitting there switched off.
+    auto activeRow = [&](std::string const& label, std::string const& key,
+                         std::string const& desc) {
+        return rowToggle(bw, label, key, desc, false, false, nullptr,
+            [key] { return Config::get().getBool(key, false); },
+            [this, key](bool on) {
+                applyBool(key, on);
+                this->refreshChipsAndRail();
+                this->scheduleRebuild();
+                if (!on) this->scheduleSheet(4);
+            });
+    };
+
     int shown = 0;
 
     // replay.state is an int module, so the boolean catalog below never reports it.
@@ -2872,7 +2945,7 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
                                  toast("Macro playback", axis::hacks::ToastIcon::Info);
                              }
                              this->refreshChipsAndRail();
-                             this->rebuildContent(false);
+                             this->scheduleRebuild();
                          }), S(44.0f));
         ++shown;
     }
@@ -2880,7 +2953,7 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
     std::vector<std::string> listed;
     for (auto const& entry : catalog()) {
         if (!Config::get().getBool(entry.key, false)) continue;
-        addRow(rowToggle(bw, entry.label, entry.key, entry.desc), S(44.0f));
+        addRow(activeRow(entry.label, entry.key, entry.desc), S(44.0f));
         listed.push_back(entry.key);
         ++shown;
     }
@@ -2889,7 +2962,7 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
     // switchable, otherwise Active Modules would silently hide live hacks.
     for (auto const& extra : Config::get().getActiveModuleKeys()) {
         if (std::find(listed.begin(), listed.end(), extra.key) != listed.end()) continue;
-        addRow(rowToggle(bw, extra.displayName, extra.key, "Active module"), S(44.0f));
+        addRow(activeRow(extra.displayName, extra.key, "Active module"), S(44.0f));
         listed.push_back(extra.key);
         ++shown;
     }
@@ -2913,9 +2986,8 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
             toast("All modules disabled", axis::hacks::ToastIcon::Success);
             if (auto* shell = s_open) {
                 shell->refreshChipsAndRail();
-                shell->rebuildContent(false);
-                shell->closeSheet(false);
-                shell->openSheet(4);
+                shell->scheduleRebuild();
+                shell->scheduleSheet(4);
             }
         }, 2
     }}, S(10.0f));
@@ -2927,7 +2999,7 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
     if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
         viewH = scroll->getContentSize().height;
     }
-    float layerH = std::max(y + S(12.0f), viewH);
+    float layerH = std::max(y + S(18.0f), viewH);
     body->setContentSize({w, layerH});
     stack->setAnchorPoint({0.0f, 1.0f});
     stack->setPosition({0.0f, layerH});
@@ -2942,7 +3014,10 @@ void MobileShell::update(float dt) {
     if (m_teleAccum < 0.40f) return;
     m_teleAccum = 0.0f;
     refreshTelemetry();
-    refreshRail(false);
+    // Only the badge is refreshed on the timer: calling refreshRail here also
+    // snapped the selection pill back to its target every 0.4 s, killing the
+    // slide animation while it was still running.
+    refreshStatusPill();
 }
 
 void MobileShell::closeNow() {
@@ -3045,15 +3120,14 @@ cocos2d::CCNode* miniButton(std::string const& icon, std::function<void()> cb,
         ic->setPosition({size * 0.5f, size * 0.5f});
         bg->addChild(ic, 2);
     }
-    auto* item = CCMenuItemExt::createSpriteExtra(bg, [cb](CCObject*) {
-        if (cb) cb();
-    });
-    item->m_scaleMultiplier = 1.0f;
+    auto* item = menuItem(bg, cb);
     auto* menu = CCMenu::create();
     menu->setAnchorPoint({0.0f, 0.0f});
     menu->setContentSize({size, size});
-    item->setPosition({size * 0.5f, size * 0.5f});
-    menu->addChild(item);
+    if (item) {
+        item->setPosition({size * 0.5f, size * 0.5f});
+        menu->addChild(item);
+    }
     return menu;
 }
 
@@ -3156,11 +3230,8 @@ void MobileShell::buildBot(Grid& grid) {
         }
         lbl->setPosition({startX + S(15.0f), btnH * 0.5f});
         bg->addChild(lbl, 2);
-        auto* item = CCMenuItemExt::createSpriteExtra(bg, [cb](CCObject*) {
-            if (cb) cb();
-        });
-        item->m_scaleMultiplier = 1.0f;
-        item->setPosition({x + btnW * 0.5f, btnH * 0.5f});
+        auto* item = menuItem(bg, cb);
+        if (item) item->setPosition({x + btnW * 0.5f, btnH * 0.5f});
         btns->addChild(item, 1);
     };
 
@@ -3349,7 +3420,7 @@ void MobileShell::applyAccent(std::array<float, 4> const& rgb) {
     cfg.markDirty();
     MobileUI::get().refreshFloatingButton();
     refreshRail(false);
-    rebuildContent(false);
+    scheduleRebuild();
 }
 
 void MobileShell::buildInterface(Grid& grid) {
@@ -3391,11 +3462,11 @@ void MobileShell::buildInterface(Grid& grid) {
                       std::abs(current[2] - rgb[2]) < 0.01f;
         auto* sw = rounded(box, box, S(7.0f), toC3B(rgb), 255,
                            active ? cocos2d::ccColor3B{255, 255, 255} : toC3B(rgb), 2.0f, 255);
-        auto* item = CCMenuItemExt::createSpriteExtra(sw, [this, rgb](CCObject*) {
+        auto* item = menuItem(sw, [this, rgb] {
             this->applyAccent(rgb);
             toast("Accent updated", axis::hacks::ToastIcon::Success);
         });
-        item->m_scaleMultiplier = 1.0f;
+        if (!item) continue;
         item->setPosition({startX + static_cast<float>(i) * (box + gap) + box * 0.5f, swatchH * 0.5f});
         swMenu->addChild(item, 1);
     }
@@ -3410,7 +3481,7 @@ void MobileShell::buildInterface(Grid& grid) {
         }));
     c1->add(rowSlider(c1->bodyW(), "Animation Speed", "home.anim_speed", 0.25f, 2.0f, 2, "x", 1.0f));
     c1->add(rowButtons(c1->bodyW(), {{
-        "Replay tab animation", [this] { this->rebuildContent(true); }, 1, "axis_ic_play.png"_spr
+        "Replay tab animation", [this] { this->scheduleRebuild(); }, 1, "axis_ic_play.png"_spr
     }}, S(2.0f)));
     grid.place(c1);
 
