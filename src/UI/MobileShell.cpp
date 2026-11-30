@@ -1622,8 +1622,9 @@ void MobileShell::buildRail() {
 
     m_railIndicator = cocos2d::CCDrawNode::create();
     m_railIndicator->setAnchorPoint({0.0f, 0.0f});
+    // Selected rail pill: translucent accent wash, always below icon + label.
     drawRoundRect(m_railIndicator, m_railW - S(8.0f), m_railItemH, S(10.0f),
-                  accentCol(), 30, accentCol(), 72, 1.0f);
+                  accentCol(), 38, accentCol(), 96, 1.0f);
     m_railIndicator->setPosition({S(4.0f), m_railAreaTop - m_railItemH});
     m_railHost->addChild(m_railIndicator, 1);
 
@@ -1657,7 +1658,7 @@ void MobileShell::buildRail() {
         }
         auto* lbl = mkLabel(defs[i].label, 9.0f, kDim, Weight::Medium, m_railW - S(4.0f));
         lbl->setAnchorPoint({0.5f, 0.5f});
-        lbl->setPosition({m_railW * 0.5f, S(7.0f)});
+        lbl->setPosition({m_railW * 0.5f, S(6.0f)});
         hit->addChild(lbl, 2);
 
         auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, i](CCObject*) {
@@ -1678,13 +1679,14 @@ void MobileShell::buildRail() {
     m_statusBg = cocos2d::CCDrawNode::create();
     m_statusBg->setAnchorPoint({0.0f, 0.0f});
     m_statusBg->setPosition({(m_railW - statusW) * 0.5f, S(8.0f)});
-    drawRoundRect(m_statusBg, statusW, statusH, S(10.0f), kSuccess, 28, kSuccess, 88, 1.0f);
+    // Status pill: translucent tint + hairline border, never a solid block.
+    drawRoundRect(m_statusBg, statusW, statusH, S(10.0f), kSuccess, 38, kSuccess, 130, 1.0f);
     m_railHost->addChild(m_statusBg, 2);
 
     m_statusLbl = mkLabel("OK", 11.0f, kSuccess, Weight::Bold);
     m_statusLbl->setAnchorPoint({0.5f, 0.5f});
     m_statusLbl->setPosition({statusW * 0.5f, statusH * 0.5f});
-    m_statusBg->addChild(m_statusLbl, 2);
+    m_statusBg->addChild(m_statusLbl, 3);
 
     auto* statusMenu = CCMenu::create();
     statusMenu->setAnchorPoint({0.0f, 0.0f});
@@ -1710,7 +1712,7 @@ void MobileShell::buildTopbar() {
     bar->setPosition({m_panelX, topY});
     m_mainLayer->addChild(bar, 2);
 
-    auto* line = hairline(m_panelW - S(1.0f), 255);
+    auto* line = hairline(m_panelW - S(1.0f), 255, kBorder);
     line->setPosition({m_panelX, topY});
     m_mainLayer->addChild(line, 3);
 
@@ -1796,7 +1798,7 @@ void MobileShell::buildTelemetry() {
     bar->setPosition({m_panelX, teleY});
     m_mainLayer->addChild(bar, 2);
 
-    auto* line = hairline(m_panelW - S(1.0f), 255);
+    auto* line = hairline(m_panelW - S(1.0f), 255, kBorder);
     line->setPosition({m_panelX, teleY + m_teleH - 1.0f});
     m_mainLayer->addChild(line, 3);
 
@@ -1878,7 +1880,7 @@ void MobileShell::refreshRail(bool animate) {
     if (m_statusBg) {
         float statusW = S(58.0f);
         float statusH = S(36.0f);
-        drawRoundRect(m_statusBg, statusW, statusH, S(10.0f), badge, 28, badge, 88, 1.0f);
+        drawRoundRect(m_statusBg, statusW, statusH, S(10.0f), badge, 38, badge, 130, 1.0f);
     }
     if (m_statusLbl) {
         m_statusLbl->setString(text.c_str());
@@ -1974,11 +1976,6 @@ void MobileShell::rebuildContent(bool animate) {
     m_contentHost->addChild(scroll, 1);
     m_scrollHost = scroll;
 
-    if (auto* bar = Scrollbar::create(scroll)) {
-        bar->setPosition({cw - 2.0f, ch * 0.5f});
-        m_contentHost->addChild(bar, 2);
-    }
-
     float padX = S(14.0f);
     float gridW = cw - padX * 2.0f;
     auto* grid = Grid::create(gridW);
@@ -1997,15 +1994,29 @@ void MobileShell::rebuildContent(bool animate) {
     }
     grid->finish();
 
-    auto* wrapper = cocos2d::CCNode::create();
-    wrapper->setAnchorPoint({0.0f, 1.0f});
-    wrapper->setContentSize({cw, grid->getContentSize().height + S(12.0f)});
-    grid->setPosition({padX, grid->getContentSize().height});
-    wrapper->addChild(grid, 1);
+    // Cocos2d-x puts y = 0 at the BOTTOM and grows upwards. The grid uses a
+    // top-left anchor, so it has to sit at (contentHeight - topPadding) inside the
+    // content layer and the layer itself has to be scrolled to its top. Leaving
+    // that to a list layout pushed the whole tab to the bottom / off-screen.
+    float gridH = grid->getContentSize().height;
+    float topPad = S(10.0f);
+    float bottomPad = S(16.0f);
+    float contentH = gridH + topPad + bottomPad;
+    float layerH = std::max(contentH, ch);
 
-    scroll->m_contentLayer->addChild(wrapper, 1);
-    scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(0.0f));
-    scroll->scrollToTop();
+    auto* layer = scroll->m_contentLayer;
+    layer->setAnchorPoint({0.0f, 0.0f});
+    layer->setContentSize({cw, layerH});
+    grid->setAnchorPoint({0.0f, 1.0f});
+    grid->setPosition({padX, layerH - topPad});
+    layer->addChild(grid, 1);
+    layer->setPosition({0.0f, ch - layerH});
+
+    // Built after the content height is final so the thumb reflects the real list.
+    if (auto* bar = Scrollbar::create(scroll)) {
+        bar->setPosition({cw - 2.0f, ch * 0.5f});
+        m_contentHost->addChild(bar, 2);
+    }
 
     if (animate) {
         cocos2d::CCPoint target = grid->getPosition();
@@ -2216,7 +2227,7 @@ cocos2d::CCNode* sheetHeader(float w, std::string const& title, std::function<vo
     node->addChild(lbl, 2);
 
     float btn = S(28.0f);
-    auto* closeBg = rounded(btn, btn, S(7.0f), {255, 255, 255}, 10, kBorder, 1.0f, 255);
+    auto* closeBg = rounded(btn, btn, S(7.0f), kCard, 255, kBorder, 1.0f, 255);
     closeBg->setPosition({w - S(10.0f) - btn, (h - btn) * 0.5f});
     if (auto* x = makeIcon("axis_ic_x.png"_spr, 14.0f, kDim)) {
         x->setPosition({btn * 0.5f, btn * 0.5f});
@@ -2315,63 +2326,37 @@ void MobileShell::openSheet(int kind) {
     host->addChild(scrim, 0);
     scrim->runAction(cocos2d::CCFadeTo::create(0.18f * animScale(), 166));
 
-    float sheetW = 0.0f;
-    float sheetH = 0.0f;
-    float sheetX = 0.0f;
-    float sheetY = 0.0f;
-    bool fromRight = false;
-    bool fromLeft = false;
-    bool fromTop = false;
+    // Every sheet is a right-hand slide-over, exactly like the prototype: never a
+    // centred modal and never a left drawer that covers the navigation rail.
+    float sheetW = std::min(S(300.0f), m_panelW - S(20.0f));
+    float sheetH = m_panelH - panelInset * 2.0f;
+    float sheetX = m_panelX + m_panelW - sheetW - panelInset;
+    float sheetY = m_panelY + panelInset;
 
-    if (kind == 1) {
-        sheetW = std::min(S(560.0f), m_panelW - S(24.0f));
-        sheetH = std::min(S(330.0f), m_panelH - S(20.0f));
-        sheetX = m_panelX + (m_panelW - sheetW) * 0.5f;
-        sheetY = m_panelY + m_panelH - sheetH - panelInset;
-        fromTop = true;
-    } else if (kind == 4) {
-        sheetW = std::min(S(295.0f), m_panelW - S(20.0f));
-        sheetH = m_panelH - panelInset * 2.0f;
-        sheetX = m_panelX + panelInset;
-        sheetY = m_panelY + panelInset;
-        fromLeft = true;
-    } else {
-        sheetW = std::min(S(300.0f), m_panelW - S(20.0f));
-        sheetH = m_panelH - panelInset * 2.0f;
-        sheetX = m_panelX + m_panelW - sheetW - panelInset;
-        sheetY = m_panelY + panelInset;
-        fromRight = true;
-    }
-
-    auto* sheet = rounded(sheetW, sheetH, S(14.0f), kSheet, 255,
-                          cocos2d::ccColor3B{50, 50, 64}, 1.0f, 255);
+    auto* sheet = rounded(sheetW, sheetH, S(14.0f), kSheet, 255, kBorder, 1.0f, 255);
     sheet->setPosition({sheetX, sheetY});
     host->addChild(sheet, 2);
 
     auto* gate = SheetGate::create(sheet, [this] { this->closeSheet(true); });
     host->addChild(gate, 1);
 
-    cocos2d::CCPoint start = {sheetX, sheetY};
-    if (fromRight) start.x += sheetW + S(20.0f);
-    if (fromLeft) start.x -= sheetW + S(20.0f);
-    if (fromTop) start.y += S(18.0f);
-    sheet->setPosition(start);
-    sheet->setScale(fromTop ? 0.95f : 1.0f);
+    sheet->setPosition({sheetX + sheetW + S(20.0f), sheetY});
     sheet->runAction(cocos2d::CCEaseBackOut::create(
         cocos2d::CCMoveTo::create(0.26f * animScale(), {sheetX, sheetY})));
-    if (fromTop) {
-        sheet->runAction(cocos2d::CCEaseBackOut::create(
-            cocos2d::CCScaleTo::create(0.24f * animScale(), 1.0f)));
-    }
 
     float bodyW = sheetW - S(24.0f);
     if (kind == 1) {
-        // ---- Search: input bar + filter chips + results ---------------------
-        float barH = S(48.0f);
+        // ---- Search: header + input bar + filter chips + results ------------
+        auto* header = sheetHeader(sheetW, "Search", [this] { this->closeSheet(true); });
+        header->setPosition({0.0f, sheetH - S(46.0f)});
+        sheet->addChild(header, 3);
+        float topY = sheetH - S(46.0f);
+
+        float barH = S(46.0f);
         auto* bar = cocos2d::CCNode::create();
         bar->setAnchorPoint({0.0f, 0.0f});
         bar->setContentSize({sheetW, barH});
-        bar->setPosition({0.0f, sheetH - barH});
+        bar->setPosition({0.0f, topY - barH});
         sheet->addChild(bar, 2);
 
         if (auto* glass = makeIcon("axis_ic_search.png"_spr, 16.0f, accentCol())) {
@@ -2379,7 +2364,7 @@ void MobileShell::openSheet(int kind) {
             bar->addChild(glass, 2);
         }
 
-        auto* input = TextInput::create(sheetW - S(76.0f), "Search module or category...");
+        auto* input = TextInput::create(sheetW - S(76.0f), "Search modules, options...");
         if (input) {
             input->setScale(0.58f);
             input->setAnchorPoint({0.0f, 0.5f});
@@ -2393,16 +2378,15 @@ void MobileShell::openSheet(int kind) {
                 m_query = text;
                 if (auto scroll = m_searchScroll.lock()) {
                     fillSearch(scroll->m_contentLayer, bodyWCapture);
-                    scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(S(3.0f)));
                     scroll->scrollToTop();
                 }
             });
         }
 
         float clearSize = S(28.0f);
-        auto* clearBg = rounded(clearSize, clearSize, S(7.0f), {255, 255, 255}, 10, kBorder, 1.0f, 255);
+        auto* clearBg = rounded(clearSize, clearSize, S(7.0f), kCard, 255, kBorder, 1.0f, 255);
         clearBg->setPosition({sheetW - S(10.0f) - clearSize, (barH - clearSize) * 0.5f});
-        if (auto* x = makeIcon("axis_ic_x.png"_spr, 13.0f, kDim)) {
+        if (auto* x = makeIcon("axis_ic_x.png"_spr, 13.0f, kText)) {
             x->setPosition({clearSize * 0.5f, clearSize * 0.5f});
             clearBg->addChild(x, 2);
         }
@@ -2418,7 +2402,6 @@ void MobileShell::openSheet(int kind) {
             if (auto inputRef = m_searchInput.lock()) inputRef->setString("");
             if (auto scroll = m_searchScroll.lock()) {
                 fillSearch(scroll->m_contentLayer, scroll->getContentSize().width);
-                scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(S(3.0f)));
                 scroll->scrollToTop();
             }
         });
@@ -2436,7 +2419,7 @@ void MobileShell::openSheet(int kind) {
         auto* chips = CCMenu::create();
         chips->setAnchorPoint({0.0f, 0.0f});
         chips->setContentSize({sheetW, chipsH});
-        chips->setPosition({0.0f, sheetH - barH - chipsH});
+        chips->setPosition({0.0f, topY - barH - chipsH});
         sheet->addChild(chips, 2);
 
         struct FilterDef { char const* label; int value; };
@@ -2450,8 +2433,8 @@ void MobileShell::openSheet(int kind) {
             if (cx + chipW > sheetW - S(8.0f)) break;
             bool active = m_filter == f.value;
             auto* bg = rounded(chipW, S(28.0f), S(14.0f),
-                               active ? accentCol() : kCard, active ? 36 : 255,
-                               active ? accentCol() : kBorder, 1.0f, active ? 120 : 255);
+                               active ? accentCol() : kCard, active ? 38 : 255,
+                               active ? accentCol() : kBorder, 1.0f, active ? 165 : 255);
             bg->setPosition({cx, (chipsH - S(28.0f)) * 0.5f});
             lbl->setPosition({S(10.0f), S(14.0f)});
             lbl->setColor(active ? accentCol() : kDim);
@@ -2465,7 +2448,6 @@ void MobileShell::openSheet(int kind) {
                 m_filter = value;
                 if (auto scroll = m_searchScroll.lock()) {
                     fillSearch(scroll->m_contentLayer, scroll->getContentSize().width);
-                    scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(S(3.0f)));
                     scroll->scrollToTop();
                 }
                 m_sheetKind = -1;
@@ -2478,7 +2460,7 @@ void MobileShell::openSheet(int kind) {
         }
 
         // Results
-        float bodyH = sheetH - barH - chipsH;
+        float bodyH = topY - barH - chipsH;
         auto* scroll = ScrollLayer::create({sheetW, bodyH});
         scroll->setAnchorPoint({0.0f, 0.0f});
         scroll->setPosition({0.0f, 0.0f});
@@ -2487,7 +2469,6 @@ void MobileShell::openSheet(int kind) {
         sheet->addChild(scroll, 2);
         m_searchScroll = geode::WeakRef<ScrollLayer>(scroll);
         fillSearch(scroll->m_contentLayer, bodyW);
-        scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(S(3.0f)));
         scroll->scrollToTop();
     } else {
         char const* title = kind == 2 ? "Quick Theme" : kind == 3 ? "Profiles" : "Active Modules";
@@ -2507,7 +2488,6 @@ void MobileShell::openSheet(int kind) {
         if (kind == 2) fillTheme(body, bodyW);
         else if (kind == 3) fillProfiles(body, bodyW);
         else fillActive(body, bodyW);
-        body->setLayout(ScrollLayer::createDefaultListLayout(S(6.0f)));
         scroll->scrollToTop();
     }
 
@@ -2553,7 +2533,6 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
 
     int shown = 0;
     for (auto const& entry : catalog()) {
-        if (shown >= 20) break;
         if (m_filter == 1 && !Config::get().getBool(entry.key, false)) continue;
         if (m_filter >= 2) {
             int tab = m_filter - 1;
@@ -2645,7 +2624,16 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
         y = S(60.0f);
     }
 
-    stack->setContentSize({w, y + S(8.0f)});
+    // Anchor the stack to the TOP of the content layer: with a top-left anchored
+    // node every row is laid out downwards from here (Cocos y grows upwards).
+    float viewH = 0.0f;
+    if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
+        viewH = scroll->getContentSize().height;
+    }
+    float layerH = std::max(y + S(12.0f), viewH);
+    body->setContentSize({w, layerH});
+    stack->setAnchorPoint({0.0f, 1.0f});
+    stack->setPosition({0.0f, layerH});
     body->addChild(stack, 1);
 }
 
@@ -2735,7 +2723,16 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
         }, 0
     }}, S(8.0f)), S(44.0f), S(0.0f));
 
-    stack->setContentSize({w, y + S(8.0f)});
+    // Anchor the stack to the TOP of the content layer: with a top-left anchored
+    // node every row is laid out downwards from here (Cocos y grows upwards).
+    float viewH = 0.0f;
+    if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
+        viewH = scroll->getContentSize().height;
+    }
+    float layerH = std::max(y + S(12.0f), viewH);
+    body->setContentSize({w, layerH});
+    stack->setAnchorPoint({0.0f, 1.0f});
+    stack->setPosition({0.0f, layerH});
     body->addChild(stack, 1);
 }
 
@@ -2805,7 +2802,14 @@ void MobileShell::fillProfiles(cocos2d::CCNode* body, float w) {
     stack->addChild(note, 1);
     y += S(30.0f);
 
-    stack->setContentSize({w, y});
+    float viewH = 0.0f;
+    if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
+        viewH = scroll->getContentSize().height;
+    }
+    float layerH = std::max(y + S(12.0f), viewH);
+    body->setContentSize({w, layerH});
+    stack->setAnchorPoint({0.0f, 1.0f});
+    stack->setPosition({0.0f, layerH});
     body->addChild(stack, 1);
 }
 
@@ -2825,11 +2829,9 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
         y += h + S(2.0f);
     };
 
-    addRow(rowToggle(bw, "Safe Mode", "cheat_safety.safe_mode", "Blocks progress saving"), S(44.0f));
-
+    // Every module that is actually on right now, with a live switch on each row.
     int shown = 0;
     for (auto const& entry : catalog()) {
-        if (shown >= 12) break;
         if (!Config::get().getBool(entry.key, false)) continue;
         addRow(rowToggle(bw, entry.label, entry.key, entry.desc), S(44.0f));
         ++shown;
@@ -2862,7 +2864,16 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
     }}, S(10.0f));
     addRow(offAll, S(46.0f));
 
-    stack->setContentSize({w, y + S(8.0f)});
+    // Anchor the stack to the TOP of the content layer: with a top-left anchored
+    // node every row is laid out downwards from here (Cocos y grows upwards).
+    float viewH = 0.0f;
+    if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
+        viewH = scroll->getContentSize().height;
+    }
+    float layerH = std::max(y + S(12.0f), viewH);
+    body->setContentSize({w, layerH});
+    stack->setAnchorPoint({0.0f, 1.0f});
+    stack->setPosition({0.0f, layerH});
     body->addChild(stack, 1);
 }
 

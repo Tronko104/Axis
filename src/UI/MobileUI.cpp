@@ -4048,23 +4048,35 @@ public:
         holder->setCascadeOpacityEnabled(true);
         float half = kFabSize * 0.5f;
 
+        // Soft halo, kept tight so it reads as a glow instead of a second plate.
         auto* glow = cocos2d::CCDrawNode::create();
         glow->setAnchorPoint({0.0f, 0.0f});
-        glow->setPosition({-half - 6.0f, -half - 6.0f});
-        fabPaint(glow, kFabSize + 12.0f, kFabSize + 12.0f, 20.0f, acc, 26, acc, 0, 0.0f);
+        glow->setPosition({-half - 4.0f, -half - 4.0f});
+        fabPaint(glow, kFabSize + 8.0f, kFabSize + 8.0f, 18.0f, acc, 20, acc, 0, 0.0f);
         holder->addChild(glow, 1);
 
+        // One single dark rounded square with a thin accent border.
         auto* shell = cocos2d::CCDrawNode::create();
         shell->setAnchorPoint({0.0f, 0.0f});
         shell->setPosition({-half, -half});
         fabPaint(shell, kFabSize, kFabSize, kFabSize * 0.3f,
-                 {16, 16, 20}, 255, acc, 176, 1.6f);
+                 {17, 17, 20}, 255, acc, 210, 1.4f);
         holder->addChild(shell, 2);
 
-        if (auto* logo = makeIconSprite("axis_ic_logo.png"_spr, 27.0f, acc)) {
-            logo->setPosition({0.0f, 0.0f});
-            holder->addChild(logo, 3);
-        }
+        // The A mark is drawn as vectors: using the square logo texture inside the
+        // button left a second rounded silhouette visible behind the glyph.
+        auto* mark = cocos2d::CCDrawNode::create();
+        mark->setAnchorPoint({0.0f, 0.0f});
+        mark->setContentSize({kFabSize, kFabSize});
+        mark->setPosition({-half, -half});
+        cocos2d::ccColor4F ink = ccc4f(acc.r / 255.0f, acc.g / 255.0f, acc.b / 255.0f, 1.0f);
+        float apexY = 12.0f;
+        float footY = -12.0f;
+        float spread = 9.0f;
+        mark->drawSegment({half, half + apexY}, {half - spread, half + footY}, 2.2f, ink);
+        mark->drawSegment({half, half + apexY}, {half + spread, half + footY}, 2.2f, ink);
+        mark->drawSegment({half - spread * 0.62f, half - 2.0f}, {half + spread * 0.62f, half - 2.0f}, 2.0f, ink);
+        holder->addChild(mark, 3);
 
         auto* dot = cocos2d::CCDrawNode::create();
         dot->setAnchorPoint({0.0f, 0.0f});
