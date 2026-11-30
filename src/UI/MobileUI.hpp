@@ -26,4 +26,7 @@ public:
     void refreshFloatingButton();
 };
 
+// Screen-space centre and visual size of the floating Axis button.
+bool getFloatingButtonFrame(cocos2d::CCPoint& outPos, float& outSize);
+
 } // namespace axis::ui

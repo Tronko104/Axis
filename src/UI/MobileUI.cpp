@@ -3093,7 +3093,7 @@ void openHackOptionsPopupImpl(std::string const& key, std::string const& title) 
     }
 
     if (!builder) {
-        hacks::showQuickToast("Nessuna opzione extra per questo modulo", hacks::ToastIcon::Info, 0.8f);
+        hacks::showQuickToast("No extra options for this module", hacks::ToastIcon::Info, 0.8f);
         return;
     }
     if (auto* pop = AxisMobileOptionsPopup::create(title, builder)) {
@@ -3963,66 +3963,51 @@ public:
 #endif
     }
 
+    // Screen-space centre + visual size of the FAB (used by the shell morph).
+    static bool frame(cocos2d::CCPoint& pos, float& size) {
+        if (!s_instance) return false;
+        pos = s_instance->getPosition();
+        size = kBase * s_instance->m_scale;
+        return true;
+    }
+
     bool init() override {
         if (!CCNodeRGBA::init()) return false;
         this->setID("axis-floating-ball"_spr);
         this->setZOrder(10000);
 
-        if (!rebuildSprite()) return false;
+        buildVisuals();
+        this->setCascadeOpacityEnabled(true);
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        float sx = std::clamp(Config::get().getFloat("home.floating_button.x", 32.0f), 18.0f, std::max(24.0f, winSize.width - 18.0f));
-        float sy = std::clamp(Config::get().getFloat("home.floating_button.y", winSize.height * 0.5f), 18.0f, std::max(24.0f, winSize.height - 18.0f));
+        float half = kBase * 0.5f;
+        float sx = std::clamp(Config::get().getFloat("home.floating_button.x", 32.0f),
+                              half + 8.0f, std::max(half + 12.0f, winSize.width - half - 8.0f));
+        float sy = std::clamp(Config::get().getFloat("home.floating_button.y", winSize.height * 0.5f),
+                              half + 8.0f, std::max(half + 12.0f, winSize.height - half - 8.0f));
         m_targetPos = CCPoint{sx, sy};
         this->setPosition(m_targetPos);
+        this->setOpacity(255);
 
         refreshStyle();
         this->scheduleUpdate();
         return true;
     }
 
-    bool rebuildSprite() {
-        int wantShape = std::clamp(Config::get().getInt("home.floating_button.shape", 0), 0, 5);
-        if (m_sprite && m_loadedShape == wantShape) return true;
-
-        if (m_sprite) {
-            m_sprite->removeFromParent();
-            m_sprite = nullptr;
-        }
-        m_loadedShape = wantShape;
-
-        m_sprite = CCSprite::create(getFloatingLogoSpriteName(wantShape));
-        if (m_sprite) {
-            auto sz = m_sprite->getContentSize();
-            float maxDim = std::max(sz.width, sz.height);
-            m_baseScale = (maxDim > 0.01f) ? (40.0f / maxDim) : 1.0f;
-        } else {
-            auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
-            m_sprite = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
-            m_baseScale = 1.0f;
-        }
-        if (!m_sprite) return false;
-        m_sprite->setID("axis-floating-ball-sprite");
-        this->addChild(m_sprite);
-        return true;
-    }
-
     void refreshStyle() {
-        rebuildSprite();
         auto& cfg = Config::get();
-        m_scale = std::clamp(cfg.getFloat("home.floating_button.scale", 0.85f), 0.5f, 1.5f);
-        m_idleOpacity = std::clamp(cfg.getFloat("home.floating_button.opacity", 1.0f), 0.10f, 1.0f);
+        m_scale = std::clamp(cfg.getFloat("home.floating_button.scale", 0.95f), 0.5f, 1.5f);
+        m_idleOpacity = std::clamp(cfg.getFloat("home.floating_button.opacity", 0.55f), 0.25f, 1.0f);
+        this->setScale(m_scale);
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        m_targetPos.x = std::clamp(cfg.getFloat("home.floating_button.x", m_targetPos.x), 18.0f, std::max(24.0f, winSize.width - 18.0f));
-        m_targetPos.y = std::clamp(cfg.getFloat("home.floating_button.y", m_targetPos.y), 18.0f, std::max(24.0f, winSize.height - 18.0f));
+        float half = kBase * s_halfRatio * m_scale;
+        m_targetPos.x = std::clamp(cfg.getFloat("home.floating_button.x", m_targetPos.x),
+                                   half + 8.0f, std::max(half + 12.0f, winSize.width - half - 8.0f));
+        m_targetPos.y = std::clamp(cfg.getFloat("home.floating_button.y", m_targetPos.y),
+                                   half + 8.0f, std::max(half + 12.0f, winSize.height - half - 8.0f));
 
-        if (m_sprite) {
-            m_sprite->setScale(m_baseScale * m_scale);
-            if (!m_isTouching) {
-                m_sprite->setOpacity(static_cast<GLubyte>(m_idleOpacity * 255.0f));
-            }
-        }
+        paintShell();
     }
 
     bool shouldShow() const {
@@ -4054,7 +4039,7 @@ public:
     void update(float) override {
         bool vis = shouldShow() && !isAnyMenuOpen();
         this->setVisible(vis);
-        if (!vis || !m_sprite) return;
+        if (!vis) return;
 
         float dt = std::clamp(CCDirector::sharedDirector()->getActualDeltaTime(), 0.0f, 0.1f);
         bool smooth = Config::get().getBool("home.floating_button.smooth_move", true);
@@ -4076,23 +4061,33 @@ public:
             std::clamp(p.x, 16.0f, std::max(20.0f, winSize.width - 16.0f)),
             std::clamp(p.y, 16.0f, std::max(20.0f, winSize.height - 16.0f))
         });
+
+        // Idle opacity after ~2s without interaction (prototype .axis-fab.idle)
+        m_idleTimer += dt;
+        GLubyte target = 255;
+        if (!m_isTouching && !m_isDragging && m_idleTimer > 2.0f) {
+            target = static_cast<GLubyte>(m_idleOpacity * 255.0f);
+        }
+        int cur = this->getOpacity();
+        int next = cur + std::clamp(static_cast<int>(target) - cur, -10, 10);
+        this->setOpacity(static_cast<GLubyte>(std::clamp(next, 0, 255)));
     }
 
     bool handleTouchBegan(CCTouch* touch) {
-        if (!touch || !shouldShow() || isAnyMenuOpen() || !m_sprite) return false;
+        if (!touch || !shouldShow() || isAnyMenuOpen()) return false;
         CCPoint loc = touch->getLocation();
-        float radius = 26.0f * m_scale;
+        float radius = (kBase * 0.5f + 6.0f) * m_scale;
         if (ccpDistance(loc, this->getPosition()) > radius) {
             return false;
         }
 
         m_isTouching = true;
         m_isDragging = false;
+        m_lockedWarned = false;
+        m_idleTimer = 0.0f;
         m_touchStart = loc;
-
-        m_sprite->stopAllActions();
-        m_sprite->runAction(CCScaleTo::create(0.08f, m_baseScale * m_scale * 0.88f));
-        m_sprite->runAction(CCFadeTo::create(0.10f, 255));
+        this->setOpacity(255);
+        this->runAction(CCEaseBackOut::create(CCScaleTo::create(0.10f, m_scale * 0.92f)));
         return true;
     }
 
@@ -4100,15 +4095,31 @@ public:
         if (!m_isTouching || !touch) return false;
         CCPoint loc = touch->getLocation();
         bool allowDrag = Config::get().getBool("home.floating_button.allow_drag", true);
+        bool locked = Config::get().getBool("home.floating_button.locked", false);
 
-        if (!m_isDragging && allowDrag && ccpDistance(loc, m_touchStart) > 8.0f) {
+        if (!m_isDragging && ccpDistance(loc, m_touchStart) > 7.0f) {
+            if (!allowDrag || locked) {
+                if (!m_lockedWarned) {
+                    m_lockedWarned = true;
+                    this->runAction(CCSequence::create(
+                        CCMoveBy::create(0.05f, {3.0f, 0.0f}),
+                        CCMoveBy::create(0.08f, {-6.0f, 0.0f}),
+                        CCMoveBy::create(0.05f, {3.0f, 0.0f}),
+                        nullptr));
+                    hacks::showQuickToast("FAB position locked", hacks::ToastIcon::Warning, 0.8f);
+                }
+                return true;
+            }
             m_isDragging = true;
+            this->runAction(CCEaseBackOut::create(CCScaleTo::create(0.12f, m_scale * 1.08f)));
         }
 
         if (m_isDragging) {
             auto winSize = CCDirector::sharedDirector()->getWinSize();
-            m_targetPos.x = std::clamp(loc.x, 16.0f, std::max(20.0f, winSize.width - 16.0f));
-            m_targetPos.y = std::clamp(loc.y, 16.0f, std::max(20.0f, winSize.height - 16.0f));
+            float half = kBase * 0.5f * m_scale;
+            m_targetPos.x = std::clamp(loc.x, half + 8.0f, std::max(half + 12.0f, winSize.width - half - 8.0f));
+            m_targetPos.y = std::clamp(loc.y, half + 8.0f, std::max(half + 12.0f, winSize.height - half - 8.0f));
+            this->setPosition(m_targetPos);
             return true;
         }
         return true;
@@ -4119,14 +4130,19 @@ public:
         bool wasDrag = m_isDragging;
         m_isTouching = false;
         m_isDragging = false;
+        m_idleTimer = 0.0f;
 
-        if (m_sprite) {
-            m_sprite->stopAllActions();
-            m_sprite->runAction(CCEaseBackOut::create(CCScaleTo::create(0.28f, m_baseScale * m_scale)));
-            m_sprite->runAction(CCFadeTo::create(0.25f, static_cast<GLubyte>(m_idleOpacity * 255.0f)));
-        }
+        this->runAction(CCEaseBackOut::create(CCScaleTo::create(0.24f, m_scale)));
 
         if (wasDrag) {
+            auto winSize = CCDirector::sharedDirector()->getWinSize();
+            if (Config::get().getBool("home.floating_button.snap_to_edge", true)) {
+                float half = kBase * 0.5f * m_scale;
+                float pad = 12.0f;
+                m_targetPos.x = (m_targetPos.x < winSize.width * 0.5f)
+                    ? half + pad
+                    : winSize.width - half - pad;
+            }
             Config::get().setFloat("home.floating_button.x", m_targetPos.x);
             Config::get().setFloat("home.floating_button.y", m_targetPos.y);
             Config::get().markDirty();
@@ -4138,15 +4154,99 @@ public:
 
 private:
     static inline AxisFloatingBall* s_instance = nullptr;
-    CCSprite* m_sprite = nullptr;
+    static constexpr float kBase = 52.0f;
+    static constexpr float s_halfRatio = 0.5f;
+
+    cocos2d::CCDrawNode* m_glow = nullptr;
+    cocos2d::CCDrawNode* m_shell = nullptr;
+    cocos2d::CCDrawNode* m_dot = nullptr;
+    cocos2d::CCSprite* m_logo = nullptr;
     CCPoint m_targetPos{32.0f, 160.0f};
     CCPoint m_touchStart{};
-    int m_loadedShape = -1;
-    float m_baseScale = 1.0f;
-    float m_scale = 0.85f;
-    float m_idleOpacity = 1.0f;
+    float m_scale = 0.95f;
+    float m_idleOpacity = 0.55f;
+    float m_idleTimer = 0.0f;
     bool m_isTouching = false;
     bool m_isDragging = false;
+    bool m_lockedWarned = false;
+
+    static void paint(cocos2d::CCDrawNode* node, float w, float h, float radius,
+                      cocos2d::ccColor3B fill, GLubyte fillA,
+                      cocos2d::ccColor3B border, GLubyte borderA, float borderW) {
+        if (!node) return;
+        node->clear();
+        node->setContentSize({w, h});
+        float r = std::clamp(radius, 0.0f, std::min(w, h) * 0.5f);
+        std::vector<cocos2d::CCPoint> pts;
+        auto arc = [&pts](float cx, float cy, float rr, float a0, float a1) {
+            constexpr int seg = 5;
+            for (int i = 0; i <= seg; ++i) {
+                float a = a0 + (a1 - a0) * (static_cast<float>(i) / seg);
+                pts.push_back({cx + std::cos(a) * rr, cy + std::sin(a) * rr});
+            }
+        };
+        arc(r, r, r, static_cast<float>(M_PI), static_cast<float>(M_PI) * 1.5f);
+        arc(w - r, r, r, static_cast<float>(M_PI) * 1.5f, static_cast<float>(M_PI) * 2.0f);
+        arc(w - r, h - r, r, 0.0f, static_cast<float>(M_PI) * 0.5f);
+        arc(r, h - r, r, static_cast<float>(M_PI) * 0.5f, static_cast<float>(M_PI));
+        node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+                          ccc4f(fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, fillA / 255.0f),
+                          borderW,
+                          ccc4f(border.r / 255.0f, border.g / 255.0f, border.b / 255.0f, borderA / 255.0f));
+    }
+
+    static cocos2d::ccColor3B accentColor() {
+        auto c = Config::get().getColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
+        return {
+            static_cast<GLubyte>(std::clamp(c[0], 0.0f, 1.0f) * 255.0f),
+            static_cast<GLubyte>(std::clamp(c[1], 0.0f, 1.0f) * 255.0f),
+            static_cast<GLubyte>(std::clamp(c[2], 0.0f, 1.0f) * 255.0f)
+        };
+    }
+
+    void buildVisuals() {
+        float half = kBase * 0.5f;
+        m_glow = cocos2d::CCDrawNode::create();
+        m_glow->setAnchorPoint({0.0f, 0.0f});
+        m_glow->setPosition({-half - 6.0f, -half - 6.0f});
+        this->addChild(m_glow, 1);
+
+        m_shell = cocos2d::CCDrawNode::create();
+        m_shell->setAnchorPoint({0.0f, 0.0f});
+        m_shell->setPosition({-half, -half});
+        this->addChild(m_shell, 2);
+
+        m_logo = makeIconSprite("axis_ic_logo.png"_spr, 27.0f, accentColor());
+        if (m_logo) {
+            m_logo->setPosition({0.0f, 0.0f});
+            this->addChild(m_logo, 3);
+        }
+
+        m_dot = cocos2d::CCDrawNode::create();
+        m_dot->setAnchorPoint({0.0f, 0.0f});
+        this->addChild(m_dot, 4);
+    }
+
+    void paintShell() {
+        auto acc = accentColor();
+        paint(m_glow, kBase + 12.0f, kBase + 12.0f, 20.0f, acc, 26, acc, 0, 0.0f);
+        paint(m_shell, kBase, kBase, kBase * 0.3f, {16, 16, 20}, 255, acc, 176, 1.6f);
+
+        if (m_logo) {
+            m_logo->setColor(acc);
+        }
+
+        auto active = Config::get().getActiveCheatNames();
+        bool safe = Config::get().isSafeModeActive();
+        cocos2d::ccColor3B dot = active.empty()
+            ? cocos2d::ccColor3B{0, 230, 118}
+            : (safe ? cocos2d::ccColor3B{255, 171, 0} : cocos2d::ccColor3B{255, 59, 92});
+        if (m_dot) {
+            float d = 10.0f;
+            m_dot->setPosition({kBase * 0.5f - d * 0.35f, kBase * 0.5f - d * 0.35f});
+            paint(m_dot, d, d, d * 0.5f, dot, 255, {10, 10, 12}, 255, 2.0f);
+        }
+    }
 };
 
 #ifdef GEODE_IS_MOBILE
@@ -4377,6 +4477,10 @@ void MobileUI::toggle() {
 
 bool MobileUI::isOpen() const {
     return isMobileShellOpen();
+}
+
+bool getFloatingButtonFrame(cocos2d::CCPoint& outPos, float& outSize) {
+    return AxisFloatingBall::frame(outPos, outSize);
 }
 
 void MobileUI::openXdBotPopup() {
