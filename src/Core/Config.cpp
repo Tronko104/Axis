@@ -854,6 +854,18 @@ std::vector<std::string> Config::getActiveCheatNames() const {
     return res;
 }
 
+std::vector<Config::ActiveModule> Config::getActiveModuleKeys() const {
+    std::vector<ActiveModule> res;
+    for (auto const& [key, entry] : m_cheatKeys) {
+        if (!getBool(key, false)) continue;
+        res.push_back({key, entry.displayName});
+    }
+    std::sort(res.begin(), res.end(), [](ActiveModule const& a, ActiveModule const& b) {
+        return a.displayName < b.displayName;
+    });
+    return res;
+}
+
 std::vector<Config::FavoriteEntry> const& Config::getFavorites() const {
     auto it = m_strings.find("home.favorites");
     std::string const& src = (it != m_strings.end()) ? it->second : std::string();

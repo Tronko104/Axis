@@ -181,6 +181,14 @@ public:
     void disableAllFlaggedCheats();
     std::vector<std::string> getActiveCheatNames() const;
 
+    // Every registered module that is currently enabled, with its key and display
+    // name. The mobile Active Modules sheet needs the key to toggle it off.
+    struct ActiveModule {
+        std::string key;
+        std::string displayName;
+    };
+    std::vector<ActiveModule> getActiveModuleKeys() const;
+
     // Favorites (ordered, persisted in "home.favorites" as "key|label;key|label")
     struct FavoriteEntry {
         std::string key;

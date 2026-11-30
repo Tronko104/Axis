@@ -207,8 +207,9 @@ cocos2d::CCDrawNode* rounded(float w, float h, float radius, cocos2d::ccColor3B 
     return node;
 }
 
-cocos2d::CCDrawNode* hairline(float w, GLubyte a = 18,
-                             cocos2d::ccColor3B col = {255, 255, 255}) {
+// Every divider/border in the shell is the #2A2A30 token, never white.
+cocos2d::CCDrawNode* hairline(float w, GLubyte a = 255,
+                             cocos2d::ccColor3B col = kBorder) {
     auto* node = cocos2d::CCDrawNode::create();
     node->setAnchorPoint({0.0f, 0.0f});
     node->setContentSize({w, 1.0f});
@@ -484,7 +485,7 @@ public:
 
         if (m_pill) {
             float pw = labelW(m_pill) + S(14.0f);
-            auto* pillBg = rounded(pw, S(16.0f), S(6.0f), {255, 255, 255}, 14, kBorder, 1.0f, 120);
+            auto* pillBg = rounded(pw, S(16.0f), S(6.0f), kInset, 255, kBorder, 1.0f, 255);
             pillBg->setPosition({m_w - S(13.0f) - pw, headerTop - S(16.0f)});
             this->addChild(pillBg, 2);
             m_pill->setPosition({m_w - S(13.0f) - pw + S(7.0f), headerTop - S(8.0f)});
@@ -631,7 +632,9 @@ protected:
 // 44px toggle row: label + optional MOD tag + description + gear + switch.
 cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const& key,
                            std::string const& desc = "", bool modTag = false,
-                           bool gear = false, std::function<void()> onGear = nullptr) {
+                           bool gear = false, std::function<void()> onGear = nullptr,
+                           std::function<bool()> getState = nullptr,
+                           std::function<void(bool)> setState = nullptr) {
     float h = S(44.0f);
     auto* row = cocos2d::CCNode::create();
     row->setAnchorPoint({0.0f, 0.0f});
@@ -640,7 +643,8 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
     float swW = S(44.0f);
     float gearW = gear ? S(32.0f) + S(8.0f) : 0.0f;
     float textW = std::max(S(40.0f), w - swW - gearW - S(10.0f));
-    bool state = Config::get().getBool(key, false);
+    // Non-boolean module states (e.g. replay.state) provide their own accessors.
+    bool state = getState ? getState() : Config::get().getBool(key, false);
 
     auto* name = mkLabel(label, 12.5f, kText, Weight::Medium, textW - (modTag ? S(32.0f) : 0.0f));
     name->setPosition({0.0f, desc.empty() ? h * 0.5f : h - S(15.0f)});
@@ -669,8 +673,9 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
 
     auto* hit = cocos2d::CCNode::create();
     hit->setContentSize({textW, h});
-    auto* item = CCMenuItemExt::createSpriteExtra(hit, [key](CCObject*) {
-        applyBool(key, !Config::get().getBool(key, false));
+    auto* item = CCMenuItemExt::createSpriteExtra(hit, [key, getState, setState](CCObject*) {
+        bool nv = getState ? !getState() : !Config::get().getBool(key, false);
+        if (setState) setState(nv); else applyBool(key, nv);
         syncVisuals();
     });
     item->m_scaleMultiplier = 1.0f;
@@ -684,10 +689,10 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
         row->addChild(sw, 3);
         auto* swHit = cocos2d::CCNode::create();
         swHit->setContentSize({swW, swW});
-        auto* swItem = CCMenuItemExt::createSpriteExtra(swHit, [key, sw](CCObject*) {
-            bool nv = !Config::get().getBool(key, false);
-            applyBool(key, nv);
+        auto* swItem = CCMenuItemExt::createSpriteExtra(swHit, [key, sw, getState, setState](CCObject*) {
+            bool nv = getState ? !getState() : !Config::get().getBool(key, false);
             if (sw) sw->setOn(nv, true);
+            if (setState) setState(nv); else applyBool(key, nv);
             syncVisuals();
         });
         swItem->m_scaleMultiplier = 1.0f;
@@ -696,7 +701,7 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
     }
 
     if (gear) {
-        auto* gearBg = rounded(S(32.0f), S(32.0f), S(8.0f), {255, 255, 255}, 9, {255, 255, 255}, 0.0f, 0);
+        auto* gearBg = rounded(S(32.0f), S(32.0f), S(8.0f), kCard, 255, kBorder, 1.0f, 255);
         if (auto* gearIcon = makeIcon("axis_ic_settings.png"_spr, 15.0f, kDim)) {
             gearBg->addChildAtPosition(gearIcon, Anchor::Center);
         }
@@ -710,7 +715,7 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
     }
 
     row->addChild(menu, 4);
-    auto* line = hairline(w, 12);
+    auto* line = hairline(w);
     line->setPosition({0.0f, 0.0f});
     row->addChild(line, 1);
     return row;
@@ -885,7 +890,7 @@ cocos2d::CCNode* rowBind(float w, std::string const& label, std::string const& k
     keyLbl->setPosition({w - pw * 0.5f, h * 0.5f});
     node->addChild(keyLbl, 2);
 
-    auto* line = hairline(w, 12);
+    auto* line = hairline(w);
     line->setPosition({0.0f, 0.0f});
     node->addChild(line, 1);
     return node;
@@ -1136,11 +1141,12 @@ protected:
 
         float pw = m_btnW;
         float ph = m_h - S(6.0f);
+        // Selection pill sits at z 2, under the labels (z 3): it never covers text.
         drawRoundRect(m_pill, pw, ph, S(7.0f),
-                      kind == 0 ? cocos2d::ccColor3B{255, 255, 255} : (kind == 1 ? kDanger : accentCol()),
-                      kind == 0 ? 22 : 40,
-                      kind == 0 ? cocos2d::ccColor3B{255, 255, 255} : (kind == 1 ? kDanger : accentCol()),
-                      kind == 0 ? 40 : 115, 1.0f);
+                      kind == 0 ? kHover : (kind == 1 ? kDanger : accentCol()),
+                      kind == 0 ? 255 : 44,
+                      kind == 0 ? kBorder : (kind == 1 ? kDanger : accentCol()),
+                      kind == 0 ? 255 : 130, 1.0f);
 
         cocos2d::CCPoint target{S(3.0f) + m_btnW * static_cast<float>(m_active), S(3.0f)};
         m_pill->stopAllActions();
@@ -1489,6 +1495,7 @@ protected:
     float m_teleAccum = 0.0f;
 
     cocos2d::CCNode* m_sheetHost = nullptr;
+    cocos2d::CCNode* m_sheetPanel = nullptr;
     int m_sheetKind = 0;
     int m_filter = 0;
     std::string m_query;
@@ -2011,6 +2018,7 @@ void MobileShell::rebuildContent(bool animate) {
     grid->setPosition({padX, layerH - topPad});
     layer->addChild(grid, 1);
     layer->setPosition({0.0f, ch - layerH});
+    scroll->scrollToTop();
 
     // Built after the content height is final so the thumb reflects the real list.
     if (auto* bar = Scrollbar::create(scroll)) {
@@ -2336,6 +2344,7 @@ void MobileShell::openSheet(int kind) {
     auto* sheet = rounded(sheetW, sheetH, S(14.0f), kSheet, 255, kBorder, 1.0f, 255);
     sheet->setPosition({sheetX, sheetY});
     host->addChild(sheet, 2);
+    m_sheetPanel = sheet;
 
     auto* gate = SheetGate::create(sheet, [this] { this->closeSheet(true); });
     host->addChild(gate, 1);
@@ -2384,9 +2393,10 @@ void MobileShell::openSheet(int kind) {
         }
 
         float clearSize = S(28.0f);
-        auto* clearBg = rounded(clearSize, clearSize, S(7.0f), kCard, 255, kBorder, 1.0f, 255);
+        // Same treatment as the topbar close button: #18181C surface, #2A2A30 border.
+        auto* clearBg = rounded(clearSize, clearSize, S(9.0f), kCard, 255, kBorder, 1.0f, 255);
         clearBg->setPosition({sheetW - S(10.0f) - clearSize, (barH - clearSize) * 0.5f});
-        if (auto* x = makeIcon("axis_ic_x.png"_spr, 13.0f, kText)) {
+        if (auto* x = makeIcon("axis_ic_x.png"_spr, 13.0f, kDim)) {
             x->setPosition({clearSize * 0.5f, clearSize * 0.5f});
             clearBg->addChild(x, 2);
         }
@@ -2509,13 +2519,24 @@ void MobileShell::closeSheet(bool animated) {
     m_sheetKind = 0;
 
     auto* host = m_sheetHost;
+    auto* panel = m_sheetPanel;
     m_sheetHost = nullptr;
+    m_sheetPanel = nullptr;
     if (!animated) {
         host->removeFromParent();
         return;
     }
+    // Slide the sheet back out to the right, then drop the whole overlay.
+    if (panel) {
+        panel->stopAllActions();
+        panel->runAction(cocos2d::CCEaseIn::create(
+            cocos2d::CCMoveTo::create(0.18f * animScale(),
+                {panel->getPositionX() + panel->getContentSize().width + S(20.0f),
+                 panel->getPositionY()}), 1.5f));
+    }
     host->runAction(cocos2d::CCSequence::create(
-        cocos2d::CCFadeTo::create(0.14f * animScale(), 0),
+        cocos2d::CCDelayTime::create(0.14f * animScale()),
+        cocos2d::CCFadeTo::create(0.06f * animScale(), 0),
         cocos2d::CCRemoveSelf::create(),
         nullptr));
 }
@@ -2554,7 +2575,7 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
         row->addChild(name, 2);
 
         float pillW = S(42.0f);
-        auto* tabPill = rounded(pillW, S(15.0f), S(4.0f), {255, 255, 255}, 15, {255, 255, 255}, 0, 0);
+        auto* tabPill = rounded(pillW, S(15.0f), S(4.0f), accentCol(), 32, accentCol(), 96, 1.0f);
         tabPill->setPosition({S(10.0f) + labelW(name) + S(6.0f), rowH - S(23.0f)});
         row->addChild(tabPill, 1);
         auto const& defs = sections();
@@ -2606,7 +2627,7 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
         }
 
         row->addChild(menu, 3);
-        auto* line = hairline(rowW, 12);
+        auto* line = hairline(rowW);
         line->setPosition({0.0f, 0.0f});
         row->addChild(line, 1);
 
@@ -2761,8 +2782,8 @@ void MobileShell::fillProfiles(cocos2d::CCNode* body, float w) {
         bool active = Config::get().getBool("cheat_safety.safe_mode", false) && i == 0;
         auto* bg = rounded(bw, rowH, S(10.0f),
                            active ? accentCol() : kCard, active ? 28 : 255,
-                           active ? accentCol() : cocos2d::ccColor3B{255, 255, 255},
-                           1.0f, active ? 112 : 10);
+                           active ? accentCol() : kBorder,
+                           1.0f, active ? 112 : 255);
         row->addChild(bg, 1);
 
         auto* name = mkLabel(profiles[i].name, 12.5f, active ? accentCol() : kText, Weight::Bold,
@@ -2831,9 +2852,45 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
 
     // Every module that is actually on right now, with a live switch on each row.
     int shown = 0;
+
+    // replay.state is an int module, so the boolean catalog below never reports it.
+    if (botEnabled()) {
+        int mode = botMode();
+        addRow(rowToggle(bw, "Macro Playback", "replay.state",
+                         mode == 1 ? "Recording inputs" : "Playing back a macro",
+                         false, false, nullptr,
+                         [] { return botEnabled(); },
+                         [this](bool on) {
+                             if (!on) {
+                                 applyInt("replay.state", 0);
+                                 toast("Macro stopped", axis::hacks::ToastIcon::Warning);
+                             } else if (Config::get().getString("replay.filename", "").empty()) {
+                                 toast("No macro loaded", axis::hacks::ToastIcon::Warning);
+                                 return;
+                             } else {
+                                 applyInt("replay.state", 2);
+                                 toast("Macro playback", axis::hacks::ToastIcon::Info);
+                             }
+                             this->refreshChipsAndRail();
+                             this->rebuildContent(false);
+                         }), S(44.0f));
+        ++shown;
+    }
+
+    std::vector<std::string> listed;
     for (auto const& entry : catalog()) {
         if (!Config::get().getBool(entry.key, false)) continue;
         addRow(rowToggle(bw, entry.label, entry.key, entry.desc), S(44.0f));
+        listed.push_back(entry.key);
+        ++shown;
+    }
+
+    // Registered modules outside the curated catalog must still be listed and
+    // switchable, otherwise Active Modules would silently hide live hacks.
+    for (auto const& extra : Config::get().getActiveModuleKeys()) {
+        if (std::find(listed.begin(), listed.end(), extra.key) != listed.end()) continue;
+        addRow(rowToggle(bw, extra.displayName, extra.key, "Active module"), S(44.0f));
+        listed.push_back(extra.key);
         ++shown;
     }
 
@@ -2983,7 +3040,7 @@ namespace {
 cocos2d::CCNode* miniButton(std::string const& icon, std::function<void()> cb,
                             cocos2d::ccColor3B tint = kDim) {
     float size = S(30.0f);
-    auto* bg = rounded(size, size, S(7.0f), {255, 255, 255}, 11, {255, 255, 255}, 0.0f, 0);
+    auto* bg = rounded(size, size, S(7.0f), kCard, 255, kBorder, 1.0f, 255);
     if (auto* ic = makeIcon(icon, 13.0f, tint)) {
         ic->setPosition({size * 0.5f, size * 0.5f});
         bg->addChild(ic, 2);
@@ -3151,8 +3208,8 @@ void MobileShell::buildBot(Grid& grid) {
 
             auto* bg = rounded(rowW, rowH - S(4.0f), S(9.0f),
                                selected ? blend(kCard, accentCol(), 0.09f) : cocos2d::ccColor3B{18, 18, 23},
-                               255, selected ? accentCol() : cocos2d::ccColor3B{255, 255, 255},
-                               1.0f, selected ? 108 : 13);
+                               255, selected ? accentCol() : kBorder,
+                               1.0f, selected ? 108 : 255);
             bg->setPosition({0.0f, S(2.0f)});
             row->addChild(bg, 1);
 
