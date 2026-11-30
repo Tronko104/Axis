@@ -213,7 +213,7 @@ cocos2d::CCDrawNode* rounded(float w, float h, float radius, cocos2d::ccColor3B 
 // labels under the wrong row, switches outside their pill and taps landing next
 // to the button. Every menu entry in the shell goes through here so the node
 // anchor and the item anchor always agree.
-auto menuItem(cocos2d::CCNode* visual, std::function<void()> cb) {
+CCMenuItemSpriteExtra* menuItem(cocos2d::CCNode* visual, std::function<void()> cb) {
     if (!visual) return nullptr;
     visual->setAnchorPoint({0.5f, 0.5f});
     auto* item = CCMenuItemExt::createSpriteExtra(visual, [cb](CCObject*) {
