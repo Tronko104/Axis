@@ -3,11 +3,12 @@
 #include <string>
 
 // ============================================================================
-// Axis Mobile 1.1 — Android landscape shell (prototype-driven UI)
+// Axis Mobile — Android landscape shell
 // ----------------------------------------------------------------------------
-// Layout: flat #050506 stage, slim left navigation rail (9 sections), compact
-// topbar, two-column scrollable card grid, bottom telemetry bar and slide-over
-// sheets (search / theme / profiles / active modules).
+// Layout: near-black stage, slim icon rail with the 9 sections, title bar with
+// search and close, one full-width scrolling column of grouped cards, live
+// status bar at the bottom and centred overlays (search / theme / profiles /
+// active modules).
 //
 // The shell lives in MobileShell.cpp, everything else (floating ball, macro
 // studio, rich option popups, frame stepper overlay) stays in MobileUI.cpp.
