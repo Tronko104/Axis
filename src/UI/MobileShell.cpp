@@ -77,6 +77,10 @@ cocos2d::ccColor3B const kSuccess{42, 220, 126};
 cocos2d::ccColor3B const kWarn{255, 178, 44};
 cocos2d::ccColor3B const kDanger{255, 80, 112};
 
+// Rendered in the chrome (top strip and every sheet footer) so a stale .geode
+// with the same file name is obvious the moment the menu opens.
+char const* const kBuildTag = "1.4.0";
+
 inline cocos2d::ccColor4B c4(cocos2d::ccColor3B c, GLubyte a = 255) {
     return {c.r, c.g, c.b, a};
 }
@@ -495,6 +499,7 @@ public:
 
     float bodyW() const { return m_w - m_pad * 2.0f; }
     float height() const { return m_h; }
+    char const* label() const { return m_title.c_str(); }
 
     void toggle(std::string const& title, std::string const& desc, std::string const& key,
                 bool hasOptions = false, std::function<void()> onOptions = nullptr,
@@ -612,18 +617,18 @@ bool Card::initCard(float width, std::string const& title, std::string const& pi
                     std::string const& icon) {
     if (!cocos2d::CCNode::init()) return false;
     m_w = more(U(150.0f), width);
-    m_pad = U(14.0f);
+    m_pad = 0.0f;
     m_title = title;
     m_pill = pill;
     m_icon = icon;
-    m_headH = title.empty() ? U(10.0f) : U(40.0f);
+    m_headH = 0.0f;
     this->setContentSize({m_w, U(10.0f)});
     return true;
 }
 
 void Card::addSlot(cocos2d::CCNode* node, float h, float gap) {
     if (!node) return;
-    if (!m_slots.empty()) m_used += (gap < 0.0f ? U(6.0f) : gap);
+    if (!m_slots.empty()) m_used += (gap < 0.0f ? 0.0f : gap);
     m_slots.push_back({node, h, m_headH + m_used});
     m_used += h;
 }
@@ -631,43 +636,20 @@ void Card::addSlot(cocos2d::CCNode* node, float h, float gap) {
 void Card::finish() {
     if (m_done) return;
     m_done = true;
-    m_h = m_headH + m_used + U(12.0f);
+    m_h = m_headH + m_used;
     this->setContentSize({m_w, m_h});
 
-    if (auto* frame = framed(m_w, m_h, kCardBg, kCardEdge)) this->addChild(frame, 0);
-
-    if (!m_title.empty()) {
-        float cy = m_h - m_headH * 0.5f;
-        if (auto* ic = ico(m_icon, U(16.0f), accentCol())) {
-            ic->setPosition({m_pad + U(8.0f), cy});
-            this->addChild(ic, 2);
-        }
-        float titleX = m_pad + U(22.0f);
-        float pillW = 0.0f;
-        if (auto* p = txt(m_pill, U(10.0f), kDim, 1)) {
-            pillW = txtW(p) + U(16.0f);
-            float ph = U(20.0f);
-            auto* bg = ns(pillW, ph, kInsetBg);
-            if (bg) {
-                bg->setPosition({m_w - m_pad - pillW, cy - ph * 0.5f});
-                this->addChild(bg, 2);
-            }
-            p->setAnchorPoint({0.5f, 0.5f});
-            p->setPosition({m_w - m_pad - pillW * 0.5f, cy});
-            this->addChild(p, 3);
-        } else {
-            pillW = 0.0f;
-        }
-        float titleW = m_w - titleX - m_pad - (pillW > 0.0f ? pillW + U(10.0f) : 0.0f);
-        if (auto* t = txt(m_title, U(14.5f), kText, 2, more(U(40.0f), titleW))) {
-            t->setPosition({titleX, cy});
-            this->addChild(t, 3);
-        }
-    }
-
+    // Flat block: rows sit straight on the stage and a single hairline closes each
+    // one. No card surface, no header bar, no rounded container.
+    float y = m_h;
     for (auto& s : m_slots) {
-        s.node->setPosition({m_pad, m_h - s.top - s.h});
+        y -= s.h;
+        s.node->setPosition({m_pad, y});
         this->addChild(s.node, 2);
+        if (auto* ln = line(m_w, U(1.0f), kLine)) {
+            ln->setPosition({0.0f, y});
+            this->addChild(ln, 1);
+        }
     }
 }
 
@@ -1140,8 +1122,8 @@ public:
 
 protected:
     bool initShell();
-    void buildRail();
-    void buildHeader();
+    void buildTabBar();
+    void buildTopStrip();
     void buildContent();
     void selectTab(int idx, bool animate);
     void scheduleRebuild();
@@ -1175,15 +1157,13 @@ protected:
 
     float m_winW = 0.0f;
     float m_winH = 0.0f;
-    float m_railW = 0.0f;
-    float m_headH = 0.0f;
+    float m_tabBarH = 0.0f;
+    float m_stripH = 0.0f;
     float m_contentX = 0.0f;
     float m_contentW = 0.0f;
-    float m_contentTop = 0.0f;
     float m_contentH = 0.0f;
+    float m_gutter = 0.0f;
     float m_colW = 0.0f;
-    float m_colGap = 0.0f;
-    int m_cols = 1;
 
     int m_tab = 0;
     bool m_closing = false;
@@ -1194,8 +1174,6 @@ protected:
     int m_filter = 0;
     std::string m_query;
 
-    float m_railTop = 0.0f;
-    float m_railBottom = 0.0f;
     float m_badgeW = 0.0f;
     float m_statAccum = 0.0f;
 
@@ -1213,8 +1191,6 @@ protected:
     std::vector<cocos2d::CCSprite*> m_tabIcons;
     std::vector<cocos2d::CCLabelTTF*> m_tabLabels;
 
-    cocos2d::CCLabelTTF* m_titleLbl = nullptr;
-    cocos2d::CCLabelTTF* m_subLbl = nullptr;
     cocos2d::CCLabelTTF* m_statLbl = nullptr;
     geode::NineSlice* m_statPill = nullptr;
     cocos2d::CCLabelTTF* m_badgeLbl = nullptr;
@@ -1239,18 +1215,19 @@ bool MobileShell::initShell() {
         m_mainLayer->addChild(stage, 0);
     }
 
-    m_railW = std::clamp(U(76.0f), U(60.0f), U(120.0f));
-    m_headH = U(76.0f);
-    m_contentX = m_railW + U(16.0f);
-    m_contentW = more(U(200.0f), m_winW - m_contentX - U(16.0f));
-    m_contentTop = m_winH - m_headH;
-    m_contentH = more(U(120.0f), m_contentTop - U(14.0f));
-    m_cols = std::clamp(static_cast<int>(m_contentW / U(430.0f)), 1, 3);
-    m_colGap = U(12.0f);
-    m_colW = (m_contentW - m_colGap * static_cast<float>(m_cols - 1)) / static_cast<float>(m_cols);
+    // Structure of build 1.4: a slim status strip on top, navigation along the
+    // BOTTOM edge, and one flat full-width list in between whose group labels live
+    // in a left gutter. No side rail, no card surfaces, no column stream.
+    m_tabBarH = std::clamp(U(66.0f), U(56.0f), U(96.0f));
+    m_stripH = U(44.0f);
+    m_contentX = U(22.0f);
+    m_contentW = more(U(220.0f), m_winW - U(44.0f));
+    m_contentH = more(U(120.0f), m_winH - m_tabBarH - m_stripH - U(10.0f));
+    m_gutter = m_contentW >= U(700.0f) ? U(206.0f) : 0.0f;
+    m_colW = more(U(180.0f), m_contentW - m_gutter);
 
-    buildRail();
-    buildHeader();
+    buildTopStrip();
+    buildTabBar();
 
     g_sync = [this]() { this->refreshChrome(); };
     g_rebuild = [this]() { this->scheduleRebuild(); };
@@ -1260,163 +1237,178 @@ bool MobileShell::initShell() {
     return true;
 }
 
-void MobileShell::buildRail() {
-    if (auto* bg = line(m_railW, m_winH, kRailBg)) {
+void MobileShell::buildTabBar() {
+    if (auto* bg = line(m_winW, m_tabBarH, kRailBg)) {
         bg->setPosition({0.0f, 0.0f});
-        m_mainLayer->addChild(bg, 1);
+        m_mainLayer->addChild(bg, 6);
     }
-    if (auto* edge = line(U(1.0f), m_winH, kLine)) {
-        edge->setPosition({m_railW, 0.0f});
-        m_mainLayer->addChild(edge, 2);
-    }
-
-    float logo = U(38.0f);
-    float logoX = (m_railW - logo) * 0.5f;
-    float logoY = m_winH - U(14.0f) - logo;
-    if (auto* logoBg = ns(logo, logo, accentCol())) {
-        logoBg->setPosition({logoX, logoY});
-        m_mainLayer->addChild(logoBg, 3);
-    }
-    if (auto* a = txt("A", U(19.0f), kInk, 2)) {
-        a->setAnchorPoint({0.5f, 0.5f});
-        a->setPosition({logoX + logo * 0.5f, logoY + logo * 0.5f});
-        m_mainLayer->addChild(a, 4);
+    if (auto* edge = line(m_winW, U(1.0f), kLine)) {
+        edge->setPosition({0.0f, m_tabBarH});
+        m_mainLayer->addChild(edge, 7);
     }
 
-    m_railTop = logoY - U(12.0f);
-    m_railBottom = U(92.0f);
-    float area = more(U(180.0f), m_railTop - m_railBottom);
     auto const& defs = sections();
     int n = static_cast<int>(defs.size());
-    float slot = area / static_cast<float>(n);
-    float itemH = least(U(72.0f), slot - U(3.0f));
+    float slot = m_winW / static_cast<float>(n);
+    float pad = U(3.0f);
 
     m_tabPills.clear();
     m_tabIcons.clear();
     m_tabLabels.clear();
 
     for (int i = 0; i < n; ++i) {
-        float top = m_railTop - slot * static_cast<float>(i);
-        float y = top - itemH;
+        float x = slot * static_cast<float>(i);
+        float pillW = least(U(116.0f), slot - pad * 2.0f);
+        float pillH = m_tabBarH - U(14.0f);
+        float pillX = x + (slot - pillW) * 0.5f;
+        float pillY = U(5.0f);
+        float cx = pillX + pillW * 0.5f;
+        float cy = pillY + pillH * 0.5f;
 
-        auto* pill = ns(m_railW - U(14.0f), itemH, accentCol());
+        // The selected tab is the only accent object on screen: a full capsule
+        // with ink icon and label, so the current section is unmistakable.
+        auto* pill = ns(pillW, pillH, accentCol());
         if (pill) {
-            pill->setPosition({U(7.0f), y});
+            pill->setPosition({pillX, pillY});
             pill->setVisible(i == m_tab);
-            m_mainLayer->addChild(pill, 3);
+            m_mainLayer->addChild(pill, 8);
         }
-        auto* icon = ico(defs[i].icon, U(19.0f), kDim);
+        auto* icon = ico(defs[i].icon, U(18.0f), kDim);
         if (icon) {
-            icon->setPosition({m_railW * 0.5f, y + itemH - U(20.0f)});
-            m_mainLayer->addChild(icon, 4);
+            icon->setPosition({cx, cy + U(10.0f)});
+            m_mainLayer->addChild(icon, 9);
         }
-        auto* lbl = txt(defs[i].label, U(9.5f), kDim, 1, m_railW - U(6.0f));
+        auto* lbl = txt(defs[i].label, U(9.5f), kDim, 1, pillW - U(6.0f));
         if (lbl) {
             lbl->setAnchorPoint({0.5f, 0.5f});
-            lbl->setPosition({m_railW * 0.5f, y + U(13.0f)});
-            m_mainLayer->addChild(lbl, 4);
+            lbl->setPosition({cx, cy - U(11.0f)});
+            m_mainLayer->addChild(lbl, 9);
         }
-        auto* menu = menuBox(m_railW, itemH, 0.0f, y);
-        if (menu) {
-            if (auto* it = hitItem(m_railW, itemH, [this, i]() { this->selectTab(i, true); })) {
-                it->setPosition({m_railW * 0.5f, itemH * 0.5f});
+        if (auto* menu = menuBox(slot, m_tabBarH, x, 0.0f)) {
+            if (auto* it = hitItem(slot, m_tabBarH, [this, i]() { this->selectTab(i, true); })) {
+                it->setPosition({slot * 0.5f, m_tabBarH * 0.5f});
                 menu->addChild(it, 1);
             }
-            m_mainLayer->addChild(menu, 5);
+            m_mainLayer->addChild(menu, 10);
         }
 
         m_tabPills.push_back(pill);
         m_tabIcons.push_back(icon);
         m_tabLabels.push_back(lbl);
     }
-
-    float bw = m_railW - U(16.0f);
-    float bh = U(40.0f);
-    m_badgeW = bw;
-    if (auto* pill = ns(bw, bh, kInsetBg)) {
-        pill->setPosition({U(8.0f), U(16.0f)});
-        m_mainLayer->addChild(pill, 3);
-    }
-    m_badgeLbl = txt("clean", U(10.5f), kSuccess, 2, bw - U(8.0f));
-    if (m_badgeLbl) {
-        m_badgeLbl->setAnchorPoint({0.5f, 0.5f});
-        m_badgeLbl->setPosition({U(8.0f) + bw * 0.5f, U(16.0f) + bh * 0.5f});
-        m_mainLayer->addChild(m_badgeLbl, 4);
-    }
-    auto* badgeMenu = menuBox(bw, bh, U(8.0f), U(16.0f));
-    if (badgeMenu) {
-        if (auto* it = hitItem(bw, bh, [this]() { this->openSheet(4); })) {
-            it->setPosition({bw * 0.5f, bh * 0.5f});
-            badgeMenu->addChild(it, 1);
-        }
-        m_mainLayer->addChild(badgeMenu, 5);
-    }
 }
 
-void MobileShell::buildHeader() {
-    float base = m_winH - m_headH;
-    if (auto* edge = line(m_winW - m_railW, U(1.0f), kLine)) {
-        edge->setPosition({m_railW, base});
+void MobileShell::buildTopStrip() {
+    float base = m_winH - m_stripH;
+    if (auto* bg = line(m_winW, m_stripH, kRailBg)) {
+        bg->setPosition({0.0f, base});
+        m_mainLayer->addChild(bg, 1);
+    }
+    if (auto* edge = line(m_winW, U(1.0f), kLine)) {
+        edge->setPosition({0.0f, base});
         m_mainLayer->addChild(edge, 2);
     }
-
-    float textW = more(U(120.0f), m_contentW - U(340.0f));
-    m_titleLbl = txt("Home", U(21.0f), kText, 2, textW);
-    if (m_titleLbl) {
-        m_titleLbl->setPosition({m_contentX, m_winH - U(28.0f)});
-        m_mainLayer->addChild(m_titleLbl, 3);
-    }
-    m_subLbl = txt("", U(11.5f), kDim, 0, textW);
-    if (m_subLbl) {
-        m_subLbl->setPosition({m_contentX, m_winH - U(52.0f)});
-        m_mainLayer->addChild(m_subLbl, 3);
+    // Accent hairline flush with the top edge: the signature of this chrome.
+    if (auto* accentLine = line(m_winW, U(2.0f), accentCol())) {
+        accentLine->setPosition({0.0f, m_winH - U(2.0f)});
+        m_mainLayer->addChild(accentLine, 3);
     }
 
-    float b = U(36.0f);
-    float gapB = U(8.0f);
-    float right = m_winW - U(14.0f);
+    float cy = base + m_stripH * 0.5f;
+    float logo = U(24.0f);
+    if (auto* logoBg = ns(logo, logo, accentCol())) {
+        logoBg->setPosition({U(18.0f), cy - logo * 0.5f});
+        m_mainLayer->addChild(logoBg, 4);
+    }
+    if (auto* a = txt("A", U(13.0f), kInk, 2)) {
+        a->setAnchorPoint({0.5f, 0.5f});
+        a->setPosition({U(18.0f) + logo * 0.5f, cy});
+        m_mainLayer->addChild(a, 5);
+    }
+    if (auto* name = txt("AXIS", U(13.0f), kText, 2)) {
+        name->setPosition({U(18.0f) + logo + U(9.0f), cy});
+        m_mainLayer->addChild(name, 5);
+    }
+
+    // Build tag, always on screen: a stale .geode cannot hide any more.
+    auto* verLbl = txt(fmt::format("v{}", kBuildTag), U(10.5f), accentCol(), 2);
+    float verW = txtW(verLbl) + U(18.0f);
+    float verX = U(18.0f) + logo + U(9.0f) + U(48.0f);
+    if (auto* chip = ns(verW, U(20.0f), kInsetBg)) {
+        chip->setPosition({verX, cy - U(10.0f)});
+        m_mainLayer->addChild(chip, 4);
+    }
+    if (verLbl) {
+        verLbl->setAnchorPoint({0.5f, 0.5f});
+        verLbl->setPosition({verX + verW * 0.5f, cy});
+        m_mainLayer->addChild(verLbl, 5);
+    }
+
+    // Live state badge (taps into the active modules sheet).
+    float badgeW = U(104.0f);
+    float badgeH = U(22.0f);
+    float badgeX = verX + verW + U(8.0f);
+    m_badgeW = badgeW;
+    if (auto* pill = ns(badgeW, badgeH, kInsetBg)) {
+        pill->setPosition({badgeX, cy - badgeH * 0.5f});
+        m_mainLayer->addChild(pill, 4);
+    }
+    m_badgeLbl = txt("clean", U(10.0f), kSuccess, 2, badgeW - U(10.0f));
+    if (m_badgeLbl) {
+        m_badgeLbl->setAnchorPoint({0.5f, 0.5f});
+        m_badgeLbl->setPosition({badgeX + badgeW * 0.5f, cy});
+        m_mainLayer->addChild(m_badgeLbl, 5);
+    }
+    if (auto* menu = menuBox(badgeW, badgeH, badgeX, cy - badgeH * 0.5f)) {
+        if (auto* it = hitItem(badgeW, badgeH, [this]() { this->openSheet(4); })) {
+            it->setPosition({badgeW * 0.5f, badgeH * 0.5f});
+            menu->addChild(it, 1);
+        }
+        m_mainLayer->addChild(menu, 6);
+    }
+
+    float b = U(30.0f);
+    float gapB = U(7.0f);
+    float right = m_winW - U(16.0f);
     float closeX = right - b;
     float themeX = closeX - gapB - b;
     float searchX = themeX - gapB - b;
-    float by = base + (m_headH - b) * 0.5f;
 
     auto action = [&](float x, std::string const& iconPath, cocos2d::ccColor3B fg,
                       std::function<void()> cb) {
         if (auto* bg = ns(b, b, kInsetBg)) {
-            bg->setPosition({x, by});
-            m_mainLayer->addChild(bg, 3);
+            bg->setPosition({x, cy - b * 0.5f});
+            m_mainLayer->addChild(bg, 4);
         }
-        if (auto* ic = ico(iconPath, U(16.0f), fg)) {
-            ic->setPosition({x + b * 0.5f, by + b * 0.5f});
-            m_mainLayer->addChild(ic, 4);
+        if (auto* ic = ico(iconPath, U(14.0f), fg)) {
+            ic->setPosition({x + b * 0.5f, cy});
+            m_mainLayer->addChild(ic, 5);
         }
-        auto* menu = menuBox(b, b, x, by);
-        if (menu) {
+        if (auto* menu = menuBox(b, b, x, cy - b * 0.5f)) {
             if (auto* it = hitItem(b, b, cb)) {
                 it->setPosition({b * 0.5f, b * 0.5f});
                 menu->addChild(it, 1);
             }
-            m_mainLayer->addChild(menu, 5);
+            m_mainLayer->addChild(menu, 6);
         }
     };
     action(closeX, "axis_ic_x.png"_spr, kDanger, [this]() { this->closeNow(); });
     action(themeX, "axis_ic_palette.png"_spr, kDim, [this]() { this->openSheet(2); });
     action(searchX, "axis_ic_search.png"_spr, kDim, [this]() { this->openSheet(1); });
 
-    float statW = U(150.0f);
-    float statH = U(28.0f);
-    float statX = searchX - U(10.0f) - statW;
-    float statY = base + (m_headH - statH) * 0.5f;
+    float statW = U(136.0f);
+    float statH = U(22.0f);
+    float statX = searchX - U(8.0f) - statW;
     m_statPill = ns(statW, statH, kInsetBg);
     if (m_statPill) {
-        m_statPill->setPosition({statX, statY});
-        m_mainLayer->addChild(m_statPill, 3);
+        m_statPill->setPosition({statX, cy - statH * 0.5f});
+        m_mainLayer->addChild(m_statPill, 4);
     }
-    m_statLbl = txt("-- FPS", U(10.5f), kDim, 1, statW - U(10.0f));
+    m_statLbl = txt("-- FPS", U(10.0f), kDim, 1, statW - U(10.0f));
     if (m_statLbl) {
         m_statLbl->setAnchorPoint({0.5f, 0.5f});
-        m_statLbl->setPosition({statX + statW * 0.5f, statY + statH * 0.5f});
-        m_mainLayer->addChild(m_statLbl, 4);
+        m_statLbl->setPosition({statX + statW * 0.5f, cy});
+        m_mainLayer->addChild(m_statLbl, 5);
     }
 }
 
@@ -1432,22 +1424,12 @@ void MobileShell::selectTab(int idx, bool animate) {
         if (i < static_cast<int>(m_tabLabels.size()) && m_tabLabels[i]) m_tabLabels[i]->setColor(on ? kInk : kDim);
     }
 
-    float textW = more(U(120.0f), m_contentW - U(340.0f));
-    if (m_titleLbl) {
-        m_titleLbl->setString(defs[m_tab].title.c_str());
-        fitLabel(m_titleLbl, textW);
-    }
-    if (m_subLbl) {
-        m_subLbl->setString(defs[m_tab].sub.c_str());
-        fitLabel(m_subLbl, textW);
-    }
-
     buildContent();
 
     if (animate && m_contentHost) {
         cocos2d::CCPoint target = m_contentHost->getPosition();
         m_contentHost->stopAllActions();
-        m_contentHost->setPosition({target.x, target.y - U(10.0f)});
+        m_contentHost->setPosition({target.x, target.y - U(12.0f)});
         m_contentHost->runAction(cocos2d::CCEaseOut::create(
             cocos2d::CCMoveTo::create(0.18f * animScale(), target), 1.8f));
     }
@@ -1470,7 +1452,7 @@ void MobileShell::buildContent() {
     m_contentHost = cocos2d::CCNode::create();
     if (!m_contentHost) return;
     m_contentHost->setContentSize({m_contentW, m_contentH});
-    m_contentHost->setPosition({m_contentX, U(14.0f)});
+    m_contentHost->setPosition({m_contentX, m_tabBarH + U(8.0f)});
     m_mainLayer->addChild(m_contentHost, 2);
 
     auto* scroll = ScrollLayer::create({m_contentW, m_contentH});
@@ -1498,25 +1480,51 @@ void MobileShell::buildContent() {
     for (auto* c : m_cards) c->finish();
 
     auto* layer = scroll->m_contentLayer;
-    std::vector<float> colY(static_cast<size_t>(m_cols), 0.0f);
-    float topPad = U(2.0f);
+    float titleH = U(66.0f);
+    float labelGap = (m_gutter > 0.0f) ? 0.0f : U(26.0f);
+    float gapGroup = U(24.0f);
+    float cursor = titleH;
+
     for (auto* c : m_cards) {
-        int col = 0;
-        for (int i = 1; i < m_cols; ++i) {
-            if (colY[static_cast<size_t>(i)] < colY[static_cast<size_t>(col)] - 0.5f) col = i;
-        }
-        float x = static_cast<float>(col) * (m_colW + m_colGap);
-        float yTop = topPad + colY[static_cast<size_t>(col)];
-        c->setPosition({x, -(yTop + c->height())});
+        cursor += labelGap;
+        c->setPosition({m_gutter, -(cursor + c->height())});
         layer->addChild(c, 1);
-        colY[static_cast<size_t>(col)] = yTop + c->height() + m_colGap;
+        cursor += c->height() + gapGroup;
     }
 
-    float tallest = 0.0f;
-    for (float v : colY) tallest = more(tallest, v);
-    float layerH = more(tallest + U(8.0f), m_contentH);
+    float layerH = more(cursor + U(24.0f), m_contentH);
     layer->setContentSize({m_contentW, layerH});
     for (auto* c : m_cards) c->setPositionY(c->getPositionY() + layerH);
+
+    auto const& defs = sections();
+    if (auto* t = txt(defs[m_tab].title, U(30.0f), kText, 2, m_contentW - U(16.0f))) {
+        t->setPosition({0.0f, layerH - U(20.0f)});
+        layer->addChild(t, 2);
+    }
+    if (auto* s = txt(defs[m_tab].sub, U(12.0f), kDim, 0, m_contentW - U(16.0f))) {
+        s->setPosition({0.0f, layerH - U(50.0f)});
+        layer->addChild(s, 2);
+    }
+    if (auto* ruleLine = line(m_contentW, U(1.0f), kLine)) {
+        ruleLine->setPosition({0.0f, layerH - titleH + U(8.0f)});
+        layer->addChild(ruleLine, 2);
+    }
+
+    for (auto* c : m_cards) {
+        float topY = c->getPositionY() + c->height();
+        if (m_gutter > 0.0f) {
+            if (auto* g = txt(c->label(), U(11.0f), kMuted, 1, m_gutter - U(20.0f))) {
+                g->setPosition({0.0f, topY - U(16.0f)});
+                layer->addChild(g, 3);
+            }
+        } else {
+            if (auto* g = txt(c->label(), U(10.5f), kMuted, 1, m_contentW - U(16.0f))) {
+                g->setPosition({0.0f, topY + U(15.0f)});
+                layer->addChild(g, 3);
+            }
+        }
+    }
+
     scroll->scrollToTop();
 
     if (auto* bar = Scrollbar::create(scroll)) {
@@ -2072,23 +2080,25 @@ void MobileShell::openSheet(int kind) {
         scrim->runAction(cocos2d::CCFadeTo::create(0.16f * animScale(), 170));
     }
 
-    float inset = U(10.0f);
-    float sheetW = least(U(410.0f), m_winW * 0.52f);
-    float sheetH = m_winH - inset * 2.0f;
-    float sheetX = m_winW - sheetW - inset;
-    float sheetY = inset;
+    // Centered modal, not a side drawer: a sheet here is an interruption with its
+    // own frame, and it carries the build tag in the footer.
+    float sheetW = least(U(640.0f), m_winW * 0.8f);
+    float sheetH = least(U(560.0f), m_winH * 0.86f);
+    float sheetX = (m_winW - sheetW) * 0.5f;
+    float sheetY = (m_winH - sheetH) * 0.5f;
 
     auto* panel = framed(sheetW, sheetH, kSheetBg, kCardEdge);
     if (!panel) return;
-    panel->setPosition({sheetX + sheetW + U(30.0f), sheetY});
+    panel->setPosition({sheetX, sheetY});
     host->addChild(panel, 2);
     m_sheetPanel = panel;
 
     if (auto* gate = SheetGate::create(panel, [this]() { this->closeSheet(true); })) {
         host->addChild(gate, 1);
     }
-    panel->runAction(cocos2d::CCEaseOut::create(
-        cocos2d::CCMoveTo::create(0.24f * animScale(), {sheetX, sheetY}), 1.6f));
+    panel->setScale(0.92f);
+    panel->runAction(cocos2d::CCEaseBackOut::create(
+        cocos2d::CCScaleTo::create(0.22f * animScale(), 1.0f)));
 
     float headH = U(54.0f);
     char const* title = kind == 1 ? "Search"
@@ -2120,7 +2130,13 @@ void MobileShell::openSheet(int kind) {
         panel->addChild(edge, 3);
     }
 
-    float bodyH = sheetH - headH;
+    if (auto* foot = txt(fmt::format("Axis  v{}  -  Android shell", kBuildTag), U(9.5f),
+                         kMuted, 1, sheetW - U(40.0f))) {
+        foot->setAnchorPoint({0.5f, 0.5f});
+        foot->setPosition({sheetW * 0.5f, U(14.0f)});
+        panel->addChild(foot, 4);
+    }
+    float bodyH = sheetH - headH - U(28.0f);
 
     if (kind == 1) {
         float barH = U(48.0f);
@@ -2234,12 +2250,9 @@ void MobileShell::closeSheet(bool animate) {
     }
     panel->stopAllActions();
     panel->runAction(cocos2d::CCEaseIn::create(
-        cocos2d::CCMoveTo::create(0.18f * animScale(),
-            {panel->getPositionX() + panel->getContentSize().width + U(30.0f),
-             panel->getPositionY()}), 1.5f));
+        cocos2d::CCScaleTo::create(0.14f * animScale(), 0.9f), 1.5f));
     host->runAction(cocos2d::CCSequence::create(
-        cocos2d::CCDelayTime::create(0.14f * animScale()),
-        cocos2d::CCFadeTo::create(0.06f * animScale(), 0),
+        cocos2d::CCDelayTime::create(0.16f * animScale()),
         cocos2d::CCRemoveSelf::create(),
         nullptr));
 }
@@ -2358,6 +2371,15 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
     float cw = w - pad * 2.0f;
     auto* stack = VStack::create(w, pad, U(10.0f));
     if (!stack) return;
+
+    if (auto* head = cocos2d::CCNode::create()) {
+        head->setContentSize({cw, U(18.0f)});
+        if (auto* l = txt("ACCENT COLOUR", U(10.0f), kMuted, 1, cw)) {
+            l->setPosition({0.0f, U(9.0f)});
+            head->addChild(l, 1);
+        }
+        stack->push(head, U(18.0f));
+    }
 
     if (auto* c = Card::create(cw, "Accent colour", "", "axis_ic_palette.png"_spr)) {
         float rw = c->bodyW();

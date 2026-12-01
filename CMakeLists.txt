@@ -10,7 +10,7 @@ else()
 endif()
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(Axis VERSION 1.3.0 LANGUAGES CXX)
+project(Axis VERSION 1.4.0 LANGUAGES CXX)
 
 file(GLOB_RECURSE SOURCES
     src/*.cpp
