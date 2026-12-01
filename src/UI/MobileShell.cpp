@@ -109,8 +109,7 @@ float animScale() {
 }
 
 GLubyte panelAlpha() {
-    float op = std::clamp(Config::get().getFloat("interface.panel_opacity", 0.98f), 0.70f, 1.0f);
-    return static_cast<GLubyte>(op * 255.0f);
+    return 250;
 }
 
 cocos2d::CCSprite* makeIcon(std::string const& path, float size, cocos2d::ccColor3B col = {255, 255, 255}) {
@@ -727,6 +726,7 @@ CCNode* toggleRow(float w, std::string const& label, std::string const& key,
     }
 
     addLine(row, textX, 0.0f, w - textX, {255, 255, 255, 10});
+    row->addChild(menu, 5);
     return row;
 }
 
@@ -886,15 +886,13 @@ struct SectionDef {
 
 std::vector<SectionDef> const& sections() {
     static std::vector<SectionDef> const defs = {
-        {"Home",   "Home",             "Quick access and session state",  "axis_ic_layout_grid.png"_spr},
-        {"Play",   "Gameplay",         "Safety, practice and collisions", "axis_ic_gamepad_2.png"_spr},
-        {"Speed",  "Speed",            "Speedhack, tickrate, frames",     "axis_ic_gauge.png"_spr},
-        {"Bot",    "Bot & Macros",     "Recording, replay and library",    "axis_ic_bot.png"_spr},
-        {"Look",   "Cosmetic",         "Visual cleanup and player style",  "axis_ic_palette.png"_spr},
-        {"Edit",   "Creator",          "Editor tools and limits",          "axis_ic_hammer.png"_spr},
-        {"Unlock", "Bypass",           "Client unlocks and limits",        "axis_ic_lock_open.png"_spr},
-        {"UI",     "Interface",        "Theme, motion and floating ball",  "axis_ic_settings.png"_spr},
-        {"Touch",  "Touch & Controls", "Widgets and in-game HUD",          "axis_ic_timer.png"_spr},
+        {"Play",  "Gameplay",        "Noclip, hitboxes, practice and clicks", "axis_ic_gamepad_2.png"_spr},
+        {"Speed", "Speed & Ticks",   "Speedhack, tickrate and frame stepping", "axis_ic_gauge.png"_spr},
+        {"Bot",   "Bot & Macros",    "Recording, replay and saved macros",     "axis_ic_bot.png"_spr},
+        {"Look",  "Cosmetic",        "World clarity, player and effects",      "axis_ic_palette.png"_spr},
+        {"HUD",   "HUD & Widgets",   "Labels, size and on-screen widgets",     "axis_ic_timer.png"_spr},
+        {"Edit",  "Editor & Unlocks", "Creator tools, unlocks and limits",     "axis_ic_hammer.png"_spr},
+        {"App",   "Interface",       "Theme, floating button and presets",     "axis_ic_settings.png"_spr},
     };
     return defs;
 }
@@ -908,46 +906,46 @@ struct CatalogEntry {
 
 std::vector<CatalogEntry> const& catalog() {
     static std::vector<CatalogEntry> const entries = {
-        {"Noclip", "level.noclip", 1, "Ignore lethal collisions"},
-        {"Noclip Limits", "level.noclip_limits", 1, "Auto reset on accuracy or deaths"},
-        {"Show Hitboxes", "level.show_hitboxes", 1, "Solid and hazard collisions"},
-        {"Hitboxes on Death", "level.show_hitboxes_on_death", 1, "Hitboxes at the moment of death"},
-        {"Hitbox Trail", "level.show_hitboxes_trail", 1, "Persistent hitbox trail"},
-        {"Show Layout", "level.show_layout", 4, "Level in layout mode"},
-        {"Show Trajectory", "level.show_trajectory", 1, "Wave and ship trajectory"},
-        {"Click Between Frames", "level.cbf", 1, "Input sub-tick (CBS)"},
-        {"Frame Stepper", "level.frame_stepper", 2, "Step one frame at a time"},
-        {"StartPos Switcher", "level.startpos_switcher", 1, "Cycle through StartPos"},
-        {"Smart StartPos", "level.smart_startpos", 1, "Restores gamemode and speed"},
-        {"Practice Music", "level.practice_music", 1, "Original song in Practice"},
-        {"Auto Clicker", "level.auto_clicker", 1, "Timed automatic clicks"},
-        {"Auto Kill", "level.auto_kill", 1, "Auto reset at a percentage"},
-        {"Auto Pickup Coins", "level.auto_pickup_coins", 1, "Collects user coins"},
-        {"Coins in Practice", "level.collect_coins_practice", 1, "Collect coins while practising"},
-        {"Respawn Time", "level.respawn_time", 1, "Custom respawn delay"},
-        {"Random Seed", "level.random_seed", 1, "Locked physics seed"},
-        {"No Collision", "level.no_collision", 1, "Disable collision categories"},
-        {"Hitbox Multiplier", "level.hitbox_multiplier", 1, "Scales hitboxes"},
-        {"Force Platformer", "level.force_platformer", 1, "Force platformer mode"},
-        {"Confirm Exit", "level.confirm_exit", 1, "Ask before leaving a level"},
-        {"Speedhack", "speedhack.enabled", 2, "Engine speed multiplier"},
-        {"Speedhack Audio", "speedhack.audio", 2, "Syncs the FMOD pitch"},
-        {"Gameplay Only", "speedhack.gameplay_only", 2, "Only during gameplay"},
-        {"Classic Speedhack", "speedhack.classic", 2, "Classic mode without pitch"},
-        {"Physics TPS", "display.physics_tps", 2, "Physics tickrate override"},
-        {"Lock Delta", "display.lock_delta", 2, "Locks the physics delta"},
-        {"Macro Playback", "replay.state", 3, "Macro playback"},
-        {"Macro Block Inputs", "replay.block_inputs", 3, "Ignore input during replay"},
-        {"Macro Randomness", "replay.allow_randomness", 3, "Allow physics variance"},
-        {"Macro Auto Save", "replay.auto_save", 3, "Save when recording ends"},
-        {"Solid Wave Trail", "cosmetic.solid_wave_trail", 4, "Solid wave trail"},
-        {"No Wave Trail", "cosmetic.no_wave_trail", 4, "Removes the wave trail"},
-        {"No Particles", "cosmetic.no_particles", 4, "Removes particles"},
-        {"No Glow", "cosmetic.no_glow", 4, "Removes glow"},
-        {"No Pulse", "cosmetic.no_pulse", 4, "Disable pulsing"},
-        {"No Shaders", "cosmetic.no_shaders", 4, "Disable shaders"},
-        {"Hide Player", "cosmetic.hide_player", 4, "Hides the player"},
-        {"Accurate Percentage", "cosmetic.accurate_percentage", 4, "Accurate percentage"},
+        {"Noclip", "level.noclip", 0, "Ignore lethal collisions"},
+        {"Noclip Limits", "level.noclip_limits", 0, "Auto reset on accuracy or deaths"},
+        {"Show Hitboxes", "level.show_hitboxes", 0, "Solid and hazard collisions"},
+        {"Hitboxes on Death", "level.show_hitboxes_on_death", 0, "Hitboxes at the moment of death"},
+        {"Hitbox Trail", "level.show_hitboxes_trail", 0, "Persistent hitbox trail"},
+        {"Show Layout", "level.show_layout", 3, "Level in layout mode"},
+        {"Show Trajectory", "level.show_trajectory", 0, "Wave and ship trajectory"},
+        {"Click Between Frames", "level.cbf", 0, "Input sub-tick (CBS)"},
+        {"Frame Stepper", "level.frame_stepper", 1, "Step one frame at a time"},
+        {"StartPos Switcher", "level.startpos_switcher", 0, "Cycle through StartPos"},
+        {"Smart StartPos", "level.smart_startpos", 0, "Restores gamemode and speed"},
+        {"Practice Music", "level.practice_music", 0, "Original song in Practice"},
+        {"Auto Clicker", "level.auto_clicker", 0, "Timed automatic clicks"},
+        {"Auto Kill", "level.auto_kill", 0, "Auto reset at a percentage"},
+        {"Auto Pickup Coins", "level.auto_pickup_coins", 0, "Collects user coins"},
+        {"Coins in Practice", "level.collect_coins_practice", 0, "Collect coins while practising"},
+        {"Respawn Time", "level.respawn_time", 0, "Custom respawn delay"},
+        {"Random Seed", "level.random_seed", 0, "Locked physics seed"},
+        {"No Collision", "level.no_collision", 0, "Disable collision categories"},
+        {"Hitbox Multiplier", "level.hitbox_multiplier", 0, "Scales hitboxes"},
+        {"Force Platformer", "level.force_platformer", 0, "Force platformer mode"},
+        {"Confirm Exit", "level.confirm_exit", 0, "Ask before leaving a level"},
+        {"Speedhack", "speedhack.enabled", 1, "Engine speed multiplier"},
+        {"Speedhack Audio", "speedhack.audio", 1, "Syncs the FMOD pitch"},
+        {"Gameplay Only", "speedhack.gameplay_only", 1, "Only during gameplay"},
+        {"Classic Speedhack", "speedhack.classic", 1, "Classic mode without pitch"},
+        {"Physics TPS", "display.physics_tps", 1, "Physics tickrate override"},
+        {"Lock Delta", "display.lock_delta", 1, "Locks the physics delta"},
+        {"Macro Playback", "replay.state", 2, "Macro playback"},
+        {"Macro Block Inputs", "replay.block_inputs", 2, "Ignore input during replay"},
+        {"Macro Randomness", "replay.allow_randomness", 2, "Allow physics variance"},
+        {"Macro Auto Save", "replay.auto_save", 2, "Save when recording ends"},
+        {"Solid Wave Trail", "cosmetic.solid_wave_trail", 3, "Solid wave trail"},
+        {"No Wave Trail", "cosmetic.no_wave_trail", 3, "Removes the wave trail"},
+        {"No Particles", "cosmetic.no_particles", 3, "Removes particles"},
+        {"No Glow", "cosmetic.no_glow", 3, "Removes glow"},
+        {"No Pulse", "cosmetic.no_pulse", 3, "Disable pulsing"},
+        {"No Shaders", "cosmetic.no_shaders", 3, "Disable shaders"},
+        {"Hide Player", "cosmetic.hide_player", 3, "Hides the player"},
+        {"Accurate Percentage", "cosmetic.accurate_percentage", 3, "Accurate percentage"},
         {"Copy Hack", "creator.copy_hack", 5, "Copy online levels"},
         {"Verify Hack", "creator.verify_hack", 5, "Publish without verifying"},
         {"Level Edit", "creator.level_edit", 5, "Edit online levels"},
@@ -955,23 +953,23 @@ std::vector<CatalogEntry> const& catalog() {
         {"Free Scroll", "creator.free_scroll", 5, "Scroll past the canvas"},
         {"Hide Grid", "creator.hide_grid", 5, "Hides the editor grid"},
         {"Smooth Editor Trail", "creator.smooth_editor_trail", 5, "Smooth trail in editor"},
-        {"Unlock Icons", "bypass.unlock_icons", 6, "Unlocks icons and colors"},
-        {"Main Levels", "bypass.main_levels", 6, "Unlocks official levels"},
-        {"Slider Limit", "bypass.slider_limit", 6, "Values past the scale"},
-        {"Text Length", "bypass.text_length", 6, "Text past the limit"},
-        {"Anti Kick", "bypass.anti_kick", 6, "Avoid automatic kicks"},
+        {"Unlock Icons", "bypass.unlock_icons", 5, "Unlocks icons and colors"},
+        {"Main Levels", "bypass.main_levels", 5, "Unlocks official levels"},
+        {"Slider Limit", "bypass.slider_limit", 5, "Values past the scale"},
+        {"Text Length", "bypass.text_length", 5, "Text past the limit"},
+        {"Anti Kick", "bypass.anti_kick", 5, "Avoid automatic kicks"},
         {"Safe Mode", "cheat_safety.safe_mode", 0, "Blocks progress saving"},
         {"Auto Safe Mode", "cheat_safety.auto_safe_mode", 0, "Automatic protection"},
-        {"FPS Counter", "status.fps", 0, "Live FPS in the HUD"},
-        {"CPS Counter", "status.cps", 0, "Clicks per second and total"},
-        {"Best Run", "status.best_run", 0, "Best percentage this session"},
-        {"Noclip Accuracy", "status.noclip_accuracy", 0, "Noclip accuracy in the HUD"},
-        {"Macro Status", "status.replay_state", 3, "Bot status in the HUD"},
-        {"Hide HUD", "status.hide", 8, "Hides all labels"},
-        {"StartPos Arrows", "level.startpos_switcher.classic_ui", 8, "On-screen touch arrows"},
-        {"Floating Button", "home.floating_button", 7, "Axis floating button"},
-        {"FAB In Gameplay", "home.floating_button.show_in_level", 7, "Show the FAB in levels"},
-        {"FAB Allow Drag", "home.floating_button.allow_drag", 7, "Move the FAB freely"},
+        {"FPS Counter", "status.fps", 4, "Live FPS in the HUD"},
+        {"CPS Counter", "status.cps", 4, "Clicks per second and total"},
+        {"Best Run", "status.best_run", 4, "Best percentage this session"},
+        {"Noclip Accuracy", "status.noclip_accuracy", 4, "Noclip accuracy in the HUD"},
+        {"Macro Status", "status.replay_state", 2, "Bot status in the HUD"},
+        {"Hide HUD", "status.hide", 4, "Hides all labels"},
+        {"StartPos Arrows", "level.startpos_switcher.classic_ui", 4, "On-screen touch arrows"},
+        {"Floating Button", "home.floating_button", 6, "Axis floating button"},
+        {"FAB In Gameplay", "home.floating_button.show_in_level", 6, "Show the FAB in levels"},
+        {"FAB Allow Drag", "home.floating_button.allow_drag", 6, "Move the FAB freely"},
     };
     return entries;
 }
@@ -1066,17 +1064,14 @@ protected:
     void refreshRail();
     void refreshFooter();
     void refreshChrome();
-    void applyPanelOpacity();
 
-    void buildHome(ShellPage& page);
-    void buildGameplay(ShellPage& page);
+    void buildPlay(ShellPage& page);
     void buildSpeed(ShellPage& page);
     void buildBot(ShellPage& page);
-    void buildCosmetic(ShellPage& page);
-    void buildCreator(ShellPage& page);
-    void buildBypass(ShellPage& page);
-    void buildInterface(ShellPage& page);
-    void buildControls(ShellPage& page);
+    void buildLook(ShellPage& page);
+    void buildHud(ShellPage& page);
+    void buildEdit(ShellPage& page);
+    void buildApp(ShellPage& page);
 
     void openOverlay(int kind);
     void closeOverlay();
@@ -1258,12 +1253,12 @@ void MobileShell::buildTopbar() {
     tick->setPosition({kRailW + 10.0f, baseY + 15.0f});
     m_mainLayer->addChild(tick, 3);
 
-    m_title = makeLbl("Home", 0.42f, kText, 160.0f);
+    m_title = makeLbl("Gameplay", 0.42f, kText, 160.0f);
     m_title->setAnchorPoint({0.0f, 0.5f});
     m_title->setPosition({kRailW + 18.0f, baseY + 19.0f});
     m_mainLayer->addChild(m_title, 3);
 
-    m_subtitle = makeLbl("Quick access and session state", 0.30f, kDim, 190.0f, "chatFont.fnt");
+    m_subtitle = makeLbl("Noclip, hitboxes, practice and clicks", 0.30f, kDim, 190.0f, "chatFont.fnt");
     m_subtitle->setAnchorPoint({0.0f, 0.5f});
     m_subtitle->setPosition({kRailW + 18.0f, baseY + 9.0f});
     m_mainLayer->addChild(m_subtitle, 3);
@@ -1440,13 +1435,8 @@ void MobileShell::refreshFooter() {
     }
 }
 
-void MobileShell::applyPanelOpacity() {
-    if (m_panel) m_panel->setOpacity(panelAlpha());
-}
-
 void MobileShell::refreshChrome() {
     if (m_panel) m_panel->setColor(kPanel);
-    applyPanelOpacity();
     refreshRail();
     refreshFooter();
     rebuildContent(false);
@@ -1487,16 +1477,14 @@ void MobileShell::rebuildContent(bool animate) {
     page.w = col->width();
 
     switch (m_section) {
-        case 0: buildHome(page); break;
-        case 1: buildGameplay(page); break;
-        case 2: buildSpeed(page); break;
-        case 3: buildBot(page); break;
-        case 4: buildCosmetic(page); break;
-        case 5: buildCreator(page); break;
-        case 6: buildBypass(page); break;
-        case 7: buildInterface(page); break;
-        case 8: buildControls(page); break;
-        default: buildHome(page); break;
+        case 0: buildPlay(page); break;
+        case 1: buildSpeed(page); break;
+        case 2: buildBot(page); break;
+        case 3: buildLook(page); break;
+        case 4: buildHud(page); break;
+        case 5: buildEdit(page); break;
+        case 6: buildApp(page); break;
+        default: buildPlay(page); break;
     }
     col->finalize();
 
@@ -1522,10 +1510,10 @@ void MobileShell::rebuildContent(bool animate) {
     }
 }
 
-void MobileShell::buildHome(ShellPage& page) {
+void MobileShell::buildPlay(ShellPage& page) {
     float w = page.w;
 
-    auto* quick = Card::create(w, "Quick Access", "6");
+    auto* quick = Card::create(w, "Quick Access", "4");
     std::vector<Chips::Chip> chips = {
         {"Noclip", "level.noclip", nullptr},
         {"Safe Mode", "cheat_safety.safe_mode", nullptr},
@@ -1533,62 +1521,34 @@ void MobileShell::buildHome(ShellPage& page) {
             return fmt::format("{:.2f}x", Config::get().getFloat("speedhack.speed", 1.0f));
         }},
         {"Hitboxes", "level.show_hitboxes", nullptr},
-        {"Layout", "level.show_layout", nullptr},
-        {"Stepper", "level.frame_stepper", nullptr},
     };
     auto* strip = Chips::create(quick->bodyW(), chips);
     if (strip) quick->add(strip, strip->getContentSize().height, 2.0f);
     page.card(quick);
 
-    auto* session = Card::create(w, "Session", "Safety");
-    session->add(toggleRow(session->bodyW(), "Noclip", "level.noclip",
-        "Ignores lethal collisions", true, true), 32.0f);
-    session->add(toggleRow(session->bodyW(), "Safe Mode", "cheat_safety.safe_mode",
-        "Progress is never saved", false, false), 32.0f);
-    session->add(toggleRow(session->bodyW(), "Auto Safe Mode", "cheat_safety.auto_safe_mode",
-        "Turns on with flagged modules", false, false), 32.0f);
-    session->add(toggleRow(session->bodyW(), "Show Hitboxes", "level.show_hitboxes",
-        "Solid, hazard and player boxes", true, true), 32.0f);
-    page.card(session);
-
-    auto* speed = Card::create(w, "Speed", "Engine");
-    speed->add(toggleRow(speed->bodyW(), "Speedhack", "speedhack.enabled",
-        "Multiplies the engine speed", true, true), 32.0f);
-    speed->add(sliderRow(speed->bodyW(), "Multiplier", "speedhack.speed",
-        0.10f, 5.0f, 2, "x", 1.0f), 34.0f);
-    speed->add(actionRow(speed->bodyW(), {
-        {"0.5x", [] { applyFloat("speedhack.speed", 0.5f); }},
-        {"0.75x", [] { applyFloat("speedhack.speed", 0.75f); }},
-        {"1.0x", [] { applyFloat("speedhack.speed", 1.0f); }},
-        {"1.5x", [] { applyFloat("speedhack.speed", 1.5f); }}
-    }), 26.0f);
-    page.card(speed);
-
-    auto* hud = Card::create(w, "Status HUD", "Overlay");
-    hud->add(toggleRow(hud->bodyW(), "FPS Counter", "status.fps",
-        "Frames per second", false, false), 32.0f);
-    hud->add(toggleRow(hud->bodyW(), "CPS Counter", "status.cps",
-        "Clicks and click rate", false, false), 32.0f);
-    hud->add(toggleRow(hud->bodyW(), "Best Run", "status.best_run",
-        "Best percentage this session", false, false), 32.0f);
-    hud->add(toggleRow(hud->bodyW(), "Noclip Accuracy", "status.noclip_accuracy",
-        "Accuracy over the attempt", false, false), 32.0f);
-    page.card(hud);
-}
-
-void MobileShell::buildGameplay(ShellPage& page) {
-    float w = page.w;
-
     auto* safety = Card::create(w, "Noclip & Safety", "Protection");
     safety->add(toggleRow(safety->bodyW(), "Noclip", "level.noclip",
-        "Ignore lethal collisions", true, true), 32.0f);
+        "Ignores lethal collisions", true, true), 32.0f);
     safety->add(toggleRow(safety->bodyW(), "Noclip Limits", "level.noclip_limits",
-        "Auto reset on limits", true, false), 32.0f);
+        "Auto reset on accuracy or deaths", true, false), 32.0f);
     safety->add(toggleRow(safety->bodyW(), "Safe Mode", "cheat_safety.safe_mode",
-        "Prevents saving progress", false, false), 32.0f);
+        "Progress is never saved", false, false), 32.0f);
     safety->add(toggleRow(safety->bodyW(), "Auto Safe Mode", "cheat_safety.auto_safe_mode",
         "On whenever modules are active", false, false), 32.0f);
     page.card(safety);
+
+    auto* collisions = Card::create(w, "Collisions", "Hitboxes");
+    collisions->add(toggleRow(collisions->bodyW(), "Show Hitboxes", "level.show_hitboxes",
+        "Solids, hazards and player boxes", true, true), 32.0f);
+    collisions->add(toggleRow(collisions->bodyW(), "Hitboxes on Death", "level.show_hitboxes_on_death",
+        "Frozen at the moment of death", true, false), 32.0f);
+    collisions->add(toggleRow(collisions->bodyW(), "Hitbox Trail", "level.show_hitboxes_trail",
+        "Keeps a persistent trail", true, false), 32.0f);
+    collisions->add(toggleRow(collisions->bodyW(), "Show Trajectory", "level.show_trajectory",
+        "Wave and ship path preview", true, true), 32.0f);
+    collisions->add(toggleRow(collisions->bodyW(), "Show Triggers", "level.show_triggers",
+        "Highlights trigger objects", false, false), 32.0f);
+    page.card(collisions);
 
     auto* practice = Card::create(w, "Practice & StartPos", "Practice");
     practice->add(toggleRow(practice->bodyW(), "Practice Music", "level.practice_music",
@@ -1601,27 +1561,16 @@ void MobileShell::buildGameplay(ShellPage& page) {
         "Collect user coins while practising", false, false), 32.0f);
     page.card(practice);
 
-    auto* hitbox = Card::create(w, "Hitboxes & Trajectory", "Collision");
-    hitbox->add(toggleRow(hitbox->bodyW(), "Show Hitboxes", "level.show_hitboxes",
-        "Draw solids, hazards and player", true, true), 32.0f);
-    hitbox->add(toggleRow(hitbox->bodyW(), "Hitboxes on Death", "level.show_hitboxes_on_death",
-        "Freeze boxes at the moment of death", true, false), 32.0f);
-    hitbox->add(toggleRow(hitbox->bodyW(), "Hitbox Trail", "level.show_hitboxes_trail",
-        "Keep a persistent trail", true, false), 32.0f);
-    hitbox->add(toggleRow(hitbox->bodyW(), "Show Trajectory", "level.show_trajectory",
-        "Simulates wave and ship path", true, true), 32.0f);
-    hitbox->add(toggleRow(hitbox->bodyW(), "Show Triggers", "level.show_triggers",
-        "Highlights trigger objects", false, false), 32.0f);
-    page.card(hitbox);
-
-    auto* utility = Card::create(w, "Utility", "Level");
-    utility->add(toggleRow(utility->bodyW(), "Auto Clicker", "level.auto_clicker",
+    auto* clicks = Card::create(w, "Clicks & Automation", "Input");
+    clicks->add(toggleRow(clicks->bodyW(), "Click Between Frames", "level.cbf",
+        "Sub-tick input resolution", true, true), 32.0f);
+    clicks->add(toggleRow(clicks->bodyW(), "Auto Clicker", "level.auto_clicker",
         "Timed automatic clicks", true, true), 32.0f);
-    utility->add(toggleRow(utility->bodyW(), "Auto Kill", "level.auto_kill",
+    clicks->add(toggleRow(clicks->bodyW(), "Auto Kill", "level.auto_kill",
         "Resets at a percentage", true, false), 32.0f);
-    utility->add(toggleRow(utility->bodyW(), "Random Seed", "level.random_seed",
+    clicks->add(toggleRow(clicks->bodyW(), "Random Seed", "level.random_seed",
         "Locks the physics seed", true, false), 32.0f);
-    page.card(utility);
+    page.card(clicks);
 
     auto* confirm = Card::create(w, "Confirmations", "Safety");
     confirm->add(toggleRow(confirm->bodyW(), "Confirm Exit", "level.confirm_exit"), 26.0f);
@@ -1662,8 +1611,6 @@ void MobileShell::buildSpeed(ShellPage& page) {
     auto* frames = Card::create(w, "Frames", "Input");
     frames->add(toggleRow(frames->bodyW(), "Frame Stepper", "level.frame_stepper",
         "Step one frame at a time", true, true), 32.0f);
-    frames->add(toggleRow(frames->bodyW(), "Click Between Frames", "level.cbf",
-        "Sub-tick input resolution", true, true), 32.0f);
     frames->add(noteRow(frames->bodyW(), "Frame Stepper adds an on-screen +1 button in game."), 18.0f);
     page.card(frames);
 }
@@ -1750,7 +1697,7 @@ void MobileShell::buildBot(ShellPage& page) {
     page.card(options);
 }
 
-void MobileShell::buildCosmetic(ShellPage& page) {
+void MobileShell::buildLook(ShellPage& page) {
     float w = page.w;
 
     auto* clarity = Card::create(w, "Clarity", "World");
@@ -1787,21 +1734,58 @@ void MobileShell::buildCosmetic(ShellPage& page) {
     page.card(fx);
 }
 
-void MobileShell::buildCreator(ShellPage& page) {
+void MobileShell::buildHud(ShellPage& page) {
     float w = page.w;
 
-    auto* bypass = Card::create(w, "Editor Bypasses", "Unlocks");
-    bypass->add(toggleRow(bypass->bodyW(), "Copy Hack", "creator.copy_hack",
+    auto* labels = Card::create(w, "Labels", "HUD");
+    labels->add(toggleRow(labels->bodyW(), "Hide All Labels", "status.hide",
+        "Hides every HUD element", false, false), 32.0f);
+    labels->add(toggleRow(labels->bodyW(), "FPS", "status.fps"), 26.0f);
+    labels->add(toggleRow(labels->bodyW(), "CPS", "status.cps"), 26.0f);
+    labels->add(toggleRow(labels->bodyW(), "Percentage", "status.percentage"), 26.0f);
+    page.card(labels);
+
+    auto* stats = Card::create(w, "Attempt Stats", "HUD");
+    stats->add(toggleRow(stats->bodyW(), "Best Run", "status.best_run"), 26.0f);
+    stats->add(toggleRow(stats->bodyW(), "Noclip Accuracy", "status.noclip_accuracy"), 26.0f);
+    stats->add(toggleRow(stats->bodyW(), "Noclip Deaths", "status.noclip_deaths"), 26.0f);
+    stats->add(toggleRow(stats->bodyW(), "Macro Status", "status.replay_state"), 26.0f);
+    page.card(stats);
+
+    auto* size = Card::create(w, "Size", "Layout");
+    size->add(sliderRow(size->bodyW(), "HUD Scale", "status.scale",
+        0.30f, 2.0f, 2, "x", 1.0f), 34.0f);
+    size->add(sliderRow(size->bodyW(), "HUD Opacity", "status.opacity",
+        0.10f, 1.0f, 2, "", 1.0f), 34.0f);
+    size->add(toggleRow(size->bodyW(), "Visible in Editor", "status.show_in_editor",
+        "HUD inside the editor", false, false), 32.0f);
+    page.card(size);
+
+    auto* widgets = Card::create(w, "Widgets", "Overlay");
+    widgets->add(toggleRow(widgets->bodyW(), "StartPos Arrows", "level.startpos_switcher.classic_ui",
+        "On-screen arrows in game", false, false), 32.0f);
+    widgets->add(sliderRow(widgets->bodyW(), "Widget Scale", "level.startpos_switcher.ui_scale",
+        0.50f, 1.50f, 2, "x", 1.0f), 34.0f);
+    widgets->add(toggleRow(widgets->bodyW(), "Frame Stepper Button", "level.frame_stepper",
+        "Adds the +1 frame button", true, true), 32.0f);
+    page.card(widgets);
+}
+
+void MobileShell::buildEdit(ShellPage& page) {
+    float w = page.w;
+
+    auto* editor = Card::create(w, "Editor Bypasses", "Creator");
+    editor->add(toggleRow(editor->bodyW(), "Copy Hack", "creator.copy_hack",
         "Copy online levels", false, false), 32.0f);
-    bypass->add(toggleRow(bypass->bodyW(), "Verify Hack", "creator.verify_hack",
+    editor->add(toggleRow(editor->bodyW(), "Verify Hack", "creator.verify_hack",
         "Publish without verifying", false, true), 32.0f);
-    bypass->add(toggleRow(bypass->bodyW(), "Level Edit", "creator.level_edit",
+    editor->add(toggleRow(editor->bodyW(), "Level Edit", "creator.level_edit",
         "Edit online levels", false, false), 32.0f);
-    bypass->add(toggleRow(bypass->bodyW(), "Custom Object Bypass", "creator.custom_object_bypass",
+    editor->add(toggleRow(editor->bodyW(), "Custom Object Bypass", "creator.custom_object_bypass",
         "Lifts the object limit", false, false), 32.0f);
-    bypass->add(toggleRow(bypass->bodyW(), "Default Song Bypass", "creator.default_song_bypass",
+    editor->add(toggleRow(editor->bodyW(), "Default Song Bypass", "creator.default_song_bypass",
         "Allows the default song", false, false), 32.0f);
-    page.card(bypass);
+    page.card(editor);
 
     auto* workspace = Card::create(w, "Workspace", "Tools");
     workspace->add(toggleRow(workspace->bodyW(), "Smooth Editor Trail", "creator.smooth_editor_trail",
@@ -1815,10 +1799,6 @@ void MobileShell::buildCreator(ShellPage& page) {
     workspace->add(toggleRow(workspace->bodyW(), "Toolbox Bypass", "creator.toolbox_button_bypass",
         "Unlocks the toolbox button", false, false), 32.0f);
     page.card(workspace);
-}
-
-void MobileShell::buildBypass(ShellPage& page) {
-    float w = page.w;
 
     auto* content = Card::create(w, "Client Unlocks", "Content");
     content->add(toggleRow(content->bodyW(), "Unlock Icons", "bypass.unlock_icons",
@@ -1833,7 +1813,7 @@ void MobileShell::buildBypass(ShellPage& page) {
         "Vaults unlocked", false, false), 32.0f);
     page.card(content);
 
-    auto* limits = Card::create(w, "Limits & Protection", "Limits");
+    auto* limits = Card::create(w, "Limits", "Restrictions");
     limits->add(toggleRow(limits->bodyW(), "Slider Limit", "bypass.slider_limit",
         "Values past the scale", false, false), 32.0f);
     limits->add(toggleRow(limits->bodyW(), "Text Length", "bypass.text_length",
@@ -1847,14 +1827,11 @@ void MobileShell::buildBypass(ShellPage& page) {
     page.card(limits);
 }
 
-void MobileShell::buildInterface(ShellPage& page) {
+void MobileShell::buildApp(ShellPage& page) {
     float w = page.w;
 
     auto* theme = Card::create(w, "Appearance", "Live");
     theme->add(accentRow(theme->bodyW()), 30.0f);
-    theme->add(sliderRow(theme->bodyW(), "Panel Opacity", "interface.panel_opacity",
-        0.70f, 1.0f, 2, "", 0.98f,
-        [this](float) { this->applyPanelOpacity(); }), 34.0f);
     theme->add(sliderRow(theme->bodyW(), "Animation Speed", "home.anim_speed",
         0.25f, 2.0f, 2, "x", 1.0f), 34.0f);
     page.card(theme);
@@ -1885,45 +1862,12 @@ void MobileShell::buildInterface(ShellPage& page) {
         {"Reset theme", [] {
             setAccent({0.0f, 0.898f, 1.0f, 1.0f});
             applyFloat("home.anim_speed", 1.0f);
-            applyFloat("interface.panel_opacity", 0.98f);
             afterChange();
             axis::hacks::showQuickToast("Theme reset",
                 axis::hacks::ToastIcon::Success, 0.8f);
         }}
     }), 26.0f);
     page.card(presets);
-}
-
-void MobileShell::buildControls(ShellPage& page) {
-    float w = page.w;
-
-    auto* widgets = Card::create(w, "On-Screen Widgets", "Overlay");
-    widgets->add(toggleRow(widgets->bodyW(), "StartPos Arrows", "level.startpos_switcher.classic_ui",
-        "On-screen arrows in game", false, false), 32.0f);
-    widgets->add(sliderRow(widgets->bodyW(), "Widget Scale", "level.startpos_switcher.ui_scale",
-        0.50f, 1.50f, 2, "x", 1.0f), 34.0f);
-    widgets->add(toggleRow(widgets->bodyW(), "Frame Stepper", "level.frame_stepper",
-        "Adds the +1 frame button", true, true), 32.0f);
-    widgets->add(toggleRow(widgets->bodyW(), "Widgets in Editor", "status.show_in_editor",
-        "HUD visible in the editor", false, false), 32.0f);
-    page.card(widgets);
-
-    auto* labels = Card::create(w, "HUD Labels", "HUD");
-    labels->add(toggleRow(labels->bodyW(), "Hide All Labels", "status.hide",
-        "Hides every HUD element", false, false), 32.0f);
-    labels->add(toggleRow(labels->bodyW(), "FPS", "status.fps"), 26.0f);
-    labels->add(toggleRow(labels->bodyW(), "CPS", "status.cps"), 26.0f);
-    labels->add(toggleRow(labels->bodyW(), "Percentage", "status.percentage"), 26.0f);
-    labels->add(toggleRow(labels->bodyW(), "Noclip Deaths", "status.noclip_deaths"), 26.0f);
-    labels->add(toggleRow(labels->bodyW(), "Macro Status", "status.replay_state"), 26.0f);
-    page.card(labels);
-
-    auto* size = Card::create(w, "HUD Size", "Layout");
-    size->add(sliderRow(size->bodyW(), "Scale", "status.scale",
-        0.30f, 2.0f, 2, "x", 1.0f), 34.0f);
-    size->add(sliderRow(size->bodyW(), "Opacity", "status.opacity",
-        0.10f, 1.0f, 2, "", 1.0f), 34.0f);
-    page.card(size);
 }
 
 // ============================================================================
@@ -2177,9 +2121,6 @@ void MobileShell::fillTheme(CCNode* body, float w) {
     if (!col) return;
 
     col->add(accentRow(w), 30.0f);
-    col->add(sliderRow(w, "Panel Opacity", "interface.panel_opacity",
-        0.70f, 1.0f, 2, "", 0.98f,
-        [this](float) { this->applyPanelOpacity(); }), 34.0f);
     col->add(sliderRow(w, "Animation Speed", "home.anim_speed",
         0.25f, 2.0f, 2, "x", 1.0f), 34.0f);
     col->add(sliderRow(w, "FAB Scale", "home.floating_button.scale",
@@ -2192,7 +2133,6 @@ void MobileShell::fillTheme(CCNode* body, float w) {
         {"Restore defaults", [this] {
             setAccent({0.0f, 0.898f, 1.0f, 1.0f});
             applyFloat("home.anim_speed", 1.0f);
-            applyFloat("interface.panel_opacity", 0.98f);
             applyFloat("home.floating_button.scale", 1.0f);
             applyFloat("home.floating_button.opacity", 1.0f);
             axis::hacks::showQuickToast("Theme reset",
