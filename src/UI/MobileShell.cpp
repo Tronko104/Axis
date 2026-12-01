@@ -99,7 +99,13 @@ cocos2d::ccColor3B blend(cocos2d::ccColor3B a, cocos2d::ccColor3B b, float t) {
 }
 
 cocos2d::ccColor4F rgba(cocos2d::ccColor3B c, GLubyte a = 255) {
-    return ccc4f(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, a / 255.0f);
+    // CCDrawNode blends with premultiplied alpha (GL_ONE, GL_ONE_MINUS_SRC_ALPHA),
+    // so a colour whose rgb is not premultiplied draws as an almost opaque wash.
+    // That is why every 15/28/38-alpha token came out as a solid neon block on
+    // Android (rail pill hiding its own icon, solid green status pills, solid
+    // MOD tag, cyan chips). Premultiplying here makes opacity actually translucent.
+    float af = static_cast<float>(a) / 255.0f;
+    return ccc4f((c.r / 255.0f) * af, (c.g / 255.0f) * af, (c.b / 255.0f) * af, af);
 }
 
 // 1 = prototype speed, >1 slower (animSpeed config semantics).
@@ -176,6 +182,11 @@ void drawRoundRect(cocos2d::CCDrawNode* node, float w, float h, float radius,
     node->setContentSize({w, h});
     node->clear();
 
+    // Cocos strokes CCDrawNode borders with glLineWidth(), and Android GLES only
+    // guarantees a width of 1: anything thicker comes out as stray triangles (the
+    // spikes around switches, knobs and swatches). Every border stays hairline.
+    borderW = std::clamp(borderW, 0.0f, 1.0f);
+
     float r = std::clamp(radius, 0.0f, std::min(w, h) * 0.5f);
     std::vector<cocos2d::CCPoint> pts;
     pts.reserve(28);
@@ -205,6 +216,34 @@ cocos2d::CCDrawNode* rounded(float w, float h, float radius, cocos2d::ccColor3B 
     node->setAnchorPoint({0.0f, 0.0f});
     drawRoundRect(node, w, h, radius, fill, fillAlpha, border, borderAlpha, borderW);
     return node;
+}
+
+// Swaps the painted surface of a container for a brand new CCDrawNode. Repainting
+// one node twice in its lifetime is what left half-erased geometry on Android (a
+// switch that showed two knobs, a slider that smeared into a funnel): the node
+// kept the first polygon. New node, no stale vertices.
+constexpr int kSurfaceTag = 0x5F17;
+
+cocos2d::CCDrawNode* mountSurface(cocos2d::CCNode* host, int z, float w, float h, float radius,
+                                  cocos2d::ccColor3B fill, GLubyte fillA,
+                                  cocos2d::ccColor3B border, GLubyte borderA = 255,
+                                  float borderW = 1.0f) {
+    if (!host) return nullptr;
+    if (auto* old = host->getChildByTag(kSurfaceTag)) old->removeFromParent();
+    auto* node = cocos2d::CCDrawNode::create();
+    node->setAnchorPoint({0.0f, 0.0f});
+    node->setTag(kSurfaceTag);
+    drawRoundRect(node, w, h, radius, fill, fillA, border, borderA, borderW);
+    host->addChild(node, z);
+    return node;
+}
+
+// A label keeps its own scale, so fitting is reset-then-shrink on every change.
+void fitLabel(cocos2d::CCLabelTTF* lbl, float maxW) {
+    if (!lbl) return;
+    lbl->setScale(1.0f);
+    float w = lbl->getContentSize().width;
+    if (maxW > 0.5f && w > maxW) lbl->setScale(maxW / w);
 }
 
 // CCMenuItemSprite places the node it hosts on the centre of the item's content
@@ -290,12 +329,13 @@ public:
 
     void setOn(bool on, bool animated) {
         m_on = on;
-        if (!m_track || !m_knob) return;
         auto acc = accentCol();
-        m_track->clear();
-        drawRoundRect(m_track, m_w, m_h, m_h * 0.5f,
-                      on ? blend(kHover, acc, 0.55f) : cocos2d::ccColor3B{43, 43, 52}, 255,
-                      on ? acc : cocos2d::ccColor3B{255, 255, 255}, on ? 255 : 15, 1.0f);
+        // Fresh surface per state change (see mountSurface): the previous track
+        // stayed in the buffer and the whole switch read as a white blob.
+        m_track = mountSurface(this, 1, m_w, m_h, m_h * 0.5f,
+                               on ? blend(kHover, acc, 0.55f) : cocos2d::ccColor3B{43, 43, 52}, 255,
+                               on ? acc : cocos2d::ccColor3B{90, 90, 102}, 255, 1.0f);
+        if (!m_knob) return;
         cocos2d::CCPoint target{on ? m_w - m_knobW - m_pad : m_pad, m_pad};
         m_knob->stopAllActions();
         if (animated) {
@@ -325,10 +365,6 @@ protected:
         m_pad = S(2.0f);
         this->setAnchorPoint({0.0f, 0.0f});
         this->setContentSize({m_w, m_h});
-
-        m_track = cocos2d::CCDrawNode::create();
-        m_track->setAnchorPoint({0.0f, 0.0f});
-        this->addChild(m_track, 1);
 
         m_knob = cocos2d::CCDrawNode::create();
         m_knob->setAnchorPoint({0.0f, 0.0f});
@@ -394,13 +430,19 @@ protected:
         drawRoundRect(track, m_w, S(7.0f), S(3.5f), {39, 39, 49}, 255, {0, 0, 0}, 0, 0.0f);
         this->addChild(track, 1);
 
+        // The fill is painted once at full width and revealed with scaleX: repainting
+        // the polygon on every drag frame is what turned the track into a smear.
         m_fill = cocos2d::CCDrawNode::create();
         m_fill->setAnchorPoint({0.0f, 0.0f});
-        m_fill->setPosition({0.0f, (S(32.0f) - S(7.0f)) * 0.5f});
+        m_fill->setPosition({S(9.0f), (S(32.0f) - S(7.0f)) * 0.5f});
+        drawRoundRect(m_fill, std::max(1.0f, m_w - S(18.0f)), S(7.0f), S(3.5f),
+                      accentCol(), 255, accentCol(), 0, 0.0f);
         this->addChild(m_fill, 2);
 
         m_knob = cocos2d::CCDrawNode::create();
         m_knob->setAnchorPoint({0.0f, 0.0f});
+        drawRoundRect(m_knob, S(18.0f), S(18.0f), S(9.0f), {255, 255, 255}, 255,
+                      {255, 255, 255}, 0, 0.0f);
         this->addChild(m_knob, 3);
 
         setValue(value);
@@ -411,10 +453,8 @@ protected:
         if (!m_fill || !m_knob) return;
         float half = S(9.0f);
         float usable = std::max(1.0f, m_w - half * 2.0f);
-        float x = half + usable * m_t;
-        drawRoundRect(m_fill, std::max(1.0f, x), S(7.0f), S(3.5f), accentCol(), 255, accentCol(), 0, 0.0f);
-        drawRoundRect(m_knob, S(18.0f), S(18.0f), S(9.0f), {255, 255, 255}, 255, accentCol(), 255, S(2.5f));
-        m_knob->setPosition({x - half, (S(32.0f) - S(18.0f)) * 0.5f});
+        m_fill->setScaleX(std::max(0.001f, m_t));
+        m_knob->setPosition({usable * m_t, (S(32.0f) - S(18.0f)) * 0.5f});
     }
 
     void updateFrom(float localX) {
@@ -482,8 +522,11 @@ public:
         if (!m_items.empty()) bodyH -= m_items.back().gap;
         bodyH = std::max(bodyH, S(4.0f));
 
-        float headerH = S(24.0f);
-        float total = S(12.0f) + headerH + S(8.0f) + bodyH + S(12.0f);
+        // A card with no title (the Quick Access bar) used to reserve an empty
+        // header band, which read as a big blank strip above its content.
+        bool const hasHeader = m_title != nullptr || m_icon != nullptr || m_pill != nullptr;
+        float headerH = hasHeader ? S(24.0f) : 0.0f;
+        float total = S(12.0f) + (hasHeader ? headerH + S(8.0f) : 0.0f) + bodyH + S(12.0f);
 
         auto* bg = rounded(m_w, total, S(12.0f), kCard, 255, kBorder, 1.0f, 255);
         this->addChild(bg, -2);
@@ -508,11 +551,13 @@ public:
             this->addChild(m_pill, 3);
         }
 
-        auto* line = hairline(m_w - S(26.0f));
-        line->setPosition({S(13.0f), headerTop - headerH + S(2.0f)});
-        this->addChild(line, 2);
+        if (hasHeader) {
+            auto* line = hairline(m_w - S(26.0f));
+            line->setPosition({S(13.0f), headerTop - headerH + S(2.0f)});
+            this->addChild(line, 2);
+        }
 
-        float top = total - S(12.0f) - headerH - S(8.0f);
+        float top = total - S(12.0f) - (hasHeader ? headerH + S(8.0f) : 0.0f);
         for (auto const& it : m_items) {
             auto* n = it.node;
             n->setAnchorPoint({0.0f, 0.0f});
@@ -718,7 +763,7 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
     }
 
     if (gear) {
-        auto* gearBg = rounded(S(32.0f), S(32.0f), S(8.0f), kCard, 255, kBorder, 1.0f, 255);
+        auto* gearBg = rounded(S(32.0f), S(32.0f), S(8.0f), kHover, 255, kBorder, 1.0f, 255);
         if (auto* gearIcon = makeIcon("axis_ic_settings.png"_spr, 15.0f, kDim)) {
             gearBg->addChildAtPosition(gearIcon, Anchor::Center);
         }
@@ -929,21 +974,31 @@ public:
     void refresh() {
         for (auto& e : m_entries) {
             bool on = Config::get().getBool(e.key, false);
-            drawRoundRect(e.bg, e.w, S(36.0f), S(18.0f),
-                          on ? blend(kCard, accentCol(), 0.16f) : kCard, 255,
-                          on ? accentCol() : kBorder, on ? 128 : 255, 1.0f);
-            if (e.lbl) e.lbl->setColor(on ? accentCol() : kDim);
+            auto acc = accentCol();
+            // Remounted surface per state (see mountSurface): repainting the same
+            // node left the previous pill in the bar.
+            e.bg = mountSurface(e.host, 1, e.w, S(36.0f), S(18.0f),
+                                on ? blend(kCard, acc, 0.16f) : kCard, 255,
+                                on ? acc : kBorder, on ? 200 : 255, 1.0f);
+            if (e.lbl) e.lbl->setColor(on ? acc : kDim);
             if (e.dot) {
-                e.dot->clear();
-                e.dot->drawDot({S(3.0f), S(3.0f)}, S(3.0f),
-                               rgba(on ? accentCol() : cocos2d::ccColor3B{72, 72, 86}));
+                e.dot->removeFromParent();
+                e.dot = nullptr;
             }
+            auto* dot = cocos2d::CCDrawNode::create();
+            dot->setAnchorPoint({0.0f, 0.0f});
+            dot->setPosition({S(12.0f), S(15.0f)});
+            dot->drawDot({S(3.0f), S(3.0f)}, S(3.0f),
+                         rgba(on ? acc : cocos2d::ccColor3B{72, 72, 86}));
+            e.host->addChild(dot, 2);
+            e.dot = dot;
         }
     }
 
 protected:
     struct Entry {
         std::string key;
+        cocos2d::CCNode* host = nullptr;
         cocos2d::CCDrawNode* bg = nullptr;
         cocos2d::CCLabelTTF* lbl = nullptr;
         cocos2d::CCDrawNode* dot = nullptr;
@@ -981,30 +1036,24 @@ protected:
             if (chip.key.empty()) continue;
             bool on = Config::get().getBool(chip.key, false);
 
-            auto* bg = cocos2d::CCDrawNode::create();
-            bg->setAnchorPoint({0.0f, 0.0f});
             auto* lbl = mkLabel(chip.label, 12.0f, on ? accentCol() : kDim, Weight::Medium);
             float chipW = lbl->getContentSize().width * lbl->getScaleX() + S(30.0f);
-            bg->setPosition({x, 0.0f});
-            drawRoundRect(bg, chipW, h, h * 0.5f,
-                          on ? blend(kCard, accentCol(), 0.16f) : kCard, 255,
-                          on ? accentCol() : kBorder, on ? 128 : 255, 1.0f);
-            m_content->addChild(bg, 1);
 
-            auto* dot = cocos2d::CCDrawNode::create();
-            dot->setAnchorPoint({0.0f, 0.0f});
-            dot->setPosition({S(12.0f), h * 0.5f - S(3.0f)});
-            dot->drawDot({S(3.0f), S(3.0f)}, S(3.0f), rgba(on ? accentCol() : cocos2d::ccColor3B{72, 72, 86}));
-            bg->addChild(dot, 2);
+            // One container per chip: its state surface is remounted into it (see
+            // mountSurface), so a chip never keeps its previous pill.
+            auto* holder = cocos2d::CCNode::create();
+            holder->setAnchorPoint({0.0f, 0.0f});
+            holder->setContentSize({chipW, h});
+            holder->setPosition({x, 0.0f});
+            m_content->addChild(holder, 1);
 
             lbl->setPosition({S(20.0f), h * 0.5f});
-            bg->addChild(lbl, 2);
+            holder->addChild(lbl, 2);
 
             Entry e;
             e.key = chip.key;
-            e.bg = bg;
+            e.host = holder;
             e.lbl = lbl;
-            e.dot = dot;
             e.x = x;
             e.w = chipW;
             m_entries.push_back(e);
@@ -1561,6 +1610,7 @@ protected:
 
     cocos2d::CCLabelTTF* m_titleLbl = nullptr;
     cocos2d::CCLabelTTF* m_subLbl = nullptr;
+    float m_headW = 0.0f;
 
     cocos2d::CCDrawNode* m_panelBg = nullptr;
     cocos2d::CCNode* m_contentHost = nullptr;
@@ -1637,8 +1687,12 @@ bool MobileShell::initShell() {
     float winH = m_size.height;
     g_s = std::min(winW / kDesignW, winH / kDesignH);
 
-    float stageW = kDesignW * g_s;
-    float stageH = kDesignH * g_s;
+    // Fill the window width: the design is 840x430, so on a 20:9 phone the panel
+    // only covered the middle of the screen and read as a floating window with
+    // black gutters on both sides. The grid is width-driven, so it just uses the
+    // extra room instead of being letterboxed.
+    float stageW = std::max(kDesignW * g_s, winW);
+    float stageH = std::min(kDesignH * g_s, winH);
     float stageX = (winW - stageW) * 0.5f;
     float stageY = (winH - stageH) * 0.5f;
 
@@ -1773,8 +1827,7 @@ void MobileShell::buildRail() {
     m_statusBg = cocos2d::CCDrawNode::create();
     m_statusBg->setAnchorPoint({0.0f, 0.0f});
     m_statusBg->setPosition({(m_railW - statusW) * 0.5f, S(8.0f)});
-    // Status pill: translucent tint + hairline border, never a solid block.
-    drawRoundRect(m_statusBg, statusW, statusH, S(10.0f), kSuccess, 38, kSuccess, 130, 1.0f);
+    m_statusBg->setContentSize({statusW, statusH});
     m_railHost->addChild(m_statusBg, 2);
 
     m_statusLbl = mkLabel("OK", 11.0f, kSuccess, Weight::Bold);
@@ -1831,6 +1884,13 @@ void MobileShell::buildTopbar() {
     float pillX = textX + headingW + S(8.0f);
     float pillW = std::clamp(actionsX - S(8.0f) - pillX, S(56.0f), S(240.0f));
     float pillH = S(32.0f);
+
+    // The heading column stops before the search pill: the subtitle used to run
+    // underneath the field and looked severed.
+    m_headW = std::max(S(56.0f), pillX - textX - S(10.0f));
+    fitLabel(m_titleLbl, m_headW);
+    fitLabel(m_subLbl, m_headW);
+
     auto* pill = rounded(pillW, pillH, pillH * 0.5f, kCard, 255, kBorder, 1.0f, 255);
     pill->setPosition({pillX, barCenter - pillH * 0.5f});
     m_mainLayer->addChild(pill, 4);
@@ -2007,9 +2067,8 @@ void MobileShell::refreshStatusPill() {
         text = "SAFE";
     }
     if (m_statusBg) {
-        float statusW = S(58.0f);
-        float statusH = S(36.0f);
-        drawRoundRect(m_statusBg, statusW, statusH, S(10.0f), badge, 38, badge, 130, 1.0f);
+        // Fresh pill per state (see mountSurface) instead of repainting the node.
+        mountSurface(m_statusBg, 1, S(58.0f), S(36.0f), S(10.0f), badge, 38, badge, 200, 1.0f);
     }
     if (m_statusLbl) {
         m_statusLbl->setString(text.c_str());
@@ -2055,17 +2114,11 @@ void MobileShell::selectTab(int idx, bool animate, std::string const& flashKey) 
 
     if (m_titleLbl) {
         m_titleLbl->setString(defs[m_tab].title.c_str());
-        m_titleLbl->setScale(1.0f);
-        if (m_titleLbl->getContentSize().width > S(160.0f)) {
-            m_titleLbl->setScale(S(160.0f) / m_titleLbl->getContentSize().width);
-        }
+        fitLabel(m_titleLbl, m_headW);
     }
     if (m_subLbl) {
         m_subLbl->setString(defs[m_tab].sub.c_str());
-        m_subLbl->setScale(1.0f);
-        if (m_subLbl->getContentSize().width > S(190.0f)) {
-            m_subLbl->setScale(S(190.0f) / m_subLbl->getContentSize().width);
-        }
+        fitLabel(m_subLbl, m_headW);
     }
 
     refreshRail(animate);
@@ -2141,7 +2194,7 @@ void MobileShell::rebuildContent(bool animate) {
 
     // Built after the content height is final so the thumb reflects the real list.
     if (auto* bar = Scrollbar::create(scroll)) {
-        bar->setPosition({cw - 2.0f, ch * 0.5f});
+        bar->setPosition({cw - S(6.0f), ch * 0.5f});
         m_contentHost->addChild(bar, 2);
     }
 
@@ -2801,7 +2854,7 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
     lbl->setPosition({0.0f, rowH * 0.5f});
     swatchRow->addChild(lbl, 2);
 
-    float box = S(24.0f);
+    float box = S(26.0f);
     float gap = S(8.0f);
     float totalW = box * 6.0f + gap * 5.0f;
     float startX = std::max(labelW(lbl) + S(8.0f), bw - totalW);
@@ -2813,14 +2866,20 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
         bool active = std::abs(current[0] - rgb[0]) < 0.01f &&
                       std::abs(current[1] - rgb[1]) < 0.01f &&
                       std::abs(current[2] - rgb[2]) < 0.01f;
+        float cx = startX + static_cast<float>(i) * (box + gap) + box * 0.5f;
         auto* sw = rounded(box, box, S(7.0f), toC3B(rgb), 255,
-                           active ? cocos2d::ccColor3B{255, 255, 255} : toC3B(rgb), 2.0f, 255);
-        auto* item = menuItem(sw, [this, rgb] {
+                           active ? cocos2d::ccColor3B{255, 255, 255} : kBorder, 1.0f, 255);
+        sw->setPosition({cx - box * 0.5f, rowH * 0.5f - box * 0.5f});
+        swatchRow->addChild(sw, 2);
+
+        auto* hit = cocos2d::CCNode::create();
+        hit->setContentSize({box, box});
+        auto* item = menuItem(hit, [this, rgb] {
             this->applyAccent(rgb);
             toast("Accent updated", axis::hacks::ToastIcon::Success);
         });
         if (!item) continue;
-        item->setPosition({startX + static_cast<float>(i) * (box + gap) + box * 0.5f, rowH * 0.5f});
+        item->setPosition({cx, rowH * 0.5f});
         swMenu->addChild(item, 1);
     }
     swatchRow->addChild(swMenu, 3);
@@ -3501,7 +3560,7 @@ void MobileShell::buildInterface(Grid& grid) {
     label->setPosition({0.0f, swatchH * 0.5f});
     swatchRow->addChild(label, 2);
 
-    float box = S(24.0f);
+    float box = S(26.0f);
     float gap = S(8.0f);
     float totalW = box * 6.0f + gap * 5.0f;
     float startX = std::max(labelW(label) + S(8.0f), swatchW - totalW);
@@ -3514,14 +3573,22 @@ void MobileShell::buildInterface(Grid& grid) {
         bool active = std::abs(current[0] - rgb[0]) < 0.01f &&
                       std::abs(current[1] - rgb[1]) < 0.01f &&
                       std::abs(current[2] - rgb[2]) < 0.01f;
+        float cx = startX + static_cast<float>(i) * (box + gap) + box * 0.5f;
+        // Painted as a plain child with an invisible hit node on top: hosting the
+        // swatch inside the menu item left the whole row blank.
         auto* sw = rounded(box, box, S(7.0f), toC3B(rgb), 255,
-                           active ? cocos2d::ccColor3B{255, 255, 255} : toC3B(rgb), 2.0f, 255);
-        auto* item = menuItem(sw, [this, rgb] {
+                           active ? cocos2d::ccColor3B{255, 255, 255} : kBorder, 1.0f, 255);
+        sw->setPosition({cx - box * 0.5f, swatchH * 0.5f - box * 0.5f});
+        swatchRow->addChild(sw, 2);
+
+        auto* hit = cocos2d::CCNode::create();
+        hit->setContentSize({box, box});
+        auto* item = menuItem(hit, [this, rgb] {
             this->applyAccent(rgb);
             toast("Accent updated", axis::hacks::ToastIcon::Success);
         });
         if (!item) continue;
-        item->setPosition({startX + static_cast<float>(i) * (box + gap) + box * 0.5f, swatchH * 0.5f});
+        item->setPosition({cx, swatchH * 0.5f});
         swMenu->addChild(item, 1);
     }
     swatchRow->addChild(swMenu, 3);
