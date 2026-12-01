@@ -579,57 +579,60 @@ public:
         c->finish();
         float h = c->getContentSize().height;
         if (span2) {
-            flushRow();
-            c->setPosition({0.0f, -m_y});
-            this->addChild(c, 1);
-            m_y += h + S(11.0f);
+            m_openRow = -1;
+            m_rows.push_back(Row{{c}, h});
             return;
         }
-        if (!m_half) {
-            m_rowTop = m_y;
-            m_rowH = h;
-            c->setPosition({0.0f, -m_rowTop});
-            this->addChild(c, 1);
-            m_half = true;
-            m_halfNode = c;
+        if (m_openRow < 0) {
+            m_rows.push_back(Row{{c}, h});
+            m_openRow = static_cast<int>(m_rows.size()) - 1;
             return;
         }
-        float rowH = std::max(m_rowH, h);
-        c->setPosition({m_colW + m_gap, -m_rowTop});
-        this->addChild(c, 1);
-        m_y = m_rowTop + rowH + S(11.0f);
-        m_half = false;
-        m_halfNode = nullptr;
+        auto& row = m_rows[static_cast<size_t>(m_openRow)];
+        row.cards.push_back(c);
+        row.height = std::max(row.height, h);
+        m_openRow = -1;
     }
 
+    // Rows are stacked from the top down, but every card is positioned explicitly
+    // once the total height is known: cards keep their (0, 1) anchor so their body
+    // hangs from the row's top edge without the grid having to shift them again.
     void finish() {
-        flushRow();
-        this->setContentSize({m_w, std::max(m_y, S(4.0f))});
-        this->setAnchorPoint({0.0f, 1.0f});
-    }
+        if (m_done) return;
+        m_done = true;
 
-    // A leftover single card stretches to the full row width in the HTML grid.
-    void flushRow() {
-        if (!m_half || !m_halfNode) {
-            m_half = false;
-            m_halfNode = nullptr;
-            return;
+        float total = 0.0f;
+        for (auto const& row : m_rows) total += row.height + S(11.0f);
+        if (!m_rows.empty()) total -= S(11.0f);
+        total = std::max(total, S(4.0f));
+
+        this->setContentSize({m_w, total});
+        this->setAnchorPoint({0.0f, 1.0f});
+
+        float top = 0.0f;
+        for (auto const& row : m_rows) {
+            for (size_t i = 0; i < row.cards.size(); ++i) {
+                auto* c = row.cards[i];
+                float x = i == 0 ? 0.0f : m_colW + m_gap;
+                c->setPosition({x, total - top});
+                this->addChild(c, 1);
+            }
+            top += row.height + S(11.0f);
         }
-        m_halfNode->setPosition({0.0f, -m_rowTop});
-        m_y = m_rowTop + m_rowH + S(11.0f);
-        m_half = false;
-        m_halfNode = nullptr;
     }
 
 protected:
+    struct Row {
+        std::vector<Card*> cards;
+        float height = 0.0f;
+    };
+
     float m_w = 100.0f;
     float m_gap = 6.0f;
     float m_colW = 47.0f;
-    float m_y = 0.0f;
-    float m_rowTop = 0.0f;
-    float m_rowH = 0.0f;
-    bool m_half = false;
-    Card* m_halfNode = nullptr;
+    int m_openRow = -1;
+    bool m_done = false;
+    std::vector<Row> m_rows;
 
     bool initGrid(float width, float gap) {
         if (!cocos2d::CCNode::init()) return false;
@@ -668,10 +671,10 @@ cocos2d::CCNode* rowToggle(float w, std::string const& label, std::string const&
 
     if (modTag) {
         float tagX = labelW(name) + S(6.0f);
-        auto* tag = rounded(S(30.0f), S(14.0f), S(4.0f), kDanger, 33, kDanger, 1.0f, 72);
+        auto* tag = rounded(S(30.0f), S(14.0f), S(4.0f), kDanger, 90, kDanger, 1.0f, 160);
         tag->setPosition({tagX, name->getPositionY() - S(7.0f)});
         row->addChild(tag, 2);
-        auto* tagLbl = mkLabel("MOD", 9.0f, kDanger, Weight::Bold);
+        auto* tagLbl = mkLabel("MOD", 9.0f, cocos2d::ccColor3B{255, 255, 255}, Weight::Bold);
         tagLbl->setAnchorPoint({0.5f, 0.5f});
         tagLbl->setPosition({tagX + S(15.0f), name->getPositionY()});
         row->addChild(tagLbl, 3);
@@ -1055,6 +1058,73 @@ protected:
     }
 
     void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override { m_drag = false; }
+};
+
+// ============================================================================
+// TopStack: vertical list that is filled top-down but laid out bottom-up
+// ----------------------------------------------------------------------------
+// Cocos2d shifts a node's children by -anchor * contentSize. A container that
+// stacked children at negative y while being anchored (0, 1) was therefore moved
+// a full container height too low (home appeared empty, bypass started halfway
+// down, search results fell past the clip). On top of that a container without a
+// content size is culled by geode::ScrollLayer because its computed top/bottom
+// collapse. This helper records rows as offsets from the top, then places every
+// row once the real height is known, with explicit bottom-up coordinates.
+// ============================================================================
+class TopStack : public cocos2d::CCNode {
+public:
+    static TopStack* create(float width, float padX = 0.0f) {
+        auto* ret = new TopStack();
+        if (ret && ret->initStack(width, padX)) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    // top = distance of the row's top edge from the top of the list.
+    void push(cocos2d::CCNode* node, float top, float height) {
+        if (!node) return;
+        m_items.push_back({node, top, height});
+        m_used = std::max(m_used, top + height);
+    }
+
+    // Returns the height of the laid-out list (never smaller than minHeight).
+    float finish(float minHeight = 0.0f) {
+        if (m_done) return m_h;
+        m_done = true;
+        m_h = std::max(m_used, minHeight);
+        this->setAnchorPoint({0.0f, 1.0f});
+        this->setContentSize({m_w, m_h});
+        for (auto const& it : m_items) {
+            it.node->setAnchorPoint({0.0f, 0.0f});
+            it.node->setPosition({m_padX, m_h - it.top - it.height});
+            this->addChild(it.node, 1);
+        }
+        return m_h;
+    }
+
+protected:
+    struct Item {
+        cocos2d::CCNode* node;
+        float top;
+        float height;
+    };
+
+    float m_w = 100.0f;
+    float m_h = 0.0f;
+    float m_used = 0.0f;
+    float m_padX = 0.0f;
+    bool m_done = false;
+    std::vector<Item> m_items;
+
+    bool initStack(float width, float padX) {
+        if (!cocos2d::CCNode::init()) return false;
+        m_w = std::max(40.0f, width);
+        m_padX = padX;
+        return true;
+    }
 };
 
 // ============================================================================
@@ -2053,23 +2123,20 @@ void MobileShell::rebuildContent(bool animate) {
     }
     grid->finish();
 
-    // Cocos2d-x puts y = 0 at the BOTTOM and grows upwards. The grid uses a
-    // top-left anchor, so it has to sit at (contentHeight - topPadding) inside the
-    // content layer and the layer itself has to be scrolled to its top. Leaving
-    // that to a list layout pushed the whole tab to the bottom / off-screen.
+    // Content layer coordinates: origin bottom-left, y grows upwards. The grid
+    // hangs down from its top-left corner, so it sits exactly topPad under the
+    // content top. The content layer is sized once here and then handed to
+    // ScrollLayer::scrollToTop(): never position m_contentLayer by hand, Geode
+    // already top-aligns short lists and keeps track of the scroll offset.
     float gridH = grid->getContentSize().height;
     float topPad = S(10.0f);
     float bottomPad = S(16.0f);
-    float contentH = gridH + topPad + bottomPad;
-    float layerH = std::max(contentH, ch);
+    float contentH = std::max(gridH + topPad + bottomPad, ch);
 
     auto* layer = scroll->m_contentLayer;
-    layer->setAnchorPoint({0.0f, 0.0f});
-    layer->setContentSize({cw, layerH});
-    grid->setAnchorPoint({0.0f, 1.0f});
-    grid->setPosition({padX, layerH - topPad});
+    layer->setContentSize({cw, contentH});
+    grid->setPosition({padX, contentH - topPad});
     layer->addChild(grid, 1);
-    layer->setPosition({0.0f, ch - layerH});
     scroll->scrollToTop();
 
     // Built after the content height is final so the thumb reflects the real list.
@@ -2091,20 +2158,23 @@ void MobileShell::rebuildContent(bool animate) {
 // ============================================================================
 void MobileShell::buildHome(Grid& grid) {
     float fullW = grid.fullW();
+    // Card bodies are inset by 13px on each side; sizing the chip bar to fullW
+    // made it stick out of its own card.
+    float chipsW = fullW - S(26.0f);
 
     // Kicker + swipeable chip bar (single horizontal row, like the HTML)
     auto* kicker = cocos2d::CCNode::create();
     kicker->setAnchorPoint({0.0f, 0.0f});
-    kicker->setContentSize({fullW, S(18.0f)});
+    kicker->setContentSize({chipsW, S(18.0f)});
     auto* kLabel = mkLabel("QUICK ACCESS", 10.5f, kDim, Weight::Bold);
     kLabel->setPosition({0.0f, S(9.0f)});
     kicker->addChild(kLabel, 1);
     auto* kHint = mkLabel("Swipe horizontally", 10.5f, kMuted, Weight::Regular);
     kHint->setAnchorPoint({1.0f, 0.5f});
-    kHint->setPosition({fullW, S(9.0f)});
+    kHint->setPosition({chipsW, S(9.0f)});
     kicker->addChild(kHint, 1);
 
-    m_chips = ChipBar::create(fullW, {
+    m_chips = ChipBar::create(chipsW, {
         {"Noclip", "level.noclip"},
         {"Safe Mode", "cheat_safety.safe_mode"},
         {"Speedhack", "speedhack.enabled"},
@@ -2422,11 +2492,10 @@ void MobileShell::openSheet(int kind) {
             bar->addChild(glass, 2);
         }
 
-        auto* input = TextInput::create(sheetW - S(76.0f), "Search modules, options...");
+        auto* input = TextInput::create(sheetW - S(90.0f), "Search modules, options...");
         if (input) {
-            input->setScale(0.58f);
             input->setAnchorPoint({0.0f, 0.5f});
-            input->setPosition({S(34.0f), barH * 0.5f});
+            input->setPosition({S(28.0f), barH * 0.5f});
             input->setString(m_query);
             bar->addChild(input, 2);
             m_searchInput = geode::WeakRef<TextInput>(input);
@@ -2492,8 +2561,8 @@ void MobileShell::openSheet(int kind) {
             if (cx + chipW > sheetW - S(8.0f)) break;
             bool active = m_filter == f.value;
             auto* bg = rounded(chipW, S(28.0f), S(14.0f),
-                               active ? accentCol() : kCard, active ? 38 : 255,
-                               active ? accentCol() : kBorder, 1.0f, active ? 165 : 255);
+                               active ? blend(kCard, accentCol(), 0.18f) : kCard, 255,
+                               active ? accentCol() : kBorder, 1.0f, 255);
             bg->setPosition({cx, (chipsH - S(28.0f)) * 0.5f});
             lbl->setPosition({S(10.0f), S(14.0f)});
             lbl->setColor(active ? accentCol() : kDim);
@@ -2592,11 +2661,10 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
     if (!body) return;
     body->removeAllChildren();
 
-    auto* stack = cocos2d::CCNode::create();
-    stack->setAnchorPoint({0.0f, 1.0f});
-    float y = 0.0f;
     float pad = S(10.0f);
     float topPad = S(6.0f);
+    auto* stack = TopStack::create(w, pad);
+    float y = 0.0f;
     float rowW = w - pad * 2.0f;
     float rowH = S(46.0f);
 
@@ -2679,31 +2747,30 @@ void MobileShell::fillSearch(cocos2d::CCNode* body, float w) {
         line->setPosition({0.0f, 0.0f});
         row->addChild(line, 1);
 
-        row->setPosition({pad, -(topPad + y + rowH)});
-        stack->addChild(row, 1);
+        stack->push(row, topPad + y, rowH);
         y += rowH + S(2.0f);
         ++shown;
     }
 
     if (shown == 0) {
+        auto* emptyRow = cocos2d::CCNode::create();
+        emptyRow->setContentSize({rowW, S(52.0f)});
         auto* empty = mkLabel("No modules found", 12.0f, kMuted, Weight::Medium);
         empty->setAnchorPoint({0.5f, 0.5f});
-        empty->setPosition({w * 0.5f, -S(30.0f)});
-        stack->addChild(empty, 1);
-        y = S(60.0f);
+        empty->setPosition({rowW * 0.5f, S(26.0f)});
+        emptyRow->addChild(empty, 1);
+        stack->push(emptyRow, topPad, S(52.0f));
     }
 
-    // Anchor the stack to the TOP of the content layer: with a top-left anchored
-    // node every row is laid out downwards from here (Cocos y grows upwards).
     float viewH = 0.0f;
     if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
         viewH = scroll->getContentSize().height;
     }
-    // Top and bottom breathing room: without the bottom padding the last row
-    // ended flush against the clip edge and looked cut in half.
-    float layerH = std::max(topPad + y + S(18.0f), viewH);
+    // The stack places its rows top-down inside a real content size; pin it to the
+    // top of the content layer so the first result starts right under the chips.
+    float listH = stack->finish();
+    float layerH = std::max(listH + S(14.0f), viewH);
     body->setContentSize({w, layerH});
-    stack->setAnchorPoint({0.0f, 1.0f});
     stack->setPosition({0.0f, layerH});
     body->addChild(stack, 1);
 }
@@ -2720,11 +2787,10 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
         {"White",   {0.910f, 0.910f, 0.929f, 1.0f}},
     };
 
-    auto* stack = cocos2d::CCNode::create();
-    stack->setAnchorPoint({0.0f, 1.0f});
     float y = 0.0f;
     float padX = S(12.0f);
     float bw = w - padX * 2.0f;
+    auto* stack = TopStack::create(w, padX);
 
     auto current = Config::get().getColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
     float rowH = S(44.0f);
@@ -2758,15 +2824,12 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
         swMenu->addChild(item, 1);
     }
     swatchRow->addChild(swMenu, 3);
-    swatchRow->setPosition({padX, -(y + rowH)});
-    stack->addChild(swatchRow, 1);
+    stack->push(swatchRow, y, rowH);
     y += rowH + S(6.0f);
 
     auto addRow = [&](cocos2d::CCNode* node, float h, float gapY) {
         if (!node) return;
-        node->setAnchorPoint({0.0f, 0.0f});
-        node->setPosition({padX, -(y + h)});
-        stack->addChild(node, 1);
+        stack->push(node, y, h);
         y += h + gapY;
     };
 
@@ -2794,15 +2857,13 @@ void MobileShell::fillTheme(cocos2d::CCNode* body, float w) {
         }, 0
     }}, S(8.0f)), S(44.0f), S(0.0f));
 
-    // Anchor the stack to the TOP of the content layer: with a top-left anchored
-    // node every row is laid out downwards from here (Cocos y grows upwards).
     float viewH = 0.0f;
     if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
         viewH = scroll->getContentSize().height;
     }
-    float layerH = std::max(y + S(18.0f), viewH);
+    float listH = stack->finish();
+    float layerH = std::max(listH + S(12.0f), viewH);
     body->setContentSize({w, layerH});
-    stack->setAnchorPoint({0.0f, 1.0f});
     stack->setPosition({0.0f, layerH});
     body->addChild(stack, 1);
 }
@@ -2817,11 +2878,10 @@ void MobileShell::fillProfiles(cocos2d::CCNode* body, float w) {
         {"Creator",        "Copy Hack, Object Bypass, Smooth Trail"},
     };
 
-    auto* stack = cocos2d::CCNode::create();
-    stack->setAnchorPoint({0.0f, 1.0f});
     float y = 0.0f;
     float padX = S(12.0f);
     float bw = w - padX * 2.0f;
+    auto* stack = TopStack::create(w, padX);
     float rowH = S(48.0f);
 
     for (int i = 0; i < 4; ++i) {
@@ -2871,40 +2931,36 @@ void MobileShell::fillProfiles(cocos2d::CCNode* body, float w) {
         }
         row->addChild(menu, 4);
 
-        row->setPosition({padX, -(y + rowH)});
-        stack->addChild(row, 1);
+        stack->push(row, y, rowH);
         y += rowH + S(6.0f);
     }
 
     auto* note = rowNote(bw, "Profiles apply real module toggles", 22.0f);
-    note->setPosition({padX, -(y + S(22.0f))});
-    stack->addChild(note, 1);
+    note->setAnchorPoint({0.0f, 0.0f});
+    stack->push(note, y, S(22.0f));
     y += S(30.0f);
 
     float viewH = 0.0f;
     if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
         viewH = scroll->getContentSize().height;
     }
-    float layerH = std::max(y + S(12.0f), viewH);
+    float listH = stack->finish();
+    float layerH = std::max(listH + S(12.0f), viewH);
     body->setContentSize({w, layerH});
-    stack->setAnchorPoint({0.0f, 1.0f});
     stack->setPosition({0.0f, layerH});
     body->addChild(stack, 1);
 }
 
 void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
     if (!body) return;
-    auto* stack = cocos2d::CCNode::create();
-    stack->setAnchorPoint({0.0f, 1.0f});
     float y = 0.0f;
     float padX = S(12.0f);
     float bw = w - padX * 2.0f;
+    auto* stack = TopStack::create(w, padX);
 
     auto addRow = [&](cocos2d::CCNode* node, float h) {
         if (!node) return;
-        node->setAnchorPoint({0.0f, 0.0f});
-        node->setPosition({padX, -(y + h)});
-        stack->addChild(node, 1);
+        stack->push(node, y, h);
         y += h + S(2.0f);
     };
 
@@ -2993,15 +3049,13 @@ void MobileShell::fillActive(cocos2d::CCNode* body, float w) {
     }}, S(10.0f));
     addRow(offAll, S(46.0f));
 
-    // Anchor the stack to the TOP of the content layer: with a top-left anchored
-    // node every row is laid out downwards from here (Cocos y grows upwards).
     float viewH = 0.0f;
     if (auto* scroll = typeinfo_cast<ScrollLayer*>(body->getParent())) {
         viewH = scroll->getContentSize().height;
     }
-    float layerH = std::max(y + S(18.0f), viewH);
+    float listH = stack->finish();
+    float layerH = std::max(listH + S(12.0f), viewH);
     body->setContentSize({w, layerH});
-    stack->setAnchorPoint({0.0f, 1.0f});
     stack->setPosition({0.0f, layerH});
     body->addChild(stack, 1);
 }
