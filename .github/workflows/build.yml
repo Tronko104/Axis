@@ -43,11 +43,6 @@ jobs:
           combine: true
           export-pdb: true
           target: ${{ matrix.config.target }}
-          # Pinned to the parent of bindings 28efafb (2026-11-30), which declares
-          # LevelSettingsLayer::create as returning void while the generated header
-          # returns a pointer and breaks the Windows build. Bump this hash once
-          # upstream ships a fixed bindings revision.
-          bindings-ref: b9817432430b9ec50671f73acda1b8198a76b16d
 
   package:
     name: Package Builds
@@ -58,58 +53,6 @@ jobs:
     steps:
       - uses: geode-sdk/build-geode-mod/combine@main
         id: build
-        with:
-          # Deflate instead of zstd so the verification step below can read the
-          # package with plain `unzip` (zstd entries need libarchive support).
-          zstd: false
-
-      # Proof that the shipped asset - not just the sources - carries the new UI:
-      # the exact build-stamp literal must be present in both Android binaries and
-      # the packaged mod.json must declare the version the UI prints.
-      - name: Inspect packaged UI (build stamp + version)
-        run: |
-          set -euo pipefail
-
-          OUT="${{ steps.build.outputs.build-output }}"
-          echo "== package directory: $OUT"
-          ls -l "$OUT"
-
-          GEODE="$(find "$OUT" -maxdepth 1 -name '*.geode' | head -n1)"
-          test -n "$GEODE"
-          echo "== geode package: $GEODE"
-
-          rm -rf /tmp/axispkg
-          mkdir -p /tmp/axispkg
-          unzip -o -q "$GEODE" -d /tmp/axispkg
-
-          echo "== package contents"
-          find /tmp/axispkg -type f | sort
-
-          echo "== packaged mod.json version"
-          grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' /tmp/axispkg/mod.json
-          if ! grep -q '"v1.5.0"' /tmp/axispkg/mod.json; then
-            echo "::error::mod.json in the package does not declare v1.5.0"
-            exit 1
-          fi
-
-          found32=0
-          found64=0
-          while IFS= read -r so; do
-            echo "== build stamp in $so"
-            if ! strings -a "$so" | grep -q 'AXIS-UI-BUILD v1\.5\.0'; then
-              echo "::error::build stamp missing in $so"
-              exit 1
-            fi
-            strings -a "$so" | grep -o 'AXIS-UI-BUILD v1\.5\.0 [0-9A-Za-z_.-]*' | sort -u
-            case "$so" in
-              *android32*) found32=1 ;;
-              *android64*) found64=1 ;;
-            esac
-          done < <(find /tmp/axispkg -type f -name '*.so')
-
-          test "$found32" = "1" || { echo "::error::android32 binary not in the package"; exit 1; }
-          test "$found64" = "1" || { echo "::error::android64 binary not in the package"; exit 1; }
-          echo "== OK: android32 and android64 both carry the AXIS-UI-BUILD stamp"
 
       - uses: actions/upload-artifact@v4
         with:

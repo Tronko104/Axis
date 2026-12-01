@@ -3093,7 +3093,7 @@ void openHackOptionsPopupImpl(std::string const& key, std::string const& title) 
     }
 
     if (!builder) {
-        hacks::showQuickToast("No extra options for this module", hacks::ToastIcon::Info, 0.8f);
+        hacks::showQuickToast("Nessuna opzione extra per questo modulo", hacks::ToastIcon::Info, 0.8f);
         return;
     }
     if (auto* pop = AxisMobileOptionsPopup::create(title, builder)) {
@@ -3920,47 +3920,6 @@ public:
 };
 
 
-// Prototype FAB: rounded dark square, cyan border + soft glow, Axis logo.
-namespace {
-constexpr float kFabSize = 52.0f;
-constexpr float kFabPi = 3.14159265358979f;
-
-cocos2d::ccColor3B fabAccent() {
-    auto c = Config::get().getColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
-    return {
-        static_cast<GLubyte>(std::clamp(c[0], 0.0f, 1.0f) * 255.0f),
-        static_cast<GLubyte>(std::clamp(c[1], 0.0f, 1.0f) * 255.0f),
-        static_cast<GLubyte>(std::clamp(c[2], 0.0f, 1.0f) * 255.0f)
-    };
-}
-
-void fabPaint(cocos2d::CCDrawNode* node, float w, float h, float radius,
-              cocos2d::ccColor3B fill, GLubyte fillA,
-              cocos2d::ccColor3B border, GLubyte borderA, float borderW) {
-    if (!node) return;
-    node->clear();
-    node->setContentSize({w, h});
-    float r = std::clamp(radius, 0.0f, std::min(w, h) * 0.5f);
-    std::vector<cocos2d::CCPoint> pts;
-    pts.reserve(28);
-    auto arc = [&pts](float cx, float cy, float rr, float a0, float a1) {
-        constexpr int seg = 5;
-        for (int i = 0; i <= seg; ++i) {
-            float a = a0 + (a1 - a0) * (static_cast<float>(i) / seg);
-            pts.push_back({cx + std::cos(a) * rr, cy + std::sin(a) * rr});
-        }
-    };
-    arc(r, r, r, kFabPi, kFabPi * 1.5f);
-    arc(w - r, r, r, kFabPi * 1.5f, kFabPi * 2.0f);
-    arc(w - r, h - r, r, 0.0f, kFabPi * 0.5f);
-    arc(r, h - r, r, kFabPi * 0.5f, kFabPi);
-    node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
-                      ccc4f(fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, fillA / 255.0f),
-                      borderW,
-                      ccc4f(border.r / 255.0f, border.g / 255.0f, border.b / 255.0f, borderA / 255.0f));
-}
-} // namespace
-
 // ============================================================================
 // AxisOverlayButton: Draggable floating overlay toggle for Axis MobileUI
 // ============================================================================
@@ -4002,14 +3961,6 @@ public:
 #endif
     }
 
-    // Screen-space centre + visual size (consumed by the shell morph).
-    static bool frame(cocos2d::CCPoint& pos, float& size) {
-        if (!s_instance) return false;
-        pos = s_instance->getPosition();
-        size = kFabSize * s_instance->m_userScale;
-        return true;
-    }
-
     static void triggerMenuToggle() {
 #ifdef GEODE_IS_MOBILE
         MobileUI::get().toggle();
@@ -4038,59 +3989,27 @@ public:
     }
 
     bool rebuildIcon() {
-        if (m_icon) return true;
+        int wantShape = std::clamp(Config::get().getInt("home.floating_button.shape", 0), 0, 5);
+        if (m_icon && m_shapeIdx == wantShape) return true;
 
-        auto acc = fabAccent();
-        auto* holder = cocos2d::CCNodeRGBA::create();
-        holder->setID("axis-floating-ball-sprite");
-        holder->setAnchorPoint({0.5f, 0.5f});
-        holder->setContentSize({kFabSize, kFabSize});
-        holder->setCascadeOpacityEnabled(true);
-        float half = kFabSize * 0.5f;
+        if (m_icon) {
+            m_icon->removeFromParent();
+            m_icon = nullptr;
+        }
+        m_shapeIdx = wantShape;
 
-        // Soft halo, kept tight so it reads as a glow instead of a second plate.
-        auto* glow = cocos2d::CCDrawNode::create();
-        glow->setAnchorPoint({0.0f, 0.0f});
-        glow->setPosition({-half - 4.0f, -half - 4.0f});
-        fabPaint(glow, kFabSize + 8.0f, kFabSize + 8.0f, 18.0f, acc, 20, acc, 0, 0.0f);
-        holder->addChild(glow, 1);
-
-        // One single dark rounded square with a thin accent border.
-        auto* shell = cocos2d::CCDrawNode::create();
-        shell->setAnchorPoint({0.0f, 0.0f});
-        shell->setPosition({-half, -half});
-        fabPaint(shell, kFabSize, kFabSize, kFabSize * 0.3f,
-                 {17, 17, 20}, 255, acc, 210, 1.4f);
-        holder->addChild(shell, 2);
-
-        // The A mark is drawn as vectors: using the square logo texture inside the
-        // button left a second rounded silhouette visible behind the glyph.
-        auto* mark = cocos2d::CCDrawNode::create();
-        mark->setAnchorPoint({0.0f, 0.0f});
-        mark->setContentSize({kFabSize, kFabSize});
-        mark->setPosition({-half, -half});
-        cocos2d::ccColor4F ink = ccc4f(acc.r / 255.0f, acc.g / 255.0f, acc.b / 255.0f, 1.0f);
-        float apexY = 12.0f;
-        float footY = -12.0f;
-        float spread = 9.0f;
-        mark->drawSegment({half, half + apexY}, {half - spread, half + footY}, 2.2f, ink);
-        mark->drawSegment({half, half + apexY}, {half + spread, half + footY}, 2.2f, ink);
-        mark->drawSegment({half - spread * 0.62f, half - 2.0f}, {half + spread * 0.62f, half - 2.0f}, 2.0f, ink);
-        holder->addChild(mark, 3);
-
-        auto* dot = cocos2d::CCDrawNode::create();
-        dot->setAnchorPoint({0.0f, 0.0f});
-        auto active = Config::get().getActiveCheatNames();
-        bool safe = Config::get().isSafeModeActive();
-        cocos2d::ccColor3B dotCol = active.empty()
-            ? cocos2d::ccColor3B{0, 230, 118}
-            : (safe ? cocos2d::ccColor3B{255, 171, 0} : cocos2d::ccColor3B{255, 59, 92});
-        dot->setPosition({half - 9.0f, half - 9.0f});
-        fabPaint(dot, 10.0f, 10.0f, 5.0f, dotCol, 255, {10, 10, 12}, 255, 2.0f);
-        holder->addChild(dot, 4);
-
-        m_icon = holder;
-        m_fitScale = 1.0f;
+        m_icon = CCSprite::create(getFloatingLogoSpriteName(wantShape));
+        if (m_icon) {
+            auto sz = m_icon->getContentSize();
+            float side = std::max(sz.width, sz.height);
+            m_fitScale = (side > 0.01f) ? (40.0f / side) : 1.0f;
+        } else {
+            auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
+            m_icon = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
+            m_fitScale = 1.0f;
+        }
+        if (!m_icon) return false;
+        m_icon->setID("axis-floating-ball-sprite");
         this->addChild(m_icon);
         return true;
     }
@@ -4164,9 +4083,7 @@ public:
         }
 
         float targetScaleMul = (m_phase == GesturePhase::Idle) ? 1.0f : 0.92f;
-        m_idleSeconds += dt;
-        float targetOpacity = (m_phase == GesturePhase::Idle && m_idleSeconds > 2.0f)
-            ? (m_idleOpacity * 255.0f) : 255.0f;
+        float targetOpacity = (m_phase == GesturePhase::Idle) ? (m_idleOpacity * 255.0f) : 255.0f;
         float visualAlpha = 1.0f - std::exp(-18.0f * dt);
         m_pressScaleMul += (targetScaleMul - m_pressScaleMul) * visualAlpha;
         m_curOpacityF += (targetOpacity - m_curOpacityF) * visualAlpha;
@@ -4191,7 +4108,6 @@ public:
             }
             m_phase = GesturePhase::Pressed;
             m_activeTouchId = touchId;
-            m_idleSeconds = 0.0f;
             m_pressOrigin = pt;
             m_grabOffset = center - pt;
             return true;
@@ -4202,8 +4118,7 @@ public:
         }
 
         if (touchEventType == ccTouchType::CCTOUCHMOVED) {
-            bool allowDrag = Config::get().getBool("home.floating_button.allow_drag", true) &&
-                !Config::get().getBool("home.floating_button.locked", false);
+            bool allowDrag = Config::get().getBool("home.floating_button.allow_drag", true);
             float dragThreshold = std::max(10.0f, 12.0f * m_userScale);
             if (m_phase == GesturePhase::Pressed && allowDrag) {
                 float dx = pt.x - m_pressOrigin.x;
@@ -4225,13 +4140,6 @@ public:
             m_activeTouchId = -1;
 
             if (finishedDrag) {
-                if (Config::get().getBool("home.floating_button.snap_to_edge", true)) {
-                    auto winSize = CCDirector::sharedDirector()->getWinSize();
-                    float half = kFabSize * m_userScale * 0.5f;
-                    m_anchorTarget.x = (m_anchorTarget.x < winSize.width * 0.5f)
-                        ? half + 12.0f
-                        : winSize.width - half - 12.0f;
-                }
                 Config::get().setFloat("home.floating_button.x", m_anchorTarget.x);
                 Config::get().setFloat("home.floating_button.y", m_anchorTarget.y);
                 Config::get().markDirty();
@@ -4253,7 +4161,7 @@ private:
     }
 
     static inline AxisOverlayButton* s_instance = nullptr;
-    cocos2d::CCNodeRGBA* m_icon = nullptr;
+    CCSprite* m_icon = nullptr;
     CCPoint m_anchorTarget{32.0f, 160.0f};
     CCPoint m_pressOrigin{};
     CCPoint m_grabOffset{};
@@ -4264,7 +4172,6 @@ private:
     float m_idleOpacity = 1.0f;
     float m_pressScaleMul = 1.0f;
     float m_curOpacityF = 255.0f;
-    float m_idleSeconds = 0.0f;
     GesturePhase m_phase = GesturePhase::Idle;
 };
 
@@ -4498,10 +4405,6 @@ void MobileUI::openXdBotPopup() {
     if (auto* pop = AxisMacroPopup::create()) {
         pop->show();
     }
-}
-
-bool getFloatingButtonFrame(cocos2d::CCPoint& outPos, float& outSize) {
-    return AxisOverlayButton::frame(outPos, outSize);
 }
 
 void MobileUI::refreshFloatingButton() {
