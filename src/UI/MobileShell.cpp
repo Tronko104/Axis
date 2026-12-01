@@ -626,7 +626,7 @@ protected:
 
 // Puts a built column at the top of a scroll content layer and grows the
 // layer so the ScrollLayer knows how far it can travel. Positioning is
-explicit on purpose: the shell does not depend on layout internals.
+// explicit on purpose: the shell does not depend on layout internals.
 void placeColumn(CCNode* body, Column* col) {
     if (!body || !col) return;
     float bodyH = std::max(body->getContentSize().height, col->getContentSize().height);
