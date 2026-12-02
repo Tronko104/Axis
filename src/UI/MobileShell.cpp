@@ -102,10 +102,11 @@ cocos2d::ccColor3B blend(cocos2d::ccColor3B a, cocos2d::ccColor3B b, float t) {
     };
 }
 
-// Config semantics: 1 = prototype speed, larger = slower.
+// Config semantics: milliseconds, exactly like the desktop dashboard
+// (250 ms = 1x, larger = slower).
 float animScale() {
-    float speed = std::clamp(Config::get().getFloat("home.anim_speed", 1.0f), 0.25f, 2.0f);
-    return 1.0f / speed;
+    int ms = std::clamp(Config::get().getInt("home.anim_speed", 250), 1, 2000);
+    return static_cast<float>(ms) / 250.0f;
 }
 
 GLubyte panelAlpha() {
@@ -161,6 +162,13 @@ void applyBool(std::string const& key, bool val) {
 void applyFloat(std::string const& key, float val) {
     auto& cfg = Config::get();
     cfg.setFloat(key, val);
+    cfg.syncFastCache();
+    cfg.markDirty();
+}
+
+void applyInt(std::string const& key, int val) {
+    auto& cfg = Config::get();
+    cfg.setInt(key, val);
     cfg.syncFastCache();
     cfg.markDirty();
 }
@@ -770,6 +778,46 @@ CCNode* sliderRow(float w, std::string const& label, std::string const& key,
     return node;
 }
 
+// Integer-backed slider (tickrate, animation time in ms). It writes ints, so
+// the hacks and the desktop dashboard read the same value.
+CCNode* intSliderRow(float w, std::string const& label, std::string const& key,
+                     int minV, int maxV, std::string const& suffix, int defaultVal) {
+    constexpr float h = 34.0f;
+    constexpr float textX = 10.0f;
+
+    auto* node = CCNode::create();
+    node->setAnchorPoint({0.0f, 0.0f});
+    node->setContentSize({w, h});
+
+    auto* nameLbl = makeLbl(label, 0.30f, kSoft, w - 90.0f);
+    nameLbl->setAnchorPoint({0.0f, 0.5f});
+    nameLbl->setPosition({textX, h - 6.0f});
+    node->addChild(nameLbl, 2);
+
+    int cur = std::clamp(Config::get().getInt(key, defaultVal), minV, maxV);
+    auto fmt = [suffix](int v) { return fmt::format("{}{}", v, suffix); };
+
+    auto* valLbl = makeLbl(fmt(cur), 0.30f, accentCol());
+    valLbl->setAnchorPoint({1.0f, 0.5f});
+    valLbl->setPosition({w - 2.0f, h - 6.0f});
+    node->addChild(valLbl, 2);
+
+    auto* slider = Slider::create(w - textX * 2.0f, static_cast<float>(minV),
+        static_cast<float>(maxV), static_cast<float>(cur),
+        [key, fmt, valLbl](float v) {
+            int iv = static_cast<int>(std::lround(v));
+            applyInt(key, iv);
+            if (valLbl) valLbl->setString(fmt(iv).c_str());
+        });
+    if (slider) {
+        slider->setPosition({textX, 0.0f});
+        node->addChild(slider, 1);
+    }
+
+    addLine(node, textX, 0.0f, w - textX, {255, 255, 255, 10});
+    return node;
+}
+
 CCNode* actionRow(float w, std::vector<std::pair<std::string, std::function<void()>>> actions) {
     constexpr float h = 26.0f;
     auto* menu = CCMenu::create();
@@ -934,7 +982,6 @@ std::vector<CatalogEntry> const& catalog() {
         {"Classic Speedhack", "speedhack.classic", 1, "Classic mode without pitch"},
         {"Physics TPS", "display.physics_tps", 1, "Physics tickrate override"},
         {"Lock Delta", "display.lock_delta", 1, "Locks the physics delta"},
-        {"Macro Playback", "replay.state", 2, "Macro playback"},
         {"Macro Block Inputs", "replay.block_inputs", 2, "Ignore input during replay"},
         {"Macro Randomness", "replay.allow_randomness", 2, "Allow physics variance"},
         {"Macro Auto Save", "replay.auto_save", 2, "Save when recording ends"},
@@ -1050,6 +1097,7 @@ protected:
 
     CCNode* m_overlay = nullptr;
     int m_overlayKind = 0; // 0 none, 1 search, 2 theme, 3 profiles, 4 active
+    bool m_contentDirty = false; // an overlay toggled something on the page behind it
     geode::WeakRef<TextInput> m_searchInput;
     geode::WeakRef<ScrollLayer> m_searchScroll;
     std::string m_query;
@@ -1602,8 +1650,8 @@ void MobileShell::buildSpeed(ShellPage& page) {
     auto* tick = Card::create(w, "Tickrate", "Physics");
     tick->add(toggleRow(tick->bodyW(), "TPS Bypass", "display.physics_tps",
         "Unlocks the physics tickrate", true, true), 32.0f);
-    tick->add(sliderRow(tick->bodyW(), "Target TPS", "display.tps",
-        60.0f, 480.0f, 0, " TPS", 240.0f), 34.0f);
+    tick->add(intSliderRow(tick->bodyW(), "Target TPS", "display.tps",
+        60, 480, " TPS", 240), 34.0f);
     tick->add(toggleRow(tick->bodyW(), "Lock Physics Delta", "display.lock_delta",
         "Stable physics delta", false, false), 32.0f);
     page.card(tick);
@@ -1832,19 +1880,13 @@ void MobileShell::buildApp(ShellPage& page) {
 
     auto* theme = Card::create(w, "Appearance", "Live");
     theme->add(accentRow(theme->bodyW()), 30.0f);
-    theme->add(sliderRow(theme->bodyW(), "Animation Speed", "home.anim_speed",
-        0.25f, 2.0f, 2, "x", 1.0f), 34.0f);
+    theme->add(intSliderRow(theme->bodyW(), "Animation Speed", "home.anim_speed",
+        50, 1000, " ms", 250), 34.0f);
     page.card(theme);
 
     auto* fab = Card::create(w, "Floating Button", "Android");
-    fab->add(sliderRow(fab->bodyW(), "Scale", "home.floating_button.scale",
-        0.50f, 1.50f, 2, "x", 1.0f,
-        [](float) { MobileUI::get().refreshFloatingButton(); }), 34.0f);
-    fab->add(sliderRow(fab->bodyW(), "Idle Opacity", "home.floating_button.opacity",
-        0.10f, 1.0f, 2, "", 1.0f,
-        [](float) { MobileUI::get().refreshFloatingButton(); }), 34.0f);
     fab->add(toggleRow(fab->bodyW(), "Show Button", "home.floating_button",
-        "The floating Axis ball", false, false), 32.0f);
+        "The round Axis button - drag it anywhere", false, false), 32.0f);
     fab->add(toggleRow(fab->bodyW(), "In Gameplay", "home.floating_button.show_in_level",
         "Visible inside a level", false, false), 32.0f);
     fab->add(toggleRow(fab->bodyW(), "In Editor", "home.floating_button.show_in_editor",
@@ -1861,7 +1903,7 @@ void MobileShell::buildApp(ShellPage& page) {
     presets->add(actionRow(presets->bodyW(), {
         {"Reset theme", [] {
             setAccent({0.0f, 0.898f, 1.0f, 1.0f});
-            applyFloat("home.anim_speed", 1.0f);
+            applyInt("home.anim_speed", 250);
             afterChange();
             axis::hacks::showQuickToast("Theme reset",
                 axis::hacks::ToastIcon::Success, 0.8f);
@@ -1875,6 +1917,10 @@ void MobileShell::buildApp(ShellPage& page) {
 // ============================================================================
 void MobileShell::closeOverlay() {
     m_overlayKind = 0;
+    // Toggles made from the search / active overlays must show up on the page
+    // behind them as soon as the overlay goes away.
+    bool refreshPage = m_contentDirty && !m_closing;
+    m_contentDirty = false;
     if (auto input = m_searchInput.lock()) {
         input->unfocus();
         input->setCallback(nullptr);
@@ -1894,6 +1940,7 @@ void MobileShell::closeOverlay() {
             if (auto node = ref.lock()) node->removeFromParent();
         });
     }
+    if (refreshPage) rebuildContent(false);
 }
 
 void MobileShell::openOverlay(int kind) {
@@ -2077,6 +2124,7 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             bool nv = !Config::get().getBool(key, false);
             applyBool(key, nv);
             if (sw) sw->setOn(nv, true);
+            this->m_contentDirty = true;
             afterChange();
         });
         item->m_scaleMultiplier = 1.0f;
@@ -2121,20 +2169,12 @@ void MobileShell::fillTheme(CCNode* body, float w) {
     if (!col) return;
 
     col->add(accentRow(w), 30.0f);
-    col->add(sliderRow(w, "Animation Speed", "home.anim_speed",
-        0.25f, 2.0f, 2, "x", 1.0f), 34.0f);
-    col->add(sliderRow(w, "FAB Scale", "home.floating_button.scale",
-        0.50f, 1.50f, 2, "x", 1.0f,
-        [](float) { MobileUI::get().refreshFloatingButton(); }), 34.0f);
-    col->add(sliderRow(w, "FAB Opacity", "home.floating_button.opacity",
-        0.10f, 1.0f, 2, "", 1.0f,
-        [](float) { MobileUI::get().refreshFloatingButton(); }), 34.0f);
+    col->add(intSliderRow(w, "Animation Speed", "home.anim_speed",
+        50, 1000, " ms", 250), 34.0f);
     col->add(actionRow(w, {
         {"Restore defaults", [this] {
             setAccent({0.0f, 0.898f, 1.0f, 1.0f});
-            applyFloat("home.anim_speed", 1.0f);
-            applyFloat("home.floating_button.scale", 1.0f);
-            applyFloat("home.floating_button.opacity", 1.0f);
+            applyInt("home.anim_speed", 250);
             axis::hacks::showQuickToast("Theme reset",
                 axis::hacks::ToastIcon::Success, 0.8f);
             this->refreshChrome();
@@ -2171,7 +2211,6 @@ void MobileShell::applyProfile(int idx) {
         case 2:
             applyBool("cosmetic.solid_wave_trail", true);
             applyBool("replay.block_inputs", true);
-            applyFloat("home.floating_button.opacity", 0.9f);
             break;
         case 3:
             applyBool("creator.copy_hack", true);
@@ -2285,6 +2324,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
         bool nv = !Config::get().getBool("cheat_safety.safe_mode", false);
         applyBool("cheat_safety.safe_mode", nv);
         if (safeSw) safeSw->setOn(nv, true);
+        this->m_contentDirty = true;
         afterChange();
     });
     safeItem->m_scaleMultiplier = 1.0f;
@@ -2337,6 +2377,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
         {"Disable all", [this] {
             Config::get().disableAllFlaggedCheats();
             Config::get().markDirty();
+            this->m_contentDirty = true;
             afterChange();
             axis::hacks::showQuickToast("Flagged modules disabled",
                 axis::hacks::ToastIcon::Success, 0.9f);

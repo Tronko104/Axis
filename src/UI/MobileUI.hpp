@@ -22,7 +22,7 @@ public:
     // Opens the dedicated Macro Studio popup (triggered from PauseLayer right menu).
     void openXdBotPopup();
 
-    // Refresh floating button visuals (color, scale, opacity, visibility) after config changes.
+    // Re-reads the saved floating-button position (and its visibility) after config changes.
     void refreshFloatingButton();
 };
 

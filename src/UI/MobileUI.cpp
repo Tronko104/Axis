@@ -121,17 +121,8 @@ static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSiz
     return spr;
 }
 
-static char const* getFloatingLogoSpriteName(int shape = -1) {
-    int idx = (shape >= 0) ? shape : Config::get().getInt("home.floating_button.shape", 0);
-    switch (std::clamp(idx, 0, 5)) {
-        case 0: return "axis_logo_circle.png"_spr;
-        case 1: return "axis_logo_squircle.png"_spr;
-        case 2: return "axis_logo_rounded.png"_spr;
-        case 3: return "axis_logo_square.png"_spr;
-        case 4: return "axis_logo_oval.png"_spr;
-        case 5: return "axis_logo_cookie.png"_spr;
-        default: return "axis_logo_circle.png"_spr;
-    }
+static char const* getFloatingLogoSpriteName() {
+    return "axis_logo_circle.png"_spr;
 }
 
 static std::string getHackDescription(std::string const& key, std::string const& label) {
@@ -3921,7 +3912,11 @@ public:
 
 
 // ============================================================================
-// AxisOverlayButton: Draggable floating overlay toggle for Axis MobileUI
+// AxisOverlayButton: plain round floating button (tap = menu, drag = move it)
+// ----------------------------------------------------------------------------
+// No shape picker, no scale/opacity maths and no easing: one Axis circle, a
+// generous round hit area, the exact finger position while dragging and the new
+// spot written to the config as soon as the finger lifts.
 // ============================================================================
 class AxisOverlayButton : public cocos2d::CCNodeRGBA {
 public:
@@ -3930,6 +3925,9 @@ public:
         Pressed,
         Dragging
     };
+
+    static constexpr float kSize = 38.0f;      // logical button diameter
+    static constexpr float kTouchSlop = 10.0f; // extra hit radius around it
 
     static AxisOverlayButton* active() {
         return s_instance;
@@ -3973,65 +3971,45 @@ public:
         if (!CCNodeRGBA::init()) return false;
         this->setID("axis-floating-ball"_spr);
         this->setZOrder(10000);
+        this->setContentSize({kSize, kSize});
 
-        if (!rebuildIcon()) return false;
+        m_icon = CCSprite::create(getFloatingLogoSpriteName());
+        if (!m_icon) {
+            auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
+            m_icon = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
+        }
+        if (!m_icon) return false;
+
+        auto iconSize = m_icon->getContentSize();
+        float side = std::max(iconSize.width, iconSize.height);
+        m_icon->setScale(side > 0.01f ? (kSize / side) : 1.0f);
+        m_icon->setID("axis-floating-ball-sprite");
+        this->addChild(m_icon);
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        m_anchorTarget = clampToScreen({
-            Config::get().getFloat("home.floating_button.x", 32.0f),
+        m_lastWin = winSize;
+        m_world = clampToScreen({
+            Config::get().getFloat("home.floating_button.x", winSize.width * 0.06f),
             Config::get().getFloat("home.floating_button.y", winSize.height * 0.5f)
-        }, winSize);
-        this->setPosition(m_anchorTarget);
-
-        refreshStyle();
+        });
+        applyPosition();
         this->scheduleUpdate();
         return true;
     }
 
-    bool rebuildIcon() {
-        int wantShape = std::clamp(Config::get().getInt("home.floating_button.shape", 0), 0, 5);
-        if (m_icon && m_shapeIdx == wantShape) return true;
-
-        if (m_icon) {
-            m_icon->removeFromParent();
-            m_icon = nullptr;
-        }
-        m_shapeIdx = wantShape;
-
-        m_icon = CCSprite::create(getFloatingLogoSpriteName(wantShape));
-        if (m_icon) {
-            auto sz = m_icon->getContentSize();
-            float side = std::max(sz.width, sz.height);
-            m_fitScale = (side > 0.01f) ? (40.0f / side) : 1.0f;
-        } else {
-            auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
-            m_icon = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
-            m_fitScale = 1.0f;
-        }
-        if (!m_icon) return false;
-        m_icon->setID("axis-floating-ball-sprite");
-        this->addChild(m_icon);
-        return true;
+    void onEnter() override {
+        CCNodeRGBA::onEnter();
+        // The parent transform is only known once the node is attached.
+        applyPosition();
     }
 
+    // Re-reads the saved spot (theme and profile changes call this).
     void refreshStyle() {
-        rebuildIcon();
-        auto& cfg = Config::get();
-        m_userScale = std::clamp(cfg.getFloat("home.floating_button.scale", 0.85f), 0.5f, 1.5f);
-        m_idleOpacity = std::clamp(cfg.getFloat("home.floating_button.opacity", 1.0f), 0.10f, 1.0f);
-
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
-        m_anchorTarget = clampToScreen({
-            cfg.getFloat("home.floating_button.x", m_anchorTarget.x),
-            cfg.getFloat("home.floating_button.y", m_anchorTarget.y)
-        }, winSize);
-
-        if (m_icon && m_phase == GesturePhase::Idle) {
-            m_pressScaleMul = 1.0f;
-            m_curOpacityF = m_idleOpacity * 255.0f;
-            m_icon->setScale(m_fitScale * m_userScale);
-            m_icon->setOpacity(static_cast<GLubyte>(m_curOpacityF));
-        }
+        m_world = clampToScreen({
+            Config::get().getFloat("home.floating_button.x", m_world.x),
+            Config::get().getFloat("home.floating_button.y", m_world.y)
+        });
+        applyPosition();
     }
 
     bool isVisibleInContext() const {
@@ -4061,55 +4039,35 @@ public:
     }
 
     void update(float) override {
-        bool vis = isVisibleInContext() && !hasActivePopup();
-        this->setVisible(vis);
-        if (!vis || !m_icon) return;
+        this->setVisible(isVisibleInContext() && !hasActivePopup());
 
-        float dt = std::clamp(CCDirector::sharedDirector()->getActualDeltaTime(), 0.0f, 0.1f);
-        bool smooth = Config::get().getBool("home.floating_button.smooth_move", true);
-
+        // A rotation or a new window size must never leave the button off screen.
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        m_anchorTarget = clampToScreen(m_anchorTarget, winSize);
-
-        if (smooth) {
-            float alpha = 1.0f - std::exp(-14.0f * dt);
-            CCPoint cur = this->getPosition();
-            this->setPosition({
-                cur.x + (m_anchorTarget.x - cur.x) * alpha,
-                cur.y + (m_anchorTarget.y - cur.y) * alpha
-            });
-        } else {
-            this->setPosition(m_anchorTarget);
+        if (winSize.width != m_lastWin.width || winSize.height != m_lastWin.height) {
+            m_lastWin = winSize;
+            m_world = clampToScreen(m_world);
+            applyPosition();
         }
-
-        float targetScaleMul = (m_phase == GesturePhase::Idle) ? 1.0f : 0.92f;
-        float targetOpacity = (m_phase == GesturePhase::Idle) ? (m_idleOpacity * 255.0f) : 255.0f;
-        float visualAlpha = 1.0f - std::exp(-18.0f * dt);
-        m_pressScaleMul += (targetScaleMul - m_pressScaleMul) * visualAlpha;
-        m_curOpacityF += (targetOpacity - m_curOpacityF) * visualAlpha;
-
-        m_icon->setScale(m_fitScale * m_userScale * m_pressScaleMul);
-        m_icon->setOpacity(static_cast<GLubyte>(std::clamp(m_curOpacityF, 0.0f, 255.0f)));
     }
 
     bool handleTouch(CCTouch* touch, unsigned int touchEventType) {
         if (!touch || !m_icon || !isVisibleInContext() || hasActivePopup()) return false;
-        CCPoint pt = touch->getLocation();
+        CCPoint world = touch->getLocation();
         int touchId = touch->getID();
 
         if (touchEventType == ccTouchType::CCTOUCHBEGAN) {
             if (m_phase != GesturePhase::Idle) return false;
-            auto sz = m_icon->boundingBox().size;
-            float halfW = std::max(20.0f, sz.width * 0.5f + 6.0f);
-            float halfH = std::max(20.0f, sz.height * 0.5f + 6.0f);
-            CCPoint center = this->getPosition();
-            if (std::abs(pt.x - center.x) > halfW || std::abs(pt.y - center.y) > halfH) {
-                return false;
-            }
+            CCPoint center = worldCenter();
+            float reach = kSize * 0.5f + kTouchSlop;
+            float dx = world.x - center.x;
+            float dy = world.y - center.y;
+            if (dx * dx + dy * dy > reach * reach) return false;
+
             m_phase = GesturePhase::Pressed;
             m_activeTouchId = touchId;
-            m_pressOrigin = pt;
-            m_grabOffset = center - pt;
+            m_pressOrigin = world;
+            m_grabOffset = center - world;
+            m_icon->setOpacity(205);
             return true;
         }
 
@@ -4118,31 +4076,28 @@ public:
         }
 
         if (touchEventType == ccTouchType::CCTOUCHMOVED) {
-            bool allowDrag = Config::get().getBool("home.floating_button.allow_drag", true);
-            float dragThreshold = std::max(10.0f, 12.0f * m_userScale);
-            if (m_phase == GesturePhase::Pressed && allowDrag) {
-                float dx = pt.x - m_pressOrigin.x;
-                float dy = pt.y - m_pressOrigin.y;
-                if ((dx * dx + dy * dy) > (dragThreshold * dragThreshold)) {
-                    m_phase = GesturePhase::Dragging;
-                }
+            float dx = world.x - m_pressOrigin.x;
+            float dy = world.y - m_pressOrigin.y;
+            if (m_phase == GesturePhase::Pressed && dragAllowed() &&
+                (dx * dx + dy * dy) > (kTouchSlop * kTouchSlop)) {
+                m_phase = GesturePhase::Dragging;
+                m_icon->setOpacity(235);
             }
             if (m_phase == GesturePhase::Dragging) {
-                auto winSize = CCDirector::sharedDirector()->getWinSize();
-                m_anchorTarget = clampToScreen(pt + m_grabOffset, winSize);
+                moveToWorld(world + m_grabOffset);
             }
             return true;
         }
 
         if (touchEventType == ccTouchType::CCTOUCHENDED || touchEventType == ccTouchType::CCTOUCHCANCELLED) {
-            bool finishedDrag = (m_phase == GesturePhase::Dragging);
+            bool moved = (m_phase == GesturePhase::Dragging);
             m_phase = GesturePhase::Idle;
             m_activeTouchId = -1;
+            m_icon->setOpacity(255);
 
-            if (finishedDrag) {
-                Config::get().setFloat("home.floating_button.x", m_anchorTarget.x);
-                Config::get().setFloat("home.floating_button.y", m_anchorTarget.y);
-                Config::get().markDirty();
+            if (moved) {
+                moveToWorld(world + m_grabOffset);
+                savePosition();
             } else if (touchEventType == ccTouchType::CCTOUCHENDED) {
                 triggerMenuToggle();
             }
@@ -4153,25 +4108,51 @@ public:
     }
 
 private:
-    static CCPoint clampToScreen(CCPoint pt, CCSize winSize) {
-        return {
-            std::clamp(pt.x, 18.0f, std::max(22.0f, winSize.width - 18.0f)),
-            std::clamp(pt.y, 18.0f, std::max(22.0f, winSize.height - 18.0f))
-        };
+    static bool dragAllowed() {
+        return Config::get().getBool("home.floating_button.allow_drag", true);
+    }
+
+    static CCPoint clampToScreen(CCPoint pt) {
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        float half = kSize * 0.5f;
+        float maxX = std::max(half, winSize.width - half);
+        float maxY = std::max(half, winSize.height - half);
+        return {std::clamp(pt.x, half, maxX), std::clamp(pt.y, half, maxY)};
+    }
+
+    // The button lives inside OverlayManager, which is not guaranteed to sit at
+    // the origin. The position is kept in screen space and converted on the way
+    // in and out, so the ball always lands exactly under the finger.
+    CCPoint worldCenter() const {
+        auto* parent = this->getParent();
+        return parent ? parent->convertToWorldSpace(this->getPosition()) : this->getPosition();
+    }
+
+    void applyPosition() {
+        auto* parent = this->getParent();
+        this->setPosition(parent ? parent->convertToNodeSpace(m_world) : m_world);
+    }
+
+    void moveToWorld(CCPoint world) {
+        m_world = clampToScreen(world);
+        applyPosition();
+    }
+
+    void savePosition() {
+        auto& cfg = Config::get();
+        cfg.setFloat("home.floating_button.x", m_world.x);
+        cfg.setFloat("home.floating_button.y", m_world.y);
+        cfg.markDirty();
+        cfg.flushSave(true);
     }
 
     static inline AxisOverlayButton* s_instance = nullptr;
     CCSprite* m_icon = nullptr;
-    CCPoint m_anchorTarget{32.0f, 160.0f};
+    CCPoint m_world{32.0f, 160.0f};
+    cocos2d::CCSize m_lastWin{};
     CCPoint m_pressOrigin{};
     CCPoint m_grabOffset{};
-    int m_shapeIdx = -1;
     int m_activeTouchId = -1;
-    float m_fitScale = 1.0f;
-    float m_userScale = 0.85f;
-    float m_idleOpacity = 1.0f;
-    float m_pressScaleMul = 1.0f;
-    float m_curOpacityF = 255.0f;
     GesturePhase m_phase = GesturePhase::Idle;
 };
 
