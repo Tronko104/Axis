@@ -619,7 +619,10 @@ protected:
                 afterChange();
             });
             item->m_scaleMultiplier = 1.0f;
-            item->setPosition({chipW * 0.5f, kChipH * 0.5f});
+            // Anchor 0 keeps the touch box exactly on the chip instead of
+            // letting the item's anchor shift it by half its size.
+            item->setAnchorPoint({0.0f, 0.0f});
+            item->setPosition({0.0f, 0.0f});
             menu->addChild(item);
             this->addChild(menu, 3);
 
@@ -701,8 +704,12 @@ CCNode* toggleRow(float w, std::string const& label, std::string const& key,
         row->addChild(sw, 3);
     }
 
+    // CCMenu::create() parks the menu at the screen centre. Rows position
+    // their children in row-local space, so the menu itself must sit at 0,0
+    // or every hit box ends up half a screen away from its switch.
     auto* menu = CCMenu::create();
     menu->setAnchorPoint({0.0f, 0.0f});
+    menu->setPosition({0.0f, 0.0f});
     menu->setContentSize({w, h});
 
     float hitW = hasOptions ? w - gearW : w;
@@ -718,7 +725,8 @@ CCNode* toggleRow(float w, std::string const& label, std::string const& key,
             afterChange();
         });
     item->m_scaleMultiplier = 1.0f;
-    item->setPosition({hitW * 0.5f, h * 0.5f});
+    item->setAnchorPoint({0.0f, 0.0f});
+    item->setPosition({0.0f, 0.0f});
     menu->addChild(item, 4);
 
     if (hasOptions) {
@@ -1384,7 +1392,8 @@ void MobileShell::buildFooter() {
         this->openOverlay(4);
     });
     item->m_scaleMultiplier = 1.0f;
-    item->setPosition({(w - kRailW) * 0.5f, kFootH * 0.5f});
+    item->setAnchorPoint({0.0f, 0.0f});
+    item->setPosition({0.0f, 0.0f});
     menu->addChild(item);
     m_mainLayer->addChild(menu, 4);
 
@@ -1724,7 +1733,8 @@ void MobileShell::buildBot(ShellPage& page) {
                 }
             });
             item->m_scaleMultiplier = 1.0f;
-            item->setPosition({library->bodyW() * 0.5f, 13.0f});
+            item->setAnchorPoint({0.0f, 0.0f});
+            item->setPosition({0.0f, 0.0f});
             menu->addChild(item, 3);
 
             library->add(menu, 26.0f, 3.0f);
@@ -1963,6 +1973,7 @@ void MobileShell::openOverlay(int kind) {
 
     auto* dimMenu = CCMenu::create();
     dimMenu->setAnchorPoint({0.0f, 0.0f});
+    dimMenu->setPosition({0.0f, 0.0f});
     dimMenu->setContentSize({w, h});
     m_overlay->addChild(dimMenu, 1);
 
@@ -1986,7 +1997,8 @@ void MobileShell::openOverlay(int kind) {
             this->closeOverlay();
         });
         item->m_scaleMultiplier = 1.0f;
-        item->setPosition({zx + zw * 0.5f, zy + zh * 0.5f});
+        item->setAnchorPoint({0.0f, 0.0f});
+        item->setPosition({zx, zy});
         dimMenu->addChild(item);
     };
     addDismissZone(0.0f, 0.0f, w, panelY);
@@ -2012,6 +2024,7 @@ void MobileShell::openOverlay(int kind) {
 
     auto* closeMenu = CCMenu::create();
     closeMenu->setAnchorPoint({0.0f, 0.0f});
+    closeMenu->setPosition({0.0f, 0.0f});
     closeMenu->setContentSize({panelW, panelH});
     auto* closeBg = makeBox(20.0f, 20.0f, {28, 28, 35});
     if (auto* x = makeIcon("axis_ic_x.png"_spr, 9.0f, kSoft)) {
@@ -2114,6 +2127,7 @@ void MobileShell::fillSearch(CCNode* body, float w) {
 
         auto* menu = CCMenu::create();
         menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setPosition({0.0f, 0.0f});
         menu->setContentSize({w, 32.0f});
         row->addChild(menu, 3);
 
@@ -2128,7 +2142,8 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             afterChange();
         });
         item->m_scaleMultiplier = 1.0f;
-        item->setPosition({(w - 44.0f) * 0.5f, 16.0f});
+        item->setAnchorPoint({0.0f, 0.0f});
+        item->setPosition({0.0f, 0.0f});
         menu->addChild(item);
 
         int section = entry.section;
@@ -2144,7 +2159,8 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             this->selectSection(section);
         });
         jumpItem->m_scaleMultiplier = 1.0f;
-        jumpItem->setPosition({w - 13.0f, 16.0f});
+        jumpItem->setAnchorPoint({0.0f, 0.0f});
+        jumpItem->setPosition({w - 25.0f, 0.0f});
         menu->addChild(jumpItem);
 
         addLine(row, 8.0f, 0.0f, w - 16.0f, {255, 255, 255, 10});
@@ -2276,7 +2292,8 @@ void MobileShell::fillProfiles(CCNode* body, float w) {
             this->applyProfile(i);
         });
         item->m_scaleMultiplier = 1.0f;
-        item->setPosition({w * 0.5f, 20.0f});
+        item->setAnchorPoint({0.0f, 0.0f});
+        item->setPosition({0.0f, 0.0f});
         menu->addChild(item, 3);
 
         col->add(menu, 40.0f, 4.0f);
@@ -2317,6 +2334,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
 
     auto* safeMenu = CCMenu::create();
     safeMenu->setAnchorPoint({0.0f, 0.0f});
+    safeMenu->setPosition({0.0f, 0.0f});
     safeMenu->setContentSize({w, 30.0f});
     auto* safeHit = CCNode::create();
     safeHit->setContentSize({w - 44.0f, 30.0f});
@@ -2328,7 +2346,8 @@ void MobileShell::fillActive(CCNode* body, float w) {
         afterChange();
     });
     safeItem->m_scaleMultiplier = 1.0f;
-    safeItem->setPosition({(w - 44.0f) * 0.5f, 15.0f});
+    safeItem->setAnchorPoint({0.0f, 0.0f});
+    safeItem->setPosition({0.0f, 0.0f});
     safeMenu->addChild(safeItem);
     safeRow->addChild(safeMenu, 3);
     col->add(safeRow, 30.0f, 6.0f);
