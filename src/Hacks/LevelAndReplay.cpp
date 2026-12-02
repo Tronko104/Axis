@@ -3247,6 +3247,49 @@ class $modify(AxisAllModesLevelSettingsHook, LevelSettingsLayer) {
 // Smart StartPos, Show Layout, Show Triggers, Safe Mode, Checkpoint Limit,
 // Instant Complete, Respawn Time, 0% Practice Complete, Cosmetics)
 // ============================================================================
+// ---------------------------------------------------------------------------
+// Random Seed / Lock Variance on Windows
+//
+// GD 2.2091 keeps its deterministic physics RNG in a single 64-bit global, and
+// every GameToolbox helper that touches it is declared "win inline" in Geode's
+// 2.2091 bindings (bindings/2.2091/GeometryDash.bro):
+//     fast_rand()          = win inline
+//     fast_rand_0_1()      = win inline
+//     fast_rand_minus1_1() = win inline
+//     fast_srand(uint64_t) = win inline
+//     getfast_srand()      = win inline
+// There is therefore no out-of-line symbol to hook on Windows, which is why the
+// fast_rand_0_1 hook further down is non-Windows only. The same bindings ship
+// the inline bodies (bindings/2.2091/inline/GameToolbox.cpp): fast_srand writes
+// the state at base + 0x90bf68 and fast_rand advances it with the MSVC LCG
+// (state * 214013 + 2531011, result = (state >> 16) & 32767). Geode compiles
+// fast_srand for Windows mods, so the seed can be written straight into that
+// state at the start of an attempt instead of intercepting every call: same
+// seed, same sequence, no hook and no hook priority to collide with other mods.
+// ---------------------------------------------------------------------------
+#ifdef GEODE_IS_WINDOWS
+namespace {
+uint64_t s_seedAttemptCounter = 0;
+}
+
+static void applyRandomSeedToAttempt() {
+    auto& cfg = Config::get();
+    if (!cfg.getBool("level.random_seed", false)) {
+        return;
+    }
+    uint64_t seed = static_cast<uint64_t>(std::max(1, cfg.getInt("level.random_seed.seed", 1)));
+    bool lockVariance = cfg.getBool("level.random_seed.lock_variance", true);
+    ++s_seedAttemptCounter;
+    // Locked variance starts every attempt from the same state, so the same
+    // objects roll the same numbers; unlocked variance folds the attempt
+    // counter in so the run still changes between attempts.
+    uint64_t state = lockVariance
+        ? seed
+        : (seed ^ (s_seedAttemptCounter * 0x9E3779B97F4A7C15ull));
+    GameToolbox::fast_srand(state);
+}
+#endif
+
 class $modify(AxisPlayLayerHook, PlayLayer) {
     struct Fields {
         int m_savedJumps = 0;
@@ -3589,6 +3632,12 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         if (!PlayLayer::init(level, dontCreateObjects)) {
             return false;
         }
+
+#ifdef GEODE_IS_WINDOWS
+        // Level objects can consume the physics RNG while loading, so seed
+        // after the original init has finished building them.
+        applyRandomSeedToAttempt();
+#endif
 
         if (Config::get().fast().forcePlatformer) {
             applyForcePlatformer(true);
@@ -4124,6 +4173,12 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 
         PlayLayer::resetLevel();
 
+#ifdef GEODE_IS_WINDOWS
+        // Every attempt (restart, death, StartPos switch) funnels through the
+        // original resetLevel, so re-seed here once the level is rebuilt.
+        applyRandomSeedToAttempt();
+#endif
+
         if (cfg.fast().forcePlatformer || m_fields->m_wasForcePlatformer) {
             applyForcePlatformer(cfg.fast().forcePlatformer);
         }
@@ -4435,7 +4490,9 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
 };
 
 // ============================================================================
-// GameToolbox: Random Seed (non-Windows — fast_rand_0_1 is win inline)
+// GameToolbox: Random Seed (Android — the Windows path seeds the game global
+// through GameToolbox::fast_srand in applyRandomSeedToAttempt above, because
+// every fast_rand* helper is "win inline" there and has no symbol to hook)
 // ============================================================================
 #ifndef GEODE_IS_WINDOWS
 class $modify(AxisRandomSeedHook, GameToolbox) {
