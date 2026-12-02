@@ -4123,7 +4123,7 @@ private:
     // The button lives inside OverlayManager, which is not guaranteed to sit at
     // the origin. The position is kept in screen space and converted on the way
     // in and out, so the ball always lands exactly under the finger.
-    CCPoint worldCenter() const {
+    CCPoint worldCenter() {
         auto* parent = this->getParent();
         return parent ? parent->convertToWorldSpace(this->getPosition()) : this->getPosition();
     }
