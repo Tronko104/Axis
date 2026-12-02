@@ -150,6 +150,9 @@ public:
     const FastConfig& fast() const noexcept { return m_fast; }
 
     bool getBool(std::string_view key, bool defaultVal = false) const;
+    // True only when the key is actually stored as a boolean, so callers can
+    // avoid creating phantom bool entries for a key of another type.
+    bool hasBool(std::string_view key) const;
     void setBool(const std::string& key, bool val);
     bool& refBool(const std::string& key, bool defaultVal = false);
 

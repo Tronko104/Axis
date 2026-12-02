@@ -672,6 +672,14 @@ void Config::save() {
         ofs.flush();
         ofs.close();
 
+        // A failed or short write must never be published over a good config:
+        // drop the temporary file and keep the previous settings on disk.
+        if (!ofs.good()) {
+            ec.clear();
+            std::filesystem::remove(tmpPath, ec);
+            return;
+        }
+
         std::filesystem::rename(tmpPath, path, ec);
         if (ec) {
             // Fallback for Android filesystems where cross-rename can fail
@@ -685,6 +693,10 @@ void Config::save() {
 bool Config::getBool(std::string_view key, bool defaultVal) const {
     auto it = m_bools.find(key);
     return it != m_bools.end() ? it->second : defaultVal;
+}
+
+bool Config::hasBool(std::string_view key) const {
+    return m_bools.find(key) != m_bools.end();
 }
 
 void Config::setBool(const std::string& key, bool val) {

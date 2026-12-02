@@ -90,6 +90,12 @@ void KeybindManager::save() {
         ofs.flush();
         ofs.close();
 
+        if (!ofs.good()) {
+            ec.clear();
+            std::filesystem::remove(tmpPath, ec);
+            return;
+        }
+
         std::filesystem::rename(tmpPath, path, ec);
         if (ec) {
             ec.clear();
@@ -122,6 +128,12 @@ void KeybindManager::onKeyDown(cocos2d::enumKeyCodes key) {
             if (actIt != m_actions.end() && actIt->second) {
                 actIt->second();
             } else {
+                // Only real boolean toggles can be flipped from a keybind. Ids
+                // that are action buttons (bound by their label) or int/float
+                // settings must not create a phantom bool entry in the config.
+                if (!Config::get().hasBool(id)) {
+                    continue;
+                }
                 bool cur = Config::get().getBool(id, false);
                 Config::get().setBool(id, !cur);
                 Config::get().markAttemptCheated();

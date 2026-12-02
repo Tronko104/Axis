@@ -665,6 +665,7 @@ bool loadReplay(const std::string& filename, bool notify) {
     if (filename.empty()) return false;
     auto dir = getReplaysDir();
     std::string clean = sanitizeFilename(filename);
+    if (clean.empty() || clean == "." || clean == "..") return false;
 
     std::filesystem::path path;
     std::error_code ec;
@@ -716,6 +717,21 @@ bool loadReplay(const std::string& filename, bool notify) {
         if (item.contains("rot")) ev.rotation = static_cast<float>(item["rot"].asDouble().unwrapOr(0.0));
         if (item.contains("yVel")) ev.yVel = item["yVel"].asDouble().unwrapOr(0.0);
         loaded.push_back(ev);
+    }
+
+    // The writer stores the tick rate the macro was recorded at. Play it back
+    // correctly when the level runs at a different physics TPS, instead of
+    // reading frames as if they had always been taken at the current rate.
+    int storedFps = 0;
+    if (root.contains("fps")) storedFps = root["fps"].as<int>().unwrapOr(0);
+    auto const& replayFast = Config::get().fast();
+    int currentFps = replayFast.physicsTpsEnabled ? std::max(60, replayFast.physicsTps) : 240;
+    if (storedFps >= 60 && storedFps <= 3600 && storedFps != currentFps) {
+        double ratio = static_cast<double>(currentFps) / static_cast<double>(storedFps);
+        for (auto& ev : loaded) {
+            double scaled = std::lround(static_cast<double>(ev.frame) * ratio);
+            ev.frame = static_cast<int>(std::clamp(scaled, 0.0, 2147483647.0));
+        }
     }
 
     std::stable_sort(loaded.begin(), loaded.end(), [](ReplayInputEvent const& a, ReplayInputEvent const& b) {
@@ -4424,12 +4440,25 @@ class $modify(AxisHitboxGameObjectHook, GameObject) {
 #ifndef GEODE_IS_WINDOWS
 class $modify(AxisRandomSeedHook, GameToolbox) {
     static float fast_rand_0_1() {
-        if (Config::get().getBool("level.random_seed", false)) {
-            uint32_t seed = static_cast<uint32_t>(Config::get().getInt("level.random_seed.seed", 1));
+        auto& cfg = Config::get();
+        if (cfg.getBool("level.random_seed", false)) {
+            uint32_t seed = static_cast<uint32_t>(cfg.getInt("level.random_seed.seed", 1));
+            bool lock = cfg.getBool("level.random_seed.lock_variance", false);
             static uint32_t s_state = 1;
-            if (Config::get().getBool("level.random_seed.lock_variance", false)) {
-                s_state = seed ^ 0x9E3779B9u;
+            static uint32_t s_lockedSeed = 0;
+            static bool s_lockArmed = false;
+            if (lock) {
+                // Locked variance means the same deterministic sequence every
+                // time, not the same value on every call: reseed once when the
+                // seed changes, then keep advancing the generator.
+                if (!s_lockArmed || s_lockedSeed != seed) {
+                    s_state = seed ^ 0x9E3779B9u;
+                    s_lockedSeed = seed;
+                    s_lockArmed = true;
+                }
+                s_state = s_state * 1664525u + 1013904223u;
             } else {
+                s_lockArmed = false;
                 s_state = (s_state ^ seed) * 1664525u + 1013904223u;
             }
             return static_cast<float>(s_state & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
