@@ -1563,6 +1563,10 @@ void MobileShell::buildRail() {
 
     // Brand tile
     float brandY = h - 14.0f - 42.0f;
+    if (auto* glow = icon("axis_ui_glow.png", 62.0f, accentCol())) {
+        glow->setPosition({kRailW * 0.5f, brandY + 21.0f});
+        m_railHost->addChild(glow, 0);
+    }
     if (auto* tile = roundBox(42.0f, 42.0f, 13.0f, {23, 25, 34})) {
         tile->setPosition({15.0f, brandY});
         m_railHost->addChild(tile, 1);
