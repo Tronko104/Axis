@@ -46,10 +46,13 @@ void Config::applyDefaults() {
     m_colors["home.theme.title_accent"] = {0.0f, 0.898f, 1.0f, 1.0f};   // #00e5ff
     m_colors["home.theme.background"] = {0.039f, 0.039f, 0.047f, 1.0f}; // #0a0a0c
     m_bools["home.theme.dark_text"] = false;
+    m_floats["home.theme.panel_opacity"] = 0.98f;
+    m_ints["home.theme.corner_radius"] = 12;
     m_floats["home.scale"] = 1.0f;       // Interface Scale 1x
     m_bools["home.auto_scale"] = false;
     m_ints["home.anim_speed"] = 250;     // Animations 250ms
     m_bools["home.indicator_dot"] = false;
+    m_strings["home.active_profile"] = "Legit / Safe";
 #ifdef GEODE_IS_MOBILE
     m_bools["home.floating_button"] = true;
 #else
@@ -61,9 +64,13 @@ void Config::applyDefaults() {
     m_bools["home.floating_button.show_in_editor"] = true;
     m_bools["home.floating_button.allow_drag"] = true;
     m_bools["home.floating_button.smooth_move"] = true;
+    m_bools["home.floating_button.snap_to_edge"] = true;
     m_ints["home.floating_button.shape"] = 0; // 0=Circle, 1=Squircle, 2=Rounded, 3=Square, 4=Oval, 5=M3 Cookie
     m_floats["home.floating_button.scale"] = 0.85f;
+    m_floats["home.floating_button.size"] = 52.0f;
     m_floats["home.floating_button.opacity"] = 1.0f;
+    m_floats["home.floating_button.idle_opacity"] = 0.55f;
+    m_floats["home.widgets.opacity"] = 0.88f;
 
     // Screenshot defaults
     m_ints["screenshot.mode"] = 0;       // Mode: Save & copy
@@ -117,6 +124,8 @@ void Config::applyDefaults() {
     m_ints["level.frame_stepper.step_key"] = static_cast<int>(cocos2d::KEY_C);
     m_ints["level.frame_stepper.back_key"] = 0;
     m_ints["level.frame_stepper.pause_key"] = 0;
+    m_bools["level.frame_stepper.floating_btn"] = true;
+    m_bools["level.frame_stepper.hold_advance"] = true;
 
     m_bools["level.hitbox_mult.hazards"] = true;
     m_floats["level.hitbox_mult.hazards_val"] = 0.5f;
@@ -293,6 +302,7 @@ void Config::applyDefaults() {
     m_bools["replay.allow_randomness"] = true;
     m_bools["replay.block_inputs"] = true;
     m_ints["replay.convert_format"] = 0; // 0 = .json, 1 = .gdr
+    m_bools["replay.floating_pill"] = false;
 
     // Register flagged cheat keys (demonListOnly = flagged strictly on DemonList/Axis, allowed on Leaderboards)
     registerCheatKey("bypass.anti_kick", "Anti-Kick");

@@ -1,29 +1,24 @@
 // ============================================================================
-// Axis Mobile — Android shell (prototype port)
+// Axis Mobile v1.3 — Android Landscape Shell (1:1 Prototype Port)
 // ----------------------------------------------------------------------------
-// The layout is authored in the same design units as the HTML prototype
-// (840 x 430) and then uniformly scaled at runtime:
+// Faithfully implements docs/ui/axis-mobile-prototype.html in native Cocos2d-x
+// inside 840 x 430 design units scaled uniformly to fit any screen density:
 //
-//   scale = min(winSize.width / 840, winSize.height / 430)   clamped
+//   scale = clamp(min(winW / 840, winH / 430), 0.30, 4.0)
 //
-// so every rail width (72), bar height (46 / 28), row height (44), switch size
-// (44 x 25), radius (12) and padding stays proportionally identical on any
-// screen density or aspect ratio.
-//
-//   +--------------------------------------------------------------+
-//   | rail |  title / subtitle                     [search] [x]     |
-//   |  9   +------------------------------------------------------+
-//   | tabs |  card header ........................ pill             |
-//   |      |   row ................................ [switch] [>]    |
-//   |      |     drawer: sliders, segmented, notes                |
-//   |      +------------------------------------------------------+
-//   |  ... |  LIVE  FPS 60  CPS 4                  3 ACTIVE        |
-//   +--------------------------------------------------------------+
-//
-// Typography uses bitmap atlases generated from Inter and JetBrains Mono
-// (resources/fonts/*.fnt). Shapes are drawn with CCDrawNode so the CSS radii
-// match exactly. Game logic is untouched: this file only reads and writes
-// existing Config keys and existing hack entry points.
+// Features:
+//   - Translucent tap-outside scrim + rounded 808 x 410 bordered overlay
+//   - Slim 72px left navigation rail (brand tile, gliding active indicator,
+//     9 sections with Bot live dot, bottom compact status badge)
+//   - Compact 46px topbar (title/subtitle, search pill, Theme/Profiles/Close)
+//   - 2-column adaptive card grid (with full-width span-2 cards), swipeable
+//     7-chip Quick Access bar, MOD tags, rotating gear accordions, spring
+//     switches, touch sliders with drag-only value bubbles & double-tap reset,
+//     live animated Speedhack metronome, and live Bot transport + macro library
+//   - Compact 28px bottom telemetry bar (Live/Safe/Mod, FPS, CPS, Best %)
+//   - Directional slide-over sheets (Top Search with filter chips, Right Theme,
+//     Right Profiles with custom profiles, Left Active Modules)
+//   - Top-center floating toasts & spring morph open/close animation
 // ============================================================================
 
 #include "MobileShell.hpp"
@@ -45,6 +40,7 @@
 #include <filesystem>
 #include <functional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -59,41 +55,54 @@ namespace axis::ui {
 namespace {
 
 // ============================================================================
-// Design units (identical to the prototype CSS)
+// Design Tokens (1:1 match with Axis_Mobile_UI_Prototype.html CSS variables)
 // ============================================================================
-constexpr float kDesignW = 840.0f;
-constexpr float kDesignH = 430.0f;
+constexpr float kDesignW  = 840.0f;
+constexpr float kDesignH  = 430.0f;
+constexpr float kInsetX   = 16.0f;
+constexpr float kInsetY   = 10.0f;
+constexpr float kWinW     = kDesignW - kInsetX * 2.0f; // 808
+constexpr float kWinH     = kDesignH - kInsetY * 2.0f; // 410
 
-constexpr float kRailW   = 72.0f;
-constexpr float kTopH    = 46.0f;
-constexpr float kTeleH   = 28.0f;
-constexpr float kPad     = 12.0f;
-constexpr float kGap     = 11.0f;
-constexpr float kCardPad = 14.0f;
-constexpr float kRowH    = 44.0f;
-constexpr float kSwW     = 44.0f;
-constexpr float kSwH     = 25.0f;
-constexpr float kRadius  = 12.0f;
-constexpr float kFontPx  = 48.0f;
+constexpr float kRailW    = 72.0f;
+constexpr float kTopH     = 46.0f;
+constexpr float kTeleH    = 28.0f;
+constexpr float kPadX     = 14.0f;
+constexpr float kPadTop   = 12.0f;
+constexpr float kPadBot   = 18.0f;
+constexpr float kGap      = 11.0f;
+constexpr float kCardPadX = 13.0f;
+constexpr float kCardPadY = 12.0f;
+constexpr float kRowMinH  = 44.0f;
+constexpr float kSwW      = 44.0f;
+constexpr float kSwH      = 25.0f;
 
-// Aurora ink palette (shared with the desktop dashboard tokens).
-constexpr cocos2d::ccColor3B kStage   {5, 6, 10};
-constexpr cocos2d::ccColor3B kPanel   {9, 10, 15};
-constexpr cocos2d::ccColor3B kRail    {13, 14, 21};
-constexpr cocos2d::ccColor3B kCard    {18, 19, 27};
-constexpr cocos2d::ccColor3B kSheet   {12, 13, 19};
-constexpr cocos2d::ccColor3B kTrack   {36, 38, 50};
-constexpr cocos2d::ccColor3B kBorder  {36, 39, 52};
-constexpr cocos2d::ccColor3B kText    {237, 239, 247};
-constexpr cocos2d::ccColor3B kSoft    {176, 180, 196};
-constexpr cocos2d::ccColor3B kDim     {122, 127, 146};
-constexpr cocos2d::ccColor3B kMuted   {90, 94, 110};
-constexpr cocos2d::ccColor3B kSuccess {52, 211, 153};
-constexpr cocos2d::ccColor3B kDanger  {255, 69, 96};
-constexpr cocos2d::ccColor3B kWarning {250, 176, 5};
+// Prototype exact hex palette
+constexpr cocos2d::ccColor3B kStageBg    {5, 5, 6};      // #050506
+constexpr cocos2d::ccColor3B kBg         {10, 10, 12};   // #0a0a0c
+constexpr cocos2d::ccColor3B kBgElevated {18, 18, 21};   // #121215
+constexpr cocos2d::ccColor3B kBgTopbar   {15, 15, 19};   // #0f0f13
+constexpr cocos2d::ccColor3B kBgCard     {24, 24, 28};   // #18181c
+constexpr cocos2d::ccColor3B kBgHover    {32, 32, 39};   // #202027
+constexpr cocos2d::ccColor3B kBgDeep     {17, 17, 22};   // #111116
+constexpr cocos2d::ccColor3B kBgDrawer   {18, 18, 23};   // #121217
+constexpr cocos2d::ccColor3B kBgSheet    {19, 19, 25};   // #131319
+constexpr cocos2d::ccColor3B kBgLogoTile {13, 13, 17};   // #0d0d11
+constexpr cocos2d::ccColor3B kBgToast    {22, 22, 30};   // #16161e
+constexpr cocos2d::ccColor3B kBorder     {42, 42, 48};   // #2a2a30
+constexpr cocos2d::ccColor3B kBorderHi   {50, 50, 64};   // #323240
+constexpr cocos2d::ccColor3B kBorderSub  {35, 35, 42};   // subtle divider
+constexpr cocos2d::ccColor3B kTrackOff   {43, 43, 52};   // #2b2b34
+constexpr cocos2d::ccColor3B kSliderTrk  {39, 39, 49};   // #272731
+constexpr cocos2d::ccColor3B kText       {232, 232, 237}; // #e8e8ed
+constexpr cocos2d::ccColor3B kTextDim    {139, 139, 150}; // #8b8b96
+constexpr cocos2d::ccColor3B kTextMuted  {93, 93, 105};   // #5d5d69
+constexpr cocos2d::ccColor3B kSuccess    {0, 230, 118};   // #00e676
+constexpr cocos2d::ccColor3B kDanger     {255, 59, 92};   // #ff3b5c
+constexpr cocos2d::ccColor3B kWarning    {255, 171, 0};   // #ffab00
 
 // ============================================================================
-// Colour helpers
+// Live Theme Getters
 // ============================================================================
 cocos2d::ccColor3B toC3B(std::array<float, 4> const& c) {
     return {
@@ -105,6 +114,45 @@ cocos2d::ccColor3B toC3B(std::array<float, 4> const& c) {
 
 cocos2d::ccColor3B accentCol() {
     return toC3B(Config::get().getColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f}));
+}
+
+float panelOpacityF() {
+    return std::clamp(Config::get().getFloat("home.theme.panel_opacity", 0.98f), 0.72f, 1.0f);
+}
+
+GLubyte panelAlpha() {
+    return static_cast<GLubyte>(std::lround(panelOpacityF() * 255.0f));
+}
+
+float cornerRadius() {
+    return static_cast<float>(std::clamp(Config::get().getInt("home.theme.corner_radius", 12), 4, 20));
+}
+
+float cornerRadiusSm() {
+    return std::max(5.0f, std::round(cornerRadius() * 0.68f));
+}
+
+float cornerRadiusWin() {
+    return std::max(8.0f, cornerRadius() + 4.0f);
+}
+
+// Config stores ms (250ms = 1.00x). Prototype animSpeed is 0.25x..2.00x where
+// animMult = 1.0 / animSpeed = ms / 250.0.
+float animMult() {
+    int ms = std::clamp(Config::get().getInt("home.anim_speed", 250), 100, 1200);
+    return static_cast<float>(ms) / 250.0f;
+}
+
+float animSpeedX() {
+    return std::clamp(250.0f / static_cast<float>(std::clamp(Config::get().getInt("home.anim_speed", 250), 100, 1200)), 0.25f, 2.0f);
+}
+
+void setAnimSpeedX(float speedX) {
+    float s = std::clamp(speedX, 0.25f, 2.0f);
+    int ms = std::clamp(static_cast<int>(std::lround(250.0f / s)), 125, 1000);
+    auto& cfg = Config::get();
+    cfg.setInt("home.anim_speed", ms);
+    cfg.markDirty();
 }
 
 cocos2d::ccColor3B blend(cocos2d::ccColor3B a, cocos2d::ccColor3B b, float t) {
@@ -125,14 +173,8 @@ cocos2d::ccColor4F c4f(cocos2d::ccColor3B col, GLubyte alpha = 255) {
     };
 }
 
-// Config semantics: milliseconds, 250 ms = 1x (same as the desktop shell).
-float animScale() {
-    int ms = std::clamp(Config::get().getInt("home.anim_speed", 250), 1, 2000);
-    return static_cast<float>(ms) / 250.0f;
-}
-
 // ============================================================================
-// Bitmap faces generated from Inter / JetBrains Mono
+// Bitmap Font Engine (Inter & JetBrains Mono, density-independent pixel sizing)
 // ============================================================================
 enum FontId : int {
     FReg = 0,
@@ -153,6 +195,7 @@ char const* kFontNames[6] = {
 };
 
 std::string g_fontPath[6];
+float g_fontUnitPx[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 bool g_fontFallback[6] = {false, false, false, false, false, false};
 bool g_fontInit = false;
 
@@ -166,8 +209,6 @@ void initFonts() {
     }
     for (int i = 0; i < 6; ++i) {
         std::string file = std::string(kFontNames[i]) + ".fnt";
-        // Geode extracts mod resources either flat or keeping the fonts/ folder,
-        // so both layouts are probed (same order as the desktop TTF lookup).
         std::filesystem::path candidates[2] = {dir / file, dir / "fonts" / file};
         bool found = false;
         for (auto const& candidate : candidates) {
@@ -178,32 +219,55 @@ void initFonts() {
                 break;
             }
         }
-        if (!found) g_fontPath[i] = file;
+        if (!found) g_fontPath[i] = std::string(GEODE_MOD_ID "/") + file;
     }
 }
 
 CCLabelBMFont* fontLabel(std::string const& text, FontId f) {
     initFonts();
     int idx = static_cast<int>(f);
-    if (auto* out = CCLabelBMFont::create(text.c_str(), g_fontPath[idx].c_str())) {
-        // A label that loaded but drew nothing means the atlas or its page PNG
-        // was not found, so treat it as a miss and keep the shipping face.
-        bool blank = !text.empty() && out->getContentSize().width < 0.5f;
-        if (!blank) return out;
-        out->removeFromParent();
+    if (!g_fontFallback[idx]) {
+        if (auto* out = CCLabelBMFont::create(text.c_str(), g_fontPath[idx].c_str())) {
+            bool blank = !text.empty() && out->getContentSize().width < 0.5f;
+            if (!blank) {
+                if (g_fontUnitPx[idx] <= 0.1f) {
+                    float h = out->getContentSize().height;
+                    if (h > 1.0f) {
+                        // Inter/JBMono .fnt uses size=48, lineHeight=59; Cocos divides
+                        // pixel metrics by CC_CONTENT_SCALE_FACTOR(), so measuring the
+                        // actual rendered height guarantees identical design px on Low/Med/High.
+                        g_fontUnitPx[idx] = h * (48.0f / 59.0f);
+                    }
+                }
+                return out;
+            }
+            out->removeFromParent();
+        }
+        g_fontFallback[idx] = true;
     }
-    // Never leave a widget without text: fall back to the shipping GD faces.
-    g_fontFallback[idx] = true;
     char const* fallback = (f >= FMono) ? "chatFont.fnt" : "bigFont.fnt";
-    return CCLabelBMFont::create(text.c_str(), fallback);
+    auto* out = CCLabelBMFont::create(text.c_str(), fallback);
+    if (out && g_fontUnitPx[idx] <= 0.1f) {
+        float h = out->getContentSize().height;
+        g_fontUnitPx[idx] = (h > 1.0f) ? (h * 0.88f) : 32.0f;
+    }
+    return out;
+}
+
+float fontScaleFor(FontId f, float px) {
+    int idx = static_cast<int>(f);
+    if (g_fontUnitPx[idx] <= 0.1f) {
+        (void)fontLabel("Ag", f);
+    }
+    float denom = g_fontUnitPx[idx] > 0.1f ? g_fontUnitPx[idx] : 48.0f;
+    return px / denom;
 }
 
 CCLabelBMFont* lbl(std::string const& text, FontId f, float px, cocos2d::ccColor3B col,
                    float maxW = 0.0f) {
     auto* label = fontLabel(text, f);
-    if (!label) return label;
-    float base = g_fontFallback[static_cast<int>(f)] ? 40.0f : kFontPx;
-    float sc = px / base;
+    if (!label) return nullptr;
+    float sc = fontScaleFor(f, px);
     label->setScale(sc);
     label->setColor(col);
     if (maxW > 1.0f) {
@@ -213,13 +277,16 @@ CCLabelBMFont* lbl(std::string const& text, FontId f, float px, cocos2d::ccColor
     return label;
 }
 
-// Uppercase captions with CSS-like letter-spacing.
-CCNode* tracked(std::string const& text, float px, cocos2d::ccColor3B col, float spacing) {
+CCNode* tracked(std::string const& text, float px, cocos2d::ccColor3B col, float spacing = 0.75f) {
     auto* host = cocos2d::CCNode::create();
     host->setAnchorPoint({0.0f, 0.0f});
     float x = 0.0f;
     for (char ch : text) {
-        auto* glyph = lbl(std::string(1, ch), FSemi, px, col);
+        if (ch == ' ') {
+            x += px * 0.36f + spacing;
+            continue;
+        }
+        auto* glyph = lbl(std::string(1, ch), FBold, px, col);
         if (!glyph) continue;
         glyph->setAnchorPoint({0.0f, 0.5f});
         glyph->setPosition({x, 0.0f});
@@ -231,10 +298,28 @@ CCNode* tracked(std::string const& text, float px, cocos2d::ccColor3B col, float
 }
 
 // ============================================================================
-// Shapes
+// Sprite Helper (always resolves GEODE_MOD_ID "/" prefix for Geode sprites!)
 // ============================================================================
-cocos2d::CCDrawNode* roundBox(float w, float h, float radius, cocos2d::ccColor3B col,
-                              GLubyte alpha = 255) {
+CCSprite* icon(char const* spriteName, float size, cocos2d::ccColor3B col = {255, 255, 255},
+               GLubyte opacity = 255) {
+    if (!spriteName || !spriteName[0]) return nullptr;
+    std::string prefixed = std::string(GEODE_MOD_ID "/") + spriteName;
+    auto* spr = cocos2d::CCSprite::create(prefixed.c_str());
+    if (!spr) spr = cocos2d::CCSprite::create(spriteName);
+    if (!spr) return nullptr;
+    auto sz = spr->getContentSize();
+    float maxDim = std::max(sz.width, sz.height);
+    if (maxDim > 0.01f) spr->setScale(size / maxDim);
+    spr->setColor(col);
+    spr->setOpacity(opacity);
+    return spr;
+}
+
+// ============================================================================
+// Rounded Surfaces (spike-free layered border + fill on all mobile GPUs)
+// ============================================================================
+cocos2d::CCDrawNode* roundPoly(float w, float h, float radius, cocos2d::ccColor3B col,
+                               GLubyte alpha = 255) {
     auto* node = cocos2d::CCDrawNode::create();
     if (!node) return nullptr;
     w = std::max(1.0f, w);
@@ -247,7 +332,7 @@ cocos2d::CCDrawNode* roundBox(float w, float h, float radius, cocos2d::ccColor3B
     if (r < 0.4f) {
         pts = {{0.0f, 0.0f}, {w, 0.0f}, {w, h}, {0.0f, h}};
     } else {
-        constexpr int kSeg = 7;
+        constexpr int kSeg = 8;
         constexpr float kHalfPi = 1.57079633f;
         float cx[4] = {w - r, w - r, r, r};
         float cy[4] = {r, h - r, h - r, r};
@@ -265,23 +350,49 @@ cocos2d::CCDrawNode* roundBox(float w, float h, float radius, cocos2d::ccColor3B
     return node;
 }
 
+cocos2d::CCNode* roundBox(float w, float h, float radius, cocos2d::ccColor3B fillCol,
+                          GLubyte fillAlpha = 255,
+                          cocos2d::ccColor3B borderCol = kBorder,
+                          GLubyte borderAlpha = 0,
+                          float borderW = 1.0f) {
+    w = std::max(1.0f, w);
+    h = std::max(1.0f, h);
+    if (borderAlpha == 0 || borderW <= 0.05f) {
+        return roundPoly(w, h, radius, fillCol, fillAlpha);
+    }
+    auto* host = cocos2d::CCNode::create();
+    if (!host) return nullptr;
+    host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({w, h});
+
+    if (auto* outer = roundPoly(w, h, radius, borderCol, borderAlpha)) {
+        outer->setPosition({0.0f, 0.0f});
+        host->addChild(outer, 0);
+    }
+    float iw = std::max(1.0f, w - borderW * 2.0f);
+    float ih = std::max(1.0f, h - borderW * 2.0f);
+    float ir = std::max(0.0f, radius - borderW);
+    if (auto* inner = roundPoly(iw, ih, ir, fillCol, fillAlpha)) {
+        inner->setPosition({borderW, borderW});
+        host->addChild(inner, 1);
+    }
+    return host;
+}
+
 cocos2d::CCDrawNode* disc(float diameter, cocos2d::ccColor3B col, GLubyte alpha = 255) {
-    return roundBox(diameter, diameter, diameter * 0.5f, col, alpha);
+    return roundPoly(diameter, diameter, diameter * 0.5f, col, alpha);
 }
 
-CCSprite* icon(std::string const& path, float size, cocos2d::ccColor3B col = {255, 255, 255}) {
-    if (path.empty()) return nullptr;
-    auto* spr = cocos2d::CCSprite::create(path.c_str());
-    if (!spr) return nullptr;
-    auto sz = spr->getContentSize();
-    float maxDim = std::max(sz.width, sz.height);
-    if (maxDim > 0.01f) spr->setScale(size / maxDim);
-    spr->setColor(col);
-    return spr;
+void hairline(CCNode* parent, float x, float y, float w, GLubyte alpha = 15,
+              cocos2d::ccColor3B col = {255, 255, 255}) {
+    if (!parent || w < 1.0f) return;
+    auto* line = cocos2d::CCLayerColor::create({col.r, col.g, col.b, alpha}, w, 1.0f);
+    if (!line) return;
+    line->setAnchorPoint({0.0f, 0.0f});
+    line->setPosition({x, y});
+    parent->addChild(line, 2);
 }
 
-// Stacks are built bottom-up (y grows as rows are added) but read top-down on
-// screen, so every finished stack is flipped once into reading order.
 void flipStack(CCNode* host, float totalH) {
     if (!host) return;
     auto* children = host->getChildren();
@@ -292,45 +403,6 @@ void flipStack(CCNode* host, float totalH) {
         float h = child->getContentSize().height;
         child->setPositionY(totalH - (child->getPositionY() + h));
     }
-}
-
-void hairline(CCNode* parent, float x, float y, float w, GLubyte alpha = 14) {
-    if (!parent || w < 1.0f) return;
-    auto* line = cocos2d::CCLayerColor::create({255, 255, 255, alpha}, w, 1.0f);
-    if (!line) return;
-    line->setAnchorPoint({0.0f, 0.0f});
-    line->setPosition({x, y});
-    parent->addChild(line, 1);
-}
-
-// ============================================================================
-// Config writers + refresh hooks
-// ============================================================================
-std::function<void()> s_afterChange;
-std::function<void()> s_afterTheme;
-
-void afterChange() { if (s_afterChange) s_afterChange(); }
-void afterTheme() { if (s_afterTheme) s_afterTheme(); }
-
-void applyBool(std::string const& key, bool val) {
-    auto& cfg = Config::get();
-    cfg.setBool(key, val);
-    cfg.syncFastCache();
-    cfg.markDirty();
-}
-
-void applyFloat(std::string const& key, float val) {
-    auto& cfg = Config::get();
-    cfg.setFloat(key, val);
-    cfg.syncFastCache();
-    cfg.markDirty();
-}
-
-void applyInt(std::string const& key, int val) {
-    auto& cfg = Config::get();
-    cfg.setInt(key, val);
-    cfg.syncFastCache();
-    cfg.markDirty();
 }
 
 void disableSubtree(CCNode* root) {
@@ -353,7 +425,94 @@ void disableSubtree(CCNode* root) {
 }
 
 // ============================================================================
-// Switch — 44 x 25 with a 19 px knob and a spring travel
+// Central Config Mutators & Bidirectional Refresh Callbacks
+// ============================================================================
+std::function<void()> s_afterChange;
+std::function<void()> s_afterTheme;
+std::function<void(std::string const&, cocos2d::ccColor3B)> s_toastFn;
+
+void afterChange() { if (s_afterChange) s_afterChange(); }
+void afterTheme() { if (s_afterTheme) s_afterTheme(); }
+void postToast(std::string const& msg, cocos2d::ccColor3B col) {
+    if (s_toastFn) s_toastFn(msg, col);
+}
+
+void applyBool(std::string const& key, bool val) {
+    auto& cfg = Config::get();
+    cfg.setBool(key, val);
+    // Sync CBF settings immediately when changed
+    if (key == "level.cbf" || key == "level.cbf.click_on_steps") {
+        axis::hacks::syncCBFSettings();
+    }
+    // Sync Auto Safe Mode behavior cleanly (if turning on a flagged cheat while Auto Safe Mode is on)
+    if (val && cfg.getBool("cheat_safety.auto_safe_mode", false) && cfg.isKeyFlaggedByRuleset(key)) {
+        postToast("Auto Safe Mode protecting progress", kWarning);
+    }
+    cfg.syncFastCache();
+    cfg.markDirty();
+    if (key.rfind("home.floating_button", 0) == 0) {
+        MobileUI::get().refreshFloatingButton();
+    }
+}
+
+void applyFloat(std::string const& key, float val) {
+    auto& cfg = Config::get();
+    cfg.setFloat(key, val);
+    cfg.syncFastCache();
+    cfg.markDirty();
+    if (key.rfind("home.floating_button", 0) == 0 || key == "home.widgets.opacity") {
+        MobileUI::get().refreshFloatingButton();
+    }
+}
+
+void applyInt(std::string const& key, int val) {
+    auto& cfg = Config::get();
+    cfg.setInt(key, val);
+    cfg.syncFastCache();
+    cfg.markDirty();
+}
+
+void setReplayMode(int mode) {
+    auto& cfg = Config::get();
+    cfg.setInt("replay.state", std::clamp(mode, 0, 2));
+    cfg.syncFastCache();
+    cfg.markDirty();
+    if (mode == 2) postToast("Bot Playback active", accentCol());
+    else if (mode == 1) postToast("Bot Recording active", kDanger);
+    else postToast("Bot disabled", kTextDim);
+    afterChange();
+}
+
+// ============================================================================
+// Accent Swatches (EXACT 6 swatches from Axis_Mobile_UI_Prototype.html)
+// ============================================================================
+struct AccentOption {
+    char const* name;
+    std::array<float, 4> rgb;
+};
+
+std::array<AccentOption, 6> const& accentOptions() {
+    static std::array<AccentOption, 6> const list = {{
+        {"Cyan",    {0.0f,   0.898f, 1.0f,   1.0f}}, // #00e5ff
+        {"Violet",  {0.659f, 0.333f, 0.969f, 1.0f}}, // #a855f7
+        {"Emerald", {0.0f,   0.902f, 0.463f, 1.0f}}, // #00e676
+        {"Amber",   {1.0f,   0.671f, 0.0f,   1.0f}}, // #ffab00
+        {"Rose",    {1.0f,   0.231f, 0.361f, 1.0f}}, // #ff3b5c
+        {"White",   {0.910f, 0.910f, 0.929f, 1.0f}}  // #e8e8ed
+    }};
+    return list;
+}
+
+void setAccent(std::array<float, 4> const& rgb) {
+    auto& cfg = Config::get();
+    cfg.setColor("home.theme.accent", rgb);
+    cfg.setColor("home.theme.title_accent", rgb);
+    cfg.markDirty();
+    MobileUI::get().refreshFloatingButton();
+}
+
+// ============================================================================
+// Tactile Spring Switch (.switch: 44 x 25, 19px white knob, accent border)
 // ============================================================================
 class ToggleSwitch : public cocos2d::CCNode {
 public:
@@ -372,8 +531,16 @@ public:
     void setOn(bool on, bool animated) {
         m_on = on;
         if (!m_knob) return;
-        if (m_track) m_track->removeFromParent();
-        m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, on ? accentCol() : kTrack);
+        if (m_track) {
+            m_track->removeFromParent();
+            m_track = nullptr;
+        }
+        auto acc = accentCol();
+        if (on) {
+            m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, blend(kBg, acc, 0.80f), 255, acc, 255, 1.0f);
+        } else {
+            m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, kTrackOff, 255, {255, 255, 255}, 18, 1.0f);
+        }
         if (m_track) {
             m_track->setPosition({0.0f, 0.0f});
             this->addChild(m_track, 1);
@@ -382,14 +549,14 @@ public:
         m_knob->stopAllActions();
         if (animated) {
             m_knob->runAction(cocos2d::CCEaseBackOut::create(
-                cocos2d::CCMoveTo::create(0.16f * animScale(), target)));
+                cocos2d::CCMoveTo::create(0.24f * animMult(), target)));
         } else {
             m_knob->setPosition(target);
         }
     }
 
 protected:
-    cocos2d::CCDrawNode* m_track = nullptr;
+    cocos2d::CCNode* m_track = nullptr;
     cocos2d::CCDrawNode* m_knob = nullptr;
     bool m_on = false;
 
@@ -397,9 +564,6 @@ protected:
         if (!cocos2d::CCNode::init()) return false;
         this->setAnchorPoint({0.0f, 0.0f});
         this->setContentSize({kSwW, kSwH});
-
-        m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, kTrack);
-        if (m_track) this->addChild(m_track, 1);
 
         m_knob = disc(19.0f, {255, 255, 255});
         if (m_knob) this->addChild(m_knob, 2);
@@ -410,14 +574,18 @@ protected:
 };
 
 // ============================================================================
-// Slider — 6 px track, 16 px knob, value bubble, double tap resets to default
+// Touch Slider (.slider-control: 7px track, 18px white/accent-ring thumb,
+// drag-only floating value bubble, double-tap reset to default)
 // ============================================================================
 class SliderBar : public cocos2d::CCLayer {
 public:
-    static SliderBar* create(float width, float minV, float maxV, float value,
-                             float defaultValue, std::function<void(float)> onChange) {
+    static SliderBar* create(float width, float minV, float maxV, float step,
+                             float value, float defaultValue,
+                             std::function<std::string(float)> fmtFn,
+                             std::function<void(float)> onChange) {
         auto* ret = new SliderBar();
-        if (ret && ret->initSlider(width, minV, maxV, value, defaultValue, std::move(onChange))) {
+        if (ret && ret->initSlider(width, minV, maxV, step, value, defaultValue,
+                                   std::move(fmtFn), std::move(onChange))) {
             ret->autorelease();
             return ret;
         }
@@ -425,11 +593,21 @@ public:
         return nullptr;
     }
 
-    float value() const { return m_min + (m_max - m_min) * m_t; }
+    float value() const {
+        float raw = m_min + (m_max - m_min) * m_t;
+        if (m_step > 0.0001f) {
+            raw = std::round(raw / m_step) * m_step;
+        }
+        return std::clamp(raw, m_min, m_max);
+    }
 
     void setValue(float v) {
+        float clamped = std::clamp(v, m_min, m_max);
+        if (m_step > 0.0001f) {
+            clamped = std::clamp(std::round(clamped / m_step) * m_step, m_min, m_max);
+        }
         float span = std::max(0.0001f, m_max - m_min);
-        m_t = std::clamp((v - m_min) / span, 0.0f, 1.0f);
+        m_t = std::clamp((clamped - m_min) / span, 0.0f, 1.0f);
         refresh();
     }
 
@@ -437,58 +615,85 @@ protected:
     float m_w = 100.0f;
     float m_min = 0.0f;
     float m_max = 1.0f;
+    float m_step = 0.0f;
     float m_t = 0.0f;
     float m_default = 0.0f;
     bool m_drag = false;
-    float m_lastTap = -100.0f;
+    double m_lastTap = -100.0;
     cocos2d::CCDrawNode* m_fill = nullptr;
-    cocos2d::CCDrawNode* m_knob = nullptr;
-    cocos2d::CCDrawNode* m_bubbleBg = nullptr;
-    CCLabelBMFont* m_bubble = nullptr;
+    cocos2d::CCNode* m_thumb = nullptr;
+    cocos2d::CCNode* m_bubbleHost = nullptr;
+    CCLabelBMFont* m_bubbleLbl = nullptr;
+    std::function<std::string(float)> m_fmtFn;
     std::function<void(float)> m_onChange;
 
-    bool initSlider(float width, float minV, float maxV, float value, float defaultValue,
+    bool initSlider(float width, float minV, float maxV, float step, float value, float defaultValue,
+                    std::function<std::string(float)> fmtFn,
                     std::function<void(float)> onChange) {
         if (!cocos2d::CCLayer::init()) return false;
         m_w = std::max(60.0f, width);
         m_min = minV;
         m_max = maxV;
+        m_step = step;
         m_default = defaultValue;
+        m_fmtFn = std::move(fmtFn);
         m_onChange = std::move(onChange);
 
         this->ignoreAnchorPointForPosition(false);
         this->setAnchorPoint({0.0f, 0.0f});
-        this->setContentSize({m_w, 34.0f});
+        this->setContentSize({m_w, 32.0f});
         this->setTouchMode(kCCTouchesOneByOne);
         this->setTouchEnabled(true);
         this->setTouchPriority(-130);
 
-        if (auto* track = roundBox(m_w, 6.0f, 3.0f, kTrack)) {
-            track->setPosition({0.0f, 6.0f});
+        auto acc = accentCol();
+
+        // 7px rounded track
+        if (auto* track = roundPoly(m_w, 7.0f, 3.5f, kSliderTrk)) {
+            track->setPosition({0.0f, 12.5f});
             this->addChild(track, 1);
         }
 
-        m_fill = roundBox(m_w, 6.0f, 3.0f, accentCol());
+        // Accent fill bar
+        m_fill = roundPoly(m_w, 7.0f, 3.5f, acc);
         if (m_fill) {
-            m_fill->setPosition({0.0f, 6.0f});
+            m_fill->setPosition({0.0f, 12.5f});
             this->addChild(m_fill, 2);
         }
 
-        m_knob = disc(16.0f, accentCol());
-        if (m_knob) {
-            m_knob->setAnchorPoint({0.5f, 0.5f});
-            this->addChild(m_knob, 3);
+        // 18px white thumb with 2.5px accent border ring (exact prototype .slider-thumb)
+        m_thumb = cocos2d::CCNode::create();
+        if (m_thumb) {
+            m_thumb->setAnchorPoint({0.5f, 0.5f});
+            m_thumb->setContentSize({18.0f, 18.0f});
+            if (auto* ring = disc(18.0f, acc)) {
+                ring->setPosition({0.0f, 0.0f});
+                m_thumb->addChild(ring, 0);
+            }
+            if (auto* core = disc(13.0f, {255, 255, 255})) {
+                core->setPosition({2.5f, 2.5f});
+                m_thumb->addChild(core, 1);
+            }
+            this->addChild(m_thumb, 3);
         }
 
-        m_bubbleBg = roundBox(46.0f, 18.0f, 9.0f, kTrack, 235);
-        if (m_bubbleBg) {
-            m_bubbleBg->setAnchorPoint({0.5f, 0.0f});
-            this->addChild(m_bubbleBg, 3);
-        }
-        m_bubble = lbl("", FMonoBold, 11.0f, accentCol());
-        if (m_bubble) {
-            m_bubble->setAnchorPoint({0.5f, 0.5f});
-            this->addChild(m_bubble, 4);
+        // Floating drag-only bubble above thumb (.slider-bubble)
+        m_bubbleHost = cocos2d::CCNode::create();
+        if (m_bubbleHost) {
+            m_bubbleHost->setAnchorPoint({0.5f, 0.0f});
+            m_bubbleHost->setContentSize({52.0f, 20.0f});
+            if (auto* bg = roundBox(52.0f, 20.0f, 6.0f, kBgLogoTile, 245, acc, 160, 1.0f)) {
+                bg->setPosition({0.0f, 0.0f});
+                m_bubbleHost->addChild(bg, 0);
+            }
+            m_bubbleLbl = lbl("", FMonoBold, 10.5f, acc, 46.0f);
+            if (m_bubbleLbl) {
+                m_bubbleLbl->setAnchorPoint({0.5f, 0.5f});
+                m_bubbleLbl->setPosition({26.0f, 10.0f});
+                m_bubbleHost->addChild(m_bubbleLbl, 1);
+            }
+            m_bubbleHost->setVisible(false);
+            this->addChild(m_bubbleHost, 10);
         }
 
         setValue(value);
@@ -498,38 +703,58 @@ protected:
     void refresh() {
         float x = m_w * m_t;
         if (m_fill) m_fill->setScaleX(std::max(0.001f, m_t));
-        if (m_knob) m_knob->setPosition({x, 9.0f});
-        if (m_bubbleBg) {
-            float half = 23.0f;
+        if (m_thumb) m_thumb->setPosition({x, 16.0f});
+        if (m_bubbleHost) {
+            float half = 26.0f;
             float bx = std::clamp(x, half, std::max(half, m_w - half));
-            m_bubbleBg->setPosition({bx, 20.0f});
-            if (m_bubble) m_bubble->setPosition({bx, 29.0f});
+            m_bubbleHost->setPosition({bx, 28.0f});
+            if (m_bubbleLbl && m_fmtFn) {
+                m_bubbleLbl->setString(m_fmtFn(value()).c_str());
+            }
+        }
+    }
+
+    void setDraggingVisual(bool dragging) {
+        if (m_thumb) {
+            m_thumb->stopAllActions();
+            m_thumb->runAction(cocos2d::CCEaseBackOut::create(
+                cocos2d::CCScaleTo::create(0.14f * animMult(), dragging ? 1.24f : 1.0f)));
+        }
+        if (m_bubbleHost) {
+            m_bubbleHost->setVisible(dragging);
         }
     }
 
     void updateFrom(float localX, bool fire) {
-        m_t = std::clamp(localX / m_w, 0.0f, 1.0f);
+        float ratio = std::clamp(localX / m_w, 0.0f, 1.0f);
+        float v = m_min + ratio * (m_max - m_min);
+        if (m_step > 0.0001f) {
+            v = std::clamp(std::round(v / m_step) * m_step, m_min, m_max);
+        }
+        float span = std::max(0.0001f, m_max - m_min);
+        m_t = std::clamp((v - m_min) / span, 0.0f, 1.0f);
         refresh();
-        if (fire && m_onChange) m_onChange(value());
+        if (fire && m_onChange) m_onChange(v);
     }
 
     bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
         if (!touch || !this->isVisible() || !this->isTouchEnabled()) return false;
         cocos2d::CCPoint local = this->convertToNodeSpace(touch->getLocation());
-        if (local.x < -12.0f || local.x > m_w + 12.0f || local.y < -6.0f || local.y > 34.0f) {
+        if (local.x < -12.0f || local.x > m_w + 12.0f || local.y < -4.0f || local.y > 36.0f) {
             return false;
         }
-        // Double tap restores the default value, exactly like the prototype.
-        float now = static_cast<float>(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count()) / 1000.0f;
-        if (now - m_lastTap < 0.32f) {
-            m_lastTap = -100.0f;
+        double now = std::chrono::duration<double>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (now - m_lastTap < 0.28) {
+            m_lastTap = -100.0;
             setValue(m_default);
             if (m_onChange) m_onChange(value());
+            if (m_fmtFn) postToast(fmt::format("Reset -> {}", m_fmtFn(value())), accentCol());
             return true;
         }
         m_lastTap = now;
         m_drag = true;
+        setDraggingVisual(true);
         updateFrom(local.x, true);
         return true;
     }
@@ -540,25 +765,24 @@ protected:
     }
 
     void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
-        if (!m_drag || !touch) {
-            m_drag = false;
-            return;
-        }
+        if (!m_drag) return;
         m_drag = false;
-        updateFrom(this->convertToNodeSpace(touch->getLocation()).x, true);
+        setDraggingVisual(false);
+        if (touch) updateFrom(this->convertToNodeSpace(touch->getLocation()).x, true);
     }
 
     void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override {
         m_drag = false;
+        setDraggingVisual(false);
     }
 };
 
 // ============================================================================
-// Column — bottom-up stack
+// Column — vertical top-down stack helper
 // ============================================================================
 class Column : public cocos2d::CCNode {
 public:
-    static Column* create(float width, float gap = 10.0f) {
+    static Column* create(float width, float gap = 8.0f) {
         auto* ret = new Column();
         if (ret && ret->initColumn(width, gap)) {
             ret->autorelease();
@@ -568,7 +792,7 @@ public:
         return nullptr;
     }
 
-    Column* add(CCNode* node, float height, float gap = -1.0f) {
+    Column* add(CCNode* node, float height = -1.0f, float gap = -1.0f) {
         if (!node) return this;
         float h = height > 0.0f ? height : node->getContentSize().height;
         node->setAnchorPoint({0.0f, 0.0f});
@@ -591,13 +815,13 @@ public:
 
 protected:
     float m_w = 100.0f;
-    float m_gap = 10.0f;
+    float m_gap = 8.0f;
     float m_cursor = 0.0f;
     float m_lastGap = 0.0f;
 
     bool initColumn(float width, float gap) {
         if (!cocos2d::CCNode::init()) return false;
-        m_w = std::max(60.0f, width);
+        m_w = std::max(40.0f, width);
         m_gap = gap;
         this->setAnchorPoint({0.0f, 0.0f});
         return true;
@@ -605,13 +829,15 @@ protected:
 };
 
 // ============================================================================
-// Card — rounded surface, tracked caption, optional pill
+// Prototype Card (.card: #18181c + 1px #2a2a30 border + accent icon + Bold
+// Title Case header + right mono .card-pill badge + subtle divider)
 // ============================================================================
 class Card : public cocos2d::CCNode {
 public:
-    static Card* create(float width, std::string const& title, std::string const& badge = "") {
+    static Card* create(float width, std::string const& title, char const* iconName = nullptr,
+                        std::string const& pill = "") {
         auto* ret = new Card();
-        if (ret && ret->initCard(width, title, badge)) {
+        if (ret && ret->initCard(width, title, iconName, pill)) {
             ret->autorelease();
             return ret;
         }
@@ -620,8 +846,9 @@ public:
     }
 
     float bodyW() const { return m_bodyW; }
+    CCLabelBMFont* pillLabel() const { return m_pillLbl; }
 
-    Card* add(CCNode* node, float height, float gap = 0.0f) {
+    Card* add(CCNode* node, float height = -1.0f, float gap = 0.0f) {
         if (!node) return this;
         float h = height > 0.0f ? height : node->getContentSize().height;
         node->setAnchorPoint({0.0f, 0.0f});
@@ -634,30 +861,34 @@ public:
     }
 
     void build() {
-        constexpr float headH = 22.0f;
+        constexpr float headH = 26.0f;
         float bodyH = std::max(0.0f, m_cursor - m_lastGap);
-        float total = kCardPad + headH + bodyH + kCardPad - 2.0f;
+        float total = kCardPadY + headH + 6.0f + bodyH + kCardPadY;
         this->setContentSize({m_w, total});
 
-        if (auto* bg = roundBox(m_w, total, kRadius, kCard)) {
+        if (auto* bg = roundBox(m_w, total, cornerRadius(), kBgCard, 255, kBorder, 255, 1.0f)) {
             bg->setPosition({0.0f, 0.0f});
             this->addChild(bg, 0);
         }
 
         m_host->setContentSize({m_bodyW, bodyH});
-        m_host->setPosition({kCardPad, kCardPad - 2.0f});
+        m_host->setPosition({kCardPadX, kCardPadY});
         flipStack(m_host, bodyH);
 
-        float headY = total - kCardPad - headH * 0.5f + 2.0f;
-        if (m_caption) m_caption->setPosition({kCardPad, headY});
-        if (m_badgeBox) {
-            m_badgeBox->setPosition({m_w - kCardPad - m_badgeW, headY - 9.0f});
-            if (m_badgeLbl) {
-                m_badgeLbl->setAnchorPoint({0.0f, 0.5f});
-                m_badgeLbl->setPosition({6.0f, 9.0f});
-            }
+        float headCenterY = total - kCardPadY - headH * 0.5f + 2.0f;
+        float titleX = kCardPadX;
+        if (m_icon) {
+            m_icon->setPosition({kCardPadX + 7.5f, headCenterY});
+            titleX += 22.0f;
         }
-        hairline(this, kCardPad, total - kCardPad - headH + 2.0f, m_w - kCardPad * 2.0f, 16);
+        if (m_titleLbl) {
+            m_titleLbl->setAnchorPoint({0.0f, 0.5f});
+            m_titleLbl->setPosition({titleX, headCenterY});
+        }
+        if (m_pillBox) {
+            m_pillBox->setPosition({m_w - kCardPadX - m_pillW, headCenterY - 9.0f});
+        }
+        hairline(this, kCardPadX, total - kCardPadY - headH, m_bodyW, 15);
     }
 
 protected:
@@ -665,48 +896,85 @@ protected:
     float m_bodyW = 100.0f;
     float m_cursor = 0.0f;
     float m_lastGap = 0.0f;
-    float m_badgeW = 0.0f;
-    CCNode* m_caption = nullptr;
-    CCNode* m_badgeBox = nullptr;
-    CCLabelBMFont* m_badgeLbl = nullptr;
+    float m_pillW = 0.0f;
+    CCSprite* m_icon = nullptr;
+    CCLabelBMFont* m_titleLbl = nullptr;
+    CCNode* m_pillBox = nullptr;
+    CCLabelBMFont* m_pillLbl = nullptr;
     CCNode* m_host = nullptr;
 
-    bool initCard(float width, std::string const& title, std::string const& badge) {
+    bool initCard(float width, std::string const& title, char const* iconName,
+                  std::string const& pill) {
         if (!cocos2d::CCNode::init()) return false;
         m_w = std::max(120.0f, width);
-        m_bodyW = m_w - kCardPad * 2.0f;
+        m_bodyW = m_w - kCardPadX * 2.0f;
+        this->setAnchorPoint({0.0f, 0.0f});
 
-        std::string upper;
-        upper.reserve(title.size());
-        for (char ch : title) {
-            upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+        if (iconName && iconName[0]) {
+            m_icon = icon(iconName, 15.0f, accentCol());
+            if (m_icon) this->addChild(m_icon, 2);
         }
 
-        m_caption = tracked(upper, 10.5f, kDim, 0.85f);
-        if (m_caption) this->addChild(m_caption, 2);
+        float maxTitleW = m_bodyW - (m_icon ? 24.0f : 0.0f) - (pill.empty() ? 4.0f : 76.0f);
+        m_titleLbl = lbl(title, FBold, 13.0f, kText, std::max(60.0f, maxTitleW));
+        if (m_titleLbl) this->addChild(m_titleLbl, 2);
 
-        if (!badge.empty()) {
-            m_badgeLbl = lbl(badge, FSemi, 10.0f, kSoft);
-            float textW = m_badgeLbl ? m_badgeLbl->getContentSize().width * m_badgeLbl->getScaleX() : 10.0f;
-            m_badgeW = textW + 12.0f;
-            m_badgeBox = roundBox(m_badgeW, 18.0f, 9.0f, kRail);
-            if (m_badgeBox) {
-                m_badgeBox->setAnchorPoint({0.0f, 0.0f});
-                this->addChild(m_badgeBox, 2);
+        if (!pill.empty()) {
+            m_pillLbl = lbl(pill, FMonoBold, 9.8f, kTextDim);
+            float tw = m_pillLbl ? m_pillLbl->getContentSize().width * m_pillLbl->getScaleX() : 20.0f;
+            m_pillW = tw + 14.0f;
+            m_pillBox = roundBox(m_pillW, 18.0f, 6.0f, {32, 32, 39}, 235, {255, 255, 255}, 16, 1.0f);
+            if (m_pillBox) {
+                m_pillBox->setAnchorPoint({0.0f, 0.0f});
+                this->addChild(m_pillBox, 2);
+                if (m_pillLbl) {
+                    m_pillLbl->setAnchorPoint({0.5f, 0.5f});
+                    m_pillLbl->setPosition({m_pillW * 0.5f, 9.0f});
+                    m_pillBox->addChild(m_pillLbl, 2);
+                }
             }
-            if (m_badgeLbl && m_badgeBox) m_badgeBox->addChild(m_badgeLbl, 1);
         }
 
         m_host = cocos2d::CCNode::create();
         if (!m_host) return false;
         m_host->setAnchorPoint({0.0f, 0.0f});
-        this->addChild(m_host, 1);
+        this->addChild(m_host, 2);
         return true;
     }
 };
 
 // ============================================================================
-// Module row with an optional collapsible drawer
+// Prototype Drawer Box (.drawer-box: #121217, 2.5px left accent stripe)
+// ============================================================================
+CCNode* wrapDrawerBox(float w, Column* inner) {
+    if (!inner) return nullptr;
+    inner->finalize();
+    float padX = 11.0f;
+    float padY = 9.0f;
+    float totalH = inner->getContentSize().height + padY * 2.0f;
+    auto* host = cocos2d::CCNode::create();
+    host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({w, totalH + 6.0f});
+
+    float boxW = std::max(40.0f, w - 4.0f);
+    if (auto* bg = roundBox(boxW, totalH, cornerRadiusSm(), kBgDrawer, 255, {255, 255, 255}, 18, 1.0f)) {
+        bg->setPosition({2.0f, 4.0f});
+        host->addChild(bg, 0);
+    }
+    // 2.5px solid left accent bar
+    if (auto* stripe = roundPoly(2.5f, std::max(4.0f, totalH - 4.0f), 1.25f, accentCol())) {
+        stripe->setPosition({2.0f, 6.0f});
+        host->addChild(stripe, 2);
+    }
+    inner->setAnchorPoint({0.0f, 0.0f});
+    inner->setPosition({2.0f + padX, 4.0f + padY});
+    host->addChild(inner, 3);
+    return host;
+}
+
+// ============================================================================
+// Module Row (.toggle-row: name + red MOD tag + desc, rotating 32x32 Gear +
+// 44x25 tactile switch)
 // ============================================================================
 struct RowSpec {
     std::string label;
@@ -715,61 +983,60 @@ struct RowSpec {
     bool hasDrawer = false;
     bool drawerOpen = false;
     bool isMod = false;
+    bool inverted = false;
+    bool showDivider = true;
     std::function<void()> toggleDrawer;
+    std::function<void(bool)> onAfterToggle;
 };
 
 CCNode* moduleRow(float w, RowSpec const& spec) {
-    float h = spec.desc.empty() ? kRowH : 54.0f;
-    float textX = 4.0f;
-    float tail = kSwW + 14.0f + (spec.hasDrawer ? 24.0f : 0.0f);
-    float textW = std::max(60.0f, w - textX - tail);
+    float h = spec.desc.empty() ? kRowMinH : 48.0f;
+    float rightReserve = kSwW + (spec.hasDrawer ? 40.0f : 8.0f);
+    float textW = std::max(60.0f, w - rightReserve - 6.0f);
 
     auto* row = cocos2d::CCNode::create();
     row->setAnchorPoint({0.0f, 0.0f});
     row->setContentSize({w, h});
 
-    bool on = Config::get().getBool(spec.key, false);
+    bool rawOn = Config::get().getBool(spec.key, false);
+    bool on = spec.inverted ? !rawOn : rawOn;
+    bool alters = spec.isMod || (!spec.key.empty() && Config::get().isKeyFlaggedByRuleset(spec.key));
 
-    if (on) {
-        if (auto* strip = roundBox(3.0f, h - 18.0f, 1.5f, accentCol())) {
-            strip->setPosition({0.0f, 9.0f});
-            row->addChild(strip, 1);
-        }
-    }
-
-    auto* nameLbl = lbl(spec.label, FMed, 15.0f, on ? kText : kSoft, textW);
+    float nameMaxW = alters ? std::max(40.0f, textW - 34.0f) : textW;
+    auto* nameLbl = lbl(spec.label, FSemi, 12.2f, kText, nameMaxW);
     if (nameLbl) {
-        nameLbl->setAnchorPoint({0.0f, spec.desc.empty() ? 0.5f : 1.0f});
-        nameLbl->setPosition({textX, spec.desc.empty() ? h * 0.5f : h - 8.0f});
+        nameLbl->setAnchorPoint({0.0f, 0.5f});
+        nameLbl->setPosition({2.0f, spec.desc.empty() ? h * 0.5f : h - 15.0f});
         row->addChild(nameLbl, 2);
     }
 
-    if (spec.isMod) {
+    if (alters) {
         float nameW = nameLbl ? nameLbl->getContentSize().width * nameLbl->getScaleX() : 0.0f;
-        auto* tag = roundBox(26.0f, 13.0f, 4.0f, blend(kCard, kDanger, 0.30f));
-        if (tag) {
-            tag->setPosition({textX + std::min(textW - 28.0f, nameW) + 7.0f,
-                              (nameLbl ? nameLbl->getPositionY() : h * 0.5f) - 6.5f});
+        float tagX = 2.0f + std::min(nameMaxW, nameW) + 6.0f;
+        float tagY = (spec.desc.empty() ? h * 0.5f : h - 15.0f) - 7.0f;
+        if (auto* tag = roundBox(26.0f, 14.0f, 4.0f, blend(kBgCard, kDanger, 0.16f), 255,
+                                 blend(kBgCard, kDanger, 0.42f), 255, 1.0f)) {
+            tag->setPosition({tagX, tagY});
             row->addChild(tag, 2);
-            if (auto* tagLbl = lbl("MOD", FSemi, 8.5f, kDanger)) {
-                tagLbl->setAnchorPoint({0.5f, 0.5f});
-                tagLbl->setPosition({13.0f, 6.5f});
-                tag->addChild(tagLbl, 1);
+            if (auto* tl = lbl("MOD", FMonoBold, 8.2f, kDanger)) {
+                tl->setAnchorPoint({0.5f, 0.5f});
+                tl->setPosition({13.0f, 7.0f});
+                tag->addChild(tl, 2);
             }
         }
     }
 
     if (!spec.desc.empty()) {
-        if (auto* descLbl = lbl(spec.desc, FReg, 12.5f, kDim, textW)) {
-            descLbl->setAnchorPoint({0.0f, 1.0f});
-            descLbl->setPosition({textX, h - 26.0f});
+        if (auto* descLbl = lbl(spec.desc, FReg, 10.2f, kTextDim, textW)) {
+            descLbl->setAnchorPoint({0.0f, 0.5f});
+            descLbl->setPosition({2.0f, 14.0f});
             row->addChild(descLbl, 2);
         }
     }
 
     auto* sw = ToggleSwitch::create();
     if (sw) {
-        sw->setPosition({w - kSwW - (spec.hasDrawer ? 26.0f : 0.0f), (h - kSwH) * 0.5f});
+        sw->setPosition({w - kSwW - 2.0f, (h - kSwH) * 0.5f});
         sw->setOn(on, false);
         row->addChild(sw, 3);
     }
@@ -780,437 +1047,654 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
     menu->setPosition({0.0f, 0.0f});
     menu->setContentSize({w, h});
 
-    float hitW = w - (spec.hasDrawer ? 26.0f : 0.0f);
-    auto* hit = cocos2d::CCNode::create();
-    hit->setContentSize({hitW, h});
-    auto* item = CCMenuItemExt::createSpriteExtra(hit,
-        [spec, sw](CCObject*) {
-            bool nv = !Config::get().getBool(spec.key, false);
-            applyBool(spec.key, nv);
-            if (sw) sw->setOn(nv, true);
-            afterChange();
-        });
-    if (item) {
-        item->m_scaleMultiplier = 1.0f;
-        item->setAnchorPoint({0.0f, 0.0f});
-        item->setPosition({0.0f, 0.0f});
-        menu->addChild(item, 4);
+    // Switch + label hit area (excluding gear button if present)
+    float gearX = w - kSwW - 42.0f;
+    float leftHitW = spec.hasDrawer ? std::max(20.0f, gearX - 2.0f) : w;
+
+    auto makeToggleHandler = [spec, sw](CCObject*) {
+        bool curRaw = Config::get().getBool(spec.key, false);
+        bool nextRaw = !curRaw;
+        applyBool(spec.key, nextRaw);
+        bool nextDisplay = spec.inverted ? !nextRaw : nextRaw;
+        if (sw) sw->setOn(nextDisplay, true);
+        if (spec.onAfterToggle) spec.onAfterToggle(nextDisplay);
+        afterChange();
+    };
+
+    auto* swHit = cocos2d::CCNode::create();
+    swHit->setContentSize({spec.hasDrawer ? (kSwW + 6.0f) : leftHitW, h});
+    if (auto* swItem = CCMenuItemExt::createSpriteExtra(swHit, makeToggleHandler)) {
+        swItem->m_scaleMultiplier = 1.0f;
+        swItem->setAnchorPoint({0.0f, 0.0f});
+        swItem->setPosition({spec.hasDrawer ? (w - kSwW - 6.0f) : 0.0f, 0.0f});
+        menu->addChild(swItem, 4);
     }
 
     if (spec.hasDrawer) {
-        auto* chevron = icon("axis_ic_chevron_right.png", 13.0f,
-                             spec.drawerOpen ? accentCol() : kDim);
-        if (chevron) {
-            chevron->setPosition({w - 34.0f, h * 0.5f});
-            chevron->setRotation(spec.drawerOpen ? 90.0f : 0.0f);
-            row->addChild(chevron, 3);
+        // Label tap also toggles switch cleanly
+        auto* lblHit = cocos2d::CCNode::create();
+        lblHit->setContentSize({leftHitW, h});
+        if (auto* lblItem = CCMenuItemExt::createSpriteExtra(lblHit, makeToggleHandler)) {
+            lblItem->m_scaleMultiplier = 1.0f;
+            lblItem->setAnchorPoint({0.0f, 0.0f});
+            lblItem->setPosition({0.0f, 0.0f});
+            menu->addChild(lblItem, 4);
         }
-        auto* dHit = cocos2d::CCNode::create();
-        dHit->setContentSize({28.0f, h});
-        auto cb = spec.toggleDrawer;
-        auto* dItem = CCMenuItemExt::createSpriteExtra(dHit, [cb](CCObject*) {
-            if (cb) cb();
-        });
-        if (dItem) {
-            dItem->m_scaleMultiplier = 1.0f;
-            dItem->setAnchorPoint({0.0f, 0.0f});
-            dItem->setPosition({w - 40.0f, 0.0f});
-            menu->addChild(dItem, 5);
+
+        // Prototype 32x32 rotating Gear button (.gear-btn)
+        auto acc = accentCol();
+        auto* gearBg = spec.drawerOpen
+            ? roundBox(32.0f, 32.0f, 8.0f, blend(kBgCard, acc, 0.16f), 255, blend(kBgCard, acc, 0.45f), 255, 1.0f)
+            : roundBox(32.0f, 32.0f, 8.0f, {30, 30, 36}, 235, {255, 255, 255}, 12, 1.0f);
+        if (gearBg) {
+            if (auto* gIc = icon("axis_ic_settings.png", 15.0f, spec.drawerOpen ? acc : kTextDim)) {
+                gIc->setPosition({16.0f, 16.0f});
+                gIc->setRotation(spec.drawerOpen ? 90.0f : 0.0f);
+                gearBg->addChild(gIc, 2);
+            }
+            auto cb = spec.toggleDrawer;
+            if (auto* gItem = CCMenuItemExt::createSpriteExtra(gearBg, [cb](CCObject*) {
+                if (cb) cb();
+            })) {
+                gItem->m_scaleMultiplier = 0.92f;
+                gItem->setAnchorPoint({0.5f, 0.5f});
+                gItem->setPosition({gearX + 16.0f, h * 0.5f});
+                menu->addChild(gItem, 5);
+            }
         }
     }
 
-    hairline(row, textX, 0.0f, w - textX, 10);
+    if (spec.showDivider) {
+        hairline(row, 2.0f, 0.0f, w - 4.0f, 12);
+    }
     row->addChild(menu, 5);
     return row;
 }
 
 // ============================================================================
-// Slider rows
+// Prototype Slider Block (.slider-block with mono accent value pill)
 // ============================================================================
-CCNode* sliderRow(float w, std::string const& label, std::string const& key,
-                  float minV, float maxV, int decimals, std::string const& suffix,
-                  float defaultValue) {
-    constexpr float h = 48.0f;
+struct SliderRowHandle {
+    CCNode* node = nullptr;
+    SliderBar* bar = nullptr;
+    CCLabelBMFont* valLbl = nullptr;
+};
 
-    auto* node = cocos2d::CCNode::create();
-    node->setAnchorPoint({0.0f, 0.0f});
-    node->setContentSize({w, h});
+SliderRowHandle makeSliderBlock(float w, std::string const& label,
+                                float minV, float maxV, float step,
+                                float curVal, float defaultVal,
+                                std::function<std::string(float)> fmtFn,
+                                std::function<void(float)> onChange) {
+    constexpr float h = 52.0f;
+    SliderRowHandle out;
 
-    if (auto* nameLbl = lbl(label, FMed, 14.0f, kSoft, w - 90.0f)) {
-        nameLbl->setAnchorPoint({0.0f, 0.5f});
-        nameLbl->setPosition({4.0f, h - 12.0f});
-        node->addChild(nameLbl, 2);
-    }
-
-    float cur = std::clamp(Config::get().getFloat(key, defaultValue), minV, maxV);
-    auto fmtVal = [decimals, suffix](float v) {
-        return fmt::format("{:.{}f}{}", v, decimals, suffix);
-    };
-
-    auto* valLbl = lbl(fmtVal(cur), FMonoBold, 12.0f, accentCol());
-    if (valLbl) {
-        valLbl->setAnchorPoint({1.0f, 0.5f});
-        valLbl->setPosition({w - 4.0f, h - 12.0f});
-        node->addChild(valLbl, 2);
-    }
-
-    auto* slider = SliderBar::create(w - 8.0f, minV, maxV, cur, defaultValue,
-        [key, fmtVal, valLbl](float v) {
-            applyFloat(key, v);
-            if (valLbl) valLbl->setString(fmtVal(v).c_str());
-        });
-    if (slider) {
-        slider->setPosition({4.0f, 2.0f});
-        node->addChild(slider, 1);
-    }
-
-    hairline(node, 4.0f, 0.0f, w - 4.0f, 10);
-    return node;
-}
-
-CCNode* intSliderRow(float w, std::string const& label, std::string const& key,
-                     int minV, int maxV, std::string const& suffix, int defaultValue) {
-    constexpr float h = 48.0f;
-
-    auto* node = cocos2d::CCNode::create();
-    node->setAnchorPoint({0.0f, 0.0f});
-    node->setContentSize({w, h});
-
-    if (auto* nameLbl = lbl(label, FMed, 14.0f, kSoft, w - 90.0f)) {
-        nameLbl->setAnchorPoint({0.0f, 0.5f});
-        nameLbl->setPosition({4.0f, h - 12.0f});
-        node->addChild(nameLbl, 2);
-    }
-
-    int cur = std::clamp(Config::get().getInt(key, defaultValue), minV, maxV);
-    auto fmtVal = [suffix](int v) { return fmt::format("{}{}", v, suffix); };
-
-    auto* valLbl = lbl(fmtVal(cur), FMonoBold, 12.0f, accentCol());
-    if (valLbl) {
-        valLbl->setAnchorPoint({1.0f, 0.5f});
-        valLbl->setPosition({w - 4.0f, h - 12.0f});
-        node->addChild(valLbl, 2);
-    }
-
-    auto* slider = SliderBar::create(w - 8.0f, static_cast<float>(minV),
-        static_cast<float>(maxV), static_cast<float>(cur), static_cast<float>(defaultValue),
-        [key, fmtVal, valLbl](float v) {
-            int iv = static_cast<int>(std::lround(v));
-            applyInt(key, iv);
-            if (valLbl) valLbl->setString(fmtVal(iv).c_str());
-        });
-    if (slider) {
-        slider->setPosition({4.0f, 2.0f});
-        node->addChild(slider, 1);
-    }
-
-    hairline(node, 4.0f, 0.0f, w - 4.0f, 10);
-    return node;
-}
-
-// ============================================================================
-// Buttons, segmented control, chips, swatches, notes, stat tiles
-// ============================================================================
-CCNode* button(std::string const& text, float w, float h, cocos2d::ccColor3B bg,
-               cocos2d::ccColor3B fg, std::function<void()> onClick) {
-    auto* box = roundBox(w, h, 9.0f, bg);
-    if (!box) return nullptr;
-    if (auto* label = lbl(text, FMed, 13.0f, fg, w - 14.0f)) {
-        label->setAnchorPoint({0.5f, 0.5f});
-        label->setPosition({w * 0.5f, h * 0.5f});
-        box->addChild(label, 1);
-    }
-    auto* menu = CCMenu::create();
-    if (!menu) return box;
-    menu->setAnchorPoint({0.0f, 0.0f});
-    menu->setPosition({0.0f, 0.0f});
-    menu->setContentSize({w, h});
-    auto* hit = cocos2d::CCNode::create();
-    hit->setContentSize({w, h});
-    auto cb = std::move(onClick);
-    auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb](CCObject*) {
-        if (cb) cb();
-    });
-    if (item) {
-        item->m_scaleMultiplier = 0.95f;
-        item->setAnchorPoint({0.0f, 0.0f});
-        item->setPosition({0.0f, 0.0f});
-        menu->addChild(item);
-    }
-    box->addChild(menu, 3);
-    return box;
-}
-
-CCNode* actionRow(float w, std::vector<std::pair<std::string, std::function<void()>>> actions) {
-    constexpr float h = 40.0f;
     auto* host = cocos2d::CCNode::create();
     host->setAnchorPoint({0.0f, 0.0f});
     host->setContentSize({w, h});
-    if (actions.empty()) return host;
+    out.node = host;
 
-    float gap = 8.0f;
-    float bw = (w - gap * static_cast<float>(actions.size() - 1)) /
-               static_cast<float>(actions.size());
-    for (size_t i = 0; i < actions.size(); ++i) {
-        auto* btn = button(actions[i].first, bw, h - 6.0f, kRail, kText, actions[i].second);
-        if (!btn) continue;
-        btn->setPosition({static_cast<float>(i) * (bw + gap), 3.0f});
-        host->addChild(btn, 2);
+    auto acc = accentCol();
+    if (auto* nameLbl = lbl(label, FMed, 11.8f, kTextDim, w - 82.0f)) {
+        nameLbl->setAnchorPoint({0.0f, 0.5f});
+        nameLbl->setPosition({2.0f, h - 11.0f});
+        host->addChild(nameLbl, 2);
     }
-    return host;
+
+    std::string initStr = fmtFn ? fmtFn(curVal) : fmt::format("{:.2f}", curVal);
+    auto* valLbl = lbl(initStr, FMonoBold, 10.6f, acc);
+    float pillW = std::max(44.0f, (valLbl ? valLbl->getContentSize().width * valLbl->getScaleX() : 28.0f) + 14.0f);
+    if (auto* pill = roundBox(pillW, 18.0f, 5.0f, blend(kBgCard, acc, 0.14f), 255)) {
+        pill->setPosition({w - pillW - 2.0f, h - 20.0f});
+        host->addChild(pill, 2);
+        if (valLbl) {
+            valLbl->setAnchorPoint({0.5f, 0.5f});
+            valLbl->setPosition({pillW * 0.5f, 9.0f});
+            pill->addChild(valLbl, 1);
+        }
+    }
+    out.valLbl = valLbl;
+
+    auto* bar = SliderBar::create(w - 8.0f, minV, maxV, step, curVal, defaultVal, fmtFn,
+        [fmtFn, valLbl, onChange](float v) {
+            if (valLbl && fmtFn) valLbl->setString(fmtFn(v).c_str());
+            if (onChange) onChange(v);
+        });
+    if (bar) {
+        bar->setPosition({4.0f, 0.0f});
+        host->addChild(bar, 3);
+    }
+    out.bar = bar;
+    return out;
 }
 
-CCNode* segmentedRow(float w, std::string const& label, std::vector<std::string> const& opts,
-                     int selected, std::function<void(int)> onPick) {
-    constexpr float h = 56.0f;
-    auto* node = cocos2d::CCNode::create();
-    node->setAnchorPoint({0.0f, 0.0f});
-    node->setContentSize({w, h});
+CCNode* floatSliderRow(float w, std::string const& label, std::string const& key,
+                       float minV, float maxV, float step, int decimals,
+                       std::string const& suffix, float defaultVal,
+                       std::function<void(float)> extraCb = nullptr) {
+    float cur = std::clamp(Config::get().getFloat(key, defaultVal), minV, maxV);
+    auto fmtFn = [decimals, suffix](float v) {
+        return fmt::format("{:.{}f}{}", v, decimals, suffix);
+    };
+    return makeSliderBlock(w, label, minV, maxV, step, cur, defaultVal, fmtFn,
+        [key, extraCb](float v) {
+            applyFloat(key, v);
+            if (extraCb) extraCb(v);
+        }).node;
+}
 
-    if (auto* nameLbl = lbl(label, FMed, 14.0f, kSoft, w - 10.0f)) {
-        nameLbl->setAnchorPoint({0.0f, 0.5f});
-        nameLbl->setPosition({4.0f, h - 12.0f});
-        node->addChild(nameLbl, 2);
+CCNode* intSliderRow(float w, std::string const& label, std::string const& key,
+                     int minV, int maxV, int step, std::string const& suffix,
+                     int defaultVal, std::function<void(int)> extraCb = nullptr,
+                     char const* zeroLabel = nullptr) {
+    int cur = std::clamp(Config::get().getInt(key, defaultVal), minV, maxV);
+    auto fmtFn = [suffix, zeroLabel](float v) {
+        int iv = static_cast<int>(std::lround(v));
+        if (zeroLabel && iv == 0) return std::string(zeroLabel);
+        return fmt::format("{}{}", iv, suffix);
+    };
+    return makeSliderBlock(w, label, static_cast<float>(minV), static_cast<float>(maxV),
+        static_cast<float>(step), static_cast<float>(cur), static_cast<float>(defaultVal), fmtFn,
+        [key, extraCb](float v) {
+            int iv = static_cast<int>(std::lround(v));
+            applyInt(key, iv);
+            if (extraCb) extraCb(iv);
+        }).node;
+}
+
+// ============================================================================
+// Prototype Buttons (.btn / .btn.primary / .btn.danger) & Preset Chips
+// ============================================================================
+enum class BtnStyle { Default, Primary, Danger };
+
+CCNode* protoButton(std::string const& text, float w, float h, BtnStyle style,
+                    char const* iconName, std::function<void()> onClick) {
+    auto acc = accentCol();
+    cocos2d::ccColor3B bg = kBgHover;
+    cocos2d::ccColor3B border = kBorder;
+    cocos2d::ccColor3B fg = kText;
+    if (style == BtnStyle::Primary) {
+        bg = blend(kBgCard, acc, 0.16f);
+        border = blend(kBgCard, acc, 0.50f);
+        fg = acc;
+    } else if (style == BtnStyle::Danger) {
+        bg = blend(kBgCard, kDanger, 0.16f);
+        border = blend(kBgCard, kDanger, 0.48f);
+        fg = kDanger;
     }
-    if (opts.empty()) return node;
 
-    float top = 34.0f;
-    if (auto* track = roundBox(w - 8.0f, top, 9.0f, kRail)) {
-        track->setPosition({4.0f, 0.0f});
-        node->addChild(track, 1);
+    auto* box = roundBox(w, h, cornerRadiusSm(), bg, 255, border, 255, 1.0f);
+    if (!box) return nullptr;
+
+    CCSprite* ic = (iconName && iconName[0]) ? icon(iconName, 13.0f, fg) : nullptr;
+    auto* label = lbl(text, FSemi, 11.8f, fg, w - (ic ? 32.0f : 14.0f));
+    float lw = label ? label->getContentSize().width * label->getScaleX() : 0.0f;
+    float contentW = lw + (ic ? 19.0f : 0.0f);
+    float startX = (w - contentW) * 0.5f;
+
+    if (ic) {
+        ic->setPosition({startX + 6.5f, h * 0.5f});
+        box->addChild(ic, 2);
+        startX += 19.0f;
     }
-
-    float bw = (w - 8.0f) / static_cast<float>(opts.size());
-    selected = std::clamp(selected, 0, static_cast<int>(opts.size()) - 1);
-    if (auto* pill = roundBox(bw - 6.0f, top - 6.0f, 7.0f, blend(kRail, accentCol(), 0.28f))) {
-        pill->setPosition({4.0f + static_cast<float>(selected) * bw + 3.0f, 3.0f});
-        node->addChild(pill, 2);
+    if (label) {
+        label->setAnchorPoint({0.0f, 0.5f});
+        label->setPosition({startX, h * 0.5f});
+        box->addChild(label, 2);
     }
 
     auto* menu = CCMenu::create();
-    if (!menu) return node;
-    menu->setAnchorPoint({0.0f, 0.0f});
-    menu->setPosition({0.0f, 0.0f});
-    menu->setContentSize({w, top});
-    for (size_t i = 0; i < opts.size(); ++i) {
-        bool active = static_cast<int>(i) == selected;
-        auto* cell = lbl(opts[i], active ? FSemi : FMed, 12.5f,
-                         active ? accentCol() : kDim, bw - 8.0f);
-        if (cell) {
-            cell->setAnchorPoint({0.5f, 0.5f});
-            cell->setPosition({4.0f + static_cast<float>(i) * bw + bw * 0.5f, top * 0.5f});
-            node->addChild(cell, 2);
-        }
+    if (menu) {
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setPosition({0.0f, 0.0f});
+        menu->setContentSize({w, h});
         auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({bw, top});
-        int idx = static_cast<int>(i);
-        auto cb = onPick;
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb, idx](CCObject*) {
-            if (cb) cb(idx);
-        });
-        if (item) {
-            item->m_scaleMultiplier = 1.0f;
+        hit->setContentSize({w, h});
+        auto cb = std::move(onClick);
+        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb](CCObject*) {
+            if (cb) cb();
+        })) {
+            item->m_scaleMultiplier = 0.95f;
             item->setAnchorPoint({0.0f, 0.0f});
-            item->setPosition({4.0f + static_cast<float>(i) * bw, 0.0f});
-            menu->addChild(item, 2);
+            item->setPosition({0.0f, 0.0f});
+            menu->addChild(item);
         }
+        box->addChild(menu, 4);
     }
-    node->addChild(menu, 3);
-    return node;
+    return box;
 }
 
-struct ChipSpec {
-    std::string label;
-    std::string key;
-    std::function<std::string()> meta;
-};
-
-CCNode* chipStrip(float w, std::vector<ChipSpec> const& chips) {
+CCNode* speedPresetRow(float w, std::vector<float> const& presets, float curSpeed,
+                       std::function<void(float)> onPick) {
+    constexpr float h = 30.0f;
     auto* host = cocos2d::CCNode::create();
     host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({w, h});
+    if (presets.empty()) return host;
 
-    constexpr float chipH = 34.0f;
-    constexpr float gapX = 8.0f;
-    constexpr float gapY = 8.0f;
-    float x = 0.0f;
-    float y = 0.0f;
-    float maxX = 0.0f;
+    float gap = 6.0f;
+    float bw = (w - gap * static_cast<float>(presets.size() - 1)) / static_cast<float>(presets.size());
+    auto acc = accentCol();
 
-    for (auto const& chip : chips) {
-        if (chip.key.empty()) continue;
-        bool on = Config::get().getBool(chip.key, false);
-        auto* label = lbl(chip.label, FMed, 13.0f, on ? accentCol() : kSoft);
-        float labelW = label ? label->getContentSize().width * label->getScaleX() : 20.0f;
-        std::string metaText = chip.meta ? chip.meta() : std::string();
-        auto* metaLbl = metaText.empty() ? nullptr
-            : lbl(metaText, FMonoBold, 11.0f, on ? accentCol() : kDim);
-        float metaW = metaLbl ? metaLbl->getContentSize().width * metaLbl->getScaleX() : 0.0f;
-
-        float chipW = 26.0f + labelW + (metaLbl ? metaW + 8.0f : 0.0f) + 10.0f;
-        if (x > 0.0f && x + chipW > w) {
-            x = 0.0f;
-            y += chipH + gapY;
+    for (size_t i = 0; i < presets.size(); ++i) {
+        float v = presets[i];
+        bool active = std::abs(v - curSpeed) < 0.01f;
+        auto* box = roundBox(bw, h, 8.0f,
+            active ? blend(kBgCard, acc, 0.16f) : kBgDrawer, 255,
+            active ? blend(kBgCard, acc, 0.52f) : kBorder, 255, 1.0f);
+        if (!box) continue;
+        std::string txt = (std::abs(v - std::round(v)) < 0.01f)
+            ? fmt::format("{:.0f}x", v)
+            : (std::abs(v * 10.0f - std::round(v * 10.0f)) < 0.01f
+                ? fmt::format("{:.1f}x", v) : fmt::format("{:.2f}x", v));
+        if (auto* l = lbl(txt, FMonoBold, 10.5f, active ? acc : kTextDim, bw - 6.0f)) {
+            l->setAnchorPoint({0.5f, 0.5f});
+            l->setPosition({bw * 0.5f, h * 0.5f});
+            box->addChild(l, 2);
         }
-
-        auto* bg = roundBox(chipW, chipH, 9.0f, on ? blend(kCard, accentCol(), 0.22f) : kRail);
-        if (!bg) continue;
-        bg->setPosition({x, y});
-        host->addChild(bg, 1);
-
-        if (auto* dot = disc(7.0f, on ? accentCol() : cocos2d::ccColor3B{70, 74, 90})) {
-            dot->setPosition({11.0f, (chipH - 7.0f) * 0.5f});
-            bg->addChild(dot, 1);
-        }
-        if (label) {
-            label->setAnchorPoint({0.0f, 0.5f});
-            label->setPosition({22.0f, chipH * 0.5f});
-            bg->addChild(label, 2);
-        }
-        if (metaLbl) {
-            metaLbl->setAnchorPoint({1.0f, 0.5f});
-            metaLbl->setPosition({chipW - 10.0f, chipH * 0.5f});
-            bg->addChild(metaLbl, 2);
-        }
-
         auto* menu = CCMenu::create();
         if (menu) {
             menu->setAnchorPoint({0.0f, 0.0f});
-            menu->setPosition({x, y});
-            menu->setContentSize({chipW, chipH});
+            menu->setContentSize({bw, h});
             auto* hit = cocos2d::CCNode::create();
-            hit->setContentSize({chipW, chipH});
-            std::string key = chip.key;
-            auto* item = CCMenuItemExt::createSpriteExtra(hit, [key](CCObject*) {
-                applyBool(key, !Config::get().getBool(key, false));
-                afterChange();
-            });
-            if (item) {
-                item->m_scaleMultiplier = 0.96f;
+            hit->setContentSize({bw, h});
+            auto cb = onPick;
+            if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb, v](CCObject*) {
+                if (cb) cb(v);
+            })) {
+                item->m_scaleMultiplier = 0.94f;
                 item->setAnchorPoint({0.0f, 0.0f});
                 item->setPosition({0.0f, 0.0f});
                 menu->addChild(item);
             }
-            host->addChild(menu, 3);
+            box->addChild(menu, 4);
         }
-
-        maxX = std::max(maxX, x + chipW);
-        x += chipW + gapX;
+        box->setPosition({static_cast<float>(i) * (bw + gap), 0.0f});
+        host->addChild(box, 2);
     }
-
-    host->setContentSize({maxX, y + chipH});
     return host;
 }
 
-struct AccentOption {
-    char const* name;
-    std::array<float, 4> rgb;
+// ============================================================================
+// Prototype Segmented Control (.segmented: #111116 + border + active pill)
+// ============================================================================
+struct SegOpt {
+    std::string label;
+    int modeTint = 0; // 0 = accent, 1 = off/neutral, 2 = danger (Record)
 };
 
-std::array<AccentOption, 6> const& accentOptions() {
-    static std::array<AccentOption, 6> const list = {{
-        {"Cyan",    {0.0f, 0.898f, 1.0f, 1.0f}},
-        {"Violet",  {0.659f, 0.333f, 0.969f, 1.0f}},
-        {"Emerald", {0.0f, 0.902f, 0.463f, 1.0f}},
-        {"Amber",   {1.0f, 0.671f, 0.0f, 1.0f}},
-        {"Rose",    {1.0f, 0.231f, 0.361f, 1.0f}},
-        {"White",   {0.910f, 0.910f, 0.929f, 1.0f}}
-    }};
-    return list;
-}
+CCNode* segmentedBar(float w, std::vector<SegOpt> const& opts, int selected,
+                     std::function<void(int)> onSelect) {
+    constexpr float h = 38.0f;
+    auto* host = cocos2d::CCNode::create();
+    host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({w, h});
+    if (opts.empty()) return host;
 
-void setAccent(std::array<float, 4> const& rgb) {
-    auto& cfg = Config::get();
-    cfg.setColor("home.theme.accent", rgb);
-    cfg.setColor("home.theme.title_accent", rgb);
-    cfg.markDirty();
-    MobileUI::get().refreshFloatingButton();
-}
+    if (auto* track = roundBox(w, h, 10.0f, kBgDeep, 255, kBorder, 255, 1.0f)) {
+        track->setPosition({0.0f, 0.0f});
+        host->addChild(track, 0);
+    }
 
-CCNode* accentRow(float w) {
-    constexpr float h = 40.0f;
-    auto* node = cocos2d::CCNode::create();
-    node->setAnchorPoint({0.0f, 0.0f});
-    node->setContentSize({w, h});
+    int count = static_cast<int>(opts.size());
+    selected = std::clamp(selected, 0, count - 1);
+    float innerW = w - 6.0f;
+    float bw = innerW / static_cast<float>(count);
+    auto acc = accentCol();
 
-    if (auto* label = lbl("Accent", FMed, 14.0f, kSoft)) {
-        label->setAnchorPoint({0.0f, 0.5f});
-        label->setPosition({4.0f, h * 0.5f});
-        node->addChild(label, 2);
+    cocos2d::ccColor3B pillBg = blend(kBgDeep, acc, 0.18f);
+    cocos2d::ccColor3B pillBorder = blend(kBgDeep, acc, 0.48f);
+    if (opts[selected].modeTint == 2) {
+        pillBg = blend(kBgDeep, kDanger, 0.18f);
+        pillBorder = blend(kBgDeep, kDanger, 0.50f);
+    } else if (opts[selected].modeTint == 1) {
+        pillBg = {32, 32, 40};
+        pillBorder = {58, 58, 70};
+    }
+
+    if (auto* pill = roundBox(bw, h - 6.0f, 7.0f, pillBg, 255, pillBorder, 255, 1.0f)) {
+        pill->setPosition({3.0f + static_cast<float>(selected) * bw, 3.0f});
+        host->addChild(pill, 2);
     }
 
     auto* menu = CCMenu::create();
-    if (!menu) return node;
+    if (menu) {
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setContentSize({w, h});
+        for (int i = 0; i < count; ++i) {
+            bool active = (i == selected);
+            cocos2d::ccColor3B col = kTextDim;
+            if (active) {
+                col = (opts[i].modeTint == 2) ? kDanger : (opts[i].modeTint == 1 ? kText : acc);
+            }
+            if (auto* l = lbl(opts[i].label, FSemi, 11.5f, col, bw - 8.0f)) {
+                l->setAnchorPoint({0.5f, 0.5f});
+                l->setPosition({3.0f + static_cast<float>(i) * bw + bw * 0.5f, h * 0.5f});
+                host->addChild(l, 3);
+            }
+            auto* hit = cocos2d::CCNode::create();
+            hit->setContentSize({bw, h});
+            auto cb = onSelect;
+            if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb, i](CCObject*) {
+                if (cb) cb(i);
+            })) {
+                item->m_scaleMultiplier = 1.0f;
+                item->setAnchorPoint({0.0f, 0.0f});
+                item->setPosition({3.0f + static_cast<float>(i) * bw, 0.0f});
+                menu->addChild(item);
+            }
+        }
+        host->addChild(menu, 4);
+    }
+    return host;
+}
+
+// ============================================================================
+// Prototype Accent Swatch Row (.swatch-row: 24x24 rounded 7px swatches)
+// ============================================================================
+CCNode* accentSwatchRow(float w, std::string const& labelText = "Accent Color") {
+    constexpr float h = 36.0f;
+    auto* host = cocos2d::CCNode::create();
+    host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({w, h});
+
+    if (auto* l = lbl(labelText, FMed, 11.8f, kTextDim, w - 186.0f)) {
+        l->setAnchorPoint({0.0f, 0.5f});
+        l->setPosition({2.0f, h * 0.5f});
+        host->addChild(l, 2);
+    }
+
+    auto* menu = CCMenu::create();
+    if (!menu) return host;
     menu->setAnchorPoint({0.0f, 0.0f});
     menu->setContentSize({w, h});
 
-    float step = 32.0f;
-    float startX = w - step * 6.0f - 2.0f;
-    auto current = accentCol();
-    for (size_t i = 0; i < accentOptions().size(); ++i) {
-        auto rgb = accentOptions()[i].rgb;
-        auto col = toC3B(rgb);
-        bool active = col.r == current.r && col.g == current.g && col.b == current.b;
+    auto cur = accentCol();
+    auto const& list = accentOptions();
+    constexpr float swSize = 23.0f;
+    constexpr float swGap = 7.0f;
+    float totalW = static_cast<float>(list.size()) * swSize + static_cast<float>(list.size() - 1) * swGap;
+    float startX = w - totalW - 2.0f;
 
-        float cx = startX + static_cast<float>(i) * step + step * 0.5f;
-        if (active) {
-            if (auto* ring = disc(26.0f, blend(kCard, col, 0.45f))) {
-                ring->setPosition({cx - 13.0f, h * 0.5f - 13.0f});
-                node->addChild(ring, 1);
+    for (size_t i = 0; i < list.size(); ++i) {
+        auto rgb = list[i].rgb;
+        auto col = toC3B(rgb);
+        bool active = (std::abs(int(col.r) - int(cur.r)) <= 3 &&
+                       std::abs(int(col.g) - int(cur.g)) <= 3 &&
+                       std::abs(int(col.b) - int(cur.b)) <= 3);
+        float x = startX + static_cast<float>(i) * (swSize + swGap);
+        auto* sw = active
+            ? roundBox(swSize, swSize, 7.0f, col, 255, {255, 255, 255}, 255, 2.0f)
+            : roundBox(swSize, swSize, 7.0f, col, 255);
+        if (!sw) continue;
+        std::string name = list[i].name;
+        if (auto* item = CCMenuItemExt::createSpriteExtra(sw, [rgb, name](CCObject*) {
+            setAccent(rgb);
+            postToast(fmt::format("Accent: {}", name), toC3B(rgb));
+            afterTheme();
+        })) {
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({x + swSize * 0.5f, h * 0.5f});
+            if (active) item->setScale(1.08f);
+            menu->addChild(item);
+        }
+    }
+    host->addChild(menu, 3);
+    return host;
+}
+
+// ============================================================================
+// Prototype Horizontal Swipeable Quick Access Strip (.quick-bar)
+// ============================================================================
+struct QuickChipDef {
+    std::string label;
+    std::string key; // empty for Bot Playback special
+    bool isBotPlayback = false;
+    std::function<std::string()> meta;
+};
+
+class HorizontalChipBar : public cocos2d::CCLayer {
+public:
+    static HorizontalChipBar* create(float viewW, std::vector<QuickChipDef> const& chips) {
+        auto* ret = new HorizontalChipBar();
+        if (ret && ret->initBar(viewW, chips)) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    float m_viewW = 300.0f;
+    float m_contentW = 300.0f;
+    CCNode* m_strip = nullptr;
+    CCClippingNode* m_clip = nullptr;
+    bool m_tracking = false;
+    bool m_dragging = false;
+    float m_startX = 0.0f;
+    float m_startStripX = 0.0f;
+
+    struct ChipHit {
+        float x0 = 0.0f;
+        float x1 = 0.0f;
+        std::function<void()> onTap;
+    };
+    std::vector<ChipHit> m_hits;
+
+    bool initBar(float viewW, std::vector<QuickChipDef> const& chips) {
+        if (!cocos2d::CCLayer::init()) return false;
+        m_viewW = std::max(80.0f, viewW);
+        constexpr float barH = 40.0f;
+        constexpr float chipH = 36.0f;
+        constexpr float gap = 7.0f;
+
+        this->ignoreAnchorPointForPosition(false);
+        this->setAnchorPoint({0.0f, 0.0f});
+        this->setContentSize({m_viewW, barH});
+        this->setTouchMode(kCCTouchesOneByOne);
+        this->setTouchEnabled(true);
+        this->setTouchPriority(-129);
+
+        auto* stencil = roundPoly(m_viewW, barH, 4.0f, {255, 255, 255});
+        m_clip = CCClippingNode::create(stencil);
+        if (!m_clip) return false;
+        m_clip->setAnchorPoint({0.0f, 0.0f});
+        m_clip->setContentSize({m_viewW, barH});
+        m_clip->setPosition({0.0f, 0.0f});
+        this->addChild(m_clip, 1);
+
+        m_strip = cocos2d::CCNode::create();
+        m_strip->setAnchorPoint({0.0f, 0.0f});
+        m_strip->setPosition({0.0f, 0.0f});
+        m_clip->addChild(m_strip, 1);
+
+        auto acc = accentCol();
+        float x = 1.0f;
+        for (auto const& c : chips) {
+            bool on = c.isBotPlayback
+                ? (Config::get().getInt("replay.state", 0) == 2)
+                : Config::get().getBool(c.key, false);
+
+            auto* nameLbl = lbl(c.label, FSemi, 11.8f, on ? acc : kTextDim);
+            float nameW = nameLbl ? nameLbl->getContentSize().width * nameLbl->getScaleX() : 40.0f;
+            std::string metaTxt = c.meta ? c.meta() : std::string();
+            auto* metaLbl = metaTxt.empty() ? nullptr : lbl(metaTxt, FMonoBold, 9.8f, on ? acc : kTextDim);
+            float metaW = metaLbl ? (metaLbl->getContentSize().width * metaLbl->getScaleX() + 12.0f) : 0.0f;
+
+            float chipW = 12.0f + 6.0f + 7.0f + nameW + (metaLbl ? (7.0f + metaW) : 0.0f) + 12.0f;
+
+            auto* bg = roundBox(chipW, chipH, chipH * 0.5f,
+                on ? blend(kBgCard, acc, 0.14f) : kBgCard, 255,
+                on ? blend(kBgCard, acc, 0.50f) : kBorder, 255, 1.0f);
+            if (bg) {
+                bg->setPosition({x, 2.0f});
+                m_strip->addChild(bg, 1);
+
+                float dotD = on ? 7.2f : 6.0f;
+                if (auto* dot = disc(dotD, on ? acc : cocos2d::ccColor3B{72, 72, 86})) {
+                    dot->setPosition({12.0f, (chipH - dotD) * 0.5f});
+                    bg->addChild(dot, 2);
+                }
+                if (nameLbl) {
+                    nameLbl->setAnchorPoint({0.0f, 0.5f});
+                    nameLbl->setPosition({25.0f, chipH * 0.5f});
+                    bg->addChild(nameLbl, 2);
+                }
+                if (metaLbl) {
+                    if (auto* badge = roundBox(metaW, 18.0f, 9.0f,
+                            on ? blend(kBgCard, acc, 0.22f) : cocos2d::ccColor3B{34, 34, 42}, 255)) {
+                        badge->setPosition({chipW - metaW - 10.0f, (chipH - 18.0f) * 0.5f});
+                        bg->addChild(badge, 2);
+                        metaLbl->setAnchorPoint({0.5f, 0.5f});
+                        metaLbl->setPosition({metaW * 0.5f, 9.0f});
+                        badge->addChild(metaLbl, 1);
+                    }
+                }
+            }
+
+            ChipHit hit;
+            hit.x0 = x;
+            hit.x1 = x + chipW;
+            if (c.isBotPlayback) {
+                hit.onTap = []() {
+                    int cur = Config::get().getInt("replay.state", 0);
+                    setReplayMode(cur == 2 ? 0 : 2);
+                };
+            } else {
+                std::string k = c.key;
+                hit.onTap = [k]() {
+                    applyBool(k, !Config::get().getBool(k, false));
+                    afterChange();
+                };
+            }
+            m_hits.push_back(std::move(hit));
+            x += chipW + gap;
+        }
+        m_contentW = std::max(m_viewW, x);
+        m_strip->setContentSize({m_contentW, barH});
+        return true;
+    }
+
+    bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!touch || !this->isVisible() || !this->isTouchEnabled()) return false;
+        auto local = this->convertToNodeSpace(touch->getLocation());
+        if (local.x < 0.0f || local.x > m_viewW || local.y < 0.0f || local.y > 40.0f) {
+            return false;
+        }
+        m_tracking = true;
+        m_dragging = false;
+        m_startX = local.x;
+        m_startStripX = m_strip ? m_strip->getPositionX() : 0.0f;
+        return true;
+    }
+
+    void ccTouchMoved(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!m_tracking || !touch || !m_strip) return;
+        auto local = this->convertToNodeSpace(touch->getLocation());
+        float dx = local.x - m_startX;
+        if (std::abs(dx) > 6.0f) m_dragging = true;
+        if (m_dragging) {
+            float minX = std::min(0.0f, m_viewW - m_contentW);
+            m_strip->setPositionX(std::clamp(m_startStripX + dx, minX, 0.0f));
+        }
+    }
+
+    void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!m_tracking) return;
+        bool wasDrag = m_dragging;
+        m_tracking = false;
+        m_dragging = false;
+        if (!wasDrag && touch && m_strip) {
+            auto local = this->convertToNodeSpace(touch->getLocation());
+            float stripLocalX = local.x - m_strip->getPositionX();
+            for (auto const& h : m_hits) {
+                if (stripLocalX >= h.x0 && stripLocalX <= h.x1) {
+                    if (h.onTap) h.onTap();
+                    break;
+                }
             }
         }
-        auto* swatch = disc(20.0f, col);
-        if (!swatch) continue;
-        auto* item = CCMenuItemExt::createSpriteExtra(swatch, [rgb](CCObject*) {
-            setAccent(rgb);
-            afterTheme();
-        });
-        if (!item) continue;
-        item->m_scaleMultiplier = 0.94f;
-        item->setPosition({cx, h * 0.5f});
-        menu->addChild(item);
     }
-    node->addChild(menu, 3);
-    return node;
-}
 
-CCNode* noteRow(float w, std::string const& text, float h = 24.0f) {
-    auto* node = cocos2d::CCNode::create();
-    node->setAnchorPoint({0.0f, 0.0f});
-    node->setContentSize({w, h});
-    if (auto* label = lbl(text, FReg, 12.5f, kMuted, w - 12.0f)) {
-        label->setAnchorPoint({0.0f, 0.5f});
-        label->setPosition({4.0f, h * 0.5f});
-        node->addChild(label, 1);
+    void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override {
+        m_tracking = false;
+        m_dragging = false;
     }
-    return node;
-}
-
-CCNode* statTile(float w, float h, std::string const& value, std::string const& label,
-                 cocos2d::ccColor3B col) {
-    auto* node = cocos2d::CCNode::create();
-    node->setAnchorPoint({0.0f, 0.0f});
-    node->setContentSize({w, h});
-    if (auto* bg = roundBox(w, h, 10.0f, kRail)) {
-        bg->setPosition({0.0f, 0.0f});
-        node->addChild(bg, 0);
-    }
-    if (auto* val = lbl(value, FMonoBold, 22.0f, col, w - 12.0f)) {
-        val->setAnchorPoint({0.5f, 0.5f});
-        val->setPosition({w * 0.5f, h * 0.68f});
-        node->addChild(val, 1);
-    }
-    if (auto* cap = tracked(label, 9.0f, kDim, 0.7f)) {
-        cap->setAnchorPoint({0.5f, 0.5f});
-        cap->setPosition({w * 0.5f, h * 0.26f});
-        node->addChild(cap, 1);
-    }
-    return node;
-}
+};
 
 // ============================================================================
-// Navigation model
+// 2-Column Adaptive Card Grid (matches CSS .cards { grid-template-columns: 1fr 1fr })
+// ============================================================================
+class CardGrid {
+public:
+    CardGrid(Column* parentCol, float totalW)
+        : m_parent(parentCol), m_totalW(totalW), m_halfW((totalW - kGap) * 0.5f) {}
+
+    float halfW() const { return m_halfW; }
+    float fullW() const { return m_totalW; }
+
+    void addHalf(Card* c) {
+        if (!c) return;
+        c->build();
+        if (!m_pendingLeft) {
+            m_pendingLeft = c;
+        } else {
+            flushPair(m_pendingLeft, c);
+            m_pendingLeft = nullptr;
+        }
+    }
+
+    void addSpan2(Card* c) {
+        if (!c) return;
+        flush();
+        c->build();
+        m_parent->add(c, c->getContentSize().height, kGap);
+    }
+
+    void flush() {
+        if (m_pendingLeft) {
+            auto* row = cocos2d::CCNode::create();
+            float h = m_pendingLeft->getContentSize().height;
+            row->setAnchorPoint({0.0f, 0.0f});
+            row->setContentSize({m_totalW, h});
+            m_pendingLeft->setAnchorPoint({0.0f, 0.0f});
+            m_pendingLeft->setPosition({0.0f, 0.0f});
+            row->addChild(m_pendingLeft);
+            m_parent->add(row, h, kGap);
+            m_pendingLeft = nullptr;
+        }
+    }
+
+private:
+    void flushPair(Card* left, Card* right) {
+        float lh = left->getContentSize().height;
+        float rh = right->getContentSize().height;
+        float rowH = std::max(lh, rh);
+        auto* row = cocos2d::CCNode::create();
+        row->setAnchorPoint({0.0f, 0.0f});
+        row->setContentSize({m_totalW, rowH});
+        // Align both cards to the TOP of the row (CSS align-items: start)
+        left->setAnchorPoint({0.0f, 0.0f});
+        left->setPosition({0.0f, rowH - lh});
+        row->addChild(left);
+        right->setAnchorPoint({0.0f, 0.0f});
+        right->setPosition({m_halfW + kGap, rowH - rh});
+        row->addChild(right);
+        m_parent->add(row, rowH, kGap);
+    }
+
+    Column* m_parent = nullptr;
+    float m_totalW = 700.0f;
+    float m_halfW = 344.5f;
+    Card* m_pendingLeft = nullptr;
+};
+
+// ============================================================================
+// 9 Mobile Sections & Complete Module Catalog
 // ============================================================================
 struct SectionDef {
+    char const* id;
     char const* label;
     char const* title;
     char const* sub;
@@ -1219,15 +1703,15 @@ struct SectionDef {
 
 std::vector<SectionDef> const& sections() {
     static std::vector<SectionDef> const defs = {
-        {"Home",      "Home",            "Everything at a glance",         "axis_ic_home.png"},
-        {"Gameplay",  "Gameplay",        "Noclip, hitboxes and practice",  "axis_ic_target.png"},
-        {"Speed",     "Speed & Ticks",   "Speedhack, tickrate and frames", "axis_ic_gauge.png"},
-        {"Bot",       "Bot & Macros",    "Replays, inputs and library",    "axis_ic_bot.png"},
-        {"Cosmetic",  "Cosmetic",        "World clarity, player, effects", "axis_ic_sparkles.png"},
-        {"Creator",   "Creator",         "Editor tools and bypasses",      "axis_ic_wrench.png"},
-        {"Bypass",    "Bypass",          "Unlocks, limits and clients",    "axis_ic_shield_check.png"},
-        {"Interface", "Interface",       "Theme, button and presets",      "axis_ic_sliders_horizontal.png"},
-        {"Controls",  "Controls",        "Widgets and keybinds",           "axis_ic_gamepad_2.png"}
+        {"home",      "Home",     "Home",             "Quick access and core controls",       "axis_ic_home.png"},
+        {"gameplay",  "Gameplay", "Gameplay",         "Safety, practice and collisions",      "axis_ic_target.png"},
+        {"speedhack", "Speed",    "Speedhack",        "Speed, TPS and Frame Stepper",         "axis_ic_gauge.png"},
+        {"bot",       "Bot",      "Bot & Macros",     "Recording, replay and library",        "axis_ic_bot.png"},
+        {"cosmetic",  "Cosmetic", "Cosmetic",         "Visual clarity and player style",      "axis_ic_sparkles.png"},
+        {"creator",   "Creator",  "Creator",          "Editor tools and bypasses",            "axis_ic_wrench.png"},
+        {"bypass",    "Bypass",   "Bypass",           "Client unlocks and limits",            "axis_ic_shield_check.png"},
+        {"interface", "UI",       "Interface",        "Theme, animations and FAB button",     "axis_ic_sliders_horizontal.png"},
+        {"touch",     "Controls", "Touch & Controls", "Touch widgets and keyboard binds",     "axis_ic_gamepad_2.png"}
     };
     return defs;
 }
@@ -1237,80 +1721,111 @@ struct CatalogEntry {
     char const* key;
     int section;
     char const* desc;
+    char const* parentKey = nullptr;
 };
 
 std::vector<CatalogEntry> const& catalog() {
     static std::vector<CatalogEntry> const entries = {
+        // Gameplay
         {"Noclip", "level.noclip", 1, "Ignore lethal collisions"},
         {"Noclip Limits", "level.noclip_limits", 1, "Auto reset on accuracy or deaths"},
-        {"Show Hitboxes", "level.show_hitboxes", 1, "Solid and hazard collisions"},
-        {"Hitboxes on Death", "level.show_hitboxes_on_death", 1, "Hitboxes at the moment of death"},
-        {"Hitbox Trail", "level.show_hitboxes_trail", 1, "Persistent hitbox trail"},
-        {"Show Layout", "level.show_layout", 4, "Level in layout mode"},
-        {"Show Trajectory", "level.show_trajectory", 1, "Wave and ship trajectory"},
-        {"Show Triggers", "level.show_triggers", 1, "Highlight trigger objects"},
-        {"Click Between Frames", "level.cbf", 1, "Sub-tick input resolution"},
-        {"Frame Stepper", "level.frame_stepper", 2, "Step one frame at a time"},
-        {"StartPos Switcher", "level.startpos_switcher", 1, "Cycle through StartPos"},
-        {"Smart StartPos", "level.smart_startpos", 1, "Restores gamemode and speed"},
-        {"Practice Music", "level.practice_music", 1, "Original song in Practice"},
-        {"Coins in Practice", "level.collect_coins_practice", 1, "Collect coins while practising"},
-        {"Auto Clicker", "level.auto_clicker", 1, "Timed automatic clicks"},
-        {"Auto Kill", "level.auto_kill", 1, "Auto reset at a percentage"},
-        {"Random Seed", "level.random_seed", 1, "Locked physics seed"},
-        {"No Collision", "level.no_collision", 1, "Disable collision categories"},
-        {"Force Platformer", "level.force_platformer", 1, "Force platformer mode"},
-        {"Confirm Exit", "level.confirm_exit", 1, "Ask before leaving a level"},
-        {"Confirm Reset", "level.confirm_reset", 1, "Ask before a reset"},
-        {"Confirm Practice", "level.confirm_practice", 1, "Ask before Practice mode"},
+        {"Complete on 0 Deaths", "level.noclip.complete_on_0_deaths", 1, "Complete cleanly with 0 noclip hits", "level.noclip"},
+        {"Red Tint on Death", "level.noclip.tint", 1, "Red flash when colliding with hazards", "level.noclip"},
         {"Safe Mode", "cheat_safety.safe_mode", 1, "Blocks progress saving"},
-        {"Auto Safe Mode", "cheat_safety.auto_safe_mode", 1, "Automatic protection"},
-        {"Speedhack", "speedhack.enabled", 2, "Engine speed multiplier"},
-        {"Speedhack Audio", "speedhack.audio", 2, "Syncs the FMOD pitch"},
-        {"Gameplay Only", "speedhack.gameplay_only", 2, "Only during gameplay"},
-        {"Classic Speedhack", "speedhack.classic", 2, "Classic mode without pitch"},
-        {"Physics TPS", "display.physics_tps", 2, "Physics tickrate override"},
-        {"Lock Delta", "display.lock_delta", 2, "Locks the physics delta"},
-        {"Macro Block Inputs", "replay.block_inputs", 3, "Ignore input during replay"},
-        {"Macro Randomness", "replay.allow_randomness", 3, "Allow physics variance"},
-        {"Macro Auto Save", "replay.auto_save", 3, "Save when recording ends"},
-        {"Macro Status", "status.replay_state", 3, "Bot status in the HUD"},
-        {"Solid Wave Trail", "cosmetic.solid_wave_trail", 4, "Solid wave trail"},
-        {"No Wave Trail", "cosmetic.no_wave_trail", 4, "Removes the wave trail"},
-        {"Trail Always On", "cosmetic.trail_always_on", 4, "Keep the trail visible"},
-        {"No Particles", "cosmetic.no_particles", 4, "Removes particles"},
-        {"No Glow", "cosmetic.no_glow", 4, "Removes glow"},
-        {"No Pulse", "cosmetic.no_pulse", 4, "Disable pulsing"},
-        {"No Shaders", "cosmetic.no_shaders", 4, "Disable shaders"},
-        {"Hide Player", "cosmetic.hide_player", 4, "Hides the player"},
-        {"Accurate Percentage", "cosmetic.accurate_percentage", 4, "Accurate percentage"},
-        {"No Death Effect", "cosmetic.no_death_effect", 4, "Skips the death effect"},
-        {"No Camera Zoom", "cosmetic.no_camera_zoom", 4, "No zoom on death"},
-        {"No Shake", "cosmetic.no_shake", 4, "No screen shake"},
-        {"Copy Hack", "creator.copy_hack", 5, "Copy online levels"},
-        {"Verify Hack", "creator.verify_hack", 5, "Publish without verifying"},
-        {"Level Edit", "creator.level_edit", 5, "Edit online levels"},
+        {"Auto Safe Mode", "cheat_safety.auto_safe_mode", 1, "Auto protection with gameplay mods"},
+        {"Practice Music Sync", "level.practice_music", 1, "Original song in Practice Mode"},
+        {"StartPos Switcher", "level.startpos_switcher", 1, "Cycle StartPos quickly"},
+        {"Show Touch Arrows", "level.startpos_switcher.classic_ui", 1, "On-screen < > StartPos arrows", "level.startpos_switcher"},
+        {"Smart StartPos", "level.smart_startpos", 1, "Restores gamemode, speed and size", "level.startpos_switcher"},
+        {"Reset Camera", "cosmetic.startpos_reset_camera", 1, "Resets camera zoom and offset", "level.startpos_switcher"},
+        {"Show Hitboxes", "level.show_hitboxes", 1, "Draw solid, hazard and player boxes"},
+        {"Show on Death", "level.show_hitboxes_on_death", 1, "Show hitboxes on death", "level.show_hitboxes"},
+        {"Hitbox Trail", "level.show_hitboxes_trail", 1, "Persistent hitbox trail", "level.show_hitboxes"},
+        {"Show Trajectory", "level.show_trajectory", 1, "Predict wave and ship path"},
+        {"Show Triggers", "level.show_triggers", 1, "Highlight trigger objects"},
+        {"Coins in Practice", "level.collect_coins_practice", 1, "Collect coins in Practice"},
+        {"0% Practice Complete", "level.0_practice_complete", 1, "Complete from 0% in Practice"},
+        {"Confirm Exit", "level.confirm_exit", 1, "Confirm before leaving level"},
+        {"Confirm Reset", "level.confirm_reset", 1, "Confirm before restarting"},
+        {"Confirm Practice", "level.confirm_practice", 1, "Confirm entering Practice"},
+        {"Auto Clicker", "level.auto_clicker", 1, "Timed automatic clicks"},
+        {"Auto Kill", "level.auto_kill", 1, "Auto reset at percentage"},
+        {"Random Seed", "level.random_seed", 1, "Deterministic physics seed"},
+        {"No Collision", "level.no_collision", 1, "Disable collision categories"},
+        {"Force Platformer", "level.force_platformer", 1, "Force platformer controls"},
+        {"All Modes Platformer", "level.all_modes_platformer", 1, "Unlock wave/swing in platformer"},
+        {"Respawn Time", "level.respawn_time", 1, "Custom or instant respawn delay"},
+
+        // Speedhack
+        {"Speedhack", "speedhack.enabled", 2, "Modify game engine speed"},
+        {"Audio Pitch Sync", "speedhack.audio", 2, "Sync FMOD pitch with speed"},
+        {"Gameplay Only", "speedhack.gameplay_only", 2, "Apply speedhack only in levels"},
+        {"Classic Mode", "speedhack.classic", 2, "Classic speedhack without pitch"},
+        {"TPS Bypass", "display.physics_tps", 2, "Unlock physics tickrate"},
+        {"Lock Physics Delta", "display.lock_delta", 2, "Stabilize physics step delta"},
+        {"Frame Stepper", "level.frame_stepper", 2, "Advance one frame at a time"},
+        {"Floating Step Button", "level.frame_stepper.floating_btn", 2, "On-screen +1f touch button", "level.frame_stepper"},
+        {"Hold to Advance", "level.frame_stepper.hold_advance", 2, "Hold +1f to step continuously", "level.frame_stepper"},
+        {"Click Between Frames", "level.cbf", 2, "Sub-tick input precision"},
+
+        // Bot
+        {"Block Inputs", "replay.block_inputs", 3, "Ignore touch inputs during replay"},
+        {"Allow Randomness", "replay.allow_randomness", 3, "Allow physics RNG variance"},
+        {"Auto-Save Macro", "replay.auto_save", 3, "Save automatically when recording stops"},
+        {"Macro Status Label", "status.replay_state", 3, "Show Bot state in HUD"},
+        {"Floating Quick Bot Pill", "replay.floating_pill", 8, "On-screen Play/Stop Bot pill"},
+
+        // Cosmetic
+        {"Layout Mode", "level.show_layout", 4, "Hide decorations and background"},
+        {"Hide Particles", "cosmetic.no_particles", 4, "Remove particles for cleaner FPS"},
+        {"No Pulse", "cosmetic.no_pulse", 4, "Disable audio object pulsing"},
+        {"No Glow", "cosmetic.no_glow", 4, "Remove object glow"},
+        {"No Shaders", "cosmetic.no_shaders", 4, "Disable camera shaders"},
+        {"Hide Attempts", "interface.hide_attempt", 4, "Hide attempt label in game"},
+        {"Hide Pause Button", "cosmetic.hide_pause_button", 4, "Hide the pause button"},
+        {"Solid Wave Trail", "cosmetic.solid_wave_trail", 4, "Solid wave trail without fading"},
+        {"No Wave Trail", "cosmetic.no_wave_trail", 4, "Remove wave trail"},
+        {"Trail Always On", "cosmetic.trail_always_on", 4, "Keep regular trail visible"},
+        {"Hide Player", "cosmetic.hide_player", 4, "Make the player invisible"},
+        {"Accurate Percentage", "cosmetic.accurate_percentage", 4, "Decimal percentage display"},
+        {"No Death Effect", "cosmetic.no_death_effect", 4, "Skip death explosion"},
+        {"No Camera Zoom", "cosmetic.no_camera_zoom", 4, "Disable camera zoom triggers"},
+        {"No Shake", "cosmetic.no_shake", 4, "Disable camera shake"},
+
+        // Creator
+        {"Copy Hack", "creator.copy_hack", 5, "Copy online levels without password"},
+        {"Verify Bypass", "creator.verify_hack", 5, "Publish levels without verifying"},
+        {"Level Edit", "creator.level_edit", 5, "Edit any online level"},
         {"Custom Object Bypass", "creator.custom_object_bypass", 5, "No custom object limit"},
-        {"Free Scroll", "creator.free_scroll", 5, "Scroll past the canvas"},
-        {"Hide Grid", "creator.hide_grid", 5, "Hides the editor grid"},
-        {"Smooth Editor Trail", "creator.smooth_editor_trail", 5, "Smooth trail in editor"},
-        {"Toolbox Bypass", "creator.toolbox_button_bypass", 5, "Unlock the toolbox button"},
-        {"Unlock Icons", "bypass.unlock_icons", 6, "Unlocks icons and colours"},
-        {"Main Levels", "bypass.main_levels", 6, "Unlocks official levels"},
-        {"Music Unlocker", "bypass.music_unlocker", 6, "Unlocks custom song slots"},
-        {"Unlock Shops", "bypass.unlock_shops", 6, "Shops unlocked"},
-        {"Unlock Vaults", "bypass.unlock_vaults", 6, "Vaults unlocked"},
-        {"Slider Limit", "bypass.slider_limit", 6, "Values past the scale"},
-        {"Text Length", "bypass.text_length", 6, "Text past the limit"},
-        {"Anti Kick", "bypass.anti_kick", 6, "Avoid automatic kicks"},
-        {"FPS Counter", "status.fps", 8, "Live FPS in the HUD"},
-        {"CPS Counter", "status.cps", 8, "Clicks per second"},
-        {"Hide HUD", "status.hide", 8, "Hides all labels"},
-        {"StartPos Arrows", "level.startpos_switcher.classic_ui", 8, "On-screen touch arrows"},
-        {"Floating Button", "home.floating_button", 7, "Axis floating button"},
-        {"FAB In Gameplay", "home.floating_button.show_in_level", 7, "Show it in levels"},
-        {"FAB In Editor", "home.floating_button.show_in_editor", 7, "Show it in the editor"},
-        {"FAB Allow Drag", "home.floating_button.allow_drag", 7, "Move the ball freely"}
+        {"Default Song Bypass", "creator.default_song_bypass", 5, "Allow default songs"},
+        {"Smooth Editor Trail", "creator.smooth_editor_trail", 5, "Smooth playtest trail in editor"},
+        {"Free Scroll", "creator.free_scroll", 5, "Scroll past editor bounds"},
+        {"Hide Editor Grid", "creator.hide_grid", 5, "Hide grid in level editor"},
+        {"Hide Editor UI", "creator.hide_ui", 5, "Hide editor interface"},
+        {"Toolbox Bypass", "creator.toolbox_button_bypass", 5, "Unlock toolbox limits"},
+
+        // Bypass
+        {"Unlock All Icons", "bypass.unlock_icons", 6, "Unlock all icons, trails and colors"},
+        {"Unlock All Levels", "bypass.main_levels", 6, "Unlock all official levels"},
+        {"Music Unlocker", "bypass.music_unlocker", 6, "Unlock custom song slots"},
+        {"Unlock Shops", "bypass.unlock_shops", 6, "Unlock all shops"},
+        {"Unlock Vaults", "bypass.unlock_vaults", 6, "Unlock all vaults"},
+        {"Slider Limit Bypass", "bypass.slider_limit", 6, "Values past slider limits"},
+        {"Text Length Bypass", "bypass.text_length", 6, "Bypass text length limits"},
+        {"Anticheat Bypass", "bypass.anti_kick", 6, "Prevent automatic level kicks"},
+        {"Challenge Bypass", "bypass.challenge", 6, "Unlock Vault Challenge"},
+        {"Keymaster Bypass", "bypass.keymaster", 6, "Unlock Keymaster doors"},
+
+        // Interface & Controls / HUD
+        {"Floating Button", "home.floating_button", 7, "Show draggable Axis FAB"},
+        {"Snap to Edge", "home.floating_button.snap_to_edge", 7, "Magnetic snap to screen sides"},
+        {"FAB In Gameplay", "home.floating_button.show_in_level", 7, "Show FAB inside levels"},
+        {"FAB In Editor", "home.floating_button.show_in_editor", 7, "Show FAB in level editor"},
+        {"FPS Counter", "status.fps", 0, "Show live FPS in HUD"},
+        {"CPS / Clicks", "status.cps", 0, "Show clicks per second in HUD"},
+        {"Best Run", "status.best_run", 0, "Show session best percentage"},
+        {"Noclip Accuracy Label", "status.noclip_accuracy", 0, "Show Noclip accuracy label"},
+        {"Hide All Labels", "status.hide", 8, "Hide all HUD labels"}
     };
     return entries;
 }
@@ -1330,23 +1845,20 @@ bool fuzzyMatch(std::string const& needle, std::string const& hay) {
     return j == n.size();
 }
 
-} // anonymous namespace
-// ============================================================================
-// Page builder helper
-// ============================================================================
-struct ShellPage {
-    Column* col = nullptr;
-    float w = 100.0f;
-
-    void card(Card* c) const {
-        if (!c || !col) return;
-        c->build();
-        col->add(c, c->getContentSize().height, kGap);
+std::string formatWithCommas(size_t n) {
+    std::string s = std::to_string(n);
+    int insertPos = static_cast<int>(s.length()) - 3;
+    while (insertPos > 0) {
+        s.insert(static_cast<size_t>(insertPos), ",");
+        insertPos -= 3;
     }
-};
+    return s;
+}
+
+} // anonymous namespace
 
 // ============================================================================
-// The shell
+// MobileShell Popup
 // ============================================================================
 class MobileShell : public geode::Popup {
 public:
@@ -1368,82 +1880,120 @@ protected:
     bool m_closing = false;
     bool m_closed = false;
     int m_section = 0;
+    int m_tabDir = 1; // +1 down, -1 up
     float m_scale = 1.0f;
     float m_tick = 0.0f;
+    float m_metroPhase = 0.0f;
 
-    cocos2d::CCLayerColor* m_stage = nullptr;
-    cocos2d::CCNode* m_root = nullptr;
+    cocos2d::CCLayerColor* m_scrim = nullptr;
+    cocos2d::CCNode* m_stageRoot = nullptr;   // 840x430 scaled node centered in Popup
+    cocos2d::CCNode* m_windowRoot = nullptr;  // 808x410 rounded overlay at (16, 10)
+    cocos2d::CCNode* m_windowBg = nullptr;
 
-    CCNode* m_railHost = nullptr;
-    std::vector<cocos2d::CCSprite*> m_railIcons;
+    // Navigation Rail
+    CCNode* m_railRoot = nullptr;
+    CCNode* m_railIndicator = nullptr;
+    std::vector<float> m_railItemY;
+    std::vector<CCSprite*> m_railIcons;
     std::vector<CCLabelBMFont*> m_railLabels;
-    std::vector<cocos2d::CCDrawNode*> m_railPills;
-    std::vector<cocos2d::CCDrawNode*> m_railMarks;
-    cocos2d::CCNode* m_railRoot = nullptr;
-    cocos2d::CCDrawNode* m_statusPill = nullptr;
+    CCNode* m_railBotDot = nullptr;
+    CCNode* m_statusBtnHost = nullptr;
     CCLabelBMFont* m_statusLbl = nullptr;
     std::array<int, 3> m_statusCol = {-1, -1, -1};
-    std::array<int, 3> m_dotCol = {-1, -1, -1};
+    int m_lastBotDotMode = -1;
 
+    // Topbar
+    CCNode* m_topbarRoot = nullptr;
     CCLabelBMFont* m_title = nullptr;
     CCLabelBMFont* m_subtitle = nullptr;
+    CCNode* m_themeBtnHost = nullptr;
+    CCNode* m_profilesBtnHost = nullptr;
 
+    // Content
     CCNode* m_content = nullptr;
     ScrollLayer* m_scroll = nullptr;
 
-    cocos2d::CCDrawNode* m_teleDot = nullptr;
-    CCLabelBMFont* m_teleState = nullptr;
-    CCLabelBMFont* m_teleStats = nullptr;
-    CCLabelBMFont* m_teleActive = nullptr;
+    // Live Speedhack Metronome refs (valid only on Speedhack tab)
+    geode::WeakRef<CCNode> m_metroPulse;
+    geode::WeakRef<CCLabelBMFont> m_metroReadout;
+    std::array<geode::WeakRef<CCDrawNode>, 8> m_metroLeds;
+    float m_metroTrackW = 280.0f;
+    int m_lastMetroLed = -1;
 
-    CCNode* m_overlay = nullptr;
-    int m_overlayKind = 0;
+    // Live Bot Transport refs (valid only on Bot tab)
+    geode::WeakRef<CCLabelBMFont> m_botFrameLbl;
+    geode::WeakRef<CCDrawNode> m_botProgressFill;
+
+    // Telemetry Bar
+    CCNode* m_teleRoot = nullptr;
+    CCDrawNode* m_teleDot = nullptr;
+    CCLabelBMFont* m_teleLiveLbl = nullptr;
+    CCLabelBMFont* m_teleFpsLbl = nullptr;
+    CCLabelBMFont* m_teleCpsLbl = nullptr;
+    CCLabelBMFont* m_teleBestLbl = nullptr;
+    std::array<int, 3> m_teleCol = {-1, -1, -1};
+
+    // Slide-over Sheets (1=Search top, 2=Theme right, 3=Profiles right, 4=Status left)
+    CCNode* m_sheetRoot = nullptr;
+    int m_sheetKind = 0;
     bool m_contentDirty = false;
+    int m_searchFilter = 0; // 0=All, 1=Active, 2=Gameplay, 3=Speed, 4=Bot, 5=Cosmetic, 6=Creator, 7=Bypass
+    std::string m_query;
     geode::WeakRef<TextInput> m_searchInput;
     geode::WeakRef<ScrollLayer> m_searchScroll;
-    std::string m_query;
+    geode::WeakRef<CCNode> m_searchFiltersHost;
 
+    // Top-center Toast
     CCNode* m_toast = nullptr;
+
+    // Open Drawers
     std::set<std::string> m_openDrawers;
 
     bool initShell();
     void update(float dt) override;
 
     float computeScale() const;
-    void applyScale(float s);
+    void applyShellScale(float s);
 
+    void rebuildWindowBg();
     void buildRail();
     void buildTopbar();
     void buildTelemetry();
 
-    void selectSection(int idx);
+    void selectSection(int idx, bool animate = true);
     void rebuildContent(bool animate, bool keepScroll);
-    void refreshRail();
+    void refreshRail(bool animateIndicator);
+    void refreshTopbarStates();
     void refreshTelemetry();
     void refreshChrome();
 
     bool isDrawerOpen(std::string const& key) const;
     void toggleDrawer(std::string const& key);
-    void addToggle(Card* card, char const* label, char const* key, char const* desc, bool drawer);
+    void addToggle(Card* card, char const* label, char const* key, char const* desc,
+                   bool hasDrawer = false, bool inverted = false, bool showDivider = true,
+                   std::function<void(bool)> onAfter = nullptr);
+    void addNoclipDrawer(Card* card, std::string const& drawerId);
+    void addHitboxDrawer(Card* card, std::string const& drawerId);
 
-    void buildHome(ShellPage& page);
-    void buildGameplay(ShellPage& page);
-    void buildSpeed(ShellPage& page);
-    void buildBot(ShellPage& page);
-    void buildCosmetic(ShellPage& page);
-    void buildCreator(ShellPage& page);
-    void buildBypass(ShellPage& page);
-    void buildInterface(ShellPage& page);
-    void buildControls(ShellPage& page);
+    void buildHome(Column* col, float w);
+    void buildGameplay(Column* col, float w);
+    void buildSpeed(Column* col, float w);
+    void buildBot(Column* col, float w);
+    void buildCosmetic(Column* col, float w);
+    void buildCreator(Column* col, float w);
+    void buildBypass(Column* col, float w);
+    void buildInterface(Column* col, float w);
+    void buildControls(Column* col, float w);
 
-    void openOverlay(int kind);
-    void closeOverlay();
-    void refreshSearch();
+    void openSheet(int kind);
+    void closeSheet();
+    void refreshSearchFilters();
+    void refreshSearchResults();
     void fillSearch(CCNode* body, float w);
     void fillTheme(CCNode* body, float w);
     void fillProfiles(CCNode* body, float w);
     void fillActive(CCNode* body, float w);
-    void applyProfile(int idx);
+    void applyBuiltInProfile(int idx);
     void showToast(std::string const& text, cocos2d::ccColor3B col);
     void toastFinished(cocos2d::CCNode* sender);
 };
@@ -1452,15 +2002,17 @@ namespace {
 
 MobileShell* s_shell = nullptr;
 
-float contentX() { return kRailW + kPad; }
-float contentW() { return kDesignW - contentX() - kPad; }
-float contentY() { return kTeleH + 8.0f; }
-float contentH() { return kDesignH - kTopH - contentY(); }
+float mainAreaX() { return kRailW; }
+float mainAreaW() { return kWinW - kRailW; } // 736
+float contentX()  { return kRailW + kPadX; }
+float contentW()  { return mainAreaW() - kPadX * 2.0f; } // 708
+float contentY()  { return kTeleH; }
+float contentH()  { return kWinH - kTopH - kTeleH; } // 336
 
 } // anonymous namespace
 
 // ============================================================================
-// Scale: design units -> screen points
+// Scaling (840 x 430 design units -> screen points)
 // ============================================================================
 float MobileShell::computeScale() const {
     auto win = cocos2d::CCDirector::sharedDirector()->getWinSize();
@@ -1469,42 +2021,85 @@ float MobileShell::computeScale() const {
     return std::clamp(s, 0.30f, 4.0f);
 }
 
-void MobileShell::applyScale(float s) {
+void MobileShell::applyShellScale(float s) {
     m_scale = s;
-    if (m_root) m_root->setScale(s);
-    if (m_stage) m_stage->setContentSize({kDesignW * s, kDesignH * s});
+    auto win = cocos2d::CCDirector::sharedDirector()->getWinSize();
+    if (m_scrim) {
+        m_scrim->setContentSize(win);
+        m_scrim->setPosition({(m_size.width - win.width) * 0.5f, (m_size.height - win.height) * 0.5f});
+    }
+    if (m_stageRoot) {
+        m_stageRoot->setScale(s);
+        m_stageRoot->setPosition({(m_size.width - kDesignW * s) * 0.5f,
+                                  (m_size.height - kDesignH * s) * 0.5f});
+    }
 }
 
 // ============================================================================
-// Chrome
+// Shell Init & Chrome
 // ============================================================================
 bool MobileShell::initShell() {
+    auto win = cocos2d::CCDirector::sharedDirector()->getWinSize();
     m_scale = computeScale();
-    if (!Popup::init(kDesignW * m_scale, kDesignH * m_scale)) return false;
+    if (!Popup::init(win.width, win.height)) return false;
     s_shell = this;
+
+    // Replace Popup's default opaque box & dim with prototype scrim
     if (m_bgSprite) m_bgSprite->setVisible(false);
     if (m_closeBtn) m_closeBtn->setVisible(false);
+    this->setOpacity(0);
 
-    m_stage = cocos2d::CCLayerColor::create({kStage.r, kStage.g, kStage.b, 255},
-        kDesignW * m_scale, kDesignH * m_scale);
-    if (m_stage) {
-        m_stage->setAnchorPoint({0.0f, 0.0f});
-        m_stage->setPosition({0.0f, 0.0f});
-        m_mainLayer->addChild(m_stage, 0);
+    // Tap-outside Scrim (rgba(5, 5, 6, 0.56))
+    m_scrim = cocos2d::CCLayerColor::create({kStageBg.r, kStageBg.g, kStageBg.b, 143},
+        win.width, win.height);
+    if (m_scrim) {
+        m_scrim->setAnchorPoint({0.0f, 0.0f});
+        m_scrim->setPosition({0.0f, 0.0f});
+        m_mainLayer->addChild(m_scrim, 0);
     }
 
-    m_root = cocos2d::CCNode::create();
-    if (!m_root) return false;
-    m_root->setAnchorPoint({0.0f, 0.0f});
-    m_root->setScale(m_scale);
-    m_root->setPosition({0.0f, 0.0f});
-    m_mainLayer->addChild(m_root, 1);
+    // Design-space container (840 x 430 centered in screen)
+    m_stageRoot = cocos2d::CCNode::create();
+    if (!m_stageRoot) return false;
+    m_stageRoot->setAnchorPoint({0.0f, 0.0f});
+    m_stageRoot->setContentSize({kDesignW, kDesignH});
+    m_mainLayer->addChild(m_stageRoot, 2);
 
-    if (auto* panel = roundBox(kDesignW, kDesignH, 16.0f, kPanel)) {
-        panel->setPosition({0.0f, 0.0f});
-        m_root->addChild(panel, 0);
+    // Tap-outside dismiss zones around the 808 x 410 overlay
+    if (auto* scrimMenu = CCMenu::create()) {
+        scrimMenu->setAnchorPoint({0.0f, 0.0f});
+        scrimMenu->setPosition({0.0f, 0.0f});
+        scrimMenu->setContentSize({kDesignW, kDesignH});
+        auto addZone = [&](float zx, float zy, float zw, float zh) {
+            if (zw <= 0.5f || zh <= 0.5f) return;
+            auto* hit = cocos2d::CCNode::create();
+            hit->setContentSize({zw, zh});
+            if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+                if (this->m_sheetKind != 0) this->closeSheet();
+                else this->closeNow();
+            })) {
+                item->m_scaleMultiplier = 1.0f;
+                item->setAnchorPoint({0.0f, 0.0f});
+                item->setPosition({zx, zy});
+                scrimMenu->addChild(item);
+            }
+        };
+        addZone(0.0f, 0.0f, kDesignW, kInsetY);
+        addZone(0.0f, kDesignH - kInsetY, kDesignW, kInsetY);
+        addZone(0.0f, kInsetY, kInsetX, kWinH);
+        addZone(kDesignW - kInsetX, kInsetY, kInsetX, kWinH);
+        m_stageRoot->addChild(scrimMenu, 0);
     }
 
+    // Main Overlay Window (808 x 410, centered inside 840 x 430)
+    m_windowRoot = cocos2d::CCNode::create();
+    if (!m_windowRoot) return false;
+    m_windowRoot->setAnchorPoint({0.5f, 0.5f});
+    m_windowRoot->setContentSize({kWinW, kWinH});
+    m_windowRoot->setPosition({kDesignW * 0.5f, kDesignH * 0.5f});
+    m_stageRoot->addChild(m_windowRoot, 2);
+
+    rebuildWindowBg();
     buildRail();
     buildTopbar();
     buildTelemetry();
@@ -1514,26 +2109,54 @@ bool MobileShell::initShell() {
     m_content->setAnchorPoint({0.0f, 0.0f});
     m_content->setContentSize({contentW(), contentH()});
     m_content->setPosition({contentX(), contentY()});
-    m_root->addChild(m_content, 3);
+    m_windowRoot->addChild(m_content, 4);
 
+    applyShellScale(m_scale);
+
+    // Wire live refresh callbacks
     s_afterChange = [this]() {
-        this->refreshRail();
+        this->refreshRail(false);
         this->refreshTelemetry();
+        if (this->m_sheetKind == 4) {
+            this->openSheet(4);
+        }
+        if (this->m_section == 0 || this->m_section == 2 || this->m_section == 3) {
+            this->rebuildContent(false, true);
+        }
     };
     s_afterTheme = [this]() {
         this->refreshChrome();
     };
+    s_toastFn = [this](std::string const& msg, cocos2d::ccColor3B col) {
+        this->showToast(msg, col);
+    };
 
-    selectSection(0);
+    selectSection(0, false);
+
+    // Spring open animation (prototype: scale 0.86 -> 1.00 with spring ease)
+    m_windowRoot->setScale(0.86f);
+    m_windowRoot->runAction(cocos2d::CCEaseBackOut::create(
+        cocos2d::CCScaleTo::create(0.28f * animMult(), 1.0f)));
+
     this->scheduleUpdate();
     return true;
 }
 
-void MobileShell::buildRail() {
-    float h = kDesignH;
+void MobileShell::rebuildWindowBg() {
+    if (!m_windowRoot) return;
+    if (m_windowBg) {
+        m_windowBg->removeFromParent();
+        m_windowBg = nullptr;
+    }
+    m_windowBg = roundBox(kWinW, kWinH, cornerRadiusWin(), kBg, panelAlpha(), kBorder, 255, 1.0f);
+    if (m_windowBg) {
+        m_windowBg->setPosition({0.0f, 0.0f});
+        m_windowRoot->addChild(m_windowBg, 0);
+    }
+}
 
-    // The whole rail lives under one node so an accent change can rebuild it
-    // without touching the rest of the chrome.
+void MobileShell::buildRail() {
+    if (!m_windowRoot) return;
     if (m_railRoot) {
         m_railRoot->removeFromParent();
         m_railRoot = nullptr;
@@ -1541,411 +2164,598 @@ void MobileShell::buildRail() {
     m_railRoot = cocos2d::CCNode::create();
     if (!m_railRoot) return;
     m_railRoot->setAnchorPoint({0.0f, 0.0f});
-    m_railRoot->setContentSize({kRailW, h});
+    m_railRoot->setContentSize({kRailW, kWinH});
     m_railRoot->setPosition({0.0f, 0.0f});
-    m_root->addChild(m_railRoot, 2);
+    m_windowRoot->addChild(m_railRoot, 3);
 
-    if (auto* railBg = roundBox(kRailW, h, 16.0f, kRail)) {
-        railBg->setPosition({0.0f, 0.0f});
-        m_railRoot->addChild(railBg, 1);
+    float winR = cornerRadiusWin();
+    // Rounded left side + squared right seam into main column
+    if (auto* railBg = roundPoly(kRailW, kWinH - 2.0f, std::max(0.0f, winR - 1.0f), kBgElevated, panelAlpha())) {
+        railBg->setPosition({1.0f, 1.0f});
+        m_railRoot->addChild(railBg, 0);
     }
-    if (auto* divider = cocos2d::CCLayerColor::create({kBorder.r, kBorder.g, kBorder.b, 255}, 1.0f, h)) {
+    if (auto* seam = cocos2d::CCLayerColor::create({kBgElevated.r, kBgElevated.g, kBgElevated.b, panelAlpha()},
+            winR, kWinH - 2.0f)) {
+        seam->setAnchorPoint({0.0f, 0.0f});
+        seam->setPosition({kRailW - winR, 1.0f});
+        m_railRoot->addChild(seam, 0);
+    }
+    if (auto* divider = cocos2d::CCLayerColor::create({kBorder.r, kBorder.g, kBorder.b, 255}, 1.0f, kWinH - 2.0f)) {
         divider->setAnchorPoint({0.0f, 0.0f});
-        divider->setPosition({kRailW, 0.0f});
-        m_railRoot->addChild(divider, 1);
+        divider->setPosition({kRailW, 1.0f});
+        m_railRoot->addChild(divider, 2);
     }
 
-    m_railHost = cocos2d::CCNode::create();
-    m_railHost->setAnchorPoint({0.0f, 0.0f});
-    m_railHost->setContentSize({kRailW, h});
-    m_railHost->setPosition({0.0f, 0.0f});
-    m_railRoot->addChild(m_railHost, 3);
+    auto acc = accentCol();
 
-    // Brand tile
-    float brandY = h - 14.0f - 42.0f;
-    if (auto* glow = icon("axis_ui_glow.png", 62.0f, accentCol())) {
-        glow->setPosition({kRailW * 0.5f, brandY + 21.0f});
-        m_railHost->addChild(glow, 0);
+    // Top Brand Tile (.rail-logo: 40 x 36, r=10, #0d0d11, accent border + glow)
+    float brandY = kWinH - 9.0f - 36.0f;
+    if (auto* glow = icon("axis_ui_glow.png", 58.0f, acc, 110)) {
+        glow->setPosition({kRailW * 0.5f, brandY + 18.0f});
+        m_railRoot->addChild(glow, 1);
     }
-    if (auto* tile = roundBox(42.0f, 42.0f, 13.0f, {23, 25, 34})) {
-        tile->setPosition({15.0f, brandY});
-        m_railHost->addChild(tile, 1);
-        if (auto* logo = icon("axis_ic_logo.png", 22.0f, accentCol())) {
-            logo->setPosition({21.0f, 21.0f});
-            tile->addChild(logo, 1);
+    if (auto* tile = roundBox(40.0f, 36.0f, 10.0f, kBgLogoTile, 255, blend(kBgElevated, acc, 0.42f), 255, 1.0f)) {
+        tile->setPosition({(kRailW - 40.0f) * 0.5f, brandY});
+        m_railRoot->addChild(tile, 2);
+        if (auto* logo = icon("axis_ic_logo.png", 20.0f, acc)) {
+            logo->setPosition({20.0f, 18.0f});
+            tile->addChild(logo, 2);
         }
     }
 
+    // 9 Navigation Items (fit cleanly between brand tile & bottom status badge)
     auto const& defs = sections();
-    float top = brandY - 12.0f;
-    float bottom = 48.0f;
-    float region = std::max(1.0f, top - bottom);
-    float pitch = region / static_cast<float>(std::max<size_t>(1, defs.size()));
-    float tabH = std::clamp(pitch - 2.0f, 26.0f, 38.0f);
+    float regionTop = brandY - 7.0f;
+    float regionBot = 50.0f;
+    float regionH = std::max(1.0f, regionTop - regionBot);
+    float pitch = regionH / static_cast<float>(defs.size());
+    float itemH = std::clamp(pitch - 2.0f, 28.0f, 36.0f);
 
+    // Gliding active indicator pill (.rail-indicator with 3px left accent bar)
+    m_railIndicator = cocos2d::CCNode::create();
+    m_railIndicator->setAnchorPoint({0.0f, 0.0f});
+    m_railIndicator->setContentSize({60.0f, itemH});
+    if (auto* indBg = roundBox(60.0f, itemH, 10.0f, blend(kBgElevated, acc, 0.14f), 255,
+                               blend(kBgElevated, acc, 0.36f), 255, 1.0f)) {
+        indBg->setPosition({0.0f, 0.0f});
+        m_railIndicator->addChild(indBg, 0);
+    }
+    if (auto* bar = roundPoly(3.0f, std::max(8.0f, itemH - 12.0f), 1.5f, acc)) {
+        bar->setPosition({-1.0f, 6.0f});
+        m_railIndicator->addChild(bar, 2);
+    }
+    m_railRoot->addChild(m_railIndicator, 2);
+
+    m_railItemY.clear();
     m_railIcons.clear();
     m_railLabels.clear();
-    m_railPills.clear();
-    m_railMarks.clear();
+    m_railBotDot = nullptr;
 
     for (size_t i = 0; i < defs.size(); ++i) {
-        float y = top - static_cast<float>(i + 1) * pitch + (pitch - tabH) * 0.5f;
-        bool active = static_cast<int>(i) == m_section;
+        float y = regionTop - static_cast<float>(i + 1) * pitch + (pitch - itemH) * 0.5f;
+        m_railItemY.push_back(y);
+        bool active = (static_cast<int>(i) == m_section);
 
-        auto* pill = roundBox(58.0f, tabH, 11.0f, blend(kRail, accentCol(), 0.18f));
-        if (pill) {
-            pill->setPosition({7.0f, y});
-            pill->setVisible(active);
-            m_railHost->addChild(pill, 1);
-        }
-        m_railPills.push_back(pill);
-
-        auto* mark = roundBox(3.0f, tabH - 14.0f, 1.5f, accentCol());
-        if (mark) {
-            mark->setPosition({0.0f, y + 7.0f});
-            mark->setVisible(active);
-            m_railHost->addChild(mark, 2);
-        }
-        m_railMarks.push_back(mark);
-
-        auto* tabIcon = icon(defs[i].iconName, 19.0f, active ? accentCol() : kDim);
+        auto* tabIcon = icon(defs[i].iconName, 16.0f, active ? acc : kTextDim, active ? 255 : 210);
         if (tabIcon) {
-            tabIcon->setPosition({kRailW * 0.5f, y + tabH - 13.0f});
-            m_railHost->addChild(tabIcon, 2);
+            tabIcon->setPosition({kRailW * 0.5f, y + itemH - 11.5f});
+            m_railRoot->addChild(tabIcon, 3);
         }
         m_railIcons.push_back(tabIcon);
 
-        auto* caption = lbl(defs[i].label, FMed, 8.6f, active ? accentCol() : kDim, 64.0f);
-        if (caption) {
-            caption->setAnchorPoint({0.5f, 0.5f});
-            caption->setPosition({kRailW * 0.5f, y + 8.0f});
-            m_railHost->addChild(caption, 2);
+        auto* cap = lbl(defs[i].label, FSemi, 8.8f, active ? acc : kTextDim, 62.0f);
+        if (cap) {
+            cap->setAnchorPoint({0.5f, 0.5f});
+            cap->setPosition({kRailW * 0.5f, y + 7.5f});
+            m_railRoot->addChild(cap, 3);
         }
-        m_railLabels.push_back(caption);
+        m_railLabels.push_back(cap);
+
+        // Bot live indicator dot on tab index 3
+        if (i == 3) {
+            m_railBotDot = cocos2d::CCNode::create();
+            m_railBotDot->setAnchorPoint({0.0f, 0.0f});
+            m_railBotDot->setPosition({kRailW - 15.0f, y + itemH - 10.0f});
+            m_railRoot->addChild(m_railBotDot, 4);
+        }
 
         auto* menu = CCMenu::create();
-        if (!menu) continue;
-        menu->setAnchorPoint({0.0f, 0.0f});
-        menu->setContentSize({kRailW, tabH});
-        menu->setPosition({0.0f, y});
-        auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({kRailW, tabH});
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, i](CCObject*) {
-            this->selectSection(static_cast<int>(i));
-        });
-        if (item) {
-            item->m_scaleMultiplier = 1.0f;
-            item->setAnchorPoint({0.0f, 0.0f});
-            item->setPosition({0.0f, 0.0f});
-            menu->addChild(item);
+        if (menu) {
+            menu->setAnchorPoint({0.0f, 0.0f});
+            menu->setContentSize({kRailW, itemH});
+            menu->setPosition({0.0f, y});
+            auto* hit = cocos2d::CCNode::create();
+            hit->setContentSize({kRailW, itemH});
+            if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, i](CCObject*) {
+                this->selectSection(static_cast<int>(i), true);
+            })) {
+                item->m_scaleMultiplier = 1.0f;
+                item->setAnchorPoint({0.0f, 0.0f});
+                item->setPosition({0.0f, 0.0f});
+                menu->addChild(item);
+            }
+            m_railRoot->addChild(menu, 5);
         }
-        m_railHost->addChild(menu, 3);
     }
 
-    // Status chip (tap = active modules)
-    m_statusPill = roundBox(58.0f, 26.0f, 13.0f, blend(kRail, kSuccess, 0.16f));
-    if (m_statusPill) {
-        m_statusPill->setPosition({7.0f, 10.0f});
-        m_railHost->addChild(m_statusPill, 1);
-    }
-    m_statusLbl = lbl("OK", FSemi, 10.5f, kSuccess);
-    if (m_statusLbl) {
-        m_statusLbl->setAnchorPoint({0.5f, 0.5f});
-        m_statusLbl->setPosition({kRailW * 0.5f, 23.0f});
-        m_railHost->addChild(m_statusLbl, 2);
-    }
+    // Bottom Compact Status Badge (.rail-status: 58 x 36, r=10)
+    m_statusBtnHost = cocos2d::CCNode::create();
+    m_statusBtnHost->setAnchorPoint({0.0f, 0.0f});
+    m_statusBtnHost->setContentSize({58.0f, 34.0f});
+    m_statusBtnHost->setPosition({7.0f, 9.0f});
+    m_railRoot->addChild(m_statusBtnHost, 3);
 
-    auto* statusMenu = CCMenu::create();
-    if (statusMenu) {
+    if (auto* statusMenu = CCMenu::create()) {
         statusMenu->setAnchorPoint({0.0f, 0.0f});
-        statusMenu->setContentSize({58.0f, 26.0f});
-        statusMenu->setPosition({7.0f, 10.0f});
+        statusMenu->setContentSize({58.0f, 34.0f});
+        statusMenu->setPosition({7.0f, 9.0f});
         auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({58.0f, 26.0f});
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
-            this->openOverlay(4);
-        });
-        if (item) {
-            item->m_scaleMultiplier = 1.0f;
+        hit->setContentSize({58.0f, 34.0f});
+        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+            if (this->m_sheetKind == 4) this->closeSheet();
+            else this->openSheet(4);
+        })) {
+            item->m_scaleMultiplier = 0.94f;
             item->setAnchorPoint({0.0f, 0.0f});
             item->setPosition({0.0f, 0.0f});
             statusMenu->addChild(item);
         }
-        m_railHost->addChild(statusMenu, 3);
+        m_railRoot->addChild(statusMenu, 5);
     }
 
-    refreshRail();
+    m_statusCol = {-1, -1, -1};
+    m_lastBotDotMode = -1;
+    refreshRail(false);
 }
 
 void MobileShell::buildTopbar() {
-    float barY = kDesignH - kTopH;
-
-    hairline(m_root, kRailW, barY, kDesignW - kRailW, 20);
-
-    if (auto* tick = roundBox(3.0f, 18.0f, 1.5f, accentCol())) {
-        tick->setPosition({kRailW + 14.0f, barY + 15.0f});
-        m_root->addChild(tick, 3);
+    if (!m_windowRoot) return;
+    if (m_topbarRoot) {
+        m_topbarRoot->removeFromParent();
+        m_topbarRoot = nullptr;
     }
 
-    m_title = lbl("Home", FSemi, 17.5f, kText, 300.0f);
+    float barY = kWinH - kTopH;
+    float barW = mainAreaW() - 1.0f;
+
+    m_topbarRoot = cocos2d::CCNode::create();
+    m_topbarRoot->setAnchorPoint({0.0f, 0.0f});
+    m_topbarRoot->setContentSize({barW, kTopH});
+    m_topbarRoot->setPosition({kRailW + 1.0f, barY});
+    m_windowRoot->addChild(m_topbarRoot, 5);
+
+    if (auto* barBg = cocos2d::CCLayerColor::create({kBgTopbar.r, kBgTopbar.g, kBgTopbar.b, 200},
+            barW - 1.0f, kTopH - 1.0f)) {
+        barBg->setAnchorPoint({0.0f, 0.0f});
+        barBg->setPosition({0.0f, 0.0f});
+        m_topbarRoot->addChild(barBg, 0);
+    }
+    hairline(m_topbarRoot, 0.0f, 0.0f, barW, 255, kBorder);
+
+    // Left: Page title (13.5px Bold) + subtitle (10px dim)
+    auto const& def = sections()[std::clamp(m_section, 0, static_cast<int>(sections().size()) - 1)];
+    m_title = lbl(def.title, FBold, 13.5f, kText, 240.0f);
     if (m_title) {
         m_title->setAnchorPoint({0.0f, 0.5f});
-        m_title->setPosition({kRailW + 24.0f, barY + 27.0f});
-        m_root->addChild(m_title, 3);
+        m_title->setPosition({12.0f, 29.0f});
+        m_topbarRoot->addChild(m_title, 2);
     }
-
-    m_subtitle = lbl("Everything at a glance", FReg, 11.5f, kDim, 320.0f);
+    m_subtitle = lbl(def.sub, FReg, 10.0f, kTextDim, 280.0f);
     if (m_subtitle) {
         m_subtitle->setAnchorPoint({0.0f, 0.5f});
-        m_subtitle->setPosition({kRailW + 24.0f, barY + 13.0f});
-        m_root->addChild(m_subtitle, 3);
-    }
-
-    auto* actions = CCMenu::create();
-    if (!actions) return;
-    actions->setAnchorPoint({0.0f, 0.0f});
-    actions->setContentSize({kDesignW - kRailW, kTopH});
-    actions->setPosition({kRailW, barY});
-    m_root->addChild(actions, 4);
-
-    float midY = kTopH * 0.5f;
-
-    auto* closeBox = roundBox(28.0f, 28.0f, 14.0f, {30, 32, 42});
-    if (closeBox) {
-        if (auto* x = icon("axis_ic_x.png", 13.0f, kSoft)) {
-            x->setPosition({14.0f, 14.0f});
-            closeBox->addChild(x, 1);
-        }
-        auto* item = CCMenuItemExt::createSpriteExtra(closeBox, [this](CCObject*) {
-            this->closeNow();
-        });
-        if (item) {
-            item->m_scaleMultiplier = 0.94f;
-            item->setAnchorPoint({0.0f, 0.0f});
-            item->setPosition({kDesignW - kRailW - 14.0f - 28.0f, midY - 14.0f});
-            actions->addChild(item);
-        }
-    }
-
-    float pillW = 150.0f;
-    float pillX = kDesignW - kRailW - 14.0f - 28.0f - 8.0f - pillW;
-    auto* pill = roundBox(pillW, 28.0f, 14.0f, {26, 28, 37});
-    if (pill) {
-        if (auto* searchIcon = icon("axis_ic_search.png", 14.0f, kDim)) {
-            searchIcon->setPosition({17.0f, 14.0f});
-            pill->addChild(searchIcon, 1);
-        }
-        if (auto* text = lbl("Search modules", FReg, 12.0f, kDim, pillW - 40.0f)) {
-            text->setAnchorPoint({0.0f, 0.5f});
-            text->setPosition({30.0f, 14.0f});
-            pill->addChild(text, 1);
-        }
-        auto* item = CCMenuItemExt::createSpriteExtra(pill, [this](CCObject*) {
-            this->openOverlay(1);
-        });
-        if (item) {
-            item->m_scaleMultiplier = 0.97f;
-            item->setAnchorPoint({0.0f, 0.0f});
-            item->setPosition({pillX, midY - 14.0f});
-            actions->addChild(item);
-        }
-    }
-}
-
-void MobileShell::buildTelemetry() {
-    // The strip starts where the rail ends: the rail keeps its own bottom chip.
-    if (auto* bar = cocos2d::CCLayerColor::create({kRail.r, kRail.g, kRail.b, 255},
-            kDesignW - kRailW, kTeleH)) {
-        bar->setAnchorPoint({0.0f, 0.0f});
-        bar->setPosition({kRailW, 0.0f});
-        m_root->addChild(bar, 2);
-    }
-    hairline(m_root, kRailW, kTeleH, kDesignW - kRailW, 16);
-
-    m_teleDot = disc(8.0f, kSuccess);
-    if (m_teleDot) {
-        m_teleDot->setPosition({kRailW + 16.0f, 10.0f});
-        m_root->addChild(m_teleDot, 3);
-    }
-
-    m_teleState = lbl("CLEAN", FSemi, 10.5f, kSuccess);
-    if (m_teleState) {
-        m_teleState->setAnchorPoint({0.0f, 0.5f});
-        m_teleState->setPosition({kRailW + 30.0f, kTeleH * 0.5f});
-        m_root->addChild(m_teleState, 3);
-    }
-
-    m_teleStats = lbl("FPS --   CPS --", FMono, 11.0f, kDim);
-    if (m_teleStats) {
-        m_teleStats->setAnchorPoint({0.0f, 0.5f});
-        m_teleStats->setPosition({kRailW + 96.0f, kTeleH * 0.5f});
-        m_root->addChild(m_teleStats, 3);
-    }
-
-    m_teleActive = lbl("NO MODULES", FSemi, 10.5f, kMuted);
-    if (m_teleActive) {
-        m_teleActive->setAnchorPoint({1.0f, 0.5f});
-        m_teleActive->setPosition({kDesignW - 16.0f, kTeleH * 0.5f});
-        m_root->addChild(m_teleActive, 3);
+        m_subtitle->setPosition({12.0f, 13.5f});
+        m_topbarRoot->addChild(m_subtitle, 2);
     }
 
     auto* menu = CCMenu::create();
-    if (menu) {
-        menu->setAnchorPoint({0.0f, 0.0f});
-        menu->setContentSize({kDesignW - kRailW, kTeleH});
-        menu->setPosition({kRailW, 0.0f});
+    if (!menu) return;
+    menu->setAnchorPoint({0.0f, 0.0f});
+    menu->setContentSize({barW, kTopH});
+    menu->setPosition({0.0f, 0.0f});
+    m_topbarRoot->addChild(menu, 4);
+
+    float midY = kTopH * 0.5f;
+    float rightX = barW - 12.0f;
+
+    // 3 Top-Right 34x34 Icon Buttons (.icon-btn): Close, Profiles, Theme
+    // 1) Close (X)
+    float closeX = rightX - 34.0f;
+    if (auto* closeBox = roundBox(34.0f, 34.0f, 9.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
+        if (auto* xIc = icon("axis_ic_x.png", 15.0f, kTextDim)) {
+            xIc->setPosition({17.0f, 17.0f});
+            closeBox->addChild(xIc, 2);
+        }
+        if (auto* item = CCMenuItemExt::createSpriteExtra(closeBox, [this](CCObject*) {
+            this->closeNow();
+        })) {
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({closeX + 17.0f, midY});
+            menu->addChild(item);
+        }
+    }
+
+    // 2) Profiles (user)
+    float profX = closeX - 6.0f - 34.0f;
+    m_profilesBtnHost = cocos2d::CCNode::create();
+    m_profilesBtnHost->setAnchorPoint({0.0f, 0.0f});
+    m_profilesBtnHost->setContentSize({34.0f, 34.0f});
+    m_profilesBtnHost->setPosition({profX, midY - 17.0f});
+    m_topbarRoot->addChild(m_profilesBtnHost, 3);
+    {
         auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({kDesignW - kRailW, kTeleH});
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
-            this->openOverlay(4);
-        });
-        if (item) {
+        hit->setContentSize({34.0f, 34.0f});
+        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+            if (this->m_sheetKind == 3) this->closeSheet();
+            else this->openSheet(3);
+        })) {
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({profX + 17.0f, midY});
+            menu->addChild(item);
+        }
+    }
+
+    // 3) Theme (sun)
+    float themeX = profX - 6.0f - 34.0f;
+    m_themeBtnHost = cocos2d::CCNode::create();
+    m_themeBtnHost->setAnchorPoint({0.0f, 0.0f});
+    m_themeBtnHost->setContentSize({34.0f, 34.0f});
+    m_themeBtnHost->setPosition({themeX, midY - 17.0f});
+    m_topbarRoot->addChild(m_themeBtnHost, 3);
+    {
+        auto* hit = cocos2d::CCNode::create();
+        hit->setContentSize({34.0f, 34.0f});
+        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+            if (this->m_sheetKind == 2) this->closeSheet();
+            else this->openSheet(2);
+        })) {
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({themeX + 17.0f, midY});
+            menu->addChild(item);
+        }
+    }
+
+    // Search Pill (.search-pill: 196 x 32, full pill r=16)
+    constexpr float pillW = 196.0f;
+    constexpr float pillH = 32.0f;
+    float pillX = themeX - 8.0f - pillW;
+    if (auto* pill = roundBox(pillW, pillH, pillH * 0.5f, kBgCard, 255, kBorder, 255, 1.0f)) {
+        if (auto* sIc = icon("axis_ic_search.png", 14.0f, kTextDim)) {
+            sIc->setPosition({17.0f, pillH * 0.5f});
+            pill->addChild(sIc, 2);
+        }
+        if (auto* sLbl = lbl("Search...", FMed, 11.8f, kTextDim, pillW - 40.0f)) {
+            sLbl->setAnchorPoint({0.0f, 0.5f});
+            sLbl->setPosition({31.0f, pillH * 0.5f});
+            pill->addChild(sLbl, 2);
+        }
+        if (auto* item = CCMenuItemExt::createSpriteExtra(pill, [this](CCObject*) {
+            this->openSheet(1);
+        })) {
+            item->m_scaleMultiplier = 0.97f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({pillX + pillW * 0.5f, midY});
+            menu->addChild(item);
+        }
+    }
+
+    refreshTopbarStates();
+}
+
+void MobileShell::refreshTopbarStates() {
+    auto acc = accentCol();
+    auto paintBtn = [&](CCNode* host, char const* icName, bool active) {
+        if (!host) return;
+        host->removeAllChildren();
+        auto* bg = active
+            ? roundBox(34.0f, 34.0f, 9.0f, blend(kBgCard, acc, 0.16f), 255, blend(kBgCard, acc, 0.48f), 255, 1.0f)
+            : roundBox(34.0f, 34.0f, 9.0f, kBgCard, 255, kBorder, 255, 1.0f);
+        if (bg) {
+            bg->setPosition({0.0f, 0.0f});
+            host->addChild(bg, 0);
+        }
+        if (auto* ic = icon(icName, 15.5f, active ? acc : kTextDim)) {
+            ic->setPosition({17.0f, 17.0f});
+            host->addChild(ic, 2);
+        }
+    };
+    paintBtn(m_themeBtnHost, "axis_ic_sun.png", m_sheetKind == 2);
+    paintBtn(m_profilesBtnHost, "axis_ic_user.png", m_sheetKind == 3);
+}
+
+void MobileShell::buildTelemetry() {
+    if (!m_windowRoot) return;
+    if (m_teleRoot) {
+        m_teleRoot->removeFromParent();
+        m_teleRoot = nullptr;
+    }
+    float barW = mainAreaW() - 1.0f;
+    m_teleRoot = cocos2d::CCNode::create();
+    m_teleRoot->setAnchorPoint({0.0f, 0.0f});
+    m_teleRoot->setContentSize({barW, kTeleH});
+    m_teleRoot->setPosition({kRailW + 1.0f, 1.0f});
+    m_windowRoot->addChild(m_teleRoot, 5);
+
+    if (auto* bg = cocos2d::CCLayerColor::create({kBgElevated.r, kBgElevated.g, kBgElevated.b, panelAlpha()},
+            barW - 1.0f, kTeleH)) {
+        bg->setAnchorPoint({0.0f, 0.0f});
+        bg->setPosition({0.0f, 0.0f});
+        m_teleRoot->addChild(bg, 0);
+    }
+    hairline(m_teleRoot, 0.0f, kTeleH - 1.0f, barW, 255, kBorder);
+
+    m_teleDot = disc(6.0f, kSuccess);
+    if (m_teleDot) {
+        m_teleDot->setPosition({12.0f, (kTeleH - 6.0f) * 0.5f});
+        m_teleRoot->addChild(m_teleDot, 2);
+    }
+
+    m_teleLiveLbl = lbl("Live", FMonoBold, 10.2f, kSuccess);
+    if (m_teleLiveLbl) {
+        m_teleLiveLbl->setAnchorPoint({0.0f, 0.5f});
+        m_teleLiveLbl->setPosition({23.0f, kTeleH * 0.5f});
+        m_teleRoot->addChild(m_teleLiveLbl, 2);
+    }
+
+    m_teleFpsLbl = lbl("FPS 0", FMono, 10.2f, kTextDim);
+    if (m_teleFpsLbl) {
+        m_teleFpsLbl->setAnchorPoint({0.0f, 0.5f});
+        m_teleFpsLbl->setPosition({68.0f, kTeleH * 0.5f});
+        m_teleRoot->addChild(m_teleFpsLbl, 2);
+    }
+
+    m_teleCpsLbl = lbl("CPS 0", FMono, 10.2f, kTextDim);
+    if (m_teleCpsLbl) {
+        m_teleCpsLbl->setAnchorPoint({0.0f, 0.5f});
+        m_teleCpsLbl->setPosition({134.0f, kTeleH * 0.5f});
+        m_teleRoot->addChild(m_teleCpsLbl, 2);
+    }
+
+    m_teleBestLbl = lbl("Best 0.0%", FMono, 10.2f, kTextDim);
+    if (m_teleBestLbl) {
+        m_teleBestLbl->setAnchorPoint({0.0f, 0.5f});
+        m_teleBestLbl->setPosition({198.0f, kTeleH * 0.5f});
+        m_teleRoot->addChild(m_teleBestLbl, 2);
+    }
+
+    if (auto* rightLbl = lbl("Axis Mobile v1.3  -  Android", FMono, 10.0f, kTextMuted)) {
+        rightLbl->setAnchorPoint({1.0f, 0.5f});
+        rightLbl->setPosition({barW - 12.0f, kTeleH * 0.5f});
+        m_teleRoot->addChild(rightLbl, 2);
+    }
+
+    if (auto* menu = CCMenu::create()) {
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setContentSize({barW, kTeleH});
+        auto* hit = cocos2d::CCNode::create();
+        hit->setContentSize({barW, kTeleH});
+        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+            if (this->m_sheetKind == 4) this->closeSheet();
+            else this->openSheet(4);
+        })) {
             item->m_scaleMultiplier = 1.0f;
             item->setAnchorPoint({0.0f, 0.0f});
             item->setPosition({0.0f, 0.0f});
             menu->addChild(item);
         }
-        m_root->addChild(menu, 4);
+        m_teleRoot->addChild(menu, 4);
     }
 
+    m_teleCol = {-1, -1, -1};
     refreshTelemetry();
 }
 
-void MobileShell::refreshRail() {
-    auto const& defs = sections();
+void MobileShell::refreshRail(bool animateIndicator) {
     auto acc = accentCol();
-
-    for (size_t i = 0; i < m_railLabels.size() && i < defs.size(); ++i) {
-        bool active = static_cast<int>(i) == m_section;
-        if (m_railLabels[i]) m_railLabels[i]->setColor(active ? acc : kDim);
-        if (i < m_railIcons.size() && m_railIcons[i]) m_railIcons[i]->setColor(active ? acc : kDim);
-        if (i < m_railPills.size() && m_railPills[i]) m_railPills[i]->setVisible(active);
-        if (i < m_railMarks.size() && m_railMarks[i]) m_railMarks[i]->setVisible(active);
+    for (size_t i = 0; i < m_railLabels.size(); ++i) {
+        bool active = (static_cast<int>(i) == m_section);
+        if (m_railLabels[i]) m_railLabels[i]->setColor(active ? acc : kTextDim);
+        if (i < m_railIcons.size() && m_railIcons[i]) {
+            m_railIcons[i]->setColor(active ? acc : kTextDim);
+            m_railIcons[i]->setOpacity(active ? 255 : 205);
+        }
     }
 
-    auto active = Config::get().getActiveCheatNames();
+    if (m_railIndicator && m_section >= 0 && m_section < static_cast<int>(m_railItemY.size())) {
+        cocos2d::CCPoint target{6.0f, m_railItemY[m_section]};
+        m_railIndicator->stopAllActions();
+        if (animateIndicator) {
+            m_railIndicator->runAction(cocos2d::CCEaseBackOut::create(
+                cocos2d::CCMoveTo::create(0.24f * animMult(), target)));
+        } else {
+            m_railIndicator->setPosition(target);
+        }
+    }
+
+    // Live Bot status dot on Bot rail icon
+    int botMode = Config::get().getInt("replay.state", 0);
+    if (m_railBotDot && botMode != m_lastBotDotMode) {
+        m_lastBotDotMode = botMode;
+        m_railBotDot->removeAllChildren();
+        if (botMode == 1 || botMode == 2) {
+            if (auto* d = disc(6.0f, botMode == 1 ? kDanger : acc)) {
+                m_railBotDot->addChild(d);
+            }
+        }
+    }
+
+    // Compact status badge at bottom of rail
+    auto activeCheats = Config::get().getActiveCheatNames();
     bool safe = Config::get().isSafeModeActive();
+    bool anyActive = !activeCheats.empty() || botMode != 0;
+
     cocos2d::ccColor3B col = kSuccess;
     std::string text = "OK";
-    if (!active.empty()) {
+    if (anyActive) {
         col = safe ? kWarning : kDanger;
-        text = fmt::format("{}", std::min<size_t>(99, active.size()));
+        size_t cnt = std::max<size_t>(1, activeCheats.size());
+        text = fmt::format("{}", std::min<size_t>(99, cnt));
     } else if (safe) {
         col = kWarning;
         text = "SAFE";
     }
-    // CCDrawNode bakes its vertex colours, so a state change repaints the pill.
-    if (m_statusCol[0] != col.r || m_statusCol[1] != col.g || m_statusCol[2] != col.b) {
+
+    if (m_statusBtnHost && (m_statusCol[0] != col.r || m_statusCol[1] != col.g || m_statusCol[2] != col.b)) {
         m_statusCol = {col.r, col.g, col.b};
-        if (m_statusPill) {
-            m_statusPill->removeFromParent();
-            m_statusPill = nullptr;
+        m_statusBtnHost->removeAllChildren();
+        if (auto* bg = roundBox(58.0f, 34.0f, 10.0f, blend(kBgElevated, col, 0.14f), 255,
+                                blend(kBgElevated, col, 0.42f), 255, 1.0f)) {
+            bg->setPosition({0.0f, 0.0f});
+            m_statusBtnHost->addChild(bg, 0);
         }
-        if (m_railHost) {
-            m_statusPill = roundBox(58.0f, 26.0f, 13.0f, blend(kRail, col, 0.18f));
-            if (m_statusPill) {
-                m_statusPill->setPosition({7.0f, 10.0f});
-                m_railHost->addChild(m_statusPill, 1);
-            }
+        if (auto* dot = disc(7.0f, col)) {
+            dot->setPosition({11.0f, 13.5f});
+            m_statusBtnHost->addChild(dot, 2);
         }
-    }
-    if (m_statusLbl) {
+        m_statusLbl = lbl(text, FMonoBold, 10.8f, col, 32.0f);
+        if (m_statusLbl) {
+            m_statusLbl->setAnchorPoint({0.0f, 0.5f});
+            m_statusLbl->setPosition({23.0f, 17.0f});
+            m_statusBtnHost->addChild(m_statusLbl, 2);
+        }
+    } else if (m_statusLbl) {
         m_statusLbl->setString(text.c_str());
-        m_statusLbl->setColor(col);
     }
 }
 
 void MobileShell::refreshTelemetry() {
+    auto const& rt = axis::hacks::getRuntimeState();
     int fps = static_cast<int>(std::lround(axis::hacks::getMeasuredFPS()));
     int cps = axis::hacks::getCurrentCPS();
-    auto active = Config::get().getActiveCheatNames();
+    auto activeCheats = Config::get().getActiveCheatNames();
     bool safe = Config::get().isSafeModeActive();
+    int botMode = Config::get().getInt("replay.state", 0);
+    bool anyActive = !activeCheats.empty() || botMode != 0;
 
-    if (m_teleStats) {
-        m_teleStats->setString(fmt::format("FPS {}   CPS {}", fps, cps).c_str());
-    }
+    if (m_teleFpsLbl) m_teleFpsLbl->setString(fmt::format("FPS {}", fps).c_str());
+    if (m_teleCpsLbl) m_teleCpsLbl->setString(fmt::format("CPS {}", cps).c_str());
+    if (m_teleBestLbl) m_teleBestLbl->setString(fmt::format("Best {:.1f}%", rt.bestRunEnd).c_str());
 
-    char const* state = "CLEAN";
+    char const* liveText = "Live";
     cocos2d::ccColor3B col = kSuccess;
-    if (!active.empty()) {
-        state = safe ? "SAFE" : "LIVE";
+    if (anyActive) {
+        liveText = safe ? "Safe" : "Mod";
         col = safe ? kWarning : kDanger;
     } else if (safe) {
-        state = "SAFE";
+        liveText = "Safe";
         col = kWarning;
     }
 
-    if (m_teleState) {
-        m_teleState->setString(state);
-        m_teleState->setColor(col);
+    if (m_teleLiveLbl) {
+        m_teleLiveLbl->setString(liveText);
+        m_teleLiveLbl->setColor(col);
     }
-    if (m_dotCol[0] != col.r || m_dotCol[1] != col.g || m_dotCol[2] != col.b) {
-        m_dotCol = {col.r, col.g, col.b};
+    if (m_teleCol[0] != col.r || m_teleCol[1] != col.g || m_teleCol[2] != col.b) {
+        m_teleCol = {col.r, col.g, col.b};
         if (m_teleDot) {
             m_teleDot->removeFromParent();
             m_teleDot = nullptr;
         }
-        m_teleDot = disc(8.0f, col);
-        if (m_teleDot && m_root) {
-            m_teleDot->setPosition({kRailW + 16.0f, 10.0f});
-            m_root->addChild(m_teleDot, 3);
+        if (m_teleRoot) {
+            m_teleDot = disc(6.0f, col);
+            if (m_teleDot) {
+                m_teleDot->setPosition({12.0f, (kTeleH - 6.0f) * 0.5f});
+                m_teleRoot->addChild(m_teleDot, 2);
+            }
         }
-    }
-
-    if (m_teleActive) {
-        m_teleActive->setString(active.empty()
-            ? "NO MODULES"
-            : fmt::format("{} ACTIVE \xC2\xB7 TAP", active.size()).c_str());
-        m_teleActive->setColor(active.empty() ? kMuted : (safe ? kWarning : kSoft));
     }
 }
 
 void MobileShell::refreshChrome() {
-    // The accent is baked into the drawn rail, so rebuild it from scratch.
-    m_statusPill = nullptr;
-    m_statusCol = {-1, -1, -1};
+    rebuildWindowBg();
     buildRail();
-    refreshTelemetry();
+    buildTopbar();
+    buildTelemetry();
     rebuildContent(false, true);
+    if (m_sheetKind == 2) openSheet(2);
+    else if (m_sheetKind == 3) openSheet(3);
+    else if (m_sheetKind == 4) openSheet(4);
 }
 
 void MobileShell::update(float dt) {
     float s = computeScale();
-    if (std::abs(s - m_scale) > 0.002f) applyScale(s);
+    if (std::abs(s - m_scale) > 0.002f) applyShellScale(s);
+
+    // Live Speedhack Metronome animation (runs every frame on Speedhack tab!)
+    if (auto pulse = m_metroPulse.lock()) {
+        auto const& fast = Config::get().fast();
+        float effSpeed = fast.speedhackEnabled ? std::clamp(fast.speedhackSpeed, 0.05f, 5.0f) : 1.0f;
+        m_metroPhase = std::fmod(m_metroPhase + dt * 0.85f * effSpeed, 1.0f);
+        float pp = (m_metroPhase < 0.5f) ? (m_metroPhase * 2.0f) : ((1.0f - m_metroPhase) * 2.0f);
+        float barW = pulse->getContentSize().width;
+        pulse->setPositionX(pp * std::max(0.0f, m_metroTrackW - barW));
+
+        if (auto ro = m_metroReadout.lock()) {
+            ro->setString(fmt::format("{:.2f}x", effSpeed).c_str());
+            ro->setOpacity(fast.speedhackEnabled ? 255 : 115);
+        }
+
+        int litIdx = std::clamp(static_cast<int>(pp * 8.0f), 0, 7);
+        if (litIdx != m_lastMetroLed) {
+            m_lastMetroLed = litIdx;
+            auto acc = accentCol();
+            for (int i = 0; i < 8; ++i) {
+                if (auto led = m_metroLeds[i].lock()) {
+                    led->clear();
+                    float lw = led->getContentSize().width;
+                    float lh = led->getContentSize().height;
+                    cocos2d::CCPoint pts[4] = {{0.0f, 0.0f}, {lw, 0.0f}, {lw, lh}, {0.0f, lh}};
+                    led->drawPolygon(pts, 4, c4f(i == litIdx ? acc : cocos2d::ccColor3B{36, 36, 46}),
+                                     0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+                }
+            }
+        }
+    }
+
+    // Live Bot transport readout
+    if (auto fLbl = m_botFrameLbl.lock()) {
+        auto const& rt = axis::hacks::getRuntimeState();
+        size_t total = rt.replayEvents.empty() ? 0 : static_cast<size_t>(rt.replayEvents.back().frame);
+        size_t cur = static_cast<size_t>(std::max(0, rt.totalFrames));
+        fLbl->setString(fmt::format("Frame {} / {}", formatWithCommas(cur), formatWithCommas(total)).c_str());
+        if (auto fill = m_botProgressFill.lock()) {
+            float ratio = (total > 0) ? std::clamp(static_cast<float>(cur) / static_cast<float>(total), 0.0f, 1.0f) : 0.0f;
+            fill->setScaleX(std::max(0.001f, ratio));
+        }
+    }
 
     m_tick += dt;
     if (m_tick < 0.35f) return;
     m_tick = 0.0f;
     refreshTelemetry();
-    refreshRail();
+    refreshRail(false);
 }
 
 // ============================================================================
-// Navigation
+// Navigation & Drawer Helpers
 // ============================================================================
-void MobileShell::selectSection(int idx) {
+void MobileShell::selectSection(int idx, bool animate) {
     auto const& defs = sections();
     int count = static_cast<int>(defs.size());
     if (count <= 0) return;
-    m_section = std::clamp(idx, 0, count - 1);
+    int clamped = std::clamp(idx, 0, count - 1);
+    m_tabDir = (clamped >= m_section) ? 1 : -1;
+    m_section = clamped;
 
     if (m_title) {
         m_title->setString(defs[m_section].title);
-        float s = 17.5f / (g_fontFallback[FSemi] ? 40.0f : kFontPx);
-        m_title->setScale(s);
-        float w = m_title->getContentSize().width * s;
-        if (w > 300.0f) m_title->setScale(s * 300.0f / w);
+        float sc = fontScaleFor(FBold, 13.5f);
+        m_title->setScale(sc);
+        float w = m_title->getContentSize().width * sc;
+        if (w > 240.0f) m_title->setScale(sc * (240.0f / w));
     }
     if (m_subtitle) {
         m_subtitle->setString(defs[m_section].sub);
-        float s = 11.5f / (g_fontFallback[FReg] ? 40.0f : kFontPx);
-        m_subtitle->setScale(s);
-        float w = m_subtitle->getContentSize().width * s;
-        if (w > 320.0f) m_subtitle->setScale(s * 320.0f / w);
+        float sc = fontScaleFor(FReg, 10.0f);
+        m_subtitle->setScale(sc);
+        float w = m_subtitle->getContentSize().width * sc;
+        if (w > 280.0f) m_subtitle->setScale(sc * (280.0f / w));
     }
 
-    refreshRail();
-    rebuildContent(true, false);
+    refreshRail(animate);
+    rebuildContent(animate, false);
 }
 
 bool MobileShell::isDrawerOpen(std::string const& key) const {
@@ -1953,27 +2763,82 @@ bool MobileShell::isDrawerOpen(std::string const& key) const {
 }
 
 void MobileShell::toggleDrawer(std::string const& key) {
-    if (isDrawerOpen(key)) {
-        m_openDrawers.erase(key);
-    } else {
-        m_openDrawers.insert(key);
-    }
-    rebuildContent(true, true);
+    if (isDrawerOpen(key)) m_openDrawers.erase(key);
+    else m_openDrawers.insert(key);
+    rebuildContent(false, true);
 }
 
 void MobileShell::addToggle(Card* card, char const* label, char const* key, char const* desc,
-                            bool drawer) {
+                            bool hasDrawer, bool inverted, bool showDivider,
+                            std::function<void(bool)> onAfter) {
     if (!card || !key) return;
     RowSpec spec;
     spec.label = label ? label : "";
     spec.key = key;
     spec.desc = desc ? desc : "";
-    spec.hasDrawer = drawer;
-    spec.drawerOpen = drawer && isDrawerOpen(key);
+    spec.hasDrawer = hasDrawer;
+    spec.drawerOpen = hasDrawer && isDrawerOpen(key);
+    spec.inverted = inverted;
+    spec.showDivider = showDivider;
+    spec.onAfterToggle = std::move(onAfter);
     std::string k = key;
     spec.toggleDrawer = [this, k]() { this->toggleDrawer(k); };
-    card->add(moduleRow(card->bodyW(), spec),
-              spec.desc.empty() ? kRowH : 54.0f, 0.0f);
+    card->add(moduleRow(card->bodyW(), spec), spec.desc.empty() ? kRowMinH : 48.0f, 0.0f);
+}
+
+void MobileShell::addNoclipDrawer(Card* card, std::string const& drawerId) {
+    if (!isDrawerOpen(drawerId)) return;
+    float dw = card->bodyW() - 26.0f;
+    auto* inner = Column::create(dw, 4.0f);
+    if (!inner) return;
+
+    auto addSub = [&](char const* l, char const* k, char const* d) {
+        RowSpec sp;
+        sp.label = l;
+        sp.key = k;
+        sp.desc = d;
+        inner->add(moduleRow(dw, sp), 44.0f);
+    };
+    addSub("Noclip Accuracy HUD", "status.noclip_accuracy", "Show survival % in HUD");
+    addSub("Complete on 0 Deaths", "level.noclip.complete_on_0_deaths", "Legit completion with 0 hits");
+    addSub("Red Tint on Death", "level.noclip.tint", "Red flash on hazard contact");
+    inner->add(intSliderRow(dw, "Max Deaths Limit", "level.noclip_limits.deaths_limit",
+        0, 50, 1, " hits", 3, [](int iv) {
+            applyBool("level.noclip_limits.deaths_on", iv > 0);
+            if (iv > 0) applyBool("level.noclip_limits", true);
+        }, "Off"), 52.0f);
+    inner->add(protoButton("Advanced Noclip Options", dw, 32.0f, BtnStyle::Primary, "axis_ic_settings.png",
+        []() { openHackOptionsPopup("level.noclip", "Noclip"); }), 32.0f);
+
+    if (auto* box = wrapDrawerBox(card->bodyW(), inner)) {
+        card->add(box, box->getContentSize().height, 2.0f);
+    }
+}
+
+void MobileShell::addHitboxDrawer(Card* card, std::string const& drawerId) {
+    if (!isDrawerOpen(drawerId)) return;
+    float dw = card->bodyW() - 26.0f;
+    auto* inner = Column::create(dw, 4.0f);
+    if (!inner) return;
+
+    auto addSub = [&](char const* l, char const* k, char const* d) {
+        RowSpec sp;
+        sp.label = l;
+        sp.key = k;
+        sp.desc = d;
+        inner->add(moduleRow(dw, sp), 44.0f);
+    };
+    addSub("Show on Death", "level.show_hitboxes_on_death", "Show hitboxes upon death");
+    addSub("Hitbox Trail", "level.show_hitboxes_trail", "Persistent collision trail");
+    addSub("Fill Hitboxes", "level.show_hitboxes.fill", "Translucent hitbox fill");
+    inner->add(floatSliderRow(dw, "Opacity", "level.show_hitboxes.opacity",
+        10.0f, 100.0f, 5.0f, 0, "%", 100.0f), 52.0f);
+    inner->add(protoButton("Advanced Hitbox Options", dw, 32.0f, BtnStyle::Primary, "axis_ic_settings.png",
+        []() { openHackOptionsPopup("level.show_hitboxes", "Show Hitboxes"); }), 32.0f);
+
+    if (auto* box = wrapDrawerBox(card->bodyW(), inner)) {
+        card->add(box, box->getContentSize().height, 2.0f);
+    }
 }
 
 void MobileShell::rebuildContent(bool animate, bool keepScroll) {
@@ -1987,6 +2852,12 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
     disableSubtree(m_content);
     m_content->removeAllChildren();
     m_scroll = nullptr;
+    m_metroPulse = {};
+    m_metroReadout = {};
+    for (auto& l : m_metroLeds) l = {};
+    m_lastMetroLed = -1;
+    m_botFrameLbl = {};
+    m_botProgressFill = {};
 
     float cw = m_content->getContentSize().width;
     float ch = m_content->getContentSize().height;
@@ -2003,30 +2874,26 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
     auto* col = Column::create(cw, kGap);
     if (!col) return;
 
-    ShellPage page;
-    page.col = col;
-    page.w = col->width();
-
     switch (m_section) {
-        case 0: buildHome(page); break;
-        case 1: buildGameplay(page); break;
-        case 2: buildSpeed(page); break;
-        case 3: buildBot(page); break;
-        case 4: buildCosmetic(page); break;
-        case 5: buildCreator(page); break;
-        case 6: buildBypass(page); break;
-        case 7: buildInterface(page); break;
-        case 8: buildControls(page); break;
-        default: buildHome(page); break;
+        case 0: buildHome(col, cw); break;
+        case 1: buildGameplay(col, cw); break;
+        case 2: buildSpeed(col, cw); break;
+        case 3: buildBot(col, cw); break;
+        case 4: buildCosmetic(col, cw); break;
+        case 5: buildCreator(col, cw); break;
+        case 6: buildBypass(col, cw); break;
+        case 7: buildInterface(col, cw); break;
+        case 8: buildControls(col, cw); break;
+        default: buildHome(col, cw); break;
     }
     col->finalize();
 
     auto* layer = scroll->m_contentLayer;
     if (!layer) return;
-    float pageH = std::max(ch, col->getContentSize().height + 12.0f);
+    float pageH = std::max(ch, col->getContentSize().height + kPadTop + kPadBot);
     layer->setContentSize({cw, pageH});
     col->setAnchorPoint({0.5f, 1.0f});
-    col->setPosition({cw * 0.5f, pageH});
+    col->setPosition({cw * 0.5f, pageH - kPadTop});
     layer->addChild(col);
 
     if (keepScroll && offset < 0.0f) {
@@ -2036,615 +2903,843 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
     }
 
     if (animate) {
-        // CCLayer is not an RGBA protocol, so the page slides instead of fading.
         col->stopAllActions();
-        col->setPositionY(pageH - 6.0f);
+        float dy = (m_tabDir >= 0) ? -10.0f : 10.0f;
+        col->setPositionY(pageH - kPadTop + dy);
         col->runAction(cocos2d::CCEaseOut::create(
-            cocos2d::CCMoveTo::create(0.16f * animScale(), {cw * 0.5f, pageH}), 1.6f));
+            cocos2d::CCMoveTo::create(0.22f * animMult(), {cw * 0.5f, pageH - kPadTop}), 2.2f));
     }
 }
 
 // ============================================================================
-// Pages
+// 9 Mobile Tabs (EXACT prototype structure & 2-column grid!)
 // ============================================================================
-void MobileShell::buildHome(ShellPage& page) {
-    float w = page.w;
 
-    auto* quick = Card::create(w, "Quick Access", "Tap to toggle");
-    if (quick) {
-        std::vector<ChipSpec> chips = {
-            {"Noclip", "level.noclip", nullptr},
-            {"Safe Mode", "cheat_safety.safe_mode", nullptr},
-            {"Speed", "speedhack.enabled", []() {
-                return fmt::format("{:.2f}x", Config::get().getFloat("speedhack.speed", 1.0f));
-            }},
-            {"Hitboxes", "level.show_hitboxes", nullptr},
-            {"Layout", "level.show_layout", nullptr},
-            {"Frames", "level.frame_stepper", nullptr}
-        };
-        if (auto* strip = chipStrip(quick->bodyW(), chips)) {
-            quick->add(strip, strip->getContentSize().height, 8.0f);
-        }
-        page.card(quick);
+// --- 1. HOME ---
+void MobileShell::buildHome(Column* col, float w) {
+    // Section Kicker: QUICK ACCESS + Swipe horizontally
+    auto* kicker = cocos2d::CCNode::create();
+    kicker->setAnchorPoint({0.0f, 0.0f});
+    kicker->setContentSize({w, 16.0f});
+    if (auto* left = tracked("QUICK ACCESS", 10.0f, kTextDim, 0.75f)) {
+        left->setPosition({2.0f, 8.0f});
+        kicker->addChild(left, 1);
+    }
+    if (auto* right = lbl("Swipe horizontally", FReg, 10.0f, kTextMuted)) {
+        right->setAnchorPoint({1.0f, 0.5f});
+        right->setPosition({w - 2.0f, 8.0f});
+        kicker->addChild(right, 1);
+    }
+    col->add(kicker, 16.0f, 5.0f);
+
+    // 7 Swipeable Quick Access Chips
+    std::vector<QuickChipDef> chips = {
+        {"Noclip", "level.noclip", false, nullptr},
+        {"Safe Mode", "cheat_safety.safe_mode", false, nullptr},
+        {"Speedhack", "speedhack.enabled", false, []() {
+            return fmt::format("{:.2f}x", Config::get().getFloat("speedhack.speed", 1.0f));
+        }},
+        {"Show Hitboxes", "level.show_hitboxes", false, nullptr},
+        {"Layout Mode", "level.show_layout", false, nullptr},
+        {"Frame Stepper", "level.frame_stepper", false, nullptr},
+        {"Bot Playback", "", true, []() {
+            return Config::get().getInt("replay.state", 0) == 2 ? "Playing" : "Idle";
+        }}
+    };
+    if (auto* bar = HorizontalChipBar::create(w, chips)) {
+        col->add(bar, 40.0f, kGap);
     }
 
-    auto* session = Card::create(w, "Session", "Live");
-    if (session) {
-        float bw = (session->bodyW() - 16.0f) / 3.0f;
-        int fps = static_cast<int>(std::lround(axis::hacks::getMeasuredFPS()));
-        int cps = axis::hacks::getCurrentCPS();
-        auto active = Config::get().getActiveCheatNames();
+    // 2x2 Cards Grid
+    CardGrid grid(col, w);
 
-        auto* host = cocos2d::CCNode::create();
-        host->setAnchorPoint({0.0f, 0.0f});
-        host->setContentSize({session->bodyW(), 58.0f});
-        constexpr float tileH = 58.0f;
-        if (auto* t = statTile(bw, tileH, fmt::format("{}", fps), "FPS", kText)) {
-            t->setPosition({0.0f, 0.0f});
-            host->addChild(t);
-        }
-        if (auto* t = statTile(bw, tileH, fmt::format("{}", cps), "CPS", kText)) {
-            t->setPosition({bw + 8.0f, 0.0f});
-            host->addChild(t);
-        }
-        if (auto* t = statTile(bw, tileH, fmt::format("{}", active.size()), "ACTIVE",
-                               active.empty() ? kSuccess : kDanger)) {
-            t->setPosition({(bw + 8.0f) * 2.0f, 0.0f});
-            host->addChild(t);
-        }
-        session->add(host, tileH, 10.0f);
-        session->add(actionRow(session->bodyW(), {
-            {"View active modules", [this]() { this->openOverlay(4); }}
-        }), 40.0f);
-        page.card(session);
+    // Card 1: Noclip & Safety
+    if (auto* c1 = Card::create(grid.halfW(), "Noclip & Safety", "axis_ic_shield.png", "Core")) {
+        addToggle(c1, "Noclip", "level.noclip", "Ignore lethal collisions", true);
+        addNoclipDrawer(c1, "level.noclip");
+        addToggle(c1, "Safe Mode", "cheat_safety.safe_mode", "Blocks progress saving");
+        addToggle(c1, "Auto Safe Mode", "cheat_safety.auto_safe_mode", "Automatic protection active", false, false, false);
+        grid.addHalf(c1);
     }
 
-    auto* bot = Card::create(w, "Bot",
-        Config::get().getInt("replay.state", 0) == 1 ? "REC"
-            : Config::get().getInt("replay.state", 0) == 2 ? "PLAY" : "IDLE");
-    if (bot) {
-        std::string file = Config::get().getString("replay.filename", "");
-        if (file.empty()) file = "No macro loaded";
-        size_t inputs = axis::hacks::getRuntimeState().replayEvents.size();
-        bot->add(noteRow(bot->bodyW(), fmt::format("{}  \xC2\xB7  {} inputs", file, inputs)), 26.0f);
-        bot->add(actionRow(bot->bodyW(), {
-            {"Macro Studio", []() { MobileUI::get().openXdBotPopup(); }},
-            {"Bot page", [this]() { this->selectSection(3); }}
-        }), 40.0f);
-        page.card(bot);
+    // Card 2: Speed & Physics
+    if (auto* c2 = Card::create(grid.halfW(), "Speed & Physics", "axis_ic_gauge.png", "Engine")) {
+        addToggle(c2, "Speedhack", "speedhack.enabled", "Modify engine speed");
+        float curSpd = Config::get().getFloat("speedhack.speed", 1.0f);
+        auto spdSlider = makeSliderBlock(c2->bodyW(), "Speed Multiplier", 0.10f, 5.00f, 0.05f, curSpd, 1.00f,
+            [](float v) { return fmt::format("{:.2f}x", v); },
+            [](float v) { applyFloat("speedhack.speed", v); });
+        c2->add(spdSlider.node, 52.0f, 4.0f);
+        c2->add(speedPresetRow(c2->bodyW(), {0.5f, 0.75f, 1.0f, 1.5f}, curSpd, [this](float v) {
+            applyFloat("speedhack.speed", v);
+            afterChange();
+        }), 30.0f, 4.0f);
+        addToggle(c2, "TPS Bypass", "display.physics_tps", "Unlock physics tickrate");
+        addToggle(c2, "Click Between Frames", "level.cbf", "Sub-tick input precision", false, false, false);
+        grid.addHalf(c2);
     }
 
-    auto* presets = Card::create(w, "Presets", "Quick");
-    if (presets) {
-        presets->add(actionRow(presets->bodyW(), {
-            {"Legit", [this]() { this->applyProfile(0); }},
-            {"Practice", [this]() { this->applyProfile(1); }},
-            {"Showcase", [this]() { this->applyProfile(2); }}
-        }), 40.0f, 8.0f);
-        presets->add(actionRow(presets->bodyW(), {
-            {"Creator", [this]() { this->applyProfile(3); }},
-            {"More profiles", [this]() { this->openOverlay(3); }}
-        }), 40.0f);
-        page.card(presets);
+    // Card 3: Visuals
+    if (auto* c3 = Card::create(grid.halfW(), "Visuals", "axis_ic_eye.png", "Render")) {
+        addToggle(c3, "Show Hitboxes", "level.show_hitboxes", "Solid and hazard collisions", true);
+        addHitboxDrawer(c3, "level.show_hitboxes");
+        addToggle(c3, "Layout Mode", "level.show_layout", "Hide level decorations");
+        addToggle(c3, "Show Trajectory", "level.show_trajectory", "Wave and ship trajectory");
+        addToggle(c3, "Hide Particles", "cosmetic.no_particles", "Remove extra particles", false, false, false);
+        grid.addHalf(c3);
     }
+
+    // Card 4: Status HUD
+    if (auto* c4 = Card::create(grid.halfW(), "Status HUD", "axis_ic_monitor.png", "Overlay")) {
+        addToggle(c4, "FPS Counter", "status.fps", "Live frames per second");
+        addToggle(c4, "CPS / Clicks", "status.cps", "Clicks per second & total");
+        addToggle(c4, "Best Run", "status.best_run", "Session best percentage");
+        addToggle(c4, "Noclip Accuracy Label", "status.noclip_accuracy", "Show Noclip accuracy %");
+        addToggle(c4, "Macro Status Label", "status.replay_state", "Show Playback / Record state", false, false, false);
+        grid.addHalf(c4);
+    }
+
+    grid.flush();
 }
 
-void MobileShell::buildGameplay(ShellPage& page) {
-    float w = page.w;
+// --- 2. GAMEPLAY ---
+void MobileShell::buildGameplay(Column* col, float w) {
+    CardGrid grid(col, w);
 
-    auto* collisions = Card::create(w, "Collisions", "World");
-    if (collisions) {
-        addToggle(collisions, "Noclip", "level.noclip", "Ignore lethal collisions", true);
-        if (isDrawerOpen("level.noclip")) {
-            collisions->add(actionRow(collisions->bodyW(), {
-                {"Noclip options", []() { openHackOptionsPopup("level.noclip", "Noclip"); }}
-            }), 40.0f);
+    // Card 1: Noclip & Safety
+    if (auto* c1 = Card::create(grid.halfW(), "Noclip & Safety", "axis_ic_shield.png", "Protection")) {
+        addToggle(c1, "Noclip", "level.noclip", "Ignore lethal collisions", true);
+        addNoclipDrawer(c1, "level.noclip");
+        addToggle(c1, "Noclip Limits", "level.noclip_limits", "Auto reset on accuracy or deaths", true);
+        if (isDrawerOpen("level.noclip_limits")) {
+            float dw = c1->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            inner->add(floatSliderRow(dw, "Min Accuracy", "level.noclip_limits.acc_limit",
+                50.0f, 100.0f, 1.0f, 1, "%", 99.0f), 52.0f);
+            inner->add(intSliderRow(dw, "Max Deaths", "level.noclip_limits.deaths_limit",
+                1, 100, 1, "", 3), 52.0f);
+            inner->add(protoButton("Limits Options", dw, 32.0f, BtnStyle::Primary, "axis_ic_settings.png",
+                []() { openHackOptionsPopup("level.noclip_limits", "Noclip Limits"); }), 32.0f);
+            if (auto* box = wrapDrawerBox(c1->bodyW(), inner)) c1->add(box, box->getContentSize().height, 2.0f);
         }
-        addToggle(collisions, "Noclip Limits", "level.noclip_limits",
-                  "Auto reset on accuracy or deaths", false);
-        addToggle(collisions, "Show Hitboxes", "level.show_hitboxes",
-                  "Solid, hazard and player boxes", true);
-        if (isDrawerOpen("level.show_hitboxes")) {
-            addToggle(collisions, "Hitboxes on Death", "level.show_hitboxes_on_death",
-                      "Frozen at the moment of death", false);
-            addToggle(collisions, "Hitbox Trail", "level.show_hitboxes_trail",
-                      "Keeps a persistent trail", false);
-            collisions->add(sliderRow(collisions->bodyW(), "Hitbox Multiplier",
-                "level.hitbox_multiplier", 0.5f, 4.0f, 1, "x", 1.0f), 48.0f);
-            collisions->add(actionRow(collisions->bodyW(), {
-                {"Hitbox options", []() { openHackOptionsPopup("level.show_hitboxes", "Show Hitboxes"); }}
-            }), 40.0f);
-        }
-        addToggle(collisions, "Show Trajectory", "level.show_trajectory",
-                  "Wave and ship path preview", false);
-        addToggle(collisions, "Show Triggers", "level.show_triggers",
-                  "Highlights trigger objects", false);
-        addToggle(collisions, "Show Layout", "level.show_layout",
-                  "Level drawn in layout mode", false);
-        page.card(collisions);
+        addToggle(c1, "Safe Mode", "cheat_safety.safe_mode", "Prevent progress saving");
+        addToggle(c1, "Auto Safe Mode", "cheat_safety.auto_safe_mode", "Enable Safe Mode with cheats", false, false, false);
+        grid.addHalf(c1);
     }
 
-    auto* startpos = Card::create(w, "StartPos", "Practice");
-    if (startpos) {
-        addToggle(startpos, "StartPos Switcher", "level.startpos_switcher",
-                  "Cycle through StartPos", true);
+    // Card 2: Practice & StartPos
+    if (auto* c2 = Card::create(grid.halfW(), "Practice & StartPos", "axis_ic_target.png", "Practice")) {
+        addToggle(c2, "Practice Music Sync", "level.practice_music", "Original song in Practice");
+        addToggle(c2, "StartPos Switcher", "level.startpos_switcher", "Cycle StartPos on the fly", true);
         if (isDrawerOpen("level.startpos_switcher")) {
-            addToggle(startpos, "On-screen Arrows", "level.startpos_switcher.classic_ui",
-                      "Touch arrows while playing", false);
-            addToggle(startpos, "Smart StartPos", "level.smart_startpos",
-                      "Restores gamemode and speed", false);
-            startpos->add(sliderRow(startpos->bodyW(), "Widget Scale",
-                "level.startpos_switcher.ui_scale", 0.5f, 1.5f, 2, "x", 1.0f), 48.0f);
-            startpos->add(actionRow(startpos->bodyW(), {
-                {"StartPos options", []() { openHackOptionsPopup("level.startpos_switcher", "StartPos Switcher"); }}
-            }), 40.0f);
+            float dw = c2->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            RowSpec sp1{"Show Touch Arrows", "On-screen < > StartPos arrows", "level.startpos_switcher.classic_ui"};
+            RowSpec sp2{"Smart StartPos", "Restores gamemode & speed", "level.smart_startpos"};
+            RowSpec sp3{"Reset Camera", "Reset zoom and offset", "cosmetic.startpos_reset_camera"};
+            inner->add(moduleRow(dw, sp1), 44.0f);
+            inner->add(moduleRow(dw, sp2), 44.0f);
+            inner->add(moduleRow(dw, sp3), 44.0f);
+            inner->add(floatSliderRow(dw, "Widget Scale", "level.startpos_switcher.ui_scale",
+                0.5f, 1.5f, 0.05f, 2, "x", 1.0f), 52.0f);
+            inner->add(protoButton("StartPos Options", dw, 32.0f, BtnStyle::Primary, "axis_ic_settings.png",
+                []() { openHackOptionsPopup("level.startpos_switcher", "StartPos Switcher"); }), 32.0f);
+            if (auto* box = wrapDrawerBox(c2->bodyW(), inner)) c2->add(box, box->getContentSize().height, 2.0f);
         }
-        addToggle(startpos, "Practice Music", "level.practice_music",
-                  "Original song in Practice", false);
-        addToggle(startpos, "Coins in Practice", "level.collect_coins_practice",
-                  "Collect user coins while practising", false);
-        page.card(startpos);
+        addToggle(c2, "Coins in Practice", "level.collect_coins_practice", "Collect coins while practising");
+        addToggle(c2, "0% Practice Complete", "level.0_practice_complete", "Complete from 0% in Practice");
+        addToggle(c2, "Respawn Time", "level.respawn_time", "Instant or custom respawn delay", true);
+        if (isDrawerOpen("level.respawn_time")) {
+            float dw = c2->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            inner->add(intSliderRow(dw, "Delay (ms)", "level.respawn_time.ms", 0, 2000, 50, " ms", 500), 52.0f);
+            RowSpec sp{"Ignore Speedhack", "Keep constant real-time delay", "level.respawn_time.ignore_speedhack"};
+            inner->add(moduleRow(dw, sp), 44.0f);
+            if (auto* box = wrapDrawerBox(c2->bodyW(), inner)) c2->add(box, box->getContentSize().height, 2.0f);
+        }
+        addToggle(c2, "Confirm Exit", "level.confirm_exit", "Ask before leaving a level", false, false, false);
+        grid.addHalf(c2);
     }
 
-    auto* input = Card::create(w, "Input", "Timing");
-    if (input) {
-        addToggle(input, "Click Between Frames", "level.cbf",
-                  "Sub-tick input resolution", false);
-        addToggle(input, "Auto Clicker", "level.auto_clicker",
-                  "Timed automatic clicks", true);
+    // Card 3 (span-2): Hitboxes, Trajectory & Timing
+    if (auto* c3 = Card::create(grid.fullW(), "Hitboxes & Trajectory", "axis_ic_eye.png", "Collision")) {
+        addToggle(c3, "Show Hitboxes", "level.show_hitboxes", "Draw solid, hazard and player collisions", true);
+        addHitboxDrawer(c3, "level.show_hitboxes");
+        addToggle(c3, "Show Trajectory", "level.show_trajectory", "Simulate wave and ship trajectory", true);
+        if (isDrawerOpen("level.show_trajectory")) {
+            float dw = c3->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            inner->add(intSliderRow(dw, "Iterations", "level.show_trajectory.iterations", 20, 800, 20, "", 240), 52.0f);
+            inner->add(floatSliderRow(dw, "Thickness", "level.show_trajectory.thickness", 0.5f, 4.0f, 0.25f, 2, "x", 1.5f), 52.0f);
+            inner->add(protoButton("Trajectory Options", dw, 32.0f, BtnStyle::Primary, "axis_ic_settings.png",
+                []() { openHackOptionsPopup("level.show_trajectory", "Show Trajectory"); }), 32.0f);
+            if (auto* box = wrapDrawerBox(c3->bodyW(), inner)) c3->add(box, box->getContentSize().height, 2.0f);
+        }
+        addToggle(c3, "Show Triggers", "level.show_triggers", "Highlight trigger boxes");
+        addToggle(c3, "Auto Clicker", "level.auto_clicker", "Timed automatic clicks", true);
         if (isDrawerOpen("level.auto_clicker")) {
-            input->add(actionRow(input->bodyW(), {
-                {"Clicker options", []() { openHackOptionsPopup("level.auto_clicker", "Auto Clicker"); }}
-            }), 40.0f);
+            float dw = c3->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            inner->add(protoButton("Auto Clicker Options", dw, 32.0f, BtnStyle::Primary, "axis_ic_settings.png",
+                []() { openHackOptionsPopup("level.auto_clicker", "Auto Clicker"); }), 32.0f);
+            if (auto* box = wrapDrawerBox(c3->bodyW(), inner)) c3->add(box, box->getContentSize().height, 2.0f);
         }
-        addToggle(input, "Auto Kill", "level.auto_kill",
-                  "Resets at a percentage", false);
-        addToggle(input, "Random Seed", "level.random_seed",
-                  "Locks the physics seed", false);
-        page.card(input);
+        addToggle(c3, "Auto Kill", "level.auto_kill", "Auto reset at percentage", true);
+        if (isDrawerOpen("level.auto_kill")) {
+            float dw = c3->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            inner->add(floatSliderRow(dw, "Classic %", "level.auto_kill.classic_pct", 1.0f, 100.0f, 1.0f, 1, "%", 99.0f), 52.0f);
+            if (auto* box = wrapDrawerBox(c3->bodyW(), inner)) c3->add(box, box->getContentSize().height, 2.0f);
+        }
+        addToggle(c3, "Random Seed", "level.random_seed", "Deterministic physics seed");
+        addToggle(c3, "No Collision", "level.no_collision", "Disable specific collision types", true);
+        if (isDrawerOpen("level.no_collision")) {
+            float dw = c3->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            inner->add(protoButton("No Collision Options", dw, 32.0f, BtnStyle::Primary, "axis_ic_settings.png",
+                []() { openHackOptionsPopup("level.no_collision", "No Collision"); }), 32.0f);
+            if (auto* box = wrapDrawerBox(c3->bodyW(), inner)) c3->add(box, box->getContentSize().height, 2.0f);
+        }
+        addToggle(c3, "All Modes Platformer", "level.all_modes_platformer", "Enable wave and swing in platformer");
+        addToggle(c3, "Force Platformer", "level.force_platformer", "Force platformer controls in classic", false, false, false);
+        grid.addSpan2(c3);
     }
 
-    auto* safety = Card::create(w, "Safety", "Protection");
-    if (safety) {
-        addToggle(safety, "Safe Mode", "cheat_safety.safe_mode",
-                  "Progress is never saved", false);
-        addToggle(safety, "Auto Safe Mode", "cheat_safety.auto_safe_mode",
-                  "On whenever modules are active", false);
-        addToggle(safety, "Confirm Exit", "level.confirm_exit",
-                  "Ask before leaving a level", false);
-        addToggle(safety, "Confirm Reset", "level.confirm_reset",
-                  "Ask before a reset", false);
-        addToggle(safety, "Confirm Practice", "level.confirm_practice",
-                  "Ask before entering Practice", false);
-        page.card(safety);
-    }
+    grid.flush();
 }
 
-void MobileShell::buildSpeed(ShellPage& page) {
-    float w = page.w;
+// --- 3. SPEEDHACK (with Real-Time Metronome Preview!) ---
+void MobileShell::buildSpeed(Column* col, float w) {
+    CardGrid grid(col, w);
+    float curSpd = Config::get().getFloat("speedhack.speed", 1.0f);
 
-    float speed = Config::get().getFloat("speedhack.speed", 1.0f);
-    auto* sh = Card::create(w, "Speedhack", fmt::format("{:.2f}x", speed));
-    if (sh) {
-        addToggle(sh, "Enable Speedhack", "speedhack.enabled",
-                  "Engine speed multiplier", true);
-        if (isDrawerOpen("speedhack.enabled")) {
-            sh->add(sliderRow(sh->bodyW(), "Speed", "speedhack.speed",
-                0.10f, 5.0f, 2, "x", 1.0f), 48.0f);
+    // Card 1: Speed Control
+    if (auto* c1 = Card::create(grid.halfW(), "Speed Control", "axis_ic_gauge.png", "0.10x - 5.00x")) {
+        addToggle(c1, "Speedhack", "speedhack.enabled", "Enable speed multiplier");
+        auto spd = makeSliderBlock(c1->bodyW(), "Speed Multiplier", 0.10f, 5.00f, 0.05f, curSpd, 1.00f,
+            [](float v) { return fmt::format("{:.2f}x", v); },
+            [](float v) { applyFloat("speedhack.speed", v); });
+        c1->add(spd.node, 52.0f, 4.0f);
+        c1->add(speedPresetRow(c1->bodyW(), {0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f}, curSpd, [this](float v) {
+            applyFloat("speedhack.speed", v);
+            afterChange();
+        }), 30.0f, 4.0f);
+        addToggle(c1, "Audio Pitch Sync", "speedhack.audio", "Sync FMOD pitch with speed");
+        addToggle(c1, "Gameplay Only", "speedhack.gameplay_only", "Only apply inside levels");
+        addToggle(c1, "Classic Mode", "speedhack.classic", "No pitch adjustment", false, false, false);
+        grid.addHalf(c1);
+    }
 
-            static std::array<float, 5> const presets = {0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
-            int sel = 2;
-            float best = 1e9f;
-            for (int i = 0; i < 5; ++i) {
-                float d = std::abs(presets[i] - speed);
-                if (d < best) { best = d; sel = i; }
+    // Card 2: Real-Time Metronome Preview (.metro-box)
+    if (auto* c2 = Card::create(grid.halfW(), "Real-Time Preview", "axis_ic_gauge.png", "Metronome")) {
+        float bw = c2->bodyW();
+        constexpr float boxH = 114.0f;
+        auto* box = roundBox(bw, boxH, 10.0f, kBgDeep, 255, kBorder, 255, 1.0f);
+        if (box) {
+            auto acc = accentCol();
+            if (auto* t1 = lbl("Simulated Rhythm", FSemi, 11.5f, kTextDim)) {
+                t1->setAnchorPoint({0.0f, 0.5f});
+                t1->setPosition({12.0f, boxH - 22.0f});
+                box->addChild(t1, 2);
             }
-            sh->add(segmentedRow(sh->bodyW(), "Presets", {"0.5x", "0.75x", "1x", "1.5x", "2x"},
-                sel, [](int i) {
-                    float v = presets[i];
-                    applyFloat("speedhack.speed", v);
-                    afterChange();
-                }), 56.0f);
-            addToggle(sh, "Audio Pitch Sync", "speedhack.audio",
-                      "Pitch follows the speed", false);
-            addToggle(sh, "Gameplay Only", "speedhack.gameplay_only",
-                      "Only inside a level", false);
-            addToggle(sh, "Classic Mode", "speedhack.classic",
-                      "No pitch change at all", false);
-            sh->add(actionRow(sh->bodyW(), {
-                {"Speedhack options", []() { openHackOptionsPopup("speedhack.enabled", "Speedhack"); }}
-            }), 40.0f);
+            if (auto* t2 = lbl("Enable Speedhack to feel the speed", FReg, 9.8f, kTextMuted, bw - 110.0f)) {
+                t2->setAnchorPoint({0.0f, 0.5f});
+                t2->setPosition({12.0f, boxH - 36.0f});
+                box->addChild(t2, 2);
+            }
+
+            bool on = Config::get().fast().speedhackEnabled;
+            float eff = on ? curSpd : 1.0f;
+            auto* spdLbl = lbl(fmt::format("{:.2f}x", eff), FMonoBold, 22.0f, acc);
+            if (spdLbl) {
+                spdLbl->setAnchorPoint({1.0f, 0.5f});
+                spdLbl->setPosition({bw - 12.0f, boxH - 28.0f});
+                spdLbl->setOpacity(on ? 255 : 115);
+                box->addChild(spdLbl, 2);
+                m_metroReadout = geode::WeakRef<CCLabelBMFont>(spdLbl);
+            }
+
+            // Metronome Track + Gliding Pulse Bar
+            float trackW = bw - 24.0f;
+            m_metroTrackW = trackW;
+            if (auto* trk = roundPoly(trackW, 11.0f, 5.5f, {31, 31, 39})) {
+                trk->setPosition({12.0f, 36.0f});
+                box->addChild(trk, 1);
+
+                float pulseW = trackW * 0.24f;
+                if (auto* pulse = roundPoly(pulseW, 9.0f, 4.5f, acc)) {
+                    pulse->setPosition({0.0f, 1.0f});
+                    trk->addChild(pulse, 2);
+                    m_metroPulse = geode::WeakRef<CCNode>(pulse);
+                }
+            }
+
+            // 8 LED bars
+            float ledGap = 5.0f;
+            float ledW = (trackW - ledGap * 7.0f) / 8.0f;
+            for (int i = 0; i < 8; ++i) {
+                if (auto* led = roundPoly(ledW, 5.0f, 2.5f, {36, 36, 46})) {
+                    led->setPosition({12.0f + static_cast<float>(i) * (ledW + ledGap), 16.0f});
+                    box->addChild(led, 2);
+                    m_metroLeds[i] = geode::WeakRef<CCDrawNode>(led);
+                }
+            }
+            c2->add(box, boxH, 0.0f);
         }
-        page.card(sh);
+        grid.addHalf(c2);
     }
 
-    auto* ticks = Card::create(w, "Tickrate", "Physics");
-    if (ticks) {
-        addToggle(ticks, "TPS Bypass", "display.physics_tps",
-                  "Unlocks the physics tickrate", true);
-        if (isDrawerOpen("display.physics_tps")) {
-            ticks->add(intSliderRow(ticks->bodyW(), "Target TPS", "display.tps",
-                60, 480, " TPS", 240), 48.0f);
-            addToggle(ticks, "Lock Physics Delta", "display.lock_delta",
-                      "Stable physics delta", false);
-            ticks->add(actionRow(ticks->bodyW(), {
-                {"Tickrate options", []() { openHackOptionsPopup("display.physics_tps", "TPS Bypass"); }}
-            }), 40.0f);
-        }
-        page.card(ticks);
-    }
-
-    auto* frames = Card::create(w, "Frames", "Input");
-    if (frames) {
-        addToggle(frames, "Frame Stepper", "level.frame_stepper",
-                  "Step one frame at a time", true);
+    // Card 3 (span-2): Tickrate & Frame Stepper
+    if (auto* c3 = Card::create(grid.fullW(), "Tickrate & Frame Stepper", "axis_ic_cpu.png", "Physics")) {
+        addToggle(c3, "TPS Bypass", "display.physics_tps", "Unlock physics engine tickrate");
+        c3->add(intSliderRow(c3->bodyW(), "Target TPS", "display.tps", 60, 480, 10, " TPS", 240), 52.0f, 2.0f);
+        addToggle(c3, "Lock Physics Delta", "display.lock_delta", "Stable physics step delta");
+        addToggle(c3, "Frame Stepper", "level.frame_stepper", "Advance one frame at a time", true);
         if (isDrawerOpen("level.frame_stepper")) {
-            frames->add(actionRow(frames->bodyW(), {
-                {"Stepper options", []() { openHackOptionsPopup("level.frame_stepper", "Frame Stepper"); }}
-            }), 40.0f);
+            float dw = c3->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            RowSpec sp1{"Floating Step Button", "Show on-screen +1f touch button", "level.frame_stepper.floating_btn"};
+            RowSpec sp2{"Hold to Advance", "Hold +1f to step continuously", "level.frame_stepper.hold_advance"};
+            inner->add(moduleRow(dw, sp1), 44.0f);
+            inner->add(moduleRow(dw, sp2), 44.0f);
+            if (auto* box = wrapDrawerBox(c3->bodyW(), inner)) c3->add(box, box->getContentSize().height, 2.0f);
         }
-        frames->add(noteRow(frames->bodyW(),
-            "Frame Stepper adds a +1 button on screen while playing."), 26.0f);
-        page.card(frames);
+        addToggle(c3, "Click Between Frames (CBF)", "level.cbf", "Sub-tick input precision", true, false, false);
+        if (isDrawerOpen("level.cbf")) {
+            float dw = c3->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            RowSpec sp{"Click on Steps (COS)", "Snap inputs to physics steps", "level.cbf.click_on_steps"};
+            inner->add(moduleRow(dw, sp), 44.0f);
+            if (auto* box = wrapDrawerBox(c3->bodyW(), inner)) c3->add(box, box->getContentSize().height, 2.0f);
+        }
+        grid.addSpan2(c3);
     }
+
+    grid.flush();
 }
 
-void MobileShell::buildBot(ShellPage& page) {
-    float w = page.w;
+// --- 4. BOT & MACROS ---
+void MobileShell::buildBot(Column* col, float w) {
+    CardGrid grid(col, w);
     auto& cfg = Config::get();
-    int state = cfg.getInt("replay.state", 0);
-    std::string fileName = cfg.getString("replay.filename", "");
-    if (fileName.empty()) fileName = "No macro loaded";
-    size_t inputs = axis::hacks::getRuntimeState().replayEvents.size();
+    int botMode = std::clamp(cfg.getInt("replay.state", 0), 0, 2);
+    std::string activeFile = cfg.getString("replay.filename", "");
+    if (activeFile.empty()) activeFile = "No macro loaded";
+    auto const& rt = axis::hacks::getRuntimeState();
+    size_t totalF = rt.replayEvents.empty() ? 0 : static_cast<size_t>(rt.replayEvents.back().frame);
+    size_t curF = static_cast<size_t>(std::max(0, rt.totalFrames));
 
-    auto* transport = Card::create(w, "Transport",
-        state == 1 ? "REC" : state == 2 ? "PLAY" : "IDLE");
-    if (transport) {
-        transport->add(noteRow(transport->bodyW(), fileName), 24.0f);
-        transport->add(noteRow(transport->bodyW(),
-            fmt::format("{} inputs loaded", inputs)), 22.0f, 4.0f);
-        transport->add(actionRow(transport->bodyW(), {
-            {"Open Macro Studio", []() { MobileUI::get().openXdBotPopup(); }}
-        }), 40.0f, 8.0f);
-        page.card(transport);
+    char const* statusStr = (botMode == 1) ? "Recording" : (botMode == 2 ? "Playing" : "Idle");
+
+    // Card 1: Bot Mode & Transport
+    if (auto* c1 = Card::create(grid.halfW(), "Bot Mode & Transport", "axis_ic_bot.png", statusStr)) {
+        c1->add(segmentedBar(c1->bodyW(), {
+            {"Disabled", 1},
+            {"Record",   2},
+            {"Playback", 0}
+        }, botMode, [](int idx) {
+            setReplayMode(idx);
+        }), 38.0f, 9.0f);
+
+        // Transport Box (.transport-box)
+        float bw = c1->bodyW();
+        constexpr float tH = 92.0f;
+        auto acc = accentCol();
+        cocos2d::ccColor3B tBg = (botMode == 2) ? blend(kBgDrawer, acc, 0.06f)
+                               : (botMode == 1 ? blend(kBgDrawer, kDanger, 0.07f) : kBgDrawer);
+        cocos2d::ccColor3B tBorder = (botMode == 2) ? blend(kBgDrawer, acc, 0.45f)
+                                   : (botMode == 1 ? blend(kBgDrawer, kDanger, 0.48f) : kBorder);
+
+        if (auto* tBox = roundBox(bw, tH, 10.0f, tBg, 255, tBorder, 255, 1.0f)) {
+            if (auto* nameLbl = lbl(activeFile, FMonoBold, 11.2f, kText, bw * 0.50f)) {
+                nameLbl->setAnchorPoint({0.0f, 0.5f});
+                nameLbl->setPosition({10.0f, tH - 17.0f});
+                tBox->addChild(nameLbl, 2);
+            }
+            auto* fLbl = lbl(fmt::format("Frame {} / {}", formatWithCommas(curF), formatWithCommas(totalF)),
+                             FMonoBold, 10.2f, botMode == 1 ? kDanger : acc, bw * 0.46f);
+            if (fLbl) {
+                fLbl->setAnchorPoint({1.0f, 0.5f});
+                fLbl->setPosition({bw - 10.0f, tH - 17.0f});
+                tBox->addChild(fLbl, 2);
+                m_botFrameLbl = geode::WeakRef<CCLabelBMFont>(fLbl);
+            }
+
+            // Progress bar
+            float pW = bw - 20.0f;
+            if (auto* pTrk = roundPoly(pW, 6.0f, 3.0f, {35, 35, 44})) {
+                pTrk->setPosition({10.0f, tH - 35.0f});
+                tBox->addChild(pTrk, 1);
+                float ratio = (totalF > 0) ? std::clamp(static_cast<float>(curF) / static_cast<float>(totalF), 0.0f, 1.0f) : 0.0f;
+                if (auto* pFill = roundPoly(pW, 6.0f, 3.0f, botMode == 1 ? kDanger : acc)) {
+                    pFill->setScaleX(std::max(0.001f, ratio));
+                    pTrk->addChild(pFill, 2);
+                    m_botProgressFill = geode::WeakRef<CCDrawNode>(pFill);
+                }
+            }
+
+            // 3 Transport buttons: Play/Pause, Stop, Studio
+            float btnGap = 6.0f;
+            float btnW = (pW - btnGap * 2.0f) / 3.0f;
+            if (auto* b1 = protoButton(botMode == 2 ? "Pause" : "Play", btnW, 34.0f, BtnStyle::Primary,
+                    botMode == 2 ? "axis_ic_pause.png" : "axis_ic_play.png", [botMode]() {
+                        setReplayMode(botMode == 2 ? 0 : 2);
+                    })) {
+                b1->setPosition({10.0f, 10.0f});
+                tBox->addChild(b1, 3);
+            }
+            if (auto* b2 = protoButton("Stop", btnW, 34.0f, BtnStyle::Danger, "axis_ic_square_fill.png",
+                    []() {
+                        setReplayMode(0);
+                    })) {
+                b2->setPosition({10.0f + btnW + btnGap, 10.0f});
+                tBox->addChild(b2, 3);
+            }
+            if (auto* b3 = protoButton("Studio", btnW, 34.0f, BtnStyle::Default, "axis_ic_restart.png",
+                    []() {
+                        MobileUI::get().openXdBotPopup();
+                    })) {
+                b3->setPosition({10.0f + (btnW + btnGap) * 2.0f, 10.0f});
+                tBox->addChild(b3, 3);
+            }
+
+            c1->add(tBox, tH, 0.0f);
+        }
+        grid.addHalf(c1);
     }
 
-    auto* library = Card::create(w, "Macro Library", "GDR");
-    if (library) {
-        auto files = axis::hacks::listReplays();
+    // Card 2: Macro Library
+    auto files = axis::hacks::listReplays();
+    if (auto* c2 = Card::create(grid.halfW(), "Macro Library", "axis_ic_list.png",
+                                fmt::format("{} macros", files.size()))) {
+        float bw = c2->bodyW();
+        auto acc = accentCol();
         if (files.empty()) {
-            library->add(noteRow(library->bodyW(), "No saved macros yet"), 26.0f);
+            if (auto* empty = lbl("No saved macros yet", FReg, 11.2f, kTextMuted)) {
+                auto* holder = cocos2d::CCNode::create();
+                holder->setContentSize({bw, 36.0f});
+                empty->setAnchorPoint({0.5f, 0.5f});
+                empty->setPosition({bw * 0.5f, 18.0f});
+                holder->addChild(empty);
+                c2->add(holder, 36.0f, 8.0f);
+            }
         } else {
             int shown = 0;
             for (auto const& file : files) {
-                if (shown >= 6) break;
-                bool selected = (file == fileName);
+                if (shown >= 4) break;
+                bool selected = (file == activeFile);
+                constexpr float rH = 40.0f;
+                auto* row = roundBox(bw, rH, 9.0f,
+                    selected ? blend(kBgDrawer, acc, 0.11f) : kBgDrawer, 255,
+                    selected ? blend(kBgDrawer, acc, 0.45f) : cocos2d::ccColor3B{36, 36, 44}, 255, 1.0f);
+                if (!row) continue;
 
-                auto* row = cocos2d::CCNode::create();
-                row->setAnchorPoint({0.0f, 0.0f});
-                row->setContentSize({library->bodyW(), 36.0f});
-
-                if (auto* bg = roundBox(library->bodyW(), 34.0f, 9.0f,
-                        selected ? blend(kCard, accentCol(), 0.20f) : kRail)) {
-                    bg->setPosition({0.0f, 0.0f});
-                    row->addChild(bg, 0);
+                if (auto* nLbl = lbl(file, FMonoBold, 11.0f, selected ? acc : kText, bw - 78.0f)) {
+                    nLbl->setAnchorPoint({0.0f, 0.5f});
+                    nLbl->setPosition({10.0f, rH * 0.5f + 5.0f});
+                    row->addChild(nLbl, 2);
                 }
-                if (auto* label = lbl(file, FMed, 12.5f,
-                        selected ? accentCol() : kSoft, library->bodyW() - 40.0f)) {
-                    label->setAnchorPoint({0.0f, 0.5f});
-                    label->setPosition({12.0f, 17.0f});
-                    row->addChild(label, 1);
-                }
-                if (auto* play = icon("axis_ic_play.png", 12.0f,
-                        selected ? accentCol() : kDim)) {
-                    play->setPosition({library->bodyW() - 16.0f, 17.0f});
-                    row->addChild(play, 2);
+                if (auto* sub = lbl(selected ? "Active macro" : "Saved replay", FMono, 9.5f, kTextDim, bw - 78.0f)) {
+                    sub->setAnchorPoint({0.0f, 0.5f});
+                    sub->setPosition({10.0f, 11.0f});
+                    row->addChild(sub, 2);
                 }
 
-                std::string key = file;
-                auto* menu = CCMenu::create();
-                if (menu) {
-                    menu->setAnchorPoint({0.0f, 0.0f});
-                    menu->setContentSize({library->bodyW(), 34.0f});
-                    auto* hit = cocos2d::CCNode::create();
-                    hit->setContentSize({library->bodyW(), 34.0f});
-                    auto* item = CCMenuItemExt::createSpriteExtra(hit, [key](CCObject*) {
-                        if (axis::hacks::loadReplay(key)) {
-                            Config::get().setString("replay.filename", key);
-                            Config::get().markDirty();
-                            axis::hacks::showQuickToast(fmt::format("Loaded: {}", key),
-                                axis::hacks::ToastIcon::Success, 0.9f);
-                            afterChange();
+                // Mini action buttons: Load (play) + Delete (trash)
+                auto* m = CCMenu::create();
+                if (m) {
+                    m->setAnchorPoint({0.0f, 0.0f});
+                    m->setContentSize({bw, rH});
+                    std::string fName = file;
+
+                    if (auto* loadBox = roundBox(28.0f, 28.0f, 7.0f, {32, 32, 40}, 255)) {
+                        if (auto* ic = icon("axis_ic_play.png", 12.0f, selected ? acc : kTextDim)) {
+                            ic->setPosition({14.0f, 14.0f});
+                            loadBox->addChild(ic, 2);
                         }
-                    });
-                    if (item) {
-                        item->m_scaleMultiplier = 1.0f;
-                        item->setAnchorPoint({0.0f, 0.0f});
-                        item->setPosition({0.0f, 0.0f});
-                        menu->addChild(item);
+                        if (auto* it = CCMenuItemExt::createSpriteExtra(loadBox, [fName](CCObject*) {
+                            if (axis::hacks::loadReplay(fName)) {
+                                Config::get().setString("replay.filename", fName);
+                                Config::get().markDirty();
+                                postToast(fmt::format("Loaded: {}", fName), kSuccess);
+                                afterChange();
+                            }
+                        })) {
+                            it->m_scaleMultiplier = 0.92f;
+                            it->setPosition({bw - 48.0f, rH * 0.5f});
+                            m->addChild(it);
+                        }
                     }
-                    row->addChild(menu, 3);
+
+                    if (auto* delBox = roundBox(28.0f, 28.0f, 7.0f, {32, 32, 40}, 255)) {
+                        if (auto* ic = icon("axis_ic_trash_2.png", 12.0f, kDanger)) {
+                            ic->setPosition({14.0f, 14.0f});
+                            delBox->addChild(ic, 2);
+                        }
+                        if (auto* it = CCMenuItemExt::createSpriteExtra(delBox, [fName](CCObject*) {
+                            Config::get().setString("replay.filename", fName);
+                            axis::hacks::deleteCurrentReplay();
+                            postToast(fmt::format("Deleted: {}", fName), kWarning);
+                            afterChange();
+                        })) {
+                            it->m_scaleMultiplier = 0.92f;
+                            it->setPosition({bw - 18.0f, rH * 0.5f});
+                            m->addChild(it);
+                        }
+                    }
+                    row->addChild(m, 3);
                 }
 
-                library->add(row, 36.0f, 4.0f);
+                c2->add(row, rH, 6.0f);
                 ++shown;
             }
         }
-        page.card(library);
-    }
-
-    auto* options = Card::create(w, "Playback", "Options");
-    if (options) {
-        addToggle(options, "Block Inputs", "replay.block_inputs",
-                  "Ignore input while replaying", false);
-        addToggle(options, "Allow Randomness", "replay.allow_randomness",
-                  "Keep physics variance", false);
-        addToggle(options, "Auto-Save", "replay.auto_save",
-                  "Save when recording ends", false);
-        addToggle(options, "Macro Status Label", "status.replay_state",
-                  "Bot state in the HUD", false);
-        page.card(options);
-    }
-}
-
-void MobileShell::buildCosmetic(ShellPage& page) {
-    float w = page.w;
-
-    auto* clarity = Card::create(w, "Clarity", "World");
-    if (clarity) {
-        addToggle(clarity, "Layout Mode", "level.show_layout",
-                  "Maximum visual cleanup", false);
-        addToggle(clarity, "Hide Particles", "cosmetic.no_particles",
-                  "Fewer draw calls, steadier FPS", false);
-        addToggle(clarity, "No Pulse", "cosmetic.no_pulse",
-                  "Disables object pulsing", false);
-        addToggle(clarity, "No Glow", "cosmetic.no_glow",
-                  "Removes the glow pass", false);
-        addToggle(clarity, "No Shaders", "cosmetic.no_shaders",
-                  "Disables shader effects", false);
-        page.card(clarity);
-    }
-
-    auto* player = Card::create(w, "Player", "Style");
-    if (player) {
-        addToggle(player, "Solid Wave Trail", "cosmetic.solid_wave_trail",
-                  "Solid instead of fading trail", false);
-        addToggle(player, "No Wave Trail", "cosmetic.no_wave_trail",
-                  "Removes the wave trail", false);
-        addToggle(player, "Trail Always On", "cosmetic.trail_always_on",
-                  "Keeps the trail visible", false);
-        addToggle(player, "Hide Player", "cosmetic.hide_player",
-                  "Makes the player invisible", false);
-        addToggle(player, "Accurate Percentage", "cosmetic.accurate_percentage",
-                  "Shows decimals in the percentage", false);
-        page.card(player);
-    }
-
-    auto* fx = Card::create(w, "Effects", "Extra");
-    if (fx) {
-        addToggle(fx, "No Death Effect", "cosmetic.no_death_effect",
-                  "Skips the death animation", false);
-        addToggle(fx, "No Camera Zoom", "cosmetic.no_camera_zoom",
-                  "No zoom on death", false);
-        addToggle(fx, "No Shake", "cosmetic.no_shake",
-                  "No screen shake", false);
-        addToggle(fx, "No Orb Ring", "cosmetic.no_orb_ring",
-                  "Removes the orb pulse ring", false);
-        page.card(fx);
-    }
-}
-
-void MobileShell::buildCreator(ShellPage& page) {
-    float w = page.w;
-
-    auto* editor = Card::create(w, "Editor Bypasses", "Creator");
-    if (editor) {
-        addToggle(editor, "Copy Hack", "creator.copy_hack",
-                  "Copy online levels", false);
-        addToggle(editor, "Verify Hack", "creator.verify_hack",
-                  "Publish without verifying", false);
-        addToggle(editor, "Level Edit", "creator.level_edit",
-                  "Edit online levels", false);
-        addToggle(editor, "Custom Object Bypass", "creator.custom_object_bypass",
-                  "Lifts the object limit", false);
-        addToggle(editor, "Default Song Bypass", "creator.default_song_bypass",
-                  "Allows the default song", false);
-        page.card(editor);
-    }
-
-    auto* workspace = Card::create(w, "Workspace", "Tools");
-    if (workspace) {
-        addToggle(workspace, "Smooth Editor Trail", "creator.smooth_editor_trail",
-                  "Smoother trail in the editor", false);
-        addToggle(workspace, "Free Scroll", "creator.free_scroll",
-                  "Scroll past the canvas", false);
-        addToggle(workspace, "Hide Grid", "creator.hide_grid",
-                  "Hides the editor grid", false);
-        addToggle(workspace, "Hide Editor UI", "creator.hide_ui",
-                  "Hides the editor interface", false);
-        addToggle(workspace, "Toolbox Bypass", "creator.toolbox_button_bypass",
-                  "Unlocks the toolbox button", false);
-        page.card(workspace);
-    }
-}
-
-void MobileShell::buildBypass(ShellPage& page) {
-    float w = page.w;
-
-    auto* content = Card::create(w, "Client Unlocks", "Content");
-    if (content) {
-        addToggle(content, "Unlock Icons", "bypass.unlock_icons",
-                  "Icons, trails and colours", false);
-        addToggle(content, "Main Levels", "bypass.main_levels",
-                  "Unlocks official levels", false);
-        addToggle(content, "Music Unlocker", "bypass.music_unlocker",
-                  "Unlocks custom song slots", false);
-        addToggle(content, "Unlock Shops", "bypass.unlock_shops",
-                  "Shops unlocked", false);
-        addToggle(content, "Unlock Vaults", "bypass.unlock_vaults",
-                  "Vaults unlocked", false);
-        page.card(content);
-    }
-
-    auto* limits = Card::create(w, "Limits", "Restrictions");
-    if (limits) {
-        addToggle(limits, "Slider Limit", "bypass.slider_limit",
-                  "Values past the scale", false);
-        addToggle(limits, "Text Length", "bypass.text_length",
-                  "Longer text than allowed", false);
-        addToggle(limits, "Anti Kick", "bypass.anti_kick",
-                  "Avoids automatic kicks", false);
-        addToggle(limits, "Challenge Level", "bypass.challenge",
-                  "Challenge bypass", false);
-        addToggle(limits, "Keymaster", "bypass.keymaster",
-                  "Keymaster bypass", false);
-        page.card(limits);
-    }
-}
-
-void MobileShell::buildInterface(ShellPage& page) {
-    float w = page.w;
-
-    auto* appearance = Card::create(w, "Appearance", "Live");
-    if (appearance) {
-        appearance->add(accentRow(appearance->bodyW()), 40.0f, 6.0f);
-        appearance->add(intSliderRow(appearance->bodyW(), "Animation Speed",
-            "home.anim_speed", 50, 1000, " ms", 250), 48.0f);
-        page.card(appearance);
-    }
-
-    auto* fab = Card::create(w, "Floating Button", "Android");
-    if (fab) {
-        addToggle(fab, "Show Button", "home.floating_button",
-                  "The round Axis button, drag it anywhere", false);
-        addToggle(fab, "In Gameplay", "home.floating_button.show_in_level",
-                  "Visible inside a level", false);
-        addToggle(fab, "In Editor", "home.floating_button.show_in_editor",
-                  "Visible inside the editor", false);
-        addToggle(fab, "Allow Drag", "home.floating_button.allow_drag",
-                  "Move the ball freely", false);
-        page.card(fab);
-    }
-
-    auto* presets = Card::create(w, "Presets", "Quick");
-    if (presets) {
-        presets->add(actionRow(presets->bodyW(), {
-            {"Profiles", [this]() { this->openOverlay(3); }},
-            {"Theme", [this]() { this->openOverlay(2); }}
-        }), 40.0f, 8.0f);
-        presets->add(actionRow(presets->bodyW(), {
-            {"Restore defaults", [this]() {
-                setAccent({0.0f, 0.898f, 1.0f, 1.0f});
-                applyInt("home.anim_speed", 250);
+        c2->add(protoButton("Save Current Macro", bw, 34.0f, BtnStyle::Primary, "axis_ic_plus.png",
+            []() {
+                axis::hacks::saveCurrentReplay(false);
+                postToast("Macro saved", kSuccess);
                 afterChange();
-                afterTheme();
-                this->showToast("Theme restored", kSuccess);
-            }}
-        }), 40.0f);
-        page.card(presets);
+            }), 34.0f, 0.0f);
+        grid.addHalf(c2);
     }
+
+    // Card 3 (span-2): Accuracy & Replay
+    if (auto* c3 = Card::create(grid.fullW(), "Accuracy & Replay", "axis_ic_shield.png", "Sync")) {
+        addToggle(c3, "Block Inputs", "replay.block_inputs", "Ignore touch input during replay");
+        addToggle(c3, "Allow Randomness", "replay.allow_randomness", "Allow physics RNG variance");
+        addToggle(c3, "Lock Physics Delta", "display.lock_delta", "Stabilize physics delta on Android");
+        addToggle(c3, "Auto-Save Macro", "replay.auto_save", "Save automatically when recording stops");
+        addToggle(c3, "Macro Status Label", "status.replay_state", "Show Bot state in HUD", false, false, false);
+        grid.addSpan2(c3);
+    }
+
+    grid.flush();
 }
 
-void MobileShell::buildControls(ShellPage& page) {
-    float w = page.w;
+// --- 5. COSMETIC ---
+void MobileShell::buildCosmetic(Column* col, float w) {
+    CardGrid grid(col, w);
 
-    auto* widgets = Card::create(w, "Widgets", "On screen");
-    if (widgets) {
-        addToggle(widgets, "StartPos Arrows", "level.startpos_switcher.classic_ui",
-                  "Touch arrows in game", false);
-        widgets->add(sliderRow(widgets->bodyW(), "Widget Scale",
-            "level.startpos_switcher.ui_scale", 0.5f, 1.5f, 2, "x", 1.0f), 48.0f);
-        addToggle(widgets, "Frame Stepper Button", "level.frame_stepper",
-                  "Adds the +1 frame button", false);
-        page.card(widgets);
-    }
-
-    auto* binds = Card::create(w, "Keybinds", "Axis");
-    if (binds) {
-        auto const& all = KeybindManager::get().getAllKeybinds();
-        if (all.empty()) {
-            binds->add(noteRow(binds->bodyW(),
-                "No keybinds yet. Bind one below, then press a key."), 26.0f);
-        } else {
-            int shown = 0;
-            for (auto const& [id, bound] : all) {
-                if (shown >= 6) break;
-                std::string label = bound.displayName.empty() ? id : bound.displayName;
-                std::string keyText = KeybindManager::keyToString(bound.key);
-                if (keyText.empty()) keyText = "None";
-
-                auto* row = cocos2d::CCNode::create();
-                row->setAnchorPoint({0.0f, 0.0f});
-                row->setContentSize({binds->bodyW(), 38.0f});
-
-                if (auto* nameLbl = lbl(label, FMed, 13.5f, kSoft, binds->bodyW() - 120.0f)) {
-                    nameLbl->setAnchorPoint({0.0f, 0.5f});
-                    nameLbl->setPosition({4.0f, 19.0f});
-                    row->addChild(nameLbl, 1);
-                }
-                if (auto* keyLbl = lbl(keyText, FMonoBold, 12.0f, accentCol(), 90.0f)) {
-                    keyLbl->setAnchorPoint({1.0f, 0.5f});
-                    keyLbl->setPosition({binds->bodyW() - 8.0f, 19.0f});
-                    row->addChild(keyLbl, 1);
-                }
-                std::string bindId = id;
-                auto* menu = CCMenu::create();
-                if (menu) {
-                    menu->setAnchorPoint({0.0f, 0.0f});
-                    menu->setContentSize({binds->bodyW(), 38.0f});
-                    auto* hit = cocos2d::CCNode::create();
-                    hit->setContentSize({binds->bodyW(), 38.0f});
-                    auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, bindId](CCObject*) {
-                        KeybindManager::get().removeKeybind(bindId);
-                        this->showToast("Keybind cleared", kWarning);
-                        this->rebuildContent(false, true);
-                    });
-                    if (item) {
-                        item->m_scaleMultiplier = 1.0f;
-                        item->setAnchorPoint({0.0f, 0.0f});
-                        item->setPosition({0.0f, 0.0f});
-                        menu->addChild(item);
-                    }
-                    row->addChild(menu, 3);
-                }
-                binds->add(row, 38.0f, 0.0f);
-                ++shown;
-            }
+    if (auto* c1 = Card::create(grid.halfW(), "World & Clarity", "axis_ic_sparkles.png", "Visuals")) {
+        addToggle(c1, "Layout Mode", "level.show_layout", "Hide decorations for clarity", true);
+        if (isDrawerOpen("level.show_layout")) {
+            float dw = c1->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            inner->add(protoButton("Layout Color Options", dw, 32.0f, BtnStyle::Primary, "axis_ic_settings.png",
+                []() { openHackOptionsPopup("level.show_layout", "Show Layout"); }), 32.0f);
+            if (auto* box = wrapDrawerBox(c1->bodyW(), inner)) c1->add(box, box->getContentSize().height, 2.0f);
         }
-
-        binds->add(actionRow(binds->bodyW(), {
-            {"Bind Noclip", [this]() {
-                auto& kb = KeybindManager::get();
-                kb.setBindMode(axis::core::BindMode::SetHack);
-                kb.handleHackClick("level.noclip", "Noclip");
-                this->showToast("Press a key on a connected keyboard", kWarning);
-            }},
-            {"Bind HUD", [this]() {
-                auto& kb = KeybindManager::get();
-                kb.setBindMode(axis::core::BindMode::SetHack);
-                kb.handleHackClick("status.hide", "Hide HUD");
-                this->showToast("Press a key on a connected keyboard", kWarning);
-            }}
-        }), 40.0f, 10.0f);
-        binds->add(noteRow(binds->bodyW(),
-            "Tap a row to remove its key. Android needs a Bluetooth or USB keyboard."), 30.0f);
-        page.card(binds);
+        addToggle(c1, "Hide Particles", "cosmetic.no_particles", "Remove particles for stable FPS");
+        addToggle(c1, "No Pulse", "cosmetic.no_pulse", "Disable audio object pulsing");
+        addToggle(c1, "No Glow", "cosmetic.no_glow", "Remove object glow");
+        addToggle(c1, "No Shaders", "cosmetic.no_shaders", "Disable camera shaders");
+        addToggle(c1, "Hide Attempts", "interface.hide_attempt", "Hide attempt text in level");
+        addToggle(c1, "Hide Pause Button", "cosmetic.hide_pause_button", "Hide in-game pause button", false, false, false);
+        grid.addHalf(c1);
     }
 
-    auto* hud = Card::create(w, "HUD", "Labels");
-    if (hud) {
-        addToggle(hud, "Hide All Labels", "status.hide",
-                  "Hides every HUD element", false);
-        addToggle(hud, "FPS Counter", "status.fps", nullptr, false);
-        addToggle(hud, "CPS Counter", "status.cps", nullptr, false);
-        addToggle(hud, "Best Run", "status.best_run", nullptr, false);
-        addToggle(hud, "Noclip Accuracy", "status.noclip_accuracy", nullptr, false);
-        addToggle(hud, "Macro Status", "status.replay_state", nullptr, false);
-        page.card(hud);
+    if (auto* c2 = Card::create(grid.halfW(), "Player & Trail", "axis_ic_eye.png", "Style")) {
+        addToggle(c2, "Solid Wave Trail", "cosmetic.solid_wave_trail", "Solid trail without blending");
+        addToggle(c2, "Wave Pulse Size", "cosmetic.wave_pulse_size", "Custom wave trail width", true);
+        if (isDrawerOpen("cosmetic.wave_pulse_size")) {
+            float dw = c2->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            inner->add(floatSliderRow(dw, "Pulse Size", "cosmetic.wave_pulse_size.mult",
+                0.0f, 5.0f, 0.1f, 1, "x", 2.1f), 52.0f);
+            if (auto* box = wrapDrawerBox(c2->bodyW(), inner)) c2->add(box, box->getContentSize().height, 2.0f);
+        }
+        addToggle(c2, "No Wave Trail", "cosmetic.no_wave_trail", "Remove wave trail");
+        addToggle(c2, "Trail Always On", "cosmetic.trail_always_on", "Keep player trail visible");
+        addToggle(c2, "Hide Player", "cosmetic.hide_player", "Make the player invisible");
+        addToggle(c2, "Accurate Percentage", "cosmetic.accurate_percentage", "Decimal level percentage", true);
+        if (isDrawerOpen("cosmetic.accurate_percentage")) {
+            float dw = c2->bodyW() - 26.0f;
+            auto* inner = Column::create(dw, 4.0f);
+            inner->add(intSliderRow(dw, "Decimals", "cosmetic.accurate_percentage.decimals", 0, 6, 1, "", 2), 52.0f);
+            if (auto* box = wrapDrawerBox(c2->bodyW(), inner)) c2->add(box, box->getContentSize().height, 2.0f);
+        }
+        addToggle(c2, "No Death Effect", "cosmetic.no_death_effect", "Skip death animation");
+        addToggle(c2, "No Camera Zoom", "cosmetic.no_camera_zoom", "Disable zoom triggers");
+        addToggle(c2, "No Shake", "cosmetic.no_shake", "Disable screen shake", false, false, false);
+        grid.addHalf(c2);
     }
+
+    grid.flush();
 }
+
+// --- 6. CREATOR ---
+void MobileShell::buildCreator(Column* col, float w) {
+    CardGrid grid(col, w);
+
+    if (auto* c1 = Card::create(grid.halfW(), "Editor Bypasses", "axis_ic_wrench.png", "Unlocks")) {
+        addToggle(c1, "Copy Hack", "creator.copy_hack", "Copy online levels without password");
+        addToggle(c1, "Verify Bypass", "creator.verify_hack", "Publish levels without verifying");
+        addToggle(c1, "Level Edit", "creator.level_edit", "Edit any online level");
+        addToggle(c1, "Custom Object Bypass", "creator.custom_object_bypass", "Remove custom object limit");
+        addToggle(c1, "Default Song Bypass", "creator.default_song_bypass", "Allow default songs", false, false, false);
+        grid.addHalf(c1);
+    }
+
+    if (auto* c2 = Card::create(grid.halfW(), "Editor Workspace", "axis_ic_sliders_horizontal.png", "Tools")) {
+        addToggle(c2, "Smooth Editor Trail", "creator.smooth_editor_trail", "Smooth playtest trail in editor");
+        addToggle(c2, "Free Scroll", "creator.free_scroll", "Scroll past editor canvas limits");
+        addToggle(c2, "Hide Editor Grid", "creator.hide_grid", "Hide grid lines in editor");
+        addToggle(c2, "Hide Editor UI", "creator.hide_ui", "Hide editor interface");
+        addToggle(c2, "Toolbox Bypass", "creator.toolbox_button_bypass", "Unlock toolbox limits", false, false, false);
+        grid.addHalf(c2);
+    }
+
+    grid.flush();
+}
+
+// --- 7. BYPASS ---
+void MobileShell::buildBypass(Column* col, float w) {
+    CardGrid grid(col, w);
+
+    if (auto* c1 = Card::create(grid.halfW(), "Client Unlocks", "axis_ic_shield_check.png", "Content")) {
+        addToggle(c1, "Unlock All Icons", "bypass.unlock_icons", "Unlock all icons, trails and colors");
+        addToggle(c1, "Unlock All Levels", "bypass.main_levels", "Unlock all official main levels");
+        addToggle(c1, "Music Unlocker", "bypass.music_unlocker", "Unlock custom song slots");
+        addToggle(c1, "Unlock Shops", "bypass.unlock_shops", "Unlock all in-game shops");
+        addToggle(c1, "Unlock Vaults", "bypass.unlock_vaults", "Unlock all secret vaults", false, false, false);
+        grid.addHalf(c1);
+    }
+
+    if (auto* c2 = Card::create(grid.halfW(), "Limits & Protection", "axis_ic_shield.png", "Limits")) {
+        addToggle(c2, "Slider Limit Bypass", "bypass.slider_limit", "Allow values past slider limits");
+        addToggle(c2, "Text Length Bypass", "bypass.text_length", "Bypass text input length limits");
+        addToggle(c2, "Anticheat Bypass", "bypass.anti_kick", "Prevent automatic local kicks");
+        addToggle(c2, "Challenge Bypass", "bypass.challenge", "Unlock Vault Challenge level");
+        addToggle(c2, "Keymaster Bypass", "bypass.keymaster", "Unlock Keymaster doors", false, false, false);
+        grid.addHalf(c2);
+    }
+
+    grid.flush();
+}
+
+// --- 8. INTERFACE ---
+void MobileShell::buildInterface(Column* col, float w) {
+    CardGrid grid(col, w);
+
+    // Card 1: Theme & Appearance
+    if (auto* c1 = Card::create(grid.halfW(), "Theme & Appearance", "axis_ic_sliders_horizontal.png", "Live")) {
+        c1->add(accentSwatchRow(c1->bodyW(), "Accent Color"), 36.0f, 4.0f);
+        auto opSlider = makeSliderBlock(c1->bodyW(), "Panel Opacity", 0.72f, 1.00f, 0.01f,
+            panelOpacityF(), 0.98f,
+            [](float v) { return fmt::format("{:.0f}%", v * 100.0f); },
+            [this](float v) {
+                applyFloat("home.theme.panel_opacity", v);
+                this->rebuildWindowBg();
+                this->buildRail();
+                this->buildTelemetry();
+            });
+        c1->add(opSlider.node, 52.0f, 2.0f);
+        c1->add(intSliderRow(c1->bodyW(), "Corner Radius", "home.theme.corner_radius",
+            4, 20, 1, "px", 12, [this](int) {
+                this->refreshChrome();
+            }), 52.0f, 2.0f);
+        auto animSlider = makeSliderBlock(c1->bodyW(), "Animation Speed", 0.25f, 2.00f, 0.05f,
+            animSpeedX(), 1.00f,
+            [](float v) { return fmt::format("{:.2f}x", v); },
+            [](float v) { setAnimSpeedX(v); });
+        c1->add(animSlider.node, 52.0f, 6.0f);
+        c1->add(protoButton("Replay Tab Animation", c1->bodyW(), 34.0f, BtnStyle::Primary, "axis_ic_play.png",
+            [this]() { this->rebuildContent(true, false); }), 34.0f, 0.0f);
+        grid.addHalf(c1);
+    }
+
+    // Card 2: Floating Button (FAB)
+    if (auto* c2 = Card::create(grid.halfW(), "Floating Button (FAB)", "axis_ic_gamepad_2.png", "Android")) {
+        auto sizeSlider = makeSliderBlock(c2->bodyW(), "FAB Size", 40.0f, 68.0f, 2.0f,
+            Config::get().getFloat("home.floating_button.size", 52.0f), 52.0f,
+            [](float v) { return fmt::format("{:.0f}px", v); },
+            [](float v) { applyFloat("home.floating_button.size", v); });
+        c2->add(sizeSlider.node, 52.0f, 2.0f);
+
+        auto opSlider = makeSliderBlock(c2->bodyW(), "Idle Opacity", 0.25f, 1.00f, 0.05f,
+            Config::get().getFloat("home.floating_button.idle_opacity", 0.55f), 0.55f,
+            [](float v) { return fmt::format("{:.0f}%", v * 100.0f); },
+            [](float v) { applyFloat("home.floating_button.idle_opacity", v); });
+        c2->add(opSlider.node, 52.0f, 2.0f);
+
+        addToggle(c2, "Show Floating Button", "home.floating_button", "Draggable Axis FAB overlay");
+        addToggle(c2, "Snap to Edge", "home.floating_button.snap_to_edge", "Magnetic snap to left/right edge");
+        addToggle(c2, "Lock FAB Position", "home.floating_button.allow_drag", "Prevent accidental FAB dragging", false, true);
+        addToggle(c2, "Show in Gameplay", "home.floating_button.show_in_level", "Keep FAB visible in levels", false, false, false);
+        grid.addHalf(c2);
+    }
+
+    grid.flush();
+}
+
+// --- 9. TOUCH & CONTROLS ---
+void MobileShell::buildControls(Column* col, float w) {
+    CardGrid grid(col, w);
+
+    // Card 1: On-Screen Touch Widgets
+    if (auto* c1 = Card::create(grid.halfW(), "On-Screen Touch Widgets", "axis_ic_gamepad_2.png", "Overlay")) {
+        addToggle(c1, "Floating StartPos Arrows (< >)", "level.startpos_switcher.classic_ui",
+                  "Cycle StartPos with a tap on screen");
+        addToggle(c1, "Floating Frame Stepper Button", "level.frame_stepper.floating_btn",
+                  "Step +1 frame from floating button");
+        addToggle(c1, "Floating Quick Bot Pill", "replay.floating_pill",
+                  "Start/stop Bot directly in gameplay");
+        auto wOp = makeSliderBlock(c1->bodyW(), "Widget Opacity", 0.30f, 1.00f, 0.05f,
+            Config::get().getFloat("home.widgets.opacity", 0.88f), 0.88f,
+            [](float v) { return fmt::format("{:.0f}%", v * 100.0f); },
+            [](float v) { applyFloat("home.widgets.opacity", v); });
+        c1->add(wOp.node, 52.0f, 6.0f);
+        c1->add(protoButton("Close Menu & Test Widgets", c1->bodyW(), 34.0f, BtnStyle::Primary, "axis_ic_eye.png",
+            [this]() { this->closeNow(); }), 34.0f, 0.0f);
+        grid.addHalf(c1);
+    }
+
+    // Card 2: External Keyboard / Controller
+    if (auto* c2 = Card::create(grid.halfW(), "External Keyboard / Controller", "axis_ic_cpu.png", "BT / USB")) {
+        struct QuickBind { char const* id; char const* label; };
+        static QuickBind const kDefaults[] = {
+            {"level.noclip", "Noclip"},
+            {"speedhack.enabled", "Speedhack"},
+            {"level.show_hitboxes", "Show Hitboxes"},
+            {"level.frame_stepper", "Frame Stepper"},
+            {"status.hide", "Hide HUD"}
+        };
+
+        auto& kb = KeybindManager::get();
+        float bw = c2->bodyW();
+        for (size_t i = 0; i < std::size(kDefaults); ++i) {
+            auto const& b = kDefaults[i];
+            auto code = kb.getKeybindForHack(b.id);
+            std::string keyTxt = (code != cocos2d::KEY_None) ? KeybindManager::keyToString(code) : "";
+            bool unbound = keyTxt.empty();
+
+            auto* row = cocos2d::CCNode::create();
+            row->setAnchorPoint({0.0f, 0.0f});
+            row->setContentSize({bw, 42.0f});
+
+            if (auto* l = lbl(b.label, FSemi, 12.0f, kText, bw - 104.0f)) {
+                l->setAnchorPoint({0.0f, 0.5f});
+                l->setPosition({2.0f, 21.0f});
+                row->addChild(l, 2);
+            }
+
+            constexpr float pillW = 86.0f;
+            constexpr float pillH = 30.0f;
+            auto* pill = roundBox(pillW, pillH, 8.0f, kBgDrawer, 255,
+                                  unbound ? kBorder : cocos2d::ccColor3B{53, 53, 68}, 255, 1.0f);
+            if (pill) {
+                if (auto* kl = lbl(unbound ? "Unbound" : keyTxt, FMonoBold, 10.5f,
+                                   unbound ? kTextMuted : kText, pillW - 10.0f)) {
+                    kl->setAnchorPoint({0.5f, 0.5f});
+                    kl->setPosition({pillW * 0.5f, pillH * 0.5f});
+                    pill->addChild(kl, 2);
+                }
+                auto* m = CCMenu::create();
+                if (m) {
+                    m->setAnchorPoint({0.0f, 0.0f});
+                    m->setContentSize({bw, 42.0f});
+                    std::string id = b.id;
+                    std::string name = b.label;
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(pill, [this, id, name, unbound](CCObject*) {
+                        auto& km = KeybindManager::get();
+                        if (!unbound) {
+                            km.removeKeybind(id);
+                            this->showToast(fmt::format("{} bind cleared", name), kWarning);
+                            this->rebuildContent(false, true);
+                        } else {
+                            km.setBindMode(axis::core::BindMode::SetHack);
+                            km.handleHackClick(id, name);
+                            this->showToast(fmt::format("Press a key for {}", name), accentCol());
+                        }
+                    })) {
+                        it->m_scaleMultiplier = 0.95f;
+                        it->setPosition({bw - pillW * 0.5f - 2.0f, 21.0f});
+                        m->addChild(it);
+                    }
+                    row->addChild(m, 3);
+                }
+            }
+            if (i + 1 < std::size(kDefaults)) hairline(row, 2.0f, 0.0f, bw - 4.0f, 12);
+            c2->add(row, 42.0f, 0.0f);
+        }
+        grid.addHalf(c2);
+    }
+
+    // Card 3 (span-2): Status HUD Labels
+    if (auto* c3 = Card::create(grid.fullW(), "Status HUD Labels", "axis_ic_monitor.png", "HUD")) {
+        addToggle(c3, "Hide All Labels", "status.hide", "Hide every HUD element");
+        addToggle(c3, "FPS Counter", "status.fps", "Live frames per second");
+        addToggle(c3, "CPS Counter", "status.cps", "Clicks per second");
+        addToggle(c3, "Best Run", "status.best_run", "Session best percentage");
+        addToggle(c3, "Noclip Accuracy", "status.noclip_accuracy", "Noclip survival percentage");
+        addToggle(c3, "Noclip Deaths", "status.noclip_deaths", "Noclip hit count", false, false, false);
+        grid.addSpan2(c3);
+    }
+
+    grid.flush();
+}
+
 // ============================================================================
-// Overlays (search / theme / profiles / active modules)
+// Top-Center Floating Toasts (.toast-stack)
+// ============================================================================
+void MobileShell::showToast(std::string const& text, cocos2d::ccColor3B col) {
+    if (!m_stageRoot) return;
+    if (m_toast) {
+        m_toast->removeFromParent();
+        m_toast = nullptr;
+    }
+
+    auto* toast = cocos2d::CCNode::create();
+    if (!toast) return;
+    toast->setAnchorPoint({0.5f, 0.5f});
+
+    auto* label = lbl(text, FSemi, 11.5f, kText, 440.0f);
+    float tw = label ? label->getContentSize().width * label->getScaleX() : 100.0f;
+    float boxW = tw + 42.0f;
+    float boxH = 30.0f;
+    toast->setContentSize({boxW, boxH});
+
+    if (auto* bg = roundBox(boxW, boxH, boxH * 0.5f, kBgToast, 248, {53, 53, 69}, 255, 1.0f)) {
+        bg->setPosition({0.0f, 0.0f});
+        toast->addChild(bg, 0);
+    }
+    if (auto* dot = disc(7.0f, col)) {
+        dot->setPosition({14.0f, (boxH - 7.0f) * 0.5f});
+        toast->addChild(dot, 2);
+    }
+    if (label) {
+        label->setAnchorPoint({0.0f, 0.5f});
+        label->setPosition({27.0f, boxH * 0.5f});
+        toast->addChild(label, 2);
+    }
+
+    float targetY = kDesignH - 27.0f;
+    toast->setPosition({kDesignW * 0.5f, targetY + 14.0f});
+    toast->setScale(0.92f);
+    m_stageRoot->addChild(toast, 90);
+    m_toast = toast;
+
+    float m = animMult();
+    toast->runAction(cocos2d::CCSpawn::create(
+        cocos2d::CCEaseBackOut::create(cocos2d::CCMoveTo::create(0.24f * m, {kDesignW * 0.5f, targetY})),
+        cocos2d::CCEaseBackOut::create(cocos2d::CCScaleTo::create(0.24f * m, 1.0f)),
+        nullptr));
+    toast->runAction(cocos2d::CCSequence::create(
+        cocos2d::CCDelayTime::create(2.1f * m),
+        cocos2d::CCEaseIn::create(cocos2d::CCMoveBy::create(0.18f * m, {0.0f, 12.0f}), 1.6f),
+        cocos2d::CCCallFuncN::create(this, callfuncN_selector(MobileShell::toastFinished)),
+        nullptr));
+}
+
+void MobileShell::toastFinished(cocos2d::CCNode* sender) {
+    if (!sender) return;
+    if (m_toast == sender) m_toast = nullptr;
+    sender->removeFromParent();
+}
+
+// ============================================================================
+// Directional Slide-Over Sheets (1=Search Top, 2=Theme Right, 3=Profiles Right,
+// 4=Active Modules Left)
 // ============================================================================
 namespace {
 
@@ -2659,62 +3754,8 @@ void placeColumn(CCNode* body, Column* col) {
 
 } // anonymous namespace
 
-void MobileShell::showToast(std::string const& text, cocos2d::ccColor3B col) {
-    if (!m_root) return;
-    if (m_toast) {
-        m_toast->removeFromParent();
-        m_toast = nullptr;
-    }
-
-    auto* toast = cocos2d::CCNode::create();
-    if (!toast) return;
-    toast->setAnchorPoint({0.0f, 0.0f});
-
-    auto* label = lbl(text, FMed, 12.5f, kText, 460.0f);
-    float textW = label ? label->getContentSize().width * label->getScaleX() : 120.0f;
-    float boxW = textW + 44.0f;
-    float boxH = 32.0f;
-
-    toast->setContentSize({boxW, boxH});
-    if (auto* bg = roundBox(boxW, boxH, 16.0f, blend(kCard, col, 0.18f), 245)) {
-        bg->setPosition({0.0f, 0.0f});
-        toast->addChild(bg, 0);
-    }
-    if (auto* dot = disc(8.0f, col)) {
-        dot->setPosition({14.0f, 12.0f});
-        toast->addChild(dot, 1);
-    }
-    if (label) {
-        label->setAnchorPoint({0.0f, 0.5f});
-        label->setPosition({28.0f, boxH * 0.5f});
-        toast->addChild(label, 1);
-    }
-
-    toast->setPosition({(kDesignW - boxW) * 0.5f, 40.0f});
-    toast->setScale(0.92f);
-    m_root->addChild(toast, 80);
-    m_toast = toast;
-
-    // CCNode is not an RGBA protocol: the toast pops in and lifts away instead.
-    float a = animScale();
-    toast->runAction(cocos2d::CCEaseBackOut::create(
-        cocos2d::CCScaleTo::create(0.16f * a, 1.0f)));
-    toast->runAction(cocos2d::CCSequence::create(
-        cocos2d::CCDelayTime::create(1.1f * a),
-        cocos2d::CCEaseIn::create(
-            cocos2d::CCMoveBy::create(0.16f * a, {0.0f, 10.0f}), 1.6f),
-        cocos2d::CCCallFuncN::create(this, callfuncN_selector(MobileShell::toastFinished)),
-        nullptr));
-}
-
-void MobileShell::toastFinished(cocos2d::CCNode* sender) {
-    if (!sender) return;
-    if (m_toast == sender) m_toast = nullptr;
-    sender->removeFromParent();
-}
-
-void MobileShell::closeOverlay() {
-    m_overlayKind = 0;
+void MobileShell::closeSheet() {
+    m_sheetKind = 0;
     bool refreshPage = m_contentDirty && !m_closing;
     m_contentDirty = false;
     if (auto input = m_searchInput.lock()) {
@@ -2724,163 +3765,262 @@ void MobileShell::closeOverlay() {
     }
     m_searchInput = {};
     m_searchScroll = {};
-    if (m_overlay) {
-        auto* overlay = m_overlay;
-        m_overlay = nullptr;
-        disableSubtree(overlay);
-        overlay->setVisible(false);
-        geode::WeakRef<cocos2d::CCNode> ref(overlay);
+    m_searchFiltersHost = {};
+    if (m_sheetRoot) {
+        auto* old = m_sheetRoot;
+        m_sheetRoot = nullptr;
+        disableSubtree(old);
+        old->setVisible(false);
+        geode::WeakRef<cocos2d::CCNode> ref(old);
         geode::Loader::get()->queueInMainThread([ref]() {
             if (auto node = ref.lock()) node->removeFromParent();
         });
     }
+    refreshTopbarStates();
     if (refreshPage) rebuildContent(false, true);
 }
 
-void MobileShell::openOverlay(int kind) {
-    closeOverlay();
-    m_overlayKind = kind;
+void MobileShell::openSheet(int kind) {
+    closeSheet();
+    m_sheetKind = kind;
+    refreshTopbarStates();
 
-    m_overlay = cocos2d::CCNode::create();
-    if (!m_overlay) return;
-    m_overlay->setAnchorPoint({0.0f, 0.0f});
-    m_overlay->setContentSize({kDesignW, kDesignH});
-    m_overlay->setPosition({0.0f, 0.0f});
-    m_root->addChild(m_overlay, 60);
+    m_sheetRoot = cocos2d::CCNode::create();
+    if (!m_sheetRoot) return;
+    m_sheetRoot->setAnchorPoint({0.0f, 0.0f});
+    m_sheetRoot->setContentSize({kDesignW, kDesignH});
+    m_sheetRoot->setPosition({0.0f, 0.0f});
+    m_stageRoot->addChild(m_sheetRoot, 60);
 
-    auto* dim = cocos2d::CCLayerColor::create({3, 3, 5, 190}, kDesignW, kDesignH);
-    if (dim) {
+    // Sheet Backdrop (rgba(5, 5, 8, 0.65))
+    if (auto* dim = cocos2d::CCLayerColor::create({5, 5, 8, 166}, kDesignW, kDesignH)) {
         dim->setAnchorPoint({0.0f, 0.0f});
         dim->setPosition({0.0f, 0.0f});
-        m_overlay->addChild(dim, 0);
+        m_sheetRoot->addChild(dim, 0);
     }
 
     auto* dimMenu = CCMenu::create();
     if (dimMenu) {
         dimMenu->setAnchorPoint({0.0f, 0.0f});
-        dimMenu->setPosition({0.0f, 0.0f});
         dimMenu->setContentSize({kDesignW, kDesignH});
-        m_overlay->addChild(dimMenu, 1);
+        m_sheetRoot->addChild(dimMenu, 1);
     }
 
-    float panelW = std::min(620.0f, kDesignW - 40.0f);
-    float panelH = std::min(376.0f, kDesignH - 40.0f);
-    float panelX = (kDesignW - panelW) * 0.5f;
-    float panelY = (kDesignH - panelH) * 0.5f;
+    // Exact directional geometry matching prototype CSS (.sheet-top / .sheet-right / .sheet-left)
+    float panelW = 300.0f;
+    float panelH = kDesignH - 20.0f;
+    float panelX = 0.0f;
+    float panelY = 10.0f;
+    cocos2d::CCPoint slideFrom{0.0f, 0.0f};
 
-    auto* panel = roundBox(panelW, panelH, 16.0f, kSheet, 255);
-    if (!panel) return;
-    panel->setPosition({panelX, panelY});
-    m_overlay->addChild(panel, 2);
+    if (kind == 1) { // Top Slide-Down Search Sheet
+        panelW = 560.0f;
+        panelH = 340.0f;
+        panelX = (kDesignW - panelW) * 0.5f;
+        panelY = kDesignH - 10.0f - panelH;
+        slideFrom = cocos2d::CCPoint{panelX, panelY + 24.0f};
+    } else if (kind == 2 || kind == 3) { // Right Slide-In Theme / Profiles
+        panelW = 300.0f;
+        panelH = kDesignH - 20.0f;
+        panelX = kDesignW - 10.0f - panelW;
+        panelY = 10.0f;
+        slideFrom = cocos2d::CCPoint{panelX + 180.0f, panelY};
+    } else { // Left Slide-In Active Modules
+        panelW = 295.0f;
+        panelH = kDesignH - 20.0f;
+        panelX = 10.0f;
+        panelY = 10.0f;
+        slideFrom = cocos2d::CCPoint{panelX - 180.0f, panelY};
+    }
 
-    auto addDismissZone = [&](float zx, float zy, float zw, float zh) {
+    // Tap-outside backdrop dismiss zones
+    auto addDismiss = [&](float zx, float zy, float zw, float zh) {
         if (zw <= 0.5f || zh <= 0.5f || !dimMenu) return;
         auto* hit = cocos2d::CCNode::create();
         hit->setContentSize({zw, zh});
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
-            this->closeOverlay();
-        });
-        if (!item) return;
-        item->m_scaleMultiplier = 1.0f;
-        item->setAnchorPoint({0.0f, 0.0f});
-        item->setPosition({zx, zy});
-        dimMenu->addChild(item);
-    };
-    addDismissZone(0.0f, 0.0f, kDesignW, panelY);
-    addDismissZone(0.0f, panelY + panelH, kDesignW, kDesignH - panelY - panelH);
-    addDismissZone(0.0f, panelY, panelX, panelH);
-    addDismissZone(panelX + panelW, panelY, kDesignW - panelX - panelW, panelH);
-
-    char const* title = kind == 1 ? "Search" : kind == 2 ? "Theme" : kind == 3 ? "Profiles" : "Active Modules";
-    char const* hint = kind == 1 ? "Tap a row to toggle, arrow to jump to its page"
-                   : kind == 2 ? "Applies live to the whole menu"
-                   : kind == 3 ? "Replaces the current module set"
-                   : "Everything currently enabled";
-
-    if (auto* titleLbl = lbl(title, FSemi, 19.0f, kText, panelW - 90.0f)) {
-        titleLbl->setAnchorPoint({0.0f, 0.5f});
-        titleLbl->setPosition({kCardPad + 2.0f, panelH - 28.0f});
-        panel->addChild(titleLbl, 3);
-    }
-    if (auto* hintLbl = lbl(hint, FReg, 11.5f, kMuted, panelW - 110.0f)) {
-        hintLbl->setAnchorPoint({0.0f, 0.5f});
-        hintLbl->setPosition({kCardPad + 2.0f, panelH - 46.0f});
-        panel->addChild(hintLbl, 3);
-    }
-
-    auto* closeMenu = CCMenu::create();
-    if (closeMenu) {
-        closeMenu->setAnchorPoint({0.0f, 0.0f});
-        closeMenu->setPosition({0.0f, 0.0f});
-        closeMenu->setContentSize({panelW, panelH});
-        auto* closeBox = roundBox(28.0f, 28.0f, 14.0f, {30, 32, 42});
-        if (closeBox) {
-            if (auto* x = icon("axis_ic_x.png", 12.0f, kSoft)) {
-                x->setPosition({14.0f, 14.0f});
-                closeBox->addChild(x, 1);
-            }
-            auto* item = CCMenuItemExt::createSpriteExtra(closeBox, [this](CCObject*) {
-                this->closeOverlay();
-            });
-            if (item) {
-                item->m_scaleMultiplier = 0.94f;
-                item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({panelW - kCardPad - 28.0f, panelH - 44.0f});
-                closeMenu->addChild(item);
-            }
+        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+            this->closeSheet();
+        })) {
+            item->m_scaleMultiplier = 1.0f;
+            item->setAnchorPoint({0.0f, 0.0f});
+            item->setPosition({zx, zy});
+            dimMenu->addChild(item);
         }
-        panel->addChild(closeMenu, 4);
-    }
+    };
+    addDismiss(0.0f, 0.0f, kDesignW, panelY);
+    addDismiss(0.0f, panelY + panelH, kDesignW, kDesignH - panelY - panelH);
+    addDismiss(0.0f, panelY, panelX, panelH);
+    addDismiss(panelX + panelW, panelY, kDesignW - panelX - panelW, panelH);
 
-    hairline(panel, kCardPad, panelH - 60.0f, panelW - kCardPad * 2.0f, 24);
+    auto* sheet = roundBox(panelW, panelH, 14.0f, kBgSheet, 255, kBorderHi, 255, 1.0f);
+    if (!sheet) return;
+    sheet->setPosition(slideFrom);
+    m_sheetRoot->addChild(sheet, 2);
 
-    bool search = (kind == 1);
-    float bodyTop = search ? 108.0f : 78.0f;
-    float bodyW = panelW - kCardPad * 2.0f;
-    float bodyH = std::max(40.0f, panelH - bodyTop - 14.0f);
+    // Spring slide-in animation
+    sheet->runAction(cocos2d::CCEaseBackOut::create(
+        cocos2d::CCMoveTo::create(0.24f * animMult(), {panelX, panelY})));
 
-    if (search) {
-        auto* input = TextInput::create(bodyW - 4.0f, "Search modules...");
+    if (kind == 1) {
+        // Search Sheet Header: search icon + input + close X + filter chips
+        if (auto* sIc = icon("axis_ic_search.png", 15.0f, accentCol())) {
+            sIc->setPosition({22.0f, panelH - 25.0f});
+            sheet->addChild(sIc, 3);
+        }
+        auto* input = TextInput::create(panelW - 88.0f, "Search module or category...");
         if (input) {
-            input->setPosition({panelW * 0.5f, panelH - 80.0f});
+            input->setPosition({36.0f + (panelW - 88.0f) * 0.5f, panelH - 25.0f});
             input->setString(m_query);
-            panel->addChild(input, 3);
+            sheet->addChild(input, 3);
             m_searchInput = geode::WeakRef<TextInput>(input);
             input->setCallback([this](std::string const& text) {
                 m_query = text;
-                this->refreshSearch();
+                this->refreshSearchResults();
             });
         }
+        if (auto* cm = CCMenu::create()) {
+            cm->setAnchorPoint({0.0f, 0.0f});
+            cm->setContentSize({panelW, panelH});
+            if (auto* xb = roundBox(28.0f, 28.0f, 8.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
+                if (auto* xIc = icon("axis_ic_x.png", 13.0f, kTextDim)) {
+                    xIc->setPosition({14.0f, 14.0f});
+                    xb->addChild(xIc, 2);
+                }
+                if (auto* it = CCMenuItemExt::createSpriteExtra(xb, [this](CCObject*) {
+                    this->closeSheet();
+                })) {
+                    it->m_scaleMultiplier = 0.92f;
+                    it->setPosition({panelW - 24.0f, panelH - 25.0f});
+                    cm->addChild(it);
+                }
+            }
+            sheet->addChild(cm, 4);
+        }
+        hairline(sheet, 0.0f, panelH - 48.0f, panelW, 255, kBorder);
+
+        // Filter Chips row
+        auto* filtersHost = cocos2d::CCNode::create();
+        filtersHost->setAnchorPoint({0.0f, 0.0f});
+        filtersHost->setContentSize({panelW - 24.0f, 34.0f});
+        filtersHost->setPosition({12.0f, panelH - 86.0f});
+        sheet->addChild(filtersHost, 3);
+        m_searchFiltersHost = geode::WeakRef<CCNode>(filtersHost);
+        refreshSearchFilters();
+
+        hairline(sheet, 0.0f, panelH - 90.0f, panelW, 18);
+
+        float bodyW = panelW - 16.0f;
+        float bodyH = panelH - 102.0f;
+        auto* scroll = ScrollLayer::create({bodyW, bodyH});
+        if (scroll) {
+            scroll->setAnchorPoint({0.0f, 0.0f});
+            scroll->setStealingTouches(true);
+            scroll->setCancelTouchLimit(8.0f);
+            scroll->setPosition({8.0f, 8.0f});
+            sheet->addChild(scroll, 2);
+            m_searchScroll = geode::WeakRef<ScrollLayer>(scroll);
+            fillSearch(scroll->m_contentLayer, bodyW);
+            scroll->scrollToTop();
+        }
+        return;
     }
 
+    // Standard Sheet Header (46px): title + 28x28 close button + border
+    char const* title = (kind == 2) ? "Quick Theme" : (kind == 3 ? "Profiles" : "Active Modules");
+    if (auto* tLbl = lbl(title, FBold, 13.0f, kText, panelW - 60.0f)) {
+        tLbl->setAnchorPoint({0.0f, 0.5f});
+        tLbl->setPosition({14.0f, panelH - 23.0f});
+        sheet->addChild(tLbl, 3);
+    }
+    if (auto* cm = CCMenu::create()) {
+        cm->setAnchorPoint({0.0f, 0.0f});
+        cm->setContentSize({panelW, panelH});
+        if (auto* xb = roundBox(28.0f, 28.0f, 8.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
+            if (auto* xIc = icon("axis_ic_x.png", 13.0f, kTextDim)) {
+                xIc->setPosition({14.0f, 14.0f});
+                xb->addChild(xIc, 2);
+            }
+            if (auto* it = CCMenuItemExt::createSpriteExtra(xb, [this](CCObject*) {
+                this->closeSheet();
+            })) {
+                it->m_scaleMultiplier = 0.92f;
+                it->setPosition({panelW - 26.0f, panelH - 23.0f});
+                cm->addChild(it);
+            }
+        }
+        sheet->addChild(cm, 4);
+    }
+    hairline(sheet, 0.0f, panelH - 46.0f, panelW, 255, kBorder);
+
+    float bodyW = panelW - 28.0f;
+    float bodyH = panelH - 68.0f;
     auto* scroll = ScrollLayer::create({bodyW, bodyH});
     if (!scroll) return;
     scroll->setAnchorPoint({0.0f, 0.0f});
     scroll->setStealingTouches(true);
     scroll->setCancelTouchLimit(8.0f);
-    scroll->setPosition({kCardPad, 14.0f});
-    panel->addChild(scroll, 2);
+    scroll->setPosition({14.0f, 12.0f});
+    sheet->addChild(scroll, 2);
 
-    if (search) {
-        m_searchScroll = geode::WeakRef<ScrollLayer>(scroll);
-        fillSearch(scroll->m_contentLayer, bodyW);
-    } else if (kind == 2) {
-        fillTheme(scroll->m_contentLayer, bodyW);
-    } else if (kind == 3) {
-        fillProfiles(scroll->m_contentLayer, bodyW);
-    } else {
-        fillActive(scroll->m_contentLayer, bodyW);
-    }
+    if (kind == 2) fillTheme(scroll->m_contentLayer, bodyW);
+    else if (kind == 3) fillProfiles(scroll->m_contentLayer, bodyW);
+    else fillActive(scroll->m_contentLayer, bodyW);
     scroll->scrollToTop();
 }
 
-void MobileShell::refreshSearch() {
+void MobileShell::refreshSearchFilters() {
+    auto host = m_searchFiltersHost.lock();
+    if (!host) return;
+    disableSubtree(host);
+    host->removeAllChildren();
+
+    struct FilterChip { int id; char const* label; };
+    static FilterChip const kFilters[] = {
+        {0, "All"}, {1, "Active"}, {2, "Gameplay"}, {3, "Speed"}, {4, "Bot"}, {5, "Cosmetic"}, {6, "Creator"}, {7, "Bypass"}
+    };
+    auto acc = accentCol();
+    auto* menu = CCMenu::create();
+    if (!menu) return;
+    menu->setAnchorPoint({0.0f, 0.0f});
+    menu->setContentSize(host->getContentSize());
+    host->addChild(menu, 2);
+
+    float x = 0.0f;
+    for (auto const& f : kFilters) {
+        bool active = (m_searchFilter == f.id);
+        auto* l = lbl(f.label, FSemi, 10.5f, active ? acc : kTextDim);
+        float lw = l ? l->getContentSize().width * l->getScaleX() : 28.0f;
+        float cw = lw + 18.0f;
+        auto* box = roundBox(cw, 26.0f, 13.0f,
+            active ? blend(kBgCard, acc, 0.16f) : kBgCard, 255,
+            active ? blend(kBgCard, acc, 0.48f) : kBorder, 255, 1.0f);
+        if (box && l) {
+            l->setAnchorPoint({0.5f, 0.5f});
+            l->setPosition({cw * 0.5f, 13.0f});
+            box->addChild(l, 2);
+        }
+        int fid = f.id;
+        if (box) {
+            if (auto* it = CCMenuItemExt::createSpriteExtra(box, [this, fid](CCObject*) {
+                this->m_searchFilter = fid;
+                this->refreshSearchFilters();
+                this->refreshSearchResults();
+            })) {
+                it->m_scaleMultiplier = 0.95f;
+                it->setAnchorPoint({0.0f, 0.5f});
+                it->setPosition({x, 17.0f});
+                menu->addChild(it);
+            }
+        }
+        x += cw + 6.0f;
+    }
+}
+
+void MobileShell::refreshSearchResults() {
     auto scroll = m_searchScroll.lock();
-    if (!scroll) return;
-    auto* body = scroll->m_contentLayer;
-    if (!body) return;
-    body->setContentSize(scroll->getContentSize());
-    fillSearch(body, scroll->getContentSize().width);
+    if (!scroll || !scroll->m_contentLayer) return;
+    scroll->m_contentLayer->setContentSize(scroll->getContentSize());
+    fillSearch(scroll->m_contentLayer, scroll->getContentSize().width);
     scroll->scrollToTop();
 }
 
@@ -2889,86 +4029,117 @@ void MobileShell::fillSearch(CCNode* body, float w) {
     disableSubtree(body);
     body->removeAllChildren();
 
-    auto* col = Column::create(w, 2.0f);
+    auto* col = Column::create(w, 3.0f);
     if (!col) return;
+    auto acc = accentCol();
+    auto const& secs = sections();
 
     int shown = 0;
     for (auto const& entry : catalog()) {
-        if (shown >= 18) break;
-        std::string hay = fmt::format("{} {} {}", entry.label, entry.desc, entry.key);
+        if (shown >= 22) break;
+        bool isOn = Config::get().getBool(entry.key, false);
+        if (m_searchFilter == 1 && !isOn) continue;
+        if (m_searchFilter >= 2) {
+            int wantSec = m_searchFilter - 1; // 2->1(Gameplay)..7->6(Bypass)
+            if (entry.section != wantSec) continue;
+        }
+        char const* secName = (entry.section >= 0 && entry.section < static_cast<int>(secs.size()))
+            ? secs[entry.section].id : "home";
+        std::string hay = fmt::format("{} {} {} {}", entry.label, entry.desc, secName, entry.key);
         if (!fuzzyMatch(m_query, hay)) continue;
 
+        constexpr float rH = 44.0f;
         auto* row = cocos2d::CCNode::create();
         row->setAnchorPoint({0.0f, 0.0f});
-        row->setContentSize({w, 44.0f});
+        row->setContentSize({w, rH});
 
-        if (auto* nameLbl = lbl(entry.label, FMed, 13.5f, kText, w - 90.0f)) {
-            nameLbl->setAnchorPoint({0.0f, 1.0f});
-            nameLbl->setPosition({10.0f, 40.0f});
-            row->addChild(nameLbl, 1);
+        auto* nameLbl = lbl(entry.label, FSemi, 12.2f, kText, w - 150.0f);
+        float nw = 0.0f;
+        if (nameLbl) {
+            nameLbl->setAnchorPoint({0.0f, 0.5f});
+            nameLbl->setPosition({10.0f, 30.0f});
+            row->addChild(nameLbl, 2);
+            nw = nameLbl->getContentSize().width * nameLbl->getScaleX();
         }
-        if (auto* descLbl = lbl(entry.desc, FReg, 11.5f, kDim, w - 96.0f)) {
-            descLbl->setAnchorPoint({0.0f, 1.0f});
-            descLbl->setPosition({10.0f, 22.0f});
-            row->addChild(descLbl, 1);
+        // Cyan tab pill badge (.search-tab-pill)
+        auto* tabLbl = lbl(secName, FMonoBold, 9.0f, acc);
+        float tw = tabLbl ? (tabLbl->getContentSize().width * tabLbl->getScaleX() + 10.0f) : 34.0f;
+        if (auto* pill = roundBox(tw, 15.0f, 4.0f, {32, 32, 40}, 255)) {
+            pill->setPosition({16.0f + nw, 22.5f});
+            row->addChild(pill, 2);
+            if (tabLbl) {
+                tabLbl->setAnchorPoint({0.5f, 0.5f});
+                tabLbl->setPosition({tw * 0.5f, 7.5f});
+                pill->addChild(tabLbl, 1);
+            }
+        }
+
+        if (auto* dLbl = lbl(entry.desc, FReg, 10.2f, kTextDim, w - 80.0f)) {
+            dLbl->setAnchorPoint({0.0f, 0.5f});
+            dLbl->setPosition({10.0f, 13.0f});
+            row->addChild(dLbl, 2);
         }
 
         auto* sw = ToggleSwitch::create();
         if (sw) {
-            sw->setPosition({w - kSwW - 34.0f, 9.5f});
-            sw->setOn(Config::get().getBool(entry.key, false), false);
-            row->addChild(sw, 2);
+            sw->setPosition({w - kSwW - 10.0f, (rH - kSwH) * 0.5f});
+            sw->setOn(isOn, false);
+            row->addChild(sw, 3);
         }
 
-        auto* menu = CCMenu::create();
-        if (!menu) continue;
-        menu->setAnchorPoint({0.0f, 0.0f});
-        menu->setPosition({0.0f, 0.0f});
-        menu->setContentSize({w, 44.0f});
-        row->addChild(menu, 3);
+        if (auto* menu = CCMenu::create()) {
+            menu->setAnchorPoint({0.0f, 0.0f});
+            menu->setContentSize({w, rH});
+            std::string key = entry.key;
+            int sec = entry.section;
+            std::string pKey = entry.parentKey ? entry.parentKey : "";
 
-        std::string key = entry.key;
-        auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({w - 78.0f, 44.0f});
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, key, sw](CCObject*) {
-            bool nv = !Config::get().getBool(key, false);
-            applyBool(key, nv);
-            if (sw) sw->setOn(nv, true);
-            this->m_contentDirty = true;
-            afterChange();
-        });
-        if (item) {
-            item->m_scaleMultiplier = 1.0f;
-            item->setAnchorPoint({0.0f, 0.0f});
-            item->setPosition({0.0f, 0.0f});
-            menu->addChild(item);
-        }
+            // Tap row -> jump to tab & open parent drawer
+            auto* rowHit = cocos2d::CCNode::create();
+            rowHit->setContentSize({w - kSwW - 22.0f, rH});
+            if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, sec, pKey](CCObject*) {
+                if (!pKey.empty()) this->m_openDrawers.insert(pKey);
+                this->closeSheet();
+                this->selectSection(sec, true);
+            })) {
+                it->m_scaleMultiplier = 1.0f;
+                it->setAnchorPoint({0.0f, 0.0f});
+                it->setPosition({0.0f, 0.0f});
+                menu->addChild(it);
+            }
 
-        int section = entry.section;
-        auto* jump = cocos2d::CCNode::create();
-        jump->setContentSize({34.0f, 44.0f});
-        if (auto* arrow = icon("axis_ic_chevron_right.png", 12.0f, kDim)) {
-            arrow->setPosition({17.0f, 22.0f});
-            jump->addChild(arrow, 2);
-        }
-        auto* jumpItem = CCMenuItemExt::createSpriteExtra(jump, [this, section](CCObject*) {
-            this->closeOverlay();
-            this->selectSection(section);
-        });
-        if (jumpItem) {
-            jumpItem->m_scaleMultiplier = 1.0f;
-            jumpItem->setAnchorPoint({0.0f, 0.0f});
-            jumpItem->setPosition({w - 40.0f, 0.0f});
-            menu->addChild(jumpItem);
+            // Tap switch -> toggle in-place
+            auto* swHit = cocos2d::CCNode::create();
+            swHit->setContentSize({kSwW + 16.0f, rH});
+            if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, sw](CCObject*) {
+                bool nv = !Config::get().getBool(key, false);
+                applyBool(key, nv);
+                if (sw) sw->setOn(nv, true);
+                this->m_contentDirty = true;
+                afterChange();
+            })) {
+                it->m_scaleMultiplier = 1.0f;
+                it->setAnchorPoint({0.0f, 0.0f});
+                it->setPosition({w - kSwW - 16.0f, 0.0f});
+                menu->addChild(it);
+            }
+            row->addChild(menu, 4);
         }
 
         hairline(row, 10.0f, 0.0f, w - 20.0f, 10);
-        col->add(row, 44.0f, 2.0f);
+        col->add(row, rH, 2.0f);
         ++shown;
     }
 
     if (shown == 0) {
-        col->add(noteRow(w, "No modules match that search.", 28.0f), 28.0f);
+        auto* empty = cocos2d::CCNode::create();
+        empty->setContentSize({w, 40.0f});
+        if (auto* l = lbl("No modules found", FReg, 12.0f, kTextMuted)) {
+            l->setAnchorPoint({0.5f, 0.5f});
+            l->setPosition({w * 0.5f, 20.0f});
+            empty->addChild(l);
+        }
+        col->add(empty, 40.0f);
     }
 
     col->finalize();
@@ -2983,23 +4154,50 @@ void MobileShell::fillTheme(CCNode* body, float w) {
     auto* col = Column::create(w, 8.0f);
     if (!col) return;
 
-    col->add(accentRow(w), 40.0f);
-    col->add(intSliderRow(w, "Animation Speed", "home.anim_speed",
-        50, 1000, " ms", 250), 48.0f);
-    col->add(actionRow(w, {
-        {"Restore defaults", [this]() {
-            setAccent({0.0f, 0.898f, 1.0f, 1.0f});
-            applyInt("home.anim_speed", 250);
-            this->showToast("Theme restored", kSuccess);
-            this->refreshChrome();
-        }}
-    }), 40.0f);
+    col->add(accentSwatchRow(w, "Accent"), 36.0f);
+
+    auto animSlider = makeSliderBlock(w, "Animation Speed", 0.25f, 2.00f, 0.05f, animSpeedX(), 1.00f,
+        [](float v) { return fmt::format("{:.2f}x", v); },
+        [](float v) { setAnimSpeedX(v); });
+    col->add(animSlider.node, 52.0f);
+
+    auto opSlider = makeSliderBlock(w, "Panel Opacity", 0.72f, 1.00f, 0.01f, panelOpacityF(), 0.98f,
+        [](float v) { return fmt::format("{:.0f}%", v * 100.0f); },
+        [this](float v) {
+            applyFloat("home.theme.panel_opacity", v);
+            this->rebuildWindowBg();
+            this->buildRail();
+            this->buildTelemetry();
+        });
+    col->add(opSlider.node, 52.0f);
+
+    col->add(intSliderRow(w, "Corner Radius", "home.theme.corner_radius", 4, 20, 1, "px", 12,
+        [this](int) { this->refreshChrome(); }), 52.0f);
+
+    auto fabSlider = makeSliderBlock(w, "FAB Size", 40.0f, 68.0f, 2.0f,
+        Config::get().getFloat("home.floating_button.size", 52.0f), 52.0f,
+        [](float v) { return fmt::format("{:.0f}px", v); },
+        [](float v) { applyFloat("home.floating_button.size", v); });
+    col->add(fabSlider.node, 52.0f, 12.0f);
+
+    col->add(protoButton("Restore Defaults", w, 36.0f, BtnStyle::Default, nullptr, [this]() {
+        setAccent({0.0f, 0.898f, 1.0f, 1.0f});
+        applyFloat("home.theme.panel_opacity", 0.98f);
+        applyInt("home.theme.corner_radius", 12);
+        applyInt("home.anim_speed", 250);
+        applyFloat("home.floating_button.size", 52.0f);
+        applyFloat("home.floating_button.idle_opacity", 0.55f);
+        this->showToast("Theme restored", kSuccess);
+        this->refreshChrome();
+    }), 36.0f);
 
     col->finalize();
     placeColumn(body, col);
 }
 
-void MobileShell::applyProfile(int idx) {
+void MobileShell::applyBuiltInProfile(int idx) {
+    static char const* kNames[4] = {"Legit / Safe", "Practice", "Bot / Showcase", "Creator"};
+
     applyBool("cheat_safety.safe_mode", true);
     applyBool("level.noclip", false);
     applyBool("level.show_hitboxes", false);
@@ -3007,13 +4205,15 @@ void MobileShell::applyProfile(int idx) {
     applyBool("level.frame_stepper", false);
     applyBool("display.physics_tps", false);
     applyBool("speedhack.enabled", false);
+    applyInt("replay.state", 0);
 
     switch (idx) {
-        case 0:
+        case 0: // Legit / Safe
+            applyBool("cheat_safety.auto_safe_mode", true);
             applyBool("level.cbf", true);
             applyBool("level.startpos_switcher", true);
             break;
-        case 1:
+        case 1: // Practice
             applyBool("level.show_hitboxes", true);
             applyBool("level.show_hitboxes_on_death", true);
             applyBool("level.practice_music", true);
@@ -3022,26 +4222,29 @@ void MobileShell::applyProfile(int idx) {
             applyBool("speedhack.enabled", true);
             applyFloat("speedhack.speed", 0.75f);
             break;
-        case 2:
+        case 2: // Bot / Showcase
+            applyBool("interface.hide_attempt", true);
             applyBool("cosmetic.solid_wave_trail", true);
             applyBool("replay.block_inputs", true);
+            applyBool("replay.floating_pill", true);
+            applyInt("replay.state", 2);
             break;
-        case 3:
+        case 3: // Creator
             applyBool("creator.copy_hack", true);
             applyBool("creator.custom_object_bypass", true);
             applyBool("creator.smooth_editor_trail", true);
             applyBool("creator.free_scroll", true);
-            applyBool("cheat_safety.safe_mode", false);
             break;
         default:
             break;
     }
 
+    std::string pName = (idx >= 0 && idx < 4) ? kNames[idx] : "Legit / Safe";
+    Config::get().setString("home.active_profile", pName);
     Config::get().markDirty();
     MobileUI::get().refreshFloatingButton();
-    closeOverlay();
     refreshChrome();
-    showToast("Profile applied", kSuccess);
+    showToast(fmt::format("Profile \"{}\" applied", pName), kSuccess);
 }
 
 void MobileShell::fillProfiles(CCNode* body, float w) {
@@ -3052,58 +4255,57 @@ void MobileShell::fillProfiles(CCNode* body, float w) {
     auto* col = Column::create(w, 8.0f);
     if (!col) return;
 
-    struct Profile { char const* name; char const* desc; };
-    static Profile const profiles[] = {
-        {"Legit / Safe",   "Safe Mode, CBS and StartPos - nothing flagged"},
-        {"Practice",       "Hitbox on death, practice music, 0.75x speed"},
-        {"Bot / Showcase", "Block inputs, solid wave trail, visible ball"},
-        {"Creator",        "Copy hack, object bypass, smooth editor trail"}
+    struct ProfileDef { char const* name; char const* desc; };
+    static ProfileDef const kProfiles[] = {
+        {"Legit / Safe",   "No cheats - Safe Mode, CBF, StartPos"},
+        {"Practice",       "Hitbox on Death, Practice Music, 0.75x"},
+        {"Bot / Showcase", "Bot Playback, Hide Attempts, Solid Wave"},
+        {"Creator",        "Copy Hack, Object Bypass, Smooth Trail"}
     };
 
+    std::string activeName = Config::get().getString("home.active_profile", "Legit / Safe");
+    auto acc = accentCol();
+
     for (int i = 0; i < 4; ++i) {
-        auto* row = cocos2d::CCNode::create();
-        row->setAnchorPoint({0.0f, 0.0f});
-        row->setContentSize({w, 58.0f});
+        bool active = (activeName == kProfiles[i].name);
+        constexpr float cH = 56.0f;
+        auto* card = roundBox(w, cH, 10.0f,
+            active ? blend(kBgCard, acc, 0.12f) : kBgCard, 255,
+            active ? blend(kBgCard, acc, 0.48f) : kBorderSub, 255, 1.0f);
+        if (!card) continue;
 
-        if (auto* bg = roundBox(w, 56.0f, 12.0f, kCard)) {
-            bg->setPosition({0.0f, 0.0f});
-            row->addChild(bg, 0);
+        if (auto* nLbl = lbl(kProfiles[i].name, FBold, 12.2f, active ? acc : kText, w - 42.0f)) {
+            nLbl->setAnchorPoint({0.0f, 0.5f});
+            nLbl->setPosition({11.0f, cH - 18.0f});
+            card->addChild(nLbl, 2);
         }
-        if (auto* nameLbl = lbl(profiles[i].name, FSemi, 14.0f, kText, w - 60.0f)) {
-            nameLbl->setAnchorPoint({0.0f, 1.0f});
-            nameLbl->setPosition({14.0f, 52.0f});
-            row->addChild(nameLbl, 1);
+        if (auto* dLbl = lbl(kProfiles[i].desc, FReg, 10.0f, kTextDim, w - 42.0f)) {
+            dLbl->setAnchorPoint({0.0f, 0.5f});
+            dLbl->setPosition({11.0f, 16.0f});
+            card->addChild(dLbl, 2);
         }
-        if (auto* descLbl = lbl(profiles[i].desc, FReg, 11.5f, kDim, w - 60.0f)) {
-            descLbl->setAnchorPoint({0.0f, 1.0f});
-            descLbl->setPosition({14.0f, 32.0f});
-            row->addChild(descLbl, 1);
-        }
-        if (auto* arrow = icon("axis_ic_chevron_right.png", 12.0f, kDim)) {
-            arrow->setPosition({w - 22.0f, 28.0f});
-            row->addChild(arrow, 2);
-        }
-
-        auto* menu = CCMenu::create();
-        if (menu) {
-            menu->setAnchorPoint({0.0f, 0.0f});
-            menu->setPosition({0.0f, 0.0f});
-            menu->setContentSize({w, 56.0f});
-            auto* hit = cocos2d::CCNode::create();
-            hit->setContentSize({w, 56.0f});
-            auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, i](CCObject*) {
-                this->applyProfile(i);
-            });
-            if (item) {
-                item->m_scaleMultiplier = 0.98f;
-                item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({0.0f, 0.0f});
-                menu->addChild(item);
+        if (active) {
+            if (auto* chk = icon("axis_ic_check.png", 14.0f, acc)) {
+                chk->setPosition({w - 19.0f, cH * 0.5f});
+                card->addChild(chk, 2);
             }
-            row->addChild(menu, 3);
         }
-
-        col->add(row, 58.0f, 8.0f);
+        if (auto* m = CCMenu::create()) {
+            m->setAnchorPoint({0.0f, 0.0f});
+            m->setContentSize({w, cH});
+            auto* hit = cocos2d::CCNode::create();
+            hit->setContentSize({w, cH});
+            if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this, i](CCObject*) {
+                this->applyBuiltInProfile(i);
+            })) {
+                it->m_scaleMultiplier = 0.98f;
+                it->setAnchorPoint({0.0f, 0.0f});
+                it->setPosition({0.0f, 0.0f});
+                m->addChild(it);
+            }
+            card->addChild(m, 3);
+        }
+        col->add(card, cH, 8.0f);
     }
 
     col->finalize();
@@ -3115,108 +4317,143 @@ void MobileShell::fillActive(CCNode* body, float w) {
     disableSubtree(body);
     body->removeAllChildren();
 
-    auto* col = Column::create(w, 6.0f);
+    auto* col = Column::create(w, 8.0f);
     if (!col) return;
 
-    // Safe Mode stays pinned at the top: it is the one switch people look for.
-    auto* safeRow = cocos2d::CCNode::create();
-    safeRow->setAnchorPoint({0.0f, 0.0f});
-    safeRow->setContentSize({w, 46.0f});
+    // Pinned Safe Mode row (.active-row)
+    bool safeOn = Config::get().getBool("cheat_safety.safe_mode", false);
+    if (auto* safeRow = roundBox(w, 44.0f, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
+        if (auto* l = lbl("Safe Mode", FSemi, 12.5f, safeOn ? kWarning : kTextDim)) {
+            l->setAnchorPoint({0.0f, 0.5f});
+            l->setPosition({12.0f, 22.0f});
+            safeRow->addChild(l, 2);
+        }
+        auto* sw = ToggleSwitch::create();
+        if (sw) {
+            sw->setPosition({w - kSwW - 10.0f, (44.0f - kSwH) * 0.5f});
+            sw->setOn(safeOn, false);
+            safeRow->addChild(sw, 3);
+        }
+        if (auto* m = CCMenu::create()) {
+            m->setAnchorPoint({0.0f, 0.0f});
+            m->setContentSize({w, 44.0f});
+            auto* hit = cocos2d::CCNode::create();
+            hit->setContentSize({w, 44.0f});
+            if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+                applyBool("cheat_safety.safe_mode", !Config::get().getBool("cheat_safety.safe_mode", false));
+                this->m_contentDirty = true;
+                afterChange();
+            })) {
+                it->m_scaleMultiplier = 1.0f;
+                it->setAnchorPoint({0.0f, 0.0f});
+                it->setPosition({0.0f, 0.0f});
+                m->addChild(it);
+            }
+            safeRow->addChild(m, 4);
+        }
+        col->add(safeRow, 44.0f, 8.0f);
+    }
 
-    if (auto* bg = roundBox(w, 44.0f, 12.0f, blend(kCard, kWarning, 0.12f))) {
-        bg->setPosition({0.0f, 0.0f});
-        safeRow->addChild(bg, 0);
-    }
-    if (auto* safeLbl = lbl("Safe Mode", FMed, 14.5f, kText)) {
-        safeLbl->setAnchorPoint({0.0f, 0.5f});
-        safeLbl->setPosition({14.0f, 22.0f});
-        safeRow->addChild(safeLbl, 1);
-    }
-    auto* safeSw = ToggleSwitch::create();
-    if (safeSw) {
-        safeSw->setPosition({w - kSwW - 14.0f, 9.5f});
-        safeSw->setOn(Config::get().getBool("cheat_safety.safe_mode", false), false);
-        safeRow->addChild(safeSw, 2);
-    }
-    auto* safeMenu = CCMenu::create();
-    if (safeMenu) {
-        safeMenu->setAnchorPoint({0.0f, 0.0f});
-        safeMenu->setPosition({0.0f, 0.0f});
-        safeMenu->setContentSize({w, 44.0f});
-        auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({w - 70.0f, 44.0f});
-        auto* item = CCMenuItemExt::createSpriteExtra(hit, [this, safeSw](CCObject*) {
-            bool nv = !Config::get().getBool("cheat_safety.safe_mode", false);
-            applyBool("cheat_safety.safe_mode", nv);
-            if (safeSw) safeSw->setOn(nv, true);
-            this->m_contentDirty = true;
-            afterChange();
-        });
-        if (item) {
-            item->m_scaleMultiplier = 1.0f;
-            item->setAnchorPoint({0.0f, 0.0f});
-            item->setPosition({0.0f, 0.0f});
-            safeMenu->addChild(item);
+    // Active altering modules list
+    struct ActiveMod { std::string label; std::string key; };
+    std::vector<ActiveMod> activeList;
+    for (auto const& e : catalog()) {
+        if (Config::get().isKeyFlaggedByRuleset(e.key) && Config::get().getBool(e.key, false)) {
+            activeList.push_back({e.label, e.key});
         }
-        safeRow->addChild(safeMenu, 3);
     }
-    col->add(safeRow, 46.0f, 8.0f);
+    int botMode = Config::get().getInt("replay.state", 0);
 
-    auto active = Config::get().getActiveCheatNames();
-    if (active.empty()) {
-        auto* empty = cocos2d::CCNode::create();
-        empty->setAnchorPoint({0.0f, 0.0f});
-        empty->setContentSize({w, 44.0f});
-        if (auto* bg = roundBox(w, 44.0f, 12.0f, blend(kCard, kSuccess, 0.12f))) {
-            bg->setPosition({0.0f, 0.0f});
-            empty->addChild(bg, 0);
+    if (activeList.empty() && botMode == 0) {
+        if (auto* clean = roundBox(w, 46.0f, 10.0f, blend(kBgSheet, kSuccess, 0.10f), 255,
+                                   blend(kBgSheet, kSuccess, 0.30f), 255, 1.0f)) {
+            if (auto* l = lbl("No active modifiers - Clean session", FSemi, 11.2f, kSuccess, w - 20.0f)) {
+                l->setAnchorPoint({0.5f, 0.5f});
+                l->setPosition({w * 0.5f, 23.0f});
+                clean->addChild(l, 2);
+            }
+            col->add(clean, 46.0f);
         }
-        if (auto* label = lbl("Nothing active - the mod is idle", FReg, 12.5f, kSuccess, w - 24.0f)) {
-            label->setAnchorPoint({0.5f, 0.5f});
-            label->setPosition({w * 0.5f, 22.0f});
-            empty->addChild(label, 1);
-        }
-        col->add(empty, 44.0f, 6.0f);
     } else {
-        int shown = 0;
-        for (auto const& name : active) {
-            if (shown >= 14) break;
-            auto* row = cocos2d::CCNode::create();
-            row->setAnchorPoint({0.0f, 0.0f});
-            row->setContentSize({w, 34.0f});
-
-            if (auto* bg = roundBox(w, 34.0f, 9.0f, kCard)) {
-                bg->setPosition({0.0f, 0.0f});
-                row->addChild(bg, 0);
+        for (auto const& mod : activeList) {
+            if (auto* row = roundBox(w, 42.0f, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
+                if (auto* l = lbl(mod.label, FSemi, 12.0f, kText, w - kSwW - 28.0f)) {
+                    l->setAnchorPoint({0.0f, 0.5f});
+                    l->setPosition({12.0f, 21.0f});
+                    row->addChild(l, 2);
+                }
+                if (auto* sw = ToggleSwitch::create()) {
+                    sw->setPosition({w - kSwW - 10.0f, (42.0f - kSwH) * 0.5f});
+                    sw->setOn(true, false);
+                    row->addChild(sw, 3);
+                }
+                if (auto* m = CCMenu::create()) {
+                    m->setAnchorPoint({0.0f, 0.0f});
+                    m->setContentSize({w, 42.0f});
+                    auto* hit = cocos2d::CCNode::create();
+                    hit->setContentSize({w, 42.0f});
+                    std::string k = mod.key;
+                    std::string nm = mod.label;
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this, k, nm](CCObject*) {
+                        applyBool(k, false);
+                        this->m_contentDirty = true;
+                        this->showToast(fmt::format("{} disabled", nm), accentCol());
+                        afterChange();
+                    })) {
+                        it->m_scaleMultiplier = 1.0f;
+                        it->setAnchorPoint({0.0f, 0.0f});
+                        it->setPosition({0.0f, 0.0f});
+                        m->addChild(it);
+                    }
+                    row->addChild(m, 4);
+                }
+                col->add(row, 42.0f, 6.0f);
             }
-            if (auto* dot = disc(8.0f, kSuccess)) {
-                dot->setPosition({12.0f, 13.0f});
-                row->addChild(dot, 1);
-            }
-            if (auto* label = lbl(name, FMed, 12.5f, kText, w - 40.0f)) {
-                label->setAnchorPoint({0.0f, 0.5f});
-                label->setPosition({26.0f, 17.0f});
-                row->addChild(label, 1);
-            }
-
-            col->add(row, 34.0f, 4.0f);
-            ++shown;
         }
-        if (active.size() > 14) {
-            col->add(noteRow(w, fmt::format("+{} more", active.size() - 14), 22.0f), 22.0f);
-        }
-    }
 
-    col->add(actionRow(w, {
-        {"Disable all", [this]() {
+        if (botMode != 0) {
+            if (auto* row = roundBox(w, 42.0f, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
+                if (auto* l = lbl(botMode == 1 ? "Bot Recording" : "Bot Playback", FSemi, 12.0f,
+                                  botMode == 1 ? kDanger : accentCol(), w - kSwW - 28.0f)) {
+                    l->setAnchorPoint({0.0f, 0.5f});
+                    l->setPosition({12.0f, 21.0f});
+                    row->addChild(l, 2);
+                }
+                if (auto* sw = ToggleSwitch::create()) {
+                    sw->setPosition({w - kSwW - 10.0f, (42.0f - kSwH) * 0.5f});
+                    sw->setOn(true, false);
+                    row->addChild(sw, 3);
+                }
+                if (auto* m = CCMenu::create()) {
+                    m->setAnchorPoint({0.0f, 0.0f});
+                    m->setContentSize({w, 42.0f});
+                    auto* hit = cocos2d::CCNode::create();
+                    hit->setContentSize({w, 42.0f});
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+                        setReplayMode(0);
+                        this->m_contentDirty = true;
+                    })) {
+                        it->m_scaleMultiplier = 1.0f;
+                        it->setAnchorPoint({0.0f, 0.0f});
+                        it->setPosition({0.0f, 0.0f});
+                        m->addChild(it);
+                    }
+                    row->addChild(m, 4);
+                }
+                col->add(row, 42.0f, 6.0f);
+            }
+        }
+
+        col->add(protoButton("Disable All", w, 36.0f, BtnStyle::Danger, nullptr, [this]() {
             Config::get().disableAllFlaggedCheats();
+            Config::get().setInt("replay.state", 0);
+            Config::get().syncFastCache();
             Config::get().markDirty();
             this->m_contentDirty = true;
+            this->showToast("All active modules disabled", kSuccess);
             afterChange();
-            this->showToast("Flagged modules disabled", kSuccess);
-            this->openOverlay(4);
-        }}
-    }), 40.0f, 10.0f);
+        }), 36.0f, 10.0f);
+    }
 
     col->finalize();
     placeColumn(body, col);
@@ -3230,7 +4467,8 @@ void MobileShell::closeNow() {
     m_closing = true;
     s_afterChange = nullptr;
     s_afterTheme = nullptr;
-    closeOverlay();
+    s_toastFn = nullptr;
+    closeSheet();
     Config::get().flushSave(true);
     if (s_shell == this) s_shell = nullptr;
     disableSubtree(this);
@@ -3247,20 +4485,17 @@ void MobileShell::onClose(CCObject* sender) {
     m_closing = true;
     s_afterChange = nullptr;
     s_afterTheme = nullptr;
-    closeOverlay();
+    s_toastFn = nullptr;
+    closeSheet();
     disableSubtree(this);
     Config::get().flushSave(true);
     if (s_shell == this) s_shell = nullptr;
     Popup::onClose(sender);
 }
 
-} // namespace axis::ui
-
 // ============================================================================
-// Public lifecycle API
+// Public Lifecycle API
 // ============================================================================
-namespace axis::ui {
-
 void openMobileShell() {
     if (s_shell) return;
     if (auto* shell = MobileShell::create()) {

@@ -29,10 +29,12 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -3912,11 +3914,131 @@ public:
 
 
 // ============================================================================
-// AxisOverlayButton: plain round floating button (tap = menu, drag = move it)
-// ----------------------------------------------------------------------------
-// No shape picker, no scale/opacity maths and no easing: one Axis circle, a
-// generous round hit area, the exact finger position while dragging and the new
-// spot written to the config as soon as the finger lifts.
+// Prototype Visual Primitives for FAB & On-Screen Touch Widgets
+// ============================================================================
+static cocos2d::ccColor3B protoAccentCol() {
+    return to3B(Config::get().getColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f}));
+}
+
+static float protoDesignScale() {
+    auto win = CCDirector::sharedDirector()->getWinSize();
+    return std::clamp(std::min(win.width / 840.0f, win.height / 430.0f), 0.30f, 4.0f);
+}
+
+static cocos2d::ccColor3B protoBlend(cocos2d::ccColor3B a, cocos2d::ccColor3B b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return {
+        static_cast<GLubyte>(std::clamp(a.r + (b.r - a.r) * t, 0.0f, 255.0f)),
+        static_cast<GLubyte>(std::clamp(a.g + (b.g - a.g) * t, 0.0f, 255.0f)),
+        static_cast<GLubyte>(std::clamp(a.b + (b.b - a.b) * t, 0.0f, 255.0f))
+    };
+}
+
+static void protoDrawRoundRect(cocos2d::CCDrawNode* dn, float x, float y, float w, float h, float r,
+                               cocos2d::ccColor4F const& col) {
+    if (!dn || w <= 0.5f || h <= 0.5f) return;
+    r = std::clamp(r, 0.0f, std::min(w, h) * 0.5f);
+    if (r < 0.5f) {
+        cocos2d::CCPoint pts[4] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+        dn->drawPolygon(pts, 4, col, 0.0f, {0, 0, 0, 0});
+        return;
+    }
+    constexpr int kSeg = 8;
+    constexpr float kHalfPi = 1.5707963268f;
+    std::vector<cocos2d::CCPoint> pts;
+    pts.reserve(static_cast<size_t>(kSeg + 1) * 4);
+    auto arc = [&](float cx, float cy, float a0, float a1) {
+        for (int i = 0; i <= kSeg; ++i) {
+            float a = a0 + (a1 - a0) * (static_cast<float>(i) / kSeg);
+            pts.push_back({cx + std::cos(a) * r, cy + std::sin(a) * r});
+        }
+    };
+    arc(x + w - r, y + h - r, 0.0f, kHalfPi);
+    arc(x + r,     y + h - r, kHalfPi, kHalfPi * 2.0f);
+    arc(x + r,     y + r,     kHalfPi * 2.0f, kHalfPi * 3.0f);
+    arc(x + w - r, y + r,     kHalfPi * 3.0f, kHalfPi * 4.0f);
+    dn->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()), col, 0.0f, {0, 0, 0, 0});
+}
+
+static void protoDrawDisc(cocos2d::CCDrawNode* dn, float cx, float cy, float radius,
+                          cocos2d::ccColor4F const& col) {
+    if (!dn || radius <= 0.2f) return;
+    constexpr int kSeg = 20;
+    cocos2d::CCPoint pts[kSeg];
+    for (int i = 0; i < kSeg; ++i) {
+        float a = 6.2831853072f * (static_cast<float>(i) / kSeg);
+        pts[i] = cocos2d::CCPoint{cx + std::cos(a) * radius, cy + std::sin(a) * radius};
+    }
+    dn->drawPolygon(pts, kSeg, col, 0.0f, {0, 0, 0, 0});
+}
+
+static cocos2d::CCNode* protoRoundBox(float w, float h, float r,
+                                      cocos2d::ccColor3B fill, GLubyte fillA,
+                                      cocos2d::ccColor3B border = {255, 255, 255}, GLubyte borderA = 0,
+                                      float borderW = 1.0f) {
+    auto* host = cocos2d::CCNode::create();
+    if (!host) return nullptr;
+    host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({w, h});
+    auto* dn = cocos2d::CCDrawNode::create();
+    if (!dn) return host;
+    dn->setPosition({0.0f, 0.0f});
+    if (borderA > 0 && borderW > 0.0f) {
+        protoDrawRoundRect(dn, 0.0f, 0.0f, w, h, r, {
+            border.r / 255.0f, border.g / 255.0f, border.b / 255.0f, borderA / 255.0f
+        });
+        float bw = std::min({borderW, w * 0.25f, h * 0.25f});
+        protoDrawRoundRect(dn, bw, bw, w - bw * 2.0f, h - bw * 2.0f, std::max(0.0f, r - bw), {
+            fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, fillA / 255.0f
+        });
+    } else {
+        protoDrawRoundRect(dn, 0.0f, 0.0f, w, h, r, {
+            fill.r / 255.0f, fill.g / 255.0f, fill.b / 255.0f, fillA / 255.0f
+        });
+    }
+    host->addChild(dn, 0);
+    return host;
+}
+
+static cocos2d::CCLabelBMFont* protoMonoLabel(std::string const& text, float px,
+                                              cocos2d::ccColor3B col) {
+    static std::string s_monoFnt;
+    static float s_monoBaseH = 0.0f;
+    static bool s_probed = false;
+    if (!s_probed) {
+        s_probed = true;
+        std::error_code ec;
+        std::filesystem::path dir;
+        if (auto* mod = Mod::get()) {
+            dir = mod->getResourcesDir().native();
+        }
+        std::string resolved = std::string(GEODE_MOD_ID "/JetBrainsMono-Bold.fnt");
+        if (!dir.empty()) {
+            std::filesystem::path c1 = dir / "JetBrainsMono-Bold.fnt";
+            std::filesystem::path c2 = dir / "fonts" / "JetBrainsMono-Bold.fnt";
+            if (std::filesystem::exists(c1, ec)) resolved = c1.string();
+            else if (std::filesystem::exists(c2, ec)) resolved = c2.string();
+        }
+        auto* probe = CCLabelBMFont::create("Ag", resolved.c_str());
+        if (probe && probe->getContentSize().height > 1.0f && probe->getContentSize().width > 0.5f) {
+            s_monoFnt = resolved;
+            s_monoBaseH = probe->getContentSize().height * (48.0f / 59.0f);
+        } else {
+            s_monoFnt = "chatFont.fnt";
+            auto* fb = CCLabelBMFont::create("Ag", "chatFont.fnt");
+            s_monoBaseH = (fb && fb->getContentSize().height > 1.0f) ? fb->getContentSize().height : 16.0f;
+        }
+    }
+    auto* l = CCLabelBMFont::create(text.c_str(), s_monoFnt.c_str());
+    if (!l) return nullptr;
+    l->setScale(px / std::max(1.0f, s_monoBaseH));
+    l->setColor(col);
+    return l;
+}
+
+// ============================================================================
+// AxisOverlayButton: Prototype .axis-fab squircle (idle fade, edge snap,
+// live status dot, locked shake, accent glow)
 // ============================================================================
 class AxisOverlayButton : public cocos2d::CCNodeRGBA {
 public:
@@ -3926,8 +4048,7 @@ public:
         Dragging
     };
 
-    static constexpr float kSize = 38.0f;      // logical button diameter
-    static constexpr float kTouchSlop = 10.0f; // extra hit radius around it
+    static constexpr float kTouchSlop = 8.0f;
 
     static AxisOverlayButton* active() {
         return s_instance;
@@ -3971,23 +4092,15 @@ public:
         if (!CCNodeRGBA::init()) return false;
         this->setID("axis-floating-ball"_spr);
         this->setZOrder(10000);
-        this->setContentSize({kSize, kSize});
 
-        m_icon = CCSprite::create(getFloatingLogoSpriteName());
-        if (!m_icon) {
-            auto* lbl = CCLabelBMFont::create("A", "bigFont.fnt");
-            m_icon = CircleButtonSprite::create(lbl, CircleBaseColor::Pink, CircleBaseSize::Medium);
-        }
-        if (!m_icon) return false;
+        m_visual = cocos2d::CCNode::create();
+        if (!m_visual) return false;
+        this->addChild(m_visual, 1);
 
-        auto iconSize = m_icon->getContentSize();
-        float side = std::max(iconSize.width, iconSize.height);
-        m_icon->setScale(side > 0.01f ? (kSize / side) : 1.0f);
-        m_icon->setID("axis-floating-ball-sprite");
-        this->addChild(m_icon);
+        m_lastWin = CCDirector::sharedDirector()->getWinSize();
+        rebuildVisuals(1.0f);
 
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
-        m_lastWin = winSize;
+        auto winSize = m_lastWin;
         m_world = clampToScreen({
             Config::get().getFloat("home.floating_button.x", winSize.width * 0.06f),
             Config::get().getFloat("home.floating_button.y", winSize.height * 0.5f)
@@ -3999,12 +4112,13 @@ public:
 
     void onEnter() override {
         CCNodeRGBA::onEnter();
-        // The parent transform is only known once the node is attached.
         applyPosition();
     }
 
-    // Re-reads the saved spot (theme and profile changes call this).
     void refreshStyle() {
+        m_idleTimer = 0.0f;
+        m_snapping = false;
+        rebuildVisuals(m_curAlpha);
         m_world = clampToScreen({
             Config::get().getFloat("home.floating_button.x", m_world.x),
             Config::get().getFloat("home.floating_button.y", m_world.y)
@@ -4038,27 +4152,88 @@ public:
         return true;
     }
 
-    void update(float) override {
-        this->setVisible(isVisibleInContext() && !hasActivePopup());
+    void update(float dt) override {
+        bool popupOpen = hasActivePopup();
+        bool vis = isVisibleInContext() && !popupOpen;
+        if (m_wasPopupOpen && !popupOpen) {
+            // Reset idle fade timer when returning from menu overlay
+            m_idleTimer = 0.0f;
+            m_curAlpha = 1.0f;
+            applyAlpha(1.0f);
+        }
+        m_wasPopupOpen = popupOpen;
+        this->setVisible(vis);
 
-        // A rotation or a new window size must never leave the button off screen.
         auto winSize = CCDirector::sharedDirector()->getWinSize();
         if (winSize.width != m_lastWin.width || winSize.height != m_lastWin.height) {
             m_lastWin = winSize;
+            rebuildVisuals(m_curAlpha);
             m_world = clampToScreen(m_world);
             applyPosition();
+        }
+
+        if (!vis) return;
+
+        // Magnetic edge snap animation
+        if (m_snapping) {
+            m_snapElapsed += dt;
+            float dur = 0.28f;
+            float t = std::clamp(m_snapElapsed / dur, 0.0f, 1.0f);
+            // Smooth spring-like ease-out (back-out subtle overshoot)
+            float u = 1.0f - t;
+            float ease = 1.0f - u * u * u;
+            m_world = cocos2d::CCPoint{
+                m_snapFrom.x + (m_snapTarget.x - m_snapFrom.x) * ease,
+                m_snapFrom.y + (m_snapTarget.y - m_snapFrom.y) * ease
+            };
+            applyPosition();
+            if (t >= 1.0f) {
+                m_snapping = false;
+                m_world = m_snapTarget;
+                applyPosition();
+            }
+        }
+
+        // Idle opacity fade (2.0s timeout, matching prototype resetFabIdleTimer)
+        float idleTarget = std::clamp(Config::get().getFloat("home.floating_button.idle_opacity", 0.55f), 0.25f, 1.0f);
+        if (m_phase == GesturePhase::Idle && !m_snapping) {
+            m_idleTimer += dt;
+        } else {
+            m_idleTimer = 0.0f;
+        }
+        float targetAlpha = (m_idleTimer >= 2.0f && m_phase == GesturePhase::Idle) ? idleTarget : 1.0f;
+        if (std::abs(m_curAlpha - targetAlpha) > 0.005f) {
+            float rate = std::min(1.0f, dt * 8.0f);
+            m_curAlpha += (targetAlpha - m_curAlpha) * rate;
+            if (std::abs(m_curAlpha - targetAlpha) < 0.01f) m_curAlpha = targetAlpha;
+            applyAlpha(m_curAlpha);
+        }
+
+        // Live status dot + accent check every 0.25s
+        m_statusPoll += dt;
+        if (m_statusPoll >= 0.25f) {
+            m_statusPoll = 0.0f;
+            int st = computeStatusState();
+            auto acc = protoAccentCol();
+            float designSz = std::clamp(Config::get().getFloat("home.floating_button.size", 52.0f), 40.0f, 68.0f);
+            if (st != m_cachedStatus || acc.r != m_cachedAccent.r || acc.g != m_cachedAccent.g ||
+                acc.b != m_cachedAccent.b || std::abs(designSz - m_cachedDesignSize) > 0.25f) {
+                rebuildVisuals(m_curAlpha);
+                m_world = clampToScreen(m_world);
+                applyPosition();
+            }
         }
     }
 
     bool handleTouch(CCTouch* touch, unsigned int touchEventType) {
-        if (!touch || !m_icon || !isVisibleInContext() || hasActivePopup()) return false;
+        if (!touch || !m_visual || !isVisibleInContext() || hasActivePopup()) return false;
         CCPoint world = touch->getLocation();
         int touchId = touch->getID();
 
         if (touchEventType == ccTouchType::CCTOUCHBEGAN) {
             if (m_phase != GesturePhase::Idle) return false;
             CCPoint center = worldCenter();
-            float reach = kSize * 0.5f + kTouchSlop;
+            float reach = m_pxSize * 0.5f + kTouchSlop;
             float dx = world.x - center.x;
             float dy = world.y - center.y;
             if (dx * dx + dy * dy > reach * reach) return false;
@@ -4067,7 +4242,13 @@ public:
             m_activeTouchId = touchId;
             m_pressOrigin = world;
             m_grabOffset = center - world;
-            m_icon->setOpacity(205);
+            m_lockedNotified = false;
+            m_snapping = false;
+            m_idleTimer = 0.0f;
+            m_curAlpha = 1.0f;
+            applyAlpha(1.0f);
+            m_visual->stopAllActions();
+            m_visual->runAction(cocos2d::CCScaleTo::create(0.08f, 0.94f));
             return true;
         }
 
@@ -4078,10 +4259,27 @@ public:
         if (touchEventType == ccTouchType::CCTOUCHMOVED) {
             float dx = world.x - m_pressOrigin.x;
             float dy = world.y - m_pressOrigin.y;
-            if (m_phase == GesturePhase::Pressed && dragAllowed() &&
-                (dx * dx + dy * dy) > (kTouchSlop * kTouchSlop)) {
+            if (m_phase == GesturePhase::Pressed && (dx * dx + dy * dy) > (kTouchSlop * kTouchSlop)) {
+                if (!dragAllowed()) {
+                    if (!m_lockedNotified) {
+                        m_lockedNotified = true;
+                        float ds = protoDesignScale();
+                        m_visual->stopAllActions();
+                        m_visual->setPosition({0.0f, 0.0f});
+                        m_visual->setScale(1.0f);
+                        m_visual->runAction(cocos2d::CCSequence::create(
+                            cocos2d::CCMoveTo::create(0.06f, {-4.0f * ds, 0.0f}),
+                            cocos2d::CCMoveTo::create(0.11f, {4.0f * ds, 0.0f}),
+                            cocos2d::CCMoveTo::create(0.07f, {0.0f, 0.0f}),
+                            nullptr));
+                        hacks::showQuickToast("FAB position locked", hacks::ToastIcon::Warning, 0.85f);
+                    }
+                    return true;
+                }
                 m_phase = GesturePhase::Dragging;
-                m_icon->setOpacity(235);
+                m_visual->stopAllActions();
+                m_visual->runAction(cocos2d::CCScaleTo::create(0.12f, 1.08f));
+                if (m_glow) m_glow->setOpacity(110);
             }
             if (m_phase == GesturePhase::Dragging) {
                 moveToWorld(world + m_grabOffset);
@@ -4091,14 +4289,34 @@ public:
 
         if (touchEventType == ccTouchType::CCTOUCHENDED || touchEventType == ccTouchType::CCTOUCHCANCELLED) {
             bool moved = (m_phase == GesturePhase::Dragging);
+            bool blockedDrag = m_lockedNotified;
             m_phase = GesturePhase::Idle;
             m_activeTouchId = -1;
-            m_icon->setOpacity(255);
+            m_lockedNotified = false;
+            m_idleTimer = 0.0f;
+            m_visual->stopAllActions();
+            m_visual->setPosition({0.0f, 0.0f});
+            m_visual->runAction(cocos2d::CCEaseBackOut::create(cocos2d::CCScaleTo::create(0.20f, 1.0f)));
+            applyAlpha(1.0f);
 
             if (moved) {
                 moveToWorld(world + m_grabOffset);
-                savePosition();
-            } else if (touchEventType == ccTouchType::CCTOUCHENDED) {
+                if (Config::get().getBool("home.floating_button.snap_to_edge", true)) {
+                    auto winSize = CCDirector::sharedDirector()->getWinSize();
+                    float pad = 12.0f * protoDesignScale();
+                    float half = m_pxSize * 0.5f;
+                    float targetX = (m_world.x < winSize.width * 0.5f)
+                        ? (pad + half)
+                        : (winSize.width - pad - half);
+                    m_snapFrom = m_world;
+                    m_snapTarget = clampToScreen({targetX, m_world.y});
+                    m_snapElapsed = 0.0f;
+                    m_snapping = true;
+                    savePosition(m_snapTarget);
+                } else {
+                    savePosition(m_world);
+                }
+            } else if (!blockedDrag && touchEventType == ccTouchType::CCTOUCHENDED) {
                 triggerMenuToggle();
             }
             return true;
@@ -4112,17 +4330,119 @@ private:
         return Config::get().getBool("home.floating_button.allow_drag", true);
     }
 
-    static CCPoint clampToScreen(CCPoint pt) {
+    static int computeStatusState() {
+        auto& cfg = Config::get();
+        bool anyCheat = cfg.isFlaggedCheatActive() || (cfg.getInt("replay.state", 0) != 0);
+        if (!anyCheat) return 0; // Legit
+        bool safe = cfg.getBool("cheat_safety.safe_mode", false) || cfg.getBool("cheat_safety.auto_safe_mode", false);
+        return safe ? 1 : 2; // 1 = Protected (amber), 2 = Unprotected (red)
+    }
+
+    static cocos2d::ccColor3B statusColor(int st) {
+        if (st == 1) return {255, 171, 0};   // #ffab00
+        if (st == 2) return {255, 59, 92};   // #ff3b5c
+        return {0, 230, 118};                // #00e676
+    }
+
+    void drawVectorLayers(float alpha) {
+        if (!m_bgDraw) return;
+        m_bgDraw->clear();
+        float half = m_pxSize * 0.5f;
+        float r = m_pxSize * 0.30f;
+        float ds = protoDesignScale();
+        float bw = std::max(1.0f, 1.5f * ds);
+        auto acc = m_cachedAccent;
+
+        // Outer accent border (72% alpha scaled by current opacity)
+        protoDrawRoundRect(m_bgDraw, -half, -half, m_pxSize, m_pxSize, r, {
+            acc.r / 255.0f, acc.g / 255.0f, acc.b / 255.0f, 0.72f * alpha
+        });
+        // Inner #101014 squircle fill
+        protoDrawRoundRect(m_bgDraw, -half + bw, -half + bw, m_pxSize - bw * 2.0f, m_pxSize - bw * 2.0f,
+                           std::max(1.0f, r - bw), {
+            16.0f / 255.0f, 16.0f / 255.0f, 20.0f / 255.0f, 0.96f * alpha
+        });
+
+        // Top-right status dot (11px dot + 2px #0a0a0c border ring)
+        float dotX = half - 2.0f * ds;
+        float dotY = half - 2.0f * ds;
+        float dotR = 5.5f * ds;
+        float ringR = dotR + 2.0f * ds;
+        auto sc = statusColor(m_cachedStatus);
+        protoDrawDisc(m_bgDraw, dotX, dotY, ringR, {
+            10.0f / 255.0f, 10.0f / 255.0f, 12.0f / 255.0f, alpha
+        });
+        protoDrawDisc(m_bgDraw, dotX, dotY, dotR, {
+            sc.r / 255.0f, sc.g / 255.0f, sc.b / 255.0f, alpha
+        });
+        m_drawnAlpha = alpha;
+    }
+
+    void applyAlpha(float alpha) {
+        alpha = std::clamp(alpha, 0.0f, 1.0f);
+        if (m_icon) m_icon->setOpacity(static_cast<GLubyte>(alpha * 255.0f));
+        if (m_glow) {
+            float gBase = (m_phase == GesturePhase::Dragging) ? 110.0f : 56.0f;
+            m_glow->setOpacity(static_cast<GLubyte>(alpha * gBase));
+        }
+        if (std::abs(m_drawnAlpha - alpha) > 0.02f) {
+            drawVectorLayers(alpha);
+        }
+    }
+
+    void rebuildVisuals(float alpha) {
+        if (!m_visual) return;
+        m_visual->removeAllChildren();
+        m_glow = nullptr;
+        m_bgDraw = nullptr;
+        m_icon = nullptr;
+
+        float ds = protoDesignScale();
+        m_cachedDesignSize = std::clamp(Config::get().getFloat("home.floating_button.size", 52.0f), 40.0f, 68.0f);
+        m_pxSize = m_cachedDesignSize * ds;
+        m_cachedAccent = protoAccentCol();
+        m_cachedStatus = computeStatusState();
+        this->setContentSize({m_pxSize, m_pxSize});
+
+        // Soft accent halo behind the squircle
+        if (auto* glow = CCSprite::create("axis_ui_glow.png"_spr)) {
+            auto gsz = glow->getContentSize();
+            float gMax = std::max(gsz.width, gsz.height);
+            if (gMax > 0.01f) glow->setScale((m_pxSize * 1.75f) / gMax);
+            glow->setColor(m_cachedAccent);
+            glow->setOpacity(static_cast<GLubyte>(56.0f * alpha));
+            m_visual->addChild(glow, 0);
+            m_glow = glow;
+        }
+
+        // Vector squircle + status dot
+        m_bgDraw = cocos2d::CCDrawNode::create();
+        if (m_bgDraw) {
+            m_visual->addChild(m_bgDraw, 1);
+            drawVectorLayers(alpha);
+        }
+
+        // Centered accent Axis logo (52% of FAB size, matching .axis-fab svg)
+        m_icon = makeIconSprite("axis_ic_logo.png"_spr, m_pxSize * 0.52f, m_cachedAccent);
+        if (!m_icon) {
+            m_icon = makeIconSprite(getFloatingLogoSpriteName(), m_pxSize * 0.68f, {255, 255, 255});
+        }
+        if (m_icon) {
+            m_icon->setID("axis-floating-ball-sprite");
+            m_icon->setOpacity(static_cast<GLubyte>(alpha * 255.0f));
+            m_visual->addChild(m_icon, 2);
+        }
+    }
+
+    CCPoint clampToScreen(CCPoint pt) const {
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        float half = kSize * 0.5f;
+        float pad = 12.0f * protoDesignScale();
+        float half = m_pxSize * 0.5f + pad;
         float maxX = std::max(half, winSize.width - half);
         float maxY = std::max(half, winSize.height - half);
         return {std::clamp(pt.x, half, maxX), std::clamp(pt.y, half, maxY)};
     }
 
-    // The button lives inside OverlayManager, which is not guaranteed to sit at
-    // the origin. The position is kept in screen space and converted on the way
-    // in and out, so the ball always lands exactly under the finger.
     CCPoint worldCenter() {
         auto* parent = this->getParent();
         return parent ? parent->convertToWorldSpace(this->getPosition()) : this->getPosition();
@@ -4138,29 +4458,46 @@ private:
         applyPosition();
     }
 
-    void savePosition() {
+    void savePosition(CCPoint pt) {
         auto& cfg = Config::get();
-        cfg.setFloat("home.floating_button.x", m_world.x);
-        cfg.setFloat("home.floating_button.y", m_world.y);
+        cfg.setFloat("home.floating_button.x", pt.x);
+        cfg.setFloat("home.floating_button.y", pt.y);
         cfg.markDirty();
         cfg.flushSave(true);
     }
 
     static inline AxisOverlayButton* s_instance = nullptr;
+    CCNode* m_visual = nullptr;
+    CCSprite* m_glow = nullptr;
+    cocos2d::CCDrawNode* m_bgDraw = nullptr;
     CCSprite* m_icon = nullptr;
     CCPoint m_world{32.0f, 160.0f};
     cocos2d::CCSize m_lastWin{};
     CCPoint m_pressOrigin{};
     CCPoint m_grabOffset{};
+    CCPoint m_snapFrom{};
+    CCPoint m_snapTarget{};
+    float m_pxSize = 36.0f;
+    float m_cachedDesignSize = 52.0f;
+    cocos2d::ccColor3B m_cachedAccent{0, 229, 255};
+    int m_cachedStatus = 0;
+    float m_idleTimer = 0.0f;
+    float m_curAlpha = 1.0f;
+    float m_drawnAlpha = -1.0f;
+    float m_statusPoll = 0.0f;
+    float m_snapElapsed = 0.0f;
+    bool m_snapping = false;
+    bool m_wasPopupOpen = false;
+    bool m_lockedNotified = false;
     int m_activeTouchId = -1;
     GesturePhase m_phase = GesturePhase::Idle;
 };
 
 #ifdef GEODE_IS_MOBILE
 // ============================================================================
-// Mobile On-Screen Frame Stepper Controls (EclipseMenu style)
+// Mobile On-Screen Frame Stepper Touch Widget (.touch-widget prototype match)
 // ============================================================================
-class AxisMobileFrameStepperUI : public cocos2d::CCMenu {
+class AxisMobileFrameStepperUI : public cocos2d::CCNode {
 public:
     static AxisMobileFrameStepperUI* create() {
         auto* ret = new AxisMobileFrameStepperUI();
@@ -4173,28 +4510,151 @@ public:
     }
 
     bool init() override {
-        if (!CCMenu::init()) return false;
+        if (!CCNode::init()) return false;
         this->setID("axis-mobile-frame-stepper"_spr);
+        this->setAnchorPoint({0.0f, 0.0f});
         this->setPosition({0.0f, 0.0f});
+        rebuild();
+        this->scheduleUpdate();
+        return true;
+    }
+
+    void update(float dt) override {
+        auto* pl = PlayLayer::get();
+        auto& cfg = Config::get();
+        bool vis = cfg.fast().frameStepper &&
+                   cfg.getBool("level.frame_stepper.floating_btn", true) &&
+                   pl && !pl->m_isPaused && !pl->m_hasCompletedLevel &&
+                   !MobileUI::get().isOpen();
+        this->setVisible(vis);
+        if (!vis) {
+            m_holdElapsed = 0.0f;
+            m_holdAccum = 0.0f;
+            m_holdStepped = false;
+            return;
+        }
+
+        auto acc = protoAccentCol();
+        float wOp = std::clamp(cfg.getFloat("home.widgets.opacity", 0.88f), 0.30f, 1.0f);
+        bool paused = hacks::getRuntimeState().frameStepperPaused;
+        if (acc.r != m_accent.r || acc.g != m_accent.g || acc.b != m_accent.b ||
+            std::abs(wOp - m_opacity) > 0.02f || paused != m_pausedState) {
+            rebuild();
+        }
+
+        // Hold-to-advance (prototype: repeat every 85ms while held)
+        if (m_stepBtn && m_stepBtn->isSelected() && cfg.getBool("level.frame_stepper.hold_advance", true)) {
+            m_holdElapsed += dt;
+            if (m_holdElapsed >= 0.25f) {
+                m_holdAccum += dt;
+                if (m_holdAccum >= 0.085f) {
+                    m_holdAccum = 0.0f;
+                    m_holdStepped = true;
+                    stepOnce();
+                }
+            }
+        } else {
+            m_holdElapsed = 0.0f;
+            m_holdAccum = 0.0f;
+        }
+    }
+
+private:
+    void stepOnce() {
+        hacks::getRuntimeState().stepNextFrame = true;
+        ++m_stepCount;
+        if (m_countLbl) {
+            m_countLbl->setString(fmt::format("{}", m_stepCount).c_str());
+        }
+    }
+
+    void rebuild() {
+        this->removeAllChildren();
+        m_stepBtn = nullptr;
+        m_countLbl = nullptr;
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
+        float ds = protoDesignScale();
+        m_accent = protoAccentCol();
+        m_opacity = std::clamp(Config::get().getFloat("home.widgets.opacity", 0.88f), 0.30f, 1.0f);
+        m_pausedState = hacks::getRuntimeState().frameStepperPaused;
 
-        auto* stepSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
-        if (!stepSpr) return false;
-        stepSpr->setFlipX(true);
-        stepSpr->setScale(0.85f);
-        auto* stepBtn = CCMenuItemExt::createSpriteExtra(stepSpr, [](auto) {
-            hacks::getRuntimeState().stepNextFrame = true;
-        });
-        stepBtn->setPosition({winSize.width - 38.0f, winSize.height * 0.52f});
-        stepBtn->setOpacity(190);
-        this->addChild(stepBtn);
+        float pad = 6.0f * ds;
+        float btnH = 36.0f * ds;
+        float stepW = 64.0f * ds;
+        float cntW = 30.0f * ds;
+        float pauseW = 36.0f * ds;
+        float gap = 5.0f * ds;
+        float totalW = pad * 2.0f + stepW + gap + cntW + gap + pauseW;
+        float totalH = pad * 2.0f + btnH;
 
-        auto* pauseLbl = CCLabelBMFont::create("||", "bigFont.fnt");
-        auto* pauseSpr = CircleButtonSprite::create(pauseLbl, CircleBaseColor::DarkPurple, CircleBaseSize::Small);
-        if (pauseSpr) {
-            pauseSpr->setScale(0.75f);
-            auto* pauseBtn = CCMenuItemExt::createSpriteExtra(pauseSpr, [](auto) {
+        float px = winSize.width - totalW - 12.0f * ds;
+        float py = winSize.height * 0.50f - totalH * 0.5f;
+
+        GLubyte bgA = static_cast<GLubyte>(0.92f * m_opacity * 255.0f);
+        GLubyte bdA = static_cast<GLubyte>(0.16f * m_opacity * 255.0f);
+        auto* pill = protoRoundBox(totalW, totalH, 12.0f * ds, {18, 18, 22}, bgA, {255, 255, 255}, bdA, std::max(1.0f, ds));
+        if (!pill) return;
+        pill->setPosition({px, py});
+        this->addChild(pill, 1);
+
+        auto* menu = CCMenu::create();
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setPosition({0.0f, 0.0f});
+        menu->setContentSize({totalW, totalH});
+        pill->addChild(menu, 2);
+
+        // Accent +1f button (.tw-btn.accent)
+        auto stepBgCol = protoBlend({24, 24, 28}, m_accent, 0.16f);
+        auto stepBdCol = protoBlend({24, 24, 28}, m_accent, 0.48f);
+        auto* stepBox = protoRoundBox(stepW, btnH, 9.0f * ds, stepBgCol, static_cast<GLubyte>(m_opacity * 255.0f),
+                                      stepBdCol, static_cast<GLubyte>(m_opacity * 255.0f), std::max(1.0f, ds));
+        if (stepBox) {
+            if (auto* ic = makeIconSprite("axis_ic_step.png"_spr, 13.0f * ds, m_accent)) {
+                ic->setPosition({16.0f * ds, btnH * 0.5f});
+                ic->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
+                stepBox->addChild(ic, 2);
+            }
+            if (auto* l = protoMonoLabel("+1f", 12.0f * ds, m_accent)) {
+                l->setAnchorPoint({0.0f, 0.5f});
+                l->setPosition({27.0f * ds, btnH * 0.5f});
+                l->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
+                stepBox->addChild(l, 2);
+            }
+            m_stepBtn = CCMenuItemExt::createSpriteExtra(stepBox, [this](CCObject*) {
+                if (m_holdStepped) {
+                    m_holdStepped = false;
+                    return;
+                }
+                this->stepOnce();
+            });
+            if (m_stepBtn) {
+                m_stepBtn->m_scaleMultiplier = 0.93f;
+                m_stepBtn->setPosition({pad + stepW * 0.5f, pad + btnH * 0.5f});
+                menu->addChild(m_stepBtn);
+            }
+        }
+
+        // Step counter readout (.tw-label)
+        m_countLbl = protoMonoLabel(fmt::format("{}", m_stepCount), 11.0f * ds, {139, 139, 150});
+        if (m_countLbl) {
+            m_countLbl->setAnchorPoint({0.5f, 0.5f});
+            m_countLbl->setPosition({pad + stepW + gap + cntW * 0.5f, totalH * 0.5f});
+            m_countLbl->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
+            pill->addChild(m_countLbl, 2);
+        }
+
+        // Compact Pause / Resume button
+        auto* pauseBox = protoRoundBox(pauseW, btnH, 9.0f * ds, {24, 24, 28}, static_cast<GLubyte>(m_opacity * 255.0f),
+                                       {42, 42, 48}, static_cast<GLubyte>(m_opacity * 255.0f), std::max(1.0f, ds));
+        if (pauseBox) {
+            char const* icName = m_pausedState ? "axis_ic_play.png"_spr : "axis_ic_pause.png"_spr;
+            if (auto* ic = makeIconSprite(icName, 14.0f * ds, m_pausedState ? m_accent : cocos2d::ccColor3B{232, 232, 237})) {
+                ic->setPosition({pauseW * 0.5f, btnH * 0.5f});
+                ic->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
+                pauseBox->addChild(ic, 2);
+            }
+            if (auto* pBtn = CCMenuItemExt::createSpriteExtra(pauseBox, [this](CCObject*) {
                 auto& rt = hacks::getRuntimeState();
                 rt.frameStepperPaused = !rt.frameStepperPaused;
                 hacks::showQuickToast(
@@ -4202,21 +4662,184 @@ public:
                     hacks::ToastIcon::Info,
                     0.70f
                 );
-            });
-            pauseBtn->setPosition({winSize.width - 38.0f, winSize.height * 0.52f - 44.0f});
-            pauseBtn->setOpacity(190);
-            this->addChild(pauseBtn);
+                this->rebuild();
+            })) {
+                pBtn->m_scaleMultiplier = 0.93f;
+                pBtn->setPosition({pad + stepW + gap + cntW + gap + pauseW * 0.5f, pad + btnH * 0.5f});
+                menu->addChild(pBtn);
+            }
         }
+    }
 
+    CCMenuItemSpriteExtra* m_stepBtn = nullptr;
+    CCLabelBMFont* m_countLbl = nullptr;
+    cocos2d::ccColor3B m_accent{0, 229, 255};
+    float m_opacity = 0.88f;
+    float m_holdElapsed = 0.0f;
+    float m_holdAccum = 0.0f;
+    int m_stepCount = 0;
+    bool m_holdStepped = false;
+    bool m_pausedState = true;
+};
+
+// ============================================================================
+// Mobile Floating Quick Bot Pill (.touch-widget prototype match)
+// ============================================================================
+class AxisMobileBotPillUI : public cocos2d::CCNode {
+public:
+    static AxisMobileBotPillUI* create() {
+        auto* ret = new AxisMobileBotPillUI();
+        if (ret && ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool init() override {
+        if (!CCNode::init()) return false;
+        this->setID("axis-mobile-bot-pill"_spr);
+        this->setAnchorPoint({0.0f, 0.0f});
+        this->setPosition({0.0f, 0.0f});
+        rebuild();
         this->scheduleUpdate();
         return true;
     }
 
-    void update(float) override {
+    void update(float dt) override {
         auto* pl = PlayLayer::get();
-        bool vis = Config::get().fast().frameStepper && pl && !pl->m_isPaused && !pl->m_hasCompletedLevel;
+        auto& cfg = Config::get();
+        bool vis = cfg.getBool("replay.floating_pill", false) &&
+                   pl && !pl->m_isPaused && !pl->m_hasCompletedLevel &&
+                   !MobileUI::get().isOpen();
         this->setVisible(vis);
+        if (!vis) return;
+
+        int mode = cfg.getInt("replay.state", 0);
+        auto acc = protoAccentCol();
+        float wOp = std::clamp(cfg.getFloat("home.widgets.opacity", 0.88f), 0.30f, 1.0f);
+        if (mode != m_mode || acc.r != m_accent.r || acc.g != m_accent.g || acc.b != m_accent.b ||
+            std::abs(wOp - m_opacity) > 0.02f) {
+            rebuild();
+        }
+
+        m_poll += dt;
+        if (m_poll >= 0.10f) {
+            m_poll = 0.0f;
+            if (m_frameLbl) {
+                int f = std::max(0, hacks::getRuntimeState().totalFrames);
+                m_frameLbl->setString(fmt::format("{}f", f).c_str());
+            }
+        }
     }
+
+private:
+    void rebuild() {
+        this->removeAllChildren();
+        m_frameLbl = nullptr;
+
+        auto& cfg = Config::get();
+        float ds = protoDesignScale();
+        m_mode = cfg.getInt("replay.state", 0);
+        m_accent = protoAccentCol();
+        m_opacity = std::clamp(cfg.getFloat("home.widgets.opacity", 0.88f), 0.30f, 1.0f);
+
+        bool isRec = (m_mode == 1);
+        bool isPlay = (m_mode == 2);
+
+        float pad = 6.0f * ds;
+        float btnH = 36.0f * ds;
+        float stW = 38.0f * ds;
+        float frW = 48.0f * ds;
+        float btnW = 70.0f * ds;
+        float gap = 5.0f * ds;
+        float totalW = pad * 2.0f + stW + gap + frW + gap + btnW;
+        float totalH = pad * 2.0f + btnH;
+
+        float px = 14.0f * ds;
+        float py = 18.0f * ds;
+
+        GLubyte bgA = static_cast<GLubyte>(0.92f * m_opacity * 255.0f);
+        GLubyte bdA = static_cast<GLubyte>(0.16f * m_opacity * 255.0f);
+        auto* pill = protoRoundBox(totalW, totalH, 12.0f * ds, {18, 18, 22}, bgA, {255, 255, 255}, bdA, std::max(1.0f, ds));
+        if (!pill) return;
+        pill->setPosition({px, py});
+        this->addChild(pill, 1);
+
+        cocos2d::ccColor3B stCol = isRec ? cocos2d::ccColor3B{255, 59, 92}
+                                         : (isPlay ? m_accent : cocos2d::ccColor3B{139, 139, 150});
+        if (auto* stLbl = protoMonoLabel(isRec ? "REC" : (isPlay ? "PLAY" : "IDLE"), 11.0f * ds, stCol)) {
+            stLbl->setAnchorPoint({0.5f, 0.5f});
+            stLbl->setPosition({pad + stW * 0.5f, totalH * 0.5f});
+            stLbl->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
+            pill->addChild(stLbl, 2);
+        }
+
+        int curF = std::max(0, hacks::getRuntimeState().totalFrames);
+        m_frameLbl = protoMonoLabel(fmt::format("{}f", curF), 11.0f * ds, {139, 139, 150});
+        if (m_frameLbl) {
+            m_frameLbl->setAnchorPoint({0.5f, 0.5f});
+            m_frameLbl->setPosition({pad + stW + gap + frW * 0.5f, totalH * 0.5f});
+            m_frameLbl->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
+            pill->addChild(m_frameLbl, 2);
+        }
+
+        cocos2d::ccColor3B btnBg = {24, 24, 28};
+        cocos2d::ccColor3B btnBd = {42, 42, 48};
+        cocos2d::ccColor3B btnFg = {232, 232, 237};
+        if (isRec) {
+            btnBg = protoBlend({24, 24, 28}, {255, 59, 92}, 0.16f);
+            btnBd = protoBlend({24, 24, 28}, {255, 59, 92}, 0.46f);
+            btnFg = {255, 59, 92};
+        } else if (isPlay) {
+            btnBg = protoBlend({24, 24, 28}, m_accent, 0.16f);
+            btnBd = protoBlend({24, 24, 28}, m_accent, 0.46f);
+            btnFg = m_accent;
+        }
+
+        auto* actBox = protoRoundBox(btnW, btnH, 9.0f * ds, btnBg, static_cast<GLubyte>(m_opacity * 255.0f),
+                                     btnBd, static_cast<GLubyte>(m_opacity * 255.0f), std::max(1.0f, ds));
+        if (actBox) {
+            bool active = isPlay || isRec;
+            if (auto* ic = makeIconSprite(active ? "axis_ic_stop.png"_spr : "axis_ic_play.png"_spr, 12.0f * ds, btnFg)) {
+                ic->setPosition({17.0f * ds, btnH * 0.5f});
+                ic->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
+                actBox->addChild(ic, 2);
+            }
+            if (auto* l = protoMonoLabel(active ? "Stop" : "Play", 11.5f * ds, btnFg)) {
+                l->setAnchorPoint({0.0f, 0.5f});
+                l->setPosition({28.0f * ds, btnH * 0.5f});
+                l->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
+                actBox->addChild(l, 2);
+            }
+            auto* menu = CCMenu::create();
+            menu->setAnchorPoint({0.0f, 0.0f});
+            menu->setPosition({0.0f, 0.0f});
+            menu->setContentSize({totalW, totalH});
+            pill->addChild(menu, 2);
+
+            if (auto* btn = CCMenuItemExt::createSpriteExtra(actBox, [this, active](CCObject*) {
+                auto& c = Config::get();
+                c.setInt("replay.state", active ? 0 : 2);
+                c.syncFastCache();
+                c.markDirty();
+                hacks::showQuickToast(active ? "Bot stopped" : "Bot Playback active",
+                                      hacks::ToastIcon::Info, 0.70f);
+                this->rebuild();
+            })) {
+                btn->m_scaleMultiplier = 0.93f;
+                btn->setPosition({pad + stW + gap + frW + gap + btnW * 0.5f, pad + btnH * 0.5f});
+                menu->addChild(btn);
+            }
+        }
+    }
+
+    CCLabelBMFont* m_frameLbl = nullptr;
+    cocos2d::ccColor3B m_accent{0, 229, 255};
+    float m_opacity = 0.88f;
+    float m_poll = 0.0f;
+    int m_mode = 0;
 };
 #endif
 
@@ -4336,6 +4959,9 @@ class $modify(AxisMobileUILayerHook, UILayer) {
         if (!UILayer::init(bgl)) return false;
         if (auto* fs = AxisMobileFrameStepperUI::create()) {
             this->addChild(fs, 950);
+        }
+        if (auto* botPill = AxisMobileBotPillUI::create()) {
+            this->addChild(botPill, 950);
         }
         return true;
     }
