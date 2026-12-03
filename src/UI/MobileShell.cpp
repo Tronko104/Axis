@@ -186,7 +186,11 @@ CCLabelBMFont* fontLabel(std::string const& text, FontId f) {
     initFonts();
     int idx = static_cast<int>(f);
     if (auto* out = CCLabelBMFont::create(text.c_str(), g_fontPath[idx].c_str())) {
-        return out;
+        // A label that loaded but drew nothing means the atlas or its page PNG
+        // was not found, so treat it as a miss and keep the shipping face.
+        bool blank = !text.empty() && out->getContentSize().width < 0.5f;
+        if (!blank) return out;
+        out->removeFromParent();
     }
     // Never leave a widget without text: fall back to the shipping GD faces.
     g_fontFallback[idx] = true;
