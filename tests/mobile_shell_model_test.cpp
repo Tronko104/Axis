@@ -233,6 +233,27 @@ void testRailLayout() {
 // ---------------------------------------------------------------------------
 // Floating ball: hidden for the whole shell lifetime, restored on every close.
 // ---------------------------------------------------------------------------
+void testFabLayout() {
+    auto def = axis::ui::model::layoutFab(840.0f, 430.0f);
+    CHECK_EQ(def.rect.x, 16.0f);
+    CHECK_EQ(def.rect.y, 198.0f);
+    CHECK_EQ(def.rect.w, 52.0f);
+    CHECK_EQ(def.snapLeftCenterX - def.size * 0.5f, 12.0f);
+    CHECK_EQ(def.snapRightCenterX - def.size * 0.5f, 776.0f);
+
+    // A saved position outside the screen is clamped to the drag box.
+    auto dragged = axis::ui::model::layoutFab(840.0f, 430.0f, 52.0f, 5000.0f, 5000.0f);
+    CHECK_EQ(dragged.center.x, 802.0f);
+    CHECK_EQ(dragged.center.y, 392.0f);
+    CHECK_EQ(axis::ui::model::fabDesignSize(120.0f), 68.0f);
+    CHECK_EQ(axis::ui::model::fabDesignSize(10.0f), 40.0f);
+
+    // Status dot: 11 unit box, 4 units in from the corner, 2 unit ring inside it.
+    auto dot = axis::ui::model::fabDotGeometry(52.0f);
+    CHECK_EQ(dot.offset.x, 22.0f);
+    CHECK_EQ(dot.radius - dot.ring, 3.5f);
+}
+
 void testFloatingBall() {
     // Every combination of the three inputs.
     for (int ctx = 0; ctx < 2; ++ctx) {
@@ -379,6 +400,19 @@ static void dumpRects() {
                     tele.items[i].x - tele.bar.x - axis::ui::model::kTelemetryBlockInset);
     }
 
+    // FAB on the 840 x 430 design stage: default spot, drag clamp, snap targets, dot.
+    auto fab = axis::ui::model::layoutFab(840.0f, 430.0f);
+    dumpRect("fab.rect", fab.rect);
+    dumpRect("fab.dot", {fab.rect.x + fab.size * 0.5f + fab.dot.offset.x - fab.dot.radius,
+                         fab.rect.y + fab.size * 0.5f + fab.dot.offset.y - fab.dot.radius,
+                         fab.dot.radius * 2.0f, fab.dot.radius * 2.0f});
+    std::printf("bounds.fab.clamp=%.2f,%.2f,%.2f,%.2f\n",
+                fab.minCenter.x - fab.size * 0.5f, fab.minCenter.y - fab.size * 0.5f,
+                fab.maxCenter.x - fab.size * 0.5f, fab.maxCenter.y - fab.size * 0.5f);
+    std::printf("fab.snap.left=%.2f\n", fab.snapLeftCenterX - fab.size * 0.5f);
+    std::printf("fab.snap.right=%.2f\n", fab.snapRightCenterX - fab.size * 0.5f);
+    std::printf("fab.size=%.2f\n", fab.size);
+
     std::printf("ball.visible=%d\n", axis::ui::model::floatingBallVisible(true, false, true) ? 1 : 0);
 }
 
@@ -405,6 +439,7 @@ int main(int argc, char** argv) {
     testTelemetrySlots();
     testLayoutReference();
     testSheetRowStack();
+    testFabLayout();
     testFloatingBall();
 
     if (g_failures == 0) {

@@ -76,6 +76,34 @@ def main(argv):
                     f"(tolerance {tol})"
                 )
 
+    # Absolute drag bounds (no y flip: the allowed interval is symmetric).
+    for name, source in layout.get("bounds", {}).items():
+        key = f"bounds.{name}"
+        if key not in dump:
+            failures.append(f"{key}: missing from the dump")
+            continue
+        got = dump[key]
+        checks += len(got)
+        for axis, want, have in zip(("minX", "minY", "maxX", "maxY"), raw[source], got):
+            if abs(want - have) > tol:
+                failures.append(
+                    f"{name}.{axis}: shell places {have:.2f} but the prototype measured {want:.2f} "
+                    f"(tolerance {tol})"
+                )
+
+    # Plain scalars (snap targets, configured size).
+    for name, source in layout.get("scalars", {}).items():
+        checks += 1
+        if name not in dump:
+            failures.append(f"{name}: missing from the dump")
+            continue
+        got = dump[name][0]
+        if abs(raw[source] - got) > tol:
+            failures.append(
+                f"{name}: shell places {got:.2f} but the prototype measured {raw[source]:.2f} "
+                f"(tolerance {tol})"
+            )
+
     # Telemetry slots: the accumulation of the measured label widths and the 12-unit gap.
     items = raw["telemetry.items"]
     for index, item in enumerate(items[:4]):

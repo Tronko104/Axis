@@ -368,4 +368,75 @@ inline TelemetryRects layoutTelemetry(float barX, float barY, float barW,
     return r;
 }
 
+// ===========================================================================
+// Floating Axis button (FAB)
+// ===========================================================================
+// Design geometry of the overlay ball, in design units with a centre origin (the
+// same convention MobileUI.cpp draws with). The prototype puts a 52 x 52 squircle
+// at (16, 180) from the top-left of the 840 x 430 stage, clamps its top-left to
+// [12, 840 - 52 - 12] x [12, 430 - 52 - 12] and snaps it to x = 12 or x = 776.
+inline constexpr float kFabSize = 52.0f;
+inline constexpr float kFabSizeMin = 40.0f;
+inline constexpr float kFabSizeMax = 68.0f;
+inline constexpr float kFabEdgePad = 12.0f;
+inline constexpr float kFabDefaultLeft = 16.0f;
+inline constexpr float kFabDefaultTop = 180.0f;
+// Status dot: measured 11 x 11 (radius 5.5) at (58.5, 178.5) on the stage, i.e. its
+// centre sits 4 design units inside the squircle's top-right corner, and its 2 unit
+// ring is drawn inside that 11 unit box.
+inline constexpr float kFabDotInset = 4.0f;
+inline constexpr float kFabDotRadius = 5.5f;
+inline constexpr float kFabDotRing = 2.0f;
+
+struct Point {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+struct FabDot {
+    Point offset; // from the squircle centre, design units
+    float radius = kFabDotRadius;
+    float ring = kFabDotRing;
+};
+
+struct FabLayout {
+    float size = kFabSize;
+    Rect rect;          // bottom-left squircle rect, design units (y grows upwards)
+    Point center;
+    Point defaultCenter;
+    Point minCenter, maxCenter; // drag clamp bounds for the centre
+    float snapLeftCenterX = 0.0f, snapRightCenterX = 0.0f;
+    FabDot dot;
+};
+
+inline float fabDesignSize(float configured) {
+    return std::clamp(configured, kFabSizeMin, kFabSizeMax);
+}
+
+inline FabDot fabDotGeometry(float size) {
+    float half = size * 0.5f;
+    return {{half - kFabDotInset, half - kFabDotInset}, kFabDotRadius, kFabDotRing};
+}
+
+// screenW/screenH in design units; centreX/centreY < 0 means "use the default".
+inline FabLayout layoutFab(float screenW, float screenH, float size = kFabSize,
+                           float centreX = -1.0f, float centreY = -1.0f) {
+    FabLayout r;
+    r.size = fabDesignSize(size);
+    float half = r.size * 0.5f;
+    r.defaultCenter = {kFabDefaultLeft + half, screenH - kFabDefaultTop - half};
+    float reach = half + kFabEdgePad;
+    r.minCenter = {reach, reach};
+    r.maxCenter = {std::max(reach, screenW - reach), std::max(reach, screenH - reach)};
+    r.center = {centreX >= 0.0f ? centreX : r.defaultCenter.x,
+                centreY >= 0.0f ? centreY : r.defaultCenter.y};
+    r.center.x = std::clamp(r.center.x, r.minCenter.x, r.maxCenter.x);
+    r.center.y = std::clamp(r.center.y, r.minCenter.y, r.maxCenter.y);
+    r.rect = {r.center.x - half, r.center.y - half, r.size, r.size};
+    r.snapLeftCenterX = kFabEdgePad + half;
+    r.snapRightCenterX = screenW - kFabEdgePad - half;
+    r.dot = fabDotGeometry(r.size);
+    return r;
+}
+
 } // namespace axis::ui::model

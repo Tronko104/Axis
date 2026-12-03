@@ -90,6 +90,15 @@ def main() -> int:
           "the telemetry labels must take their slots from layoutTelemetry()")
     check("model::stackedBottomFromTop(" in shell,
           "flipStack must use the shared stacking rule")
+    mobile_ui = read(MOBILE_UI)
+    check("model::layoutFab(" in mobile_ui,
+          "the FAB default position, drag clamp and snap targets must come from layoutFab()")
+    check("model::fabDotGeometry(" in mobile_ui,
+          "the FAB status dot must come from fabDotGeometry()")
+    check("model::fabDesignSize(" in mobile_ui,
+          "the FAB size clamp must come from fabDesignSize()")
+    check("12.0f * protoDesignScale()" not in mobile_ui,
+          "the FAB must not re-inline the 12 unit edge pad")
     check("kSheetBodyPadTop" in shell,
           "fillActive must pad the first row by kSheetBodyPadTop, like the prototype")
     check(open_sheet is not None and "panelH - 68.0f" not in open_sheet,

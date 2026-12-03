@@ -4111,10 +4111,15 @@ public:
         rebuildVisuals(1.0f);
 
         auto winSize = m_lastWin;
-        m_world = clampToScreen({
-            Config::get().getFloat("home.floating_button.x", winSize.width * 0.06f),
-            Config::get().getFloat("home.floating_button.y", winSize.height * 0.5f)
-        });
+        // Prototype default (16 from the left, 180 from the top in design units); the
+        // rect, the drag clamp and the snap targets come from the shared layout code.
+        float ds = protoDesignScale();
+        auto fab = model::layoutFab(
+            winSize.width / ds, winSize.height / ds,
+            Config::get().getFloat("home.floating_button.size", model::kFabSize),
+            Config::get().getFloat("home.floating_button.x", -1.0f) / ds,
+            Config::get().getFloat("home.floating_button.y", -1.0f) / ds);
+        m_world = {fab.center.x * ds, fab.center.y * ds};
         applyPosition();
         this->scheduleUpdate();
         return true;
@@ -4225,7 +4230,8 @@ public:
             m_statusPoll = 0.0f;
             int st = computeStatusState();
             auto acc = protoAccentCol();
-            float designSz = std::clamp(Config::get().getFloat("home.floating_button.size", 52.0f), 40.0f, 68.0f);
+            float designSz = model::fabDesignSize(
+                Config::get().getFloat("home.floating_button.size", model::kFabSize));
             if (st != m_cachedStatus || acc.r != m_cachedAccent.r || acc.g != m_cachedAccent.g ||
                 acc.b != m_cachedAccent.b || std::abs(designSz - m_cachedDesignSize) > 0.25f) {
                 rebuildVisuals(m_curAlpha);
@@ -4313,11 +4319,12 @@ public:
                 moveToWorld(world + m_grabOffset);
                 if (Config::get().getBool("home.floating_button.snap_to_edge", true)) {
                     auto winSize = CCDirector::sharedDirector()->getWinSize();
-                    float pad = 12.0f * protoDesignScale();
-                    float half = m_pxSize * 0.5f;
+                    float ds = protoDesignScale();
+                    auto fab = model::layoutFab(winSize.width / ds, winSize.height / ds,
+                                                m_cachedDesignSize, m_world.x / ds, m_world.y / ds);
                     float targetX = (m_world.x < winSize.width * 0.5f)
-                        ? (pad + half)
-                        : (winSize.width - pad - half);
+                        ? fab.snapLeftCenterX * ds
+                        : fab.snapRightCenterX * ds;
                     m_snapFrom = m_world;
                     m_snapTarget = clampToScreen({targetX, m_world.y});
                     m_snapElapsed = 0.0f;
@@ -4373,11 +4380,13 @@ private:
             16.0f / 255.0f, 16.0f / 255.0f, 20.0f / 255.0f, 0.96f * alpha
         });
 
-        // Top-right status dot (11px dot + 2px #0a0a0c border ring)
-        float dotX = half - 2.0f * ds;
-        float dotY = half - 2.0f * ds;
-        float dotR = 5.5f * ds;
-        float ringR = dotR + 2.0f * ds;
+        // Top-right status dot: measured 11 x 11 box (radius 5.5) whose centre sits 4
+        // design units inside the top-right corner, ring drawn inside that box.
+        auto dotGeo = model::fabDotGeometry(m_cachedDesignSize);
+        float dotX = dotGeo.offset.x * ds;
+        float dotY = dotGeo.offset.y * ds;
+        float ringR = dotGeo.radius * ds;
+        float dotR = (dotGeo.radius - dotGeo.ring) * ds;
         auto sc = statusColor(m_cachedStatus);
         protoDrawDisc(m_bgDraw, dotX, dotY, ringR, {
             10.0f / 255.0f, 10.0f / 255.0f, 12.0f / 255.0f, alpha
@@ -4408,7 +4417,8 @@ private:
         m_icon = nullptr;
 
         float ds = protoDesignScale();
-        m_cachedDesignSize = std::clamp(Config::get().getFloat("home.floating_button.size", 52.0f), 40.0f, 68.0f);
+        m_cachedDesignSize = model::fabDesignSize(
+            Config::get().getFloat("home.floating_button.size", model::kFabSize));
         m_pxSize = m_cachedDesignSize * ds;
         m_cachedAccent = protoAccentCol();
         m_cachedStatus = computeStatusState();
@@ -4446,11 +4456,10 @@ private:
 
     CCPoint clampToScreen(CCPoint pt) const {
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        float pad = 12.0f * protoDesignScale();
-        float half = m_pxSize * 0.5f + pad;
-        float maxX = std::max(half, winSize.width - half);
-        float maxY = std::max(half, winSize.height - half);
-        return {std::clamp(pt.x, half, maxX), std::clamp(pt.y, half, maxY)};
+        float ds = protoDesignScale();
+        auto fab = model::layoutFab(winSize.width / ds, winSize.height / ds,
+                                    m_cachedDesignSize, pt.x / ds, pt.y / ds);
+        return {fab.center.x * ds, fab.center.y * ds};
     }
 
     CCPoint worldCenter() {

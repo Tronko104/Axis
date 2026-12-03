@@ -48,6 +48,12 @@
     ],
     "chip.rect": [103, 89.5, 76.18, 36],
     "topIcon.rect": [265, 16.5, 34, 34],
+    "fab.rect": [16, 180, 52, 52],
+    "fab.dot.rect": [58.5, 178.5, 11, 11],
+    "fab.clamp.bounds": [12, 12, 776, 366],
+    "fab.snap.left": 12,
+    "fab.snap.right": 776,
+    "fab.size": 52,
     "fabWhileShellOpen": {"opacity": "0", "pointerEvents": "none", "transform": "matrix(0.65, 0, 0, 0.65, 0, 0)"}
   },
   "values": {
@@ -93,6 +99,7 @@
     "rail.regionBot": "badge top 45 + 11 clearance, measured: the visible rail area above the badge ends at y = 375"
   },
   "rects": {
+    "fab": "The FAB geometry was measured on the live prototype at a 900x520 viewport (#phoneStage 840x430, Inter loaded): default rect (16, 180, 52, 52), status dot (58.5, 178.5, 11, 11), after dragging it to the right edge x = 776, to the left edge x = 12, and to the bottom edge y_css = 366 (so the drag box is [12, 776] x [12, 366]). The clamp box is compared without the y flip because the allowed interval is the same in both frames (430 - 52 - 366 = 12).",
     "note": "Composite control rects of the shell, compared by tests/layout_rects_test.py against the 'raw' measurement above (converted with y = 430 - y_css - h, because the dump is in Cocos stage coordinates). Tolerance 1.1 covers the prototype's 1px CSS border that the shell draws inside the rounded box.",
     "tolerance": 1.1,
     "ballVisibleWhileShellOpen": 0,
@@ -105,7 +112,17 @@
       "sheet.row1": "row2.rect",
       "rail.badge": "badge.rect",
       "rail.logo": "logo.rect",
-      "telemetry.bar": "telemetry.rect"
+      "telemetry.bar": "telemetry.rect",
+      "fab.rect": "fab.rect",
+      "fab.dot": "fab.dot.rect"
+    },
+    "bounds": {
+      "fab.clamp": "fab.clamp.bounds"
+    },
+    "scalars": {
+      "fab.snap.left": "fab.snap.left",
+      "fab.snap.right": "fab.snap.right",
+      "fab.size": "fab.size"
     }
   },
   "intentional": {
