@@ -4,6 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>Axis Mobile v1.1 — Android Landscape UI Prototype</title>
+<!--
+  PARITY NOTES — this file is the design reference only; the runtime never reads it.
+  The MODULES registry below declares 62 modules. The Android shell (src/UI/MobileShell.cpp) ships 49
+  with the same label, 2 under the mod's own names (cbs -> level.cbf + level.cbf.click_on_steps,
+  instantRespawn -> level.respawn_time) and 11 are documented derogations because the mod has no
+  backing config for them: Safe Replay, Input Fixing, Checkpoint Sync, Practice Pulse, Solid Icon Colour,
+  Sync Glow Colour, Object Limit Bypass, Character Filter Bypass, Practice Music Hack, Show Safe-Area
+  Frame (Hide Pause Menu is native in GD 2.2091 and was removed from the mod).
+  Keep this list in sync with AGENTS.md, section 8 "Mobile prototype parity (audited)".
+  Inter / JetBrains Mono are loaded from Google Fonts for fidelity; the CSS falls back to system fonts
+  offline, so the layout still reads without network access.
+-->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
