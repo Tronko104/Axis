@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace axis::core {
@@ -183,6 +184,9 @@ public:
     bool hasAttemptCheated() const { return m_trippedAttempt; }
     void disableAllFlaggedCheats();
     std::vector<std::string> getActiveCheatNames() const;
+    // Same set as getActiveCheatNames(), paired with the config key so UI lists can
+    // toggle each entry off without re-deriving the key from a translated label.
+    std::vector<std::pair<std::string, std::string>> getActiveCheatKeys() const;
 
     // Change journal (newest last, capped): every bool flip made through the UI,
     // so the dashboard can offer Ctrl+Z undo and a "recent changes" timeline.

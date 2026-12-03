@@ -24,6 +24,9 @@ public:
 
     // Re-reads the saved floating-button position (and its visibility) after config changes.
     void refreshFloatingButton();
+
+    // Keeps the floating ball out of the way while the mobile shell is on screen.
+    void setFloatingButtonHidden(bool hidden);
 };
 
 } // namespace axis::ui

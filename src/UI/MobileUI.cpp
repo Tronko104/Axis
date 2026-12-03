@@ -4054,6 +4054,13 @@ public:
         return s_instance;
     }
 
+    // Hard override used by the mobile shell: the Popup covers the whole screen, so the
+    // ball must not sit on top of it even for the frames before update() runs.
+    void setHiddenByShell(bool hidden) {
+        m_hiddenByShell = hidden;
+        if (hidden) this->setVisible(false);
+    }
+
     static AxisOverlayButton* create() {
         auto* node = new AxisOverlayButton();
         if (node && node->init()) {
@@ -4154,7 +4161,7 @@ public:
 
     void update(float dt) override {
         bool popupOpen = hasActivePopup();
-        bool vis = isVisibleInContext() && !popupOpen;
+        bool vis = isVisibleInContext() && !popupOpen && !m_hiddenByShell;
         if (m_wasPopupOpen && !popupOpen) {
             // Reset idle fade timer when returning from menu overlay
             m_idleTimer = 0.0f;
@@ -4467,6 +4474,7 @@ private:
     }
 
     static inline AxisOverlayButton* s_instance = nullptr;
+    bool m_hiddenByShell = false;
     CCNode* m_visual = nullptr;
     CCSprite* m_glow = nullptr;
     cocos2d::CCDrawNode* m_bgDraw = nullptr;
@@ -5017,6 +5025,12 @@ void MobileUI::openXdBotPopup() {
 void MobileUI::refreshFloatingButton() {
     if (auto* btn = AxisOverlayButton::active()) {
         btn->refreshStyle();
+    }
+}
+
+void MobileUI::setFloatingButtonHidden(bool hidden) {
+    if (auto* btn = AxisOverlayButton::active()) {
+        btn->setHiddenByShell(hidden);
     }
 }
 

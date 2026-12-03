@@ -901,6 +901,18 @@ void Config::disableAllFlaggedCheats() {
     save();
 }
 
+std::vector<std::pair<std::string, std::string>> Config::getActiveCheatKeys() const {
+    std::vector<std::pair<std::string, std::string>> res;
+    for (auto const& [key, entry] : m_cheatKeys) {
+        if (isKeyFlaggedByRuleset(key)) {
+            res.emplace_back(key, entry.displayName);
+        }
+    }
+    std::sort(res.begin(), res.end(),
+        [](auto const& a, auto const& b) { return a.second < b.second; });
+    return res;
+}
+
 std::vector<std::string> Config::getActiveCheatNames() const {
     std::vector<std::string> res;
     for (auto const& [key, entry] : m_cheatKeys) {

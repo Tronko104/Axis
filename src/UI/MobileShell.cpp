@@ -537,7 +537,8 @@ public:
         }
         auto acc = accentCol();
         if (on) {
-            m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, blend(kBg, acc, 0.80f), 255, acc, 255, 1.0f);
+            // rgba(accent, 0.8) over the card the switch sits on, never over the stage.
+            m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, blend(kBgCard, acc, 0.80f), 255, acc, 255, 1.0f);
         } else {
             m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, kTrackOff, 255, {255, 255, 255}, 18, 1.0f);
         }
@@ -545,7 +546,8 @@ public:
             m_track->setPosition({0.0f, 0.0f});
             this->addChild(m_track, 1);
         }
-        cocos2d::CCPoint target{on ? (kSwW - 22.0f) : 3.0f, 3.0f};
+        // Prototype: 19px knob, 2px inset, 19px travel (left 2 -> left 21 of 44)
+        cocos2d::CCPoint target{on ? 21.0f : 2.0f, 3.0f};
         m_knob->stopAllActions();
         if (animated) {
             m_knob->runAction(cocos2d::CCEaseBackOut::create(
@@ -1993,6 +1995,7 @@ protected:
     void fillTheme(CCNode* body, float w);
     void fillProfiles(CCNode* body, float w);
     void fillActive(CCNode* body, float w);
+    void disableAllActiveModules();
     void applyBuiltInProfile(int idx);
     void showToast(std::string const& text, cocos2d::ccColor3B col);
     void toastFinished(cocos2d::CCNode* sender);
@@ -2043,6 +2046,8 @@ bool MobileShell::initShell() {
     m_scale = computeScale();
     if (!Popup::init(win.width, win.height)) return false;
     s_shell = this;
+    // The shell covers the whole window: keep the in-game ball off it.
+    MobileUI::get().setFloatingButtonHidden(true);
 
     // Replace Popup's default opaque box & dim with prototype scrim
     if (m_bgSprite) m_bgSprite->setVisible(false);
@@ -2206,7 +2211,7 @@ void MobileShell::buildRail() {
     // 9 Navigation Items (fit cleanly between brand tile & bottom status badge)
     auto const& defs = sections();
     float regionTop = brandY - 7.0f;
-    float regionBot = 50.0f;
+    float regionBot = 56.0f;
     float regionH = std::max(1.0f, regionTop - regionBot);
     float pitch = regionH / static_cast<float>(defs.size());
     float itemH = std::clamp(pitch - 2.0f, 28.0f, 36.0f);
@@ -2526,22 +2531,8 @@ void MobileShell::buildTelemetry() {
         m_teleRoot->addChild(rightLbl, 2);
     }
 
-    if (auto* menu = CCMenu::create()) {
-        menu->setAnchorPoint({0.0f, 0.0f});
-        menu->setContentSize({barW, kTeleH});
-        auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({barW, kTeleH});
-        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
-            if (this->m_sheetKind == 4) this->closeSheet();
-            else this->openSheet(4);
-        })) {
-            item->m_scaleMultiplier = 1.0f;
-            item->setAnchorPoint({0.0f, 0.0f});
-            item->setPosition({0.0f, 0.0f});
-            menu->addChild(item);
-        }
-        m_teleRoot->addChild(menu, 4);
-    }
+    // The prototype opens Active Modules from the rail status badge only, so the
+    // telemetry strip stays read-only: taps on FPS/CPS/Best must not open a sheet.
 
     m_teleCol = {-1, -1, -1};
     refreshTelemetry();
@@ -3952,20 +3943,32 @@ void MobileShell::openSheet(int kind) {
     }
     hairline(sheet, 0.0f, panelH - 46.0f, panelW, 255, kBorder);
 
+    // The Active Modules sheet pins its "Disable All" action to the panel bottom
+    // (.btn danger + margin-top:auto in the prototype), so the list scrolls above it.
+    bool showDisableAll = (kind == 4) && !Config::get().getActiveCheatKeys().empty();
+    float bottomBar = showDisableAll ? 46.0f : 0.0f;
     float bodyW = panelW - 28.0f;
-    float bodyH = panelH - 68.0f;
+    float bodyH = panelH - 68.0f - bottomBar;
     auto* scroll = ScrollLayer::create({bodyW, bodyH});
     if (!scroll) return;
     scroll->setAnchorPoint({0.0f, 0.0f});
     scroll->setStealingTouches(true);
     scroll->setCancelTouchLimit(8.0f);
-    scroll->setPosition({14.0f, 12.0f});
+    scroll->setPosition({14.0f, 12.0f + bottomBar});
     sheet->addChild(scroll, 2);
 
     if (kind == 2) fillTheme(scroll->m_contentLayer, bodyW);
     else if (kind == 3) fillProfiles(scroll->m_contentLayer, bodyW);
     else fillActive(scroll->m_contentLayer, bodyW);
     scroll->scrollToTop();
+
+    if (showDisableAll) {
+        if (auto* btn = protoButton("Disable All", panelW - 28.0f, 36.0f, BtnStyle::Danger, nullptr,
+                                    [this]() { this->disableAllActiveModules(); })) {
+            btn->setPosition({14.0f, 10.0f});
+            sheet->addChild(btn, 3);
+        }
+    }
 }
 
 void MobileShell::refreshSearchFilters() {
@@ -4357,10 +4360,17 @@ void MobileShell::fillActive(CCNode* body, float w) {
     // Active altering modules list
     struct ActiveMod { std::string label; std::string key; };
     std::vector<ActiveMod> activeList;
-    for (auto const& e : catalog()) {
-        if (Config::get().isKeyFlaggedByRuleset(e.key) && Config::get().getBool(e.key, false)) {
-            activeList.push_back({e.label, e.key});
+    // Same source as the rail badge and the telemetry strip, so the three can never
+    // disagree: catalogue only supplies the prettier label.
+    for (auto const& [key, displayName] : Config::get().getActiveCheatKeys()) {
+        std::string label = displayName;
+        for (auto const& e : catalog()) {
+            if (e.key == key) {
+                label = e.label;
+                break;
+            }
         }
+        activeList.push_back({label, key});
     }
     int botMode = Config::get().getInt("replay.state", 0);
 
@@ -4444,19 +4454,28 @@ void MobileShell::fillActive(CCNode* body, float w) {
             }
         }
 
-        col->add(protoButton("Disable All", w, 36.0f, BtnStyle::Danger, nullptr, [this]() {
-            Config::get().disableAllFlaggedCheats();
-            Config::get().setInt("replay.state", 0);
-            Config::get().syncFastCache();
-            Config::get().markDirty();
-            this->m_contentDirty = true;
-            this->showToast("All active modules disabled", kSuccess);
-            afterChange();
-        }), 36.0f, 10.0f);
     }
 
     col->finalize();
     placeColumn(body, col);
+}
+
+void MobileShell::disableAllActiveModules() {
+    Config::get().disableAllFlaggedCheats();
+    Config::get().setInt("replay.state", 0);
+    Config::get().syncFastCache();
+    Config::get().markDirty();
+    this->m_contentDirty = true;
+    this->showToast("All active modules disabled", kSuccess);
+    afterChange();
+    // Rebuild the sheet once the menu callback unwinds: the rows it just disabled
+    // must disappear instead of lingering with stale switches.
+    geode::WeakRef<MobileShell> self(this);
+    geode::Loader::get()->queueInMainThread([self]() {
+        if (auto shell = self.lock()) {
+            if (shell->m_sheetKind == 4) shell->openSheet(4);
+        }
+    });
 }
 
 // ============================================================================
@@ -4470,6 +4489,7 @@ void MobileShell::closeNow() {
     s_toastFn = nullptr;
     closeSheet();
     Config::get().flushSave(true);
+    MobileUI::get().setFloatingButtonHidden(false);
     if (s_shell == this) s_shell = nullptr;
     disableSubtree(this);
     this->setVisible(false);
@@ -4489,6 +4509,7 @@ void MobileShell::onClose(CCObject* sender) {
     closeSheet();
     disableSubtree(this);
     Config::get().flushSave(true);
+    MobileUI::get().setFloatingButtonHidden(false);
     if (s_shell == this) s_shell = nullptr;
     Popup::onClose(sender);
 }
