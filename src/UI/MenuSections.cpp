@@ -26,11 +26,15 @@ namespace {
 
 void drawSectionHeading(const char* text, float scale, float alpha) {
     ImFont* font = ImGui::GetFont();
-    float sz = std::max(10.5f, ImGui::GetFontSize() * 0.84f);
+    float sz = std::max(10.0f, ImGui::GetFontSize() * 0.78f);
     ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddText(
-        font, sz, p, dash::withAlpha(dash::textDimCol(), alpha), text);
-    ImGui::Dummy(ImVec2(10.0f, sz + 4.0f * scale));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(p.x, p.y + 1.0f * scale),
+                      ImVec2(p.x + 2.5f * scale, p.y + sz + 1.0f * scale),
+                      dash::withAlpha(dash::accentCol(), alpha), 1.2f * scale);
+    dl->AddText(font, sz, ImVec2(p.x + 10.0f * scale, p.y),
+                dash::withAlpha(dash::textDimCol(), 0.95f * alpha), text);
+    ImGui::Dummy(ImVec2(10.0f, sz + 8.0f * scale));
 }
 
 void drawPresetRow(const char* configKey, const std::vector<float>& values,

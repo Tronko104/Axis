@@ -3,6 +3,7 @@
 #include "../Core/Config.hpp"
 #include <imgui.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -36,22 +37,28 @@ inline ImU32 bgCol() {
 
 inline ImU32 sidebarCol() {
     auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
-    return shiftBrightness(c, 8, 8, 9);   // #0a0a0c -> #121215 (--bg-elevated)
+    return shiftBrightness(c, 5, 6, 11);   // ink base -> slightly lifted rail
 }
 
 inline ImU32 cardCol() {
     auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
-    return shiftBrightness(c, 14, 14, 16); // #0a0a0c -> #18181c (--bg-card)
+    return shiftBrightness(c, 10, 11, 18); // ink base -> surface
 }
 
 inline ImU32 cardHoverCol() {
     auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
-    return shiftBrightness(c, 22, 22, 26);
+    return shiftBrightness(c, 17, 19, 29);
+}
+
+// Nested / pressed surfaces (rows inside a card, chips, segmented controls).
+inline ImU32 surfaceHighCol() {
+    auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
+    return shiftBrightness(c, 22, 24, 36);
 }
 
 inline ImU32 borderCol() {
     auto c = Config::get().getColor("home.theme.background", {0.039f, 0.039f, 0.047f, 1.0f});
-    return shiftBrightness(c, 32, 32, 36); // #0a0a0c -> #2a2a30 (--border)
+    return shiftBrightness(c, 27, 29, 42); // hairline
 }
 
 inline ImU32 accentCol() {
@@ -62,11 +69,41 @@ inline ImU32 accentCol() {
 
 inline ImU32 accentDimCol() {
     auto c = Config::get().getColor("home.theme.accent", {0.0f, 0.898f, 1.0f, 1.0f});
-    c[0] *= 0.82f;
-    c[1] *= 0.82f;
-    c[2] *= 0.84f;
+    c[0] *= 0.80f;
+    c[1] *= 0.80f;
+    c[2] *= 0.86f;
     c[3] = 1.0f;
-    return toImU32(c); // #00e5ff -> ~#00bcd4
+    return toImU32(c);
+}
+
+inline ImU32 withAlpha(ImU32 c, float a); // defined below, forward declared for the helpers here
+
+// Secondary accent: the far end of the Aurora gradient (logo, active pill,
+// switch tracks, progress bars). Purely decorative, never a feature colour.
+inline ImU32 accentAltCol() {
+    auto c = Config::get().getColor("home.theme.accent2", {0.545f, 0.361f, 0.965f, 1.0f});
+    c[3] = 1.0f;
+    return toImU32(c);
+}
+
+// Vertical accent gradient with rounded ends (AddRectFilledMultiColor has no
+// rounding, so the two end caps are painted solid and the middle blends).
+inline void gradientFill(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding,
+                         ImU32 top, ImU32 bottom, float alpha = 1.0f) {
+    top = withAlpha(top, alpha);
+    bottom = withAlpha(bottom, alpha);
+    rounding = std::min(rounding, (b.y - a.y) * 0.5f);
+    dl->AddRectFilled(a, b, top, rounding);
+    float h = b.y - a.y;
+    if (h <= rounding * 2.0f + 1.0f) return;
+    dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + rounding), ImVec2(b.x, b.y - rounding),
+                                top, top, bottom, bottom);
+}
+
+// Soft accent halo used behind the logo badge and the active nav pill.
+inline void accentHalo(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, float alpha) {
+    dl->AddRectFilled(ImVec2(a.x - 1.0f, a.y - 1.0f), ImVec2(b.x + 1.0f, b.y + 1.0f),
+                      withAlpha(accentCol(), 0.10f * alpha), rounding + 2.0f);
 }
 
 inline ImU32 textCol() {
@@ -123,6 +160,9 @@ enum IconKind : int {
     IconList,
     IconEye,
     IconChevron,
+    IconUndo,
+    IconCommand,
+    IconHistory,
 };
 
 inline void drawIcon(ImDrawList* dl, int kind, ImVec2 c, float s, ImU32 col) {
@@ -292,6 +332,27 @@ inline void drawIcon(ImDrawList* dl, int kind, ImVec2 c, float s, ImU32 col) {
             dl->AddLine(ImVec2(c.x, c.y + h * 0.35f), ImVec2(c.x + h * 0.6f, c.y - h * 0.25f), col, th * 1.1f);
             break;
         }
+        case IconUndo: { // Counter-clockwise undo arrow
+            dl->PathArcTo(ImVec2(c.x, c.y + h * 0.12f), h * 0.72f, 2.60f, 6.05f, 14);
+            dl->PathStroke(col, 0, th * 1.1f);
+            dl->AddTriangleFilled(
+                ImVec2(c.x - h * 0.80f, c.y - h * 0.58f),
+                ImVec2(c.x - h * 0.86f, c.y - h * 0.02f),
+                ImVec2(c.x - h * 0.28f, c.y - h * 0.24f), col);
+            break;
+        }
+        case IconCommand: { // Terminal prompt: chevron + caret line
+            dl->AddLine(ImVec2(c.x - h * 0.85f, c.y - h * 0.55f), ImVec2(c.x - h * 0.25f, c.y), col, th * 1.2f);
+            dl->AddLine(ImVec2(c.x - h * 0.25f, c.y), ImVec2(c.x - h * 0.85f, c.y + h * 0.55f), col, th * 1.2f);
+            dl->AddLine(ImVec2(c.x + h * 0.05f, c.y + h * 0.55f), ImVec2(c.x + h * 0.85f, c.y + h * 0.55f), col, th * 1.2f);
+            break;
+        }
+        case IconHistory: { // Clock with a rewind hand
+            dl->AddCircle(c, h * 0.78f, col, 18, th);
+            dl->AddLine(ImVec2(c.x, c.y - h * 0.34f), ImVec2(c.x, c.y + h * 0.10f), col, th);
+            dl->AddLine(ImVec2(c.x, c.y + h * 0.10f), ImVec2(c.x + h * 0.38f, c.y + h * 0.28f), col, th);
+            break;
+        }
         case IconClose: { // Crisp X
             dl->AddLine(ImVec2(c.x - h * 0.72f, c.y - h * 0.72f), ImVec2(c.x + h * 0.72f, c.y + h * 0.72f), col, th * 1.15f);
             dl->AddLine(ImVec2(c.x + h * 0.72f, c.y - h * 0.72f), ImVec2(c.x - h * 0.72f, c.y + h * 0.72f), col, th * 1.15f);
@@ -439,31 +500,43 @@ inline bool iconButton(const char* id, int icon, float scale, float alpha, bool 
 
 inline void drawCardHeader(const char* title, int icon, float scale, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* font = ImGui::GetFont();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float h = 24.0f * scale;
+    float h = 27.0f * scale;
     float w = std::max(10.0f, ImGui::GetContentRegionAvail().x);
+    float chip = 21.0f * scale;
 
-    ImU32 icCol = withAlpha(textCol(), 0.72f * alpha);
-    drawIcon(dl, icon, ImVec2(p.x + 8.0f * scale, p.y + h * 0.45f), 15.0f * scale, icCol);
-    dl->AddText(
-        ImVec2(p.x + 24.0f * scale, p.y + (h * 0.9f - ImGui::GetTextLineHeight()) * 0.5f),
-        withAlpha(textCol(), alpha), title);
+    // Icon chip: tinted square, accent glyph inside.
+    ImVec2 cMin(p.x, p.y + (h - chip) * 0.5f);
+    ImVec2 cMax(cMin.x + chip, cMin.y + chip);
+    dl->AddRectFilled(cMin, cMax, withAlpha(accentCol(), 0.11f * alpha), 7.0f * scale);
+    dl->AddRect(cMin, cMax, withAlpha(accentCol(), 0.20f * alpha), 7.0f * scale);
+    drawIcon(dl, icon, ImVec2((cMin.x + cMax.x) * 0.5f, (cMin.y + cMax.y) * 0.5f),
+             chip * 0.58f, withAlpha(accentCol(), 0.92f * alpha));
+
+    // Uppercase micro title
+    std::string upper(title);
+    for (char& ch : upper) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    float sz = std::max(10.0f, ImGui::GetFontSize() * 0.80f);
+    dl->AddText(font, sz, ImVec2(cMax.x + 9.0f * scale, p.y + (h - sz) * 0.5f),
+                withAlpha(textCol(), alpha), upper.c_str());
     ImGui::Dummy(ImVec2(w, h + 4.0f * scale));
 }
 
 inline void applyDashboardStyle(float scale) {
     ImGuiStyle& st = ImGui::GetStyle();
-    st.WindowPadding = ImVec2(10.0f * scale, 10.0f * scale);
-    st.WindowRounding = 12.0f * scale;
-    st.ChildRounding = 12.0f * scale;
-    st.PopupRounding = 10.0f * scale;
-    st.FramePadding = ImVec2(8.0f * scale, 5.0f * scale);
-    st.FrameRounding = 8.0f * scale;
-    st.GrabRounding = 6.0f * scale;
-    st.ScrollbarSize = 8.0f * scale;
-    st.ScrollbarRounding = 6.0f * scale;
-    st.ItemSpacing = ImVec2(6.0f * scale, 4.0f * scale);
+    st.WindowPadding = ImVec2(14.0f * scale, 14.0f * scale);
+    st.WindowRounding = 16.0f * scale;
+    st.ChildRounding = 16.0f * scale;
+    st.PopupRounding = 12.0f * scale;
+    st.FramePadding = ImVec2(9.0f * scale, 6.0f * scale);
+    st.FrameRounding = 10.0f * scale;
+    st.GrabRounding = 8.0f * scale;
+    st.ScrollbarSize = 6.0f * scale;
+    st.ScrollbarRounding = 8.0f * scale;
+    st.ItemSpacing = ImVec2(6.0f * scale, 5.0f * scale);
     st.ItemInnerSpacing = ImVec2(6.0f * scale, 4.0f * scale);
+    st.WindowBorderSize = 1.0f;
 
     auto& cols = st.Colors;
     ImVec4 cBg = col4(sidebarCol());

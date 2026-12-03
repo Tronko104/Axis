@@ -37,6 +37,12 @@ public:
     void requestFocusSearch() { m_focusSearchNextFrame = true; }
     void sortInterface();
 
+    // Shell navigation used by the command palette (Ctrl+K).
+    void setSection(Section s) { m_section = s; }
+    Section currentSection() const { return m_section; }
+    void openSettings() { m_showSettings = true; }
+    void closeMenu() { if (m_isOpen) toggle(); }
+
     static bool isDarkText();
 
     // Panel draw functions (used in category sections, search results, and settings)

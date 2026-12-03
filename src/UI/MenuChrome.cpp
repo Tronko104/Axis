@@ -1,4 +1,5 @@
 #include "Menu.hpp"
+#include "CommandPalette.hpp"
 #include "DashboardUI.hpp"
 #include "Theme.hpp"
 #include "../Core/Config.hpp"
@@ -88,76 +89,99 @@ void Menu::drawThemeQuickPopup(float scale) {
 void Menu::drawTopBar(float width, float scale, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float barH = 54.0f * scale;
+    float barH = 56.0f * scale;
     ImFont* font = ImGui::GetFont();
+    auto& cfg = Config::get();
 
     dl->AddLine(ImVec2(p.x, p.y + barH - 1.0f), ImVec2(p.x + width, p.y + barH - 1.0f),
                 dash::withAlpha(dash::borderCol(), alpha), 1.0f);
 
-    float padX = 18.0f * scale;
-    float btnSz = 34.0f * scale;
-    float btnGap = 8.0f * scale;
-    float actionsW = btnSz * 3.0f + btnGap * 2.0f;
+    static const char* kSectionNames[] = {
+        "Home", "Gameplay", "Speedhack", "Bot", "Cosmetic",
+        "Creator", "Bypass", "Interface", "Keybinds"
+    };
+    int secIdx = std::clamp(static_cast<int>(m_section), 0, 8);
 
-    // Profile pill next to the search field
-    const char* profileName = "Default";
-    float profileTextW = font->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, profileName).x;
-    float profileW = profileTextW + 36.0f * scale;
-    float profileH = 30.0f * scale;
+    float padX = 20.0f * scale;
+    float btnSz = 32.0f * scale;
+    float btnGap = 7.0f * scale;
+    constexpr int kBtnCount = 4; // undo, theme, profiles, close
+    float actionsW = btnSz * kBtnCount + btnGap * (kBtnCount - 1);
 
-    float searchMax = width - padX * 2.0f - actionsW - profileW - 24.0f * scale;
-    float searchW = std::clamp(390.0f * scale, 120.0f, std::max(120.0f, searchMax));
-    float boxH = 35.0f * scale;
-    ImVec2 boxMin(p.x + padX, p.y + (barH - boxH) * 0.5f);
+    // ---- Breadcrumb -------------------------------------------------------
+    float microSz = std::max(10.0f, ImGui::GetFontSize() * 0.82f);
+    float nameSz = ImGui::GetFontSize();
+    std::string crumbRoot = "Axis";
+    const char* crumbLeaf = kSectionNames[secIdx];
+    float rootW = font->CalcTextSizeA(microSz, FLT_MAX, 0.0f, crumbRoot.c_str()).x;
+    float leafW = font->CalcTextSizeA(nameSz, FLT_MAX, 0.0f, crumbLeaf).x;
+    float crumbW = rootW + leafW + 26.0f * scale;
+
+    float crumbX = p.x + padX;
+    bool showCrumb = width > 560.0f * scale;
+    if (showCrumb) {
+        float midY = p.y + barH * 0.5f;
+        dl->AddText(font, microSz, ImVec2(crumbX, midY - microSz * 0.5f),
+                    dash::withAlpha(dash::textDimCol(), 0.85f * alpha), crumbRoot.c_str());
+        float slashX = crumbX + rootW + 8.0f * scale;
+        dl->AddLine(ImVec2(slashX + 3.0f * scale, midY - 6.0f * scale),
+                    ImVec2(slashX - 2.0f * scale, midY + 6.0f * scale),
+                    dash::withAlpha(dash::borderCol(), alpha), 1.2f);
+        dl->AddText(font, nameSz, ImVec2(crumbX + rootW + 18.0f * scale, midY - nameSz * 0.5f),
+                    dash::withAlpha(dash::textCol(), alpha), crumbLeaf);
+    }
+
+    // ---- Search field -----------------------------------------------------
+    float searchStart = showCrumb ? crumbX + crumbW + 14.0f * scale : p.x + padX;
+    float rightX = p.x + width - padX - actionsW;
+    float searchMax = rightX - searchStart - 14.0f * scale;
+    float boxH = 34.0f * scale;
+    float searchW = std::clamp(searchMax, 120.0f, 420.0f * scale);
+    ImVec2 boxMin(searchStart, p.y + (barH - boxH) * 0.5f);
     ImVec2 boxMax(boxMin.x + searchW, boxMin.y + boxH);
 
-    auto& searchStr = Config::get().refString("home.search", "");
+    auto& searchStr = cfg.refString("home.search", "");
     static bool s_searchFocused = false;
     dl->AddRectFilled(boxMin, boxMax, dash::withAlpha(dash::cardCol(), alpha), 10.0f * scale);
     dl->AddRect(boxMin, boxMax,
                 dash::withAlpha(s_searchFocused ? dash::accentDimCol() : dash::borderCol(), alpha),
                 10.0f * scale);
 
-    dash::drawIcon(dl, dash::IconSearch, ImVec2(boxMin.x + 17.0f * scale, boxMin.y + boxH * 0.5f),
-                   14.0f * scale, dash::withAlpha(s_searchFocused ? dash::accentCol() : dash::textDimCol(), alpha));
+    dash::drawIcon(dl, dash::IconSearch, ImVec2(boxMin.x + 16.0f * scale, boxMin.y + boxH * 0.5f),
+                   13.0f * scale,
+                   dash::withAlpha(s_searchFocused ? dash::accentCol() : dash::textDimCol(), alpha));
 
     ImGuiIO& io = ImGui::GetIO();
-    if (io.KeyCtrl && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_K, false)) {
-        m_focusSearchNextFrame = true;
-    }
-
-    float badgeReserve = 60.0f * scale;
-    ImGui::SetCursorScreenPos(ImVec2(boxMin.x + 32.0f * scale,
+    float badgeReserve = 56.0f * scale;
+    ImGui::SetCursorScreenPos(ImVec2(boxMin.x + 30.0f * scale,
                                      boxMin.y + (boxH - ImGui::GetTextLineHeight()) * 0.5f - 1.0f));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 1.0f));
-    ImGui::SetNextItemWidth(std::max(40.0f, searchW - 32.0f * scale - badgeReserve));
+    ImGui::SetNextItemWidth(std::max(40.0f, searchW - 30.0f * scale - badgeReserve));
     if (m_focusSearchNextFrame) {
         ImGui::SetKeyboardFocusHere();
         m_focusSearchNextFrame = false;
     }
-    ImGui::InputTextWithHint("##axis_search", "Search modules, options...", &searchStr);
+    ImGui::InputTextWithHint("##axis_search", "Filter this view...", &searchStr);
     s_searchFocused = ImGui::IsItemActive();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
 
-    // <kbd>Ctrl K</kbd> or a clear button inside the search box
     if (searchStr.empty()) {
         const char* kbdTxt = "Ctrl K";
-        float kbdSz = std::max(10.0f, ImGui::GetFontSize() * 0.78f);
+        float kbdSz = std::max(9.5f, ImGui::GetFontSize() * 0.74f);
         ImVec2 tSz = font->CalcTextSizeA(kbdSz, FLT_MAX, 0.0f, kbdTxt);
         float kW = tSz.x + 12.0f * scale;
         float kH = kbdSz + 6.0f * scale;
-        ImVec2 kMin(boxMax.x - 10.0f * scale - kW, boxMin.y + (boxH - kH) * 0.5f);
+        ImVec2 kMin(boxMax.x - 8.0f * scale - kW, boxMin.y + (boxH - kH) * 0.5f);
         ImVec2 kMax(kMin.x + kW, kMin.y + kH);
-        dl->AddRectFilled(kMin, kMax, dash::withAlpha(IM_COL32(35, 35, 43, 255), alpha), 5.0f * scale);
-        dl->AddRect(kMin, kMax, dash::withAlpha(IM_COL32(55, 55, 64, 255), alpha), 5.0f * scale);
+        dl->AddRectFilled(kMin, kMax, dash::withAlpha(dash::surfaceHighCol(), 0.85f * alpha), 5.0f * scale);
         dl->AddText(font, kbdSz, ImVec2(kMin.x + 6.0f * scale, kMin.y + (kH - kbdSz) * 0.5f),
                     dash::withAlpha(dash::textDimCol(), alpha), kbdTxt);
     } else {
         float cSz = 20.0f * scale;
-        ImVec2 cPos(boxMax.x - 8.0f * scale - cSz, boxMin.y + (boxH - cSz) * 0.5f);
+        ImVec2 cPos(boxMax.x - 7.0f * scale - cSz, boxMin.y + (boxH - cSz) * 0.5f);
         ImGui::SetCursorScreenPos(cPos);
         if (ImGui::InvisibleButton("##clear_search", ImVec2(cSz, cSz))) {
             searchStr.clear();
@@ -165,59 +189,104 @@ void Menu::drawTopBar(float width, float scale, float alpha) {
         }
         bool cHover = ImGui::IsItemHovered();
         dl->AddRectFilled(cPos, ImVec2(cPos.x + cSz, cPos.y + cSz),
-                          dash::withAlpha(cHover ? dash::cardHoverCol() : IM_COL32(38, 38, 44, 255), alpha),
-                          4.0f * scale);
+                          dash::withAlpha(cHover ? dash::cardHoverCol() : dash::surfaceHighCol(), alpha),
+                          5.0f * scale);
         dash::drawIcon(dl, dash::IconClose, ImVec2(cPos.x + cSz * 0.5f, cPos.y + cSz * 0.5f),
-                       10.0f * scale, dash::withAlpha(cHover ? dash::accentCol() : dash::textDimCol(), alpha));
+                       9.0f * scale, dash::withAlpha(cHover ? dash::accentCol() : dash::textDimCol(), alpha));
     }
 
-    // Profile pill
-    ImVec2 profMin(boxMax.x + 10.0f * scale, p.y + (barH - profileH) * 0.5f);
-    ImVec2 profMax(profMin.x + profileW, profMin.y + profileH);
-    ImGui::SetCursorScreenPos(profMin);
-    bool profClicked = ImGui::InvisibleButton("##axis_profile_pill", ImVec2(profileW, profileH));
-    bool profHovered = ImGui::IsItemHovered();
-    dl->AddRectFilled(profMin, profMax,
-                      dash::withAlpha(profHovered ? dash::cardHoverCol() : IM_COL32(24, 24, 29, 255), alpha),
-                      profileH * 0.5f);
-    dl->AddRect(profMin, profMax,
-                dash::withAlpha(profHovered ? dash::accentDimCol() : dash::borderCol(), alpha),
-                profileH * 0.5f);
-    dl->AddCircleFilled(ImVec2(profMin.x + 12.0f * scale, profMin.y + profileH * 0.5f),
-                        3.0f * scale, dash::withAlpha(dash::accentCol(), alpha), 10);
-    dl->AddText(ImVec2(profMin.x + 20.0f * scale, profMin.y + (profileH - ImGui::GetFontSize()) * 0.5f),
-                dash::withAlpha(dash::textDimCol(), alpha), profileName);
-
-    // Top-right actions: Theme, Profiles, Close
-    float rightX = p.x + width - padX - actionsW;
+    // ---- Actions ----------------------------------------------------------
     float btnY = p.y + (barH - btnSz) * 0.5f;
 
+    // Undo (with a live count of journaled changes)
     ImGui::SetCursorScreenPos(ImVec2(rightX, btnY));
+    bool undoOpen = ImGui::IsPopupOpen("##axis_history_popover");
+    if (dash::iconButton("##top_undo", dash::IconUndo, scale, alpha, undoOpen)) {
+        ImGui::OpenPopup("##axis_history_popover");
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Recent changes (Ctrl Z to undo)");
+    {
+        auto const& journal = cfg.journal();
+        if (!journal.empty()) {
+            float r = 8.0f * scale;
+            ImVec2 c(rightX + btnSz - 5.0f * scale, btnY + 5.0f * scale);
+            dl->AddCircleFilled(c, r, dash::withAlpha(dash::accentAltCol(), alpha), 14);
+            std::string n = std::to_string(journal.size());
+            float ns = std::max(8.5f, ImGui::GetFontSize() * 0.62f);
+            float nw = font->CalcTextSizeA(ns, FLT_MAX, 0.0f, n.c_str()).x;
+            dl->AddText(font, ns, ImVec2(c.x - nw * 0.5f, c.y - ns * 0.5f),
+                        dash::withAlpha(IM_COL32(12, 10, 22, 255), alpha), n.c_str());
+        }
+    }
+
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, dash::col4(dash::sidebarCol()));
+    ImGui::PushStyleColor(ImGuiCol_Border, dash::col4(dash::borderCol()));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * scale, 14.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 13.0f * scale);
+    ImGui::SetNextWindowSize(ImVec2(330.0f * scale, 0.0f), ImGuiCond_Always);
+    if (ImGui::BeginPopup("##axis_history_popover")) {
+        ImGui::TextColored(dash::col4(dash::textCol()), "Recent changes");
+        ImGui::SameLine();
+        ImGui::TextDisabled("%d", static_cast<int>(cfg.journal().size()));
+        ImGui::Separator();
+        auto const& journal = cfg.journal();
+        if (journal.empty()) {
+            ImGui::TextDisabled("Nothing changed in this session yet.");
+        } else {
+            int shown = 0;
+            for (int i = static_cast<int>(journal.size()) - 1; i >= 0 && shown < 8; --i, ++shown) {
+                auto const& rec = journal[static_cast<size_t>(i)];
+                std::string label = rec.key;
+                auto dot = label.rfind('.');
+                if (dot != std::string::npos) label = label.substr(dot + 1);
+                for (char& ch : label) {
+                    if (ch == '_') ch = ' ';
+                }
+                if (label.size() > 26) label = label.substr(0, 24) + "...";
+                ImGui::PushID(i);
+                ImGui::TextUnformatted(label.c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", rec.after ? "on" : "off");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("undo")) {
+                    cfg.revertChange(static_cast<size_t>(i));
+                    ImGui::PopID();
+                    break;
+                }
+                ImGui::PopID();
+            }
+            ImGui::Separator();
+            if (ImGui::Button("Undo last (Ctrl Z)", ImVec2(-1.0f, 0.0f))) {
+                cfg.undoLastChange();
+            }
+            if (ImGui::Button("Open command palette", ImVec2(-1.0f, 0.0f))) {
+                ImGui::CloseCurrentPopup();
+                commands::open();
+            }
+        }
+        ImGui::EndPopup();
+    }
+
+    // Theme
+    ImGui::SetCursorScreenPos(ImVec2(rightX + (btnSz + btnGap), btnY));
     bool themeOpen = ImGui::IsPopupOpen("##axis_quick_theme");
     if (dash::iconButton("##top_theme", dash::IconSun, scale, alpha, themeOpen)) {
         ImGui::OpenPopup("##axis_quick_theme");
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quick Theme");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Quick theme");
 
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, dash::col4(dash::sidebarCol()));
-    ImGui::PushStyleColor(ImGuiCol_Border, dash::col4(IM_COL32(53, 53, 67, 255)));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * scale, 14.0f * scale));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 13.0f * scale);
     if (ImGui::BeginPopup("##axis_quick_theme")) {
         drawThemeQuickPopup(scale);
         ImGui::EndPopup();
     }
 
-    ImGui::SetCursorScreenPos(ImVec2(rightX + btnSz + btnGap, btnY));
+    // Profiles
+    ImGui::SetCursorScreenPos(ImVec2(rightX + (btnSz + btnGap) * 2.0f, btnY));
     bool profilesOpen = ImGui::IsPopupOpen("##axis_profiles_popover");
     if (dash::iconButton("##top_profiles", dash::IconUser, scale, alpha, profilesOpen)) {
         ImGui::OpenPopup("##axis_profiles_popover");
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Profiles");
-
-    if (profClicked) {
-        ImGui::OpenPopup("##axis_profiles_popover");
-    }
 
     ImGui::SetNextWindowSize(ImVec2(300.0f * scale, 0.0f), ImGuiCond_Always);
     if (ImGui::BeginPopup("##axis_profiles_popover")) {
@@ -228,14 +297,15 @@ void Menu::drawTopBar(float width, float scale, float alpha) {
         ImGui::TextColored(dash::col4(dash::accentCol()), "Default");
         ImGui::TextDisabled("Active configuration");
         ImGui::Spacing();
-        if (ImGui::Button("Open Axis Settings", ImVec2(-1.0f, 0.0f))) {
+        if (ImGui::Button("Open Axis settings", ImVec2(-1.0f, 0.0f))) {
             m_showSettings = true;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
 
-    ImGui::SetCursorScreenPos(ImVec2(rightX + (btnSz + btnGap) * 2.0f, btnY));
+    // Close
+    ImGui::SetCursorScreenPos(ImVec2(rightX + (btnSz + btnGap) * 3.0f, btnY));
     if (dash::iconButton("##top_close", dash::IconClose, scale, alpha)) {
         toggle();
     }
@@ -250,21 +320,18 @@ void Menu::drawTopBar(float width, float scale, float alpha) {
 
 void Menu::drawBottomBar(float width, float scale, float alpha) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float barH = 36.0f * scale;
+    float barH = 34.0f * scale;
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImFont* font = ImGui::GetFont();
+    auto& cfg = Config::get();
 
-    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + barH),
-                      dash::withAlpha(dash::sidebarCol(), alpha),
-                      16.0f * scale, ImDrawFlags_RoundCornersBottomRight);
     dl->AddLine(ImVec2(p.x, p.y), ImVec2(p.x + width, p.y),
                 dash::withAlpha(dash::borderCol(), alpha), 1.0f);
 
-    float smallSz = std::max(10.0f, ImGui::GetFontSize() * 0.80f);
+    float smallSz = std::max(10.0f, ImGui::GetFontSize() * 0.78f);
     float midY = p.y + (barH - smallSz) * 0.5f;
-    float curX = p.x + 16.0f * scale;
+    float curX = p.x + 20.0f * scale;
 
-    auto& cfg = Config::get();
     auto names = cfg.getActiveCheatNames();
     ImU32 statusCol = dash::kColSuccess;
     std::string statusText = "Legit";
@@ -280,11 +347,11 @@ void Menu::drawBottomBar(float width, float scale, float alpha) {
                         dash::withAlpha(statusCol, alpha), 10);
     curX += 11.0f * scale;
     dl->AddText(font, smallSz, ImVec2(curX, midY), dash::withAlpha(statusCol, alpha), statusText.c_str());
-    curX += font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, statusText.c_str()).x + 14.0f * scale;
+    curX += font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, statusText.c_str()).x + 16.0f * scale;
 
     auto drawStat = [&](const char* lbl) {
         dl->AddText(font, smallSz, ImVec2(curX, midY), dash::withAlpha(dash::textDimCol(), alpha), lbl);
-        curX += font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, lbl).x + 14.0f * scale;
+        curX += font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, lbl).x + 16.0f * scale;
     };
 
     float fps = hacks::getMeasuredFPS();
@@ -297,24 +364,48 @@ void Menu::drawBottomBar(float width, float scale, float alpha) {
     if (replayState != 0) {
         bool rec = (replayState == 1);
         const char* tag = rec ? "REC" : "PLAY";
-        ImU32 tagCol = rec ? dash::kColDanger : dash::accentCol();
-        float tagSz = std::max(9.5f, ImGui::GetFontSize() * 0.74f);
+        ImU32 tagCol = rec ? dash::kColDanger : dash::accentAltCol();
+        float tagSz = std::max(9.5f, ImGui::GetFontSize() * 0.72f);
         float tagW = font->CalcTextSizeA(tagSz, FLT_MAX, 0.0f, tag).x + 14.0f * scale;
         float tagH = tagSz + 6.0f * scale;
         ImVec2 tMin(curX, p.y + (barH - tagH) * 0.5f);
         dl->AddRectFilled(tMin, ImVec2(tMin.x + tagW, tMin.y + tagH),
-                          dash::withAlpha(tagCol, 0.13f * alpha), 5.0f * scale);
-        dl->AddRect(tMin, ImVec2(tMin.x + tagW, tMin.y + tagH),
-                    dash::withAlpha(tagCol, 0.34f * alpha), 5.0f * scale);
+                          dash::withAlpha(tagCol, 0.14f * alpha), 5.0f * scale);
         dl->AddText(font, tagSz, ImVec2(tMin.x + 7.0f * scale, tMin.y + (tagH - tagSz) * 0.5f),
                     dash::withAlpha(tagCol, alpha), tag);
     }
 
+    // Right: shortcut hints + build tag
+    float rightCursor = 0.0f;
+    auto drawKbdHint = [&](const char* kbd, const char* label) {
+        float kSz = std::max(9.0f, smallSz * 0.86f);
+        float kw = font->CalcTextSizeA(kSz, FLT_MAX, 0.0f, kbd).x + 10.0f * scale;
+        float kh = kSz + 6.0f * scale;
+        float lw = font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, label).x;
+        float total = kw + 5.0f * scale + lw + 16.0f * scale;
+        float x = rightCursor - total;
+        ImVec2 kMin(x, p.y + (barH - kh) * 0.5f);
+        dl->AddRectFilled(kMin, ImVec2(kMin.x + kw, kMin.y + kh),
+                          dash::withAlpha(dash::surfaceHighCol(), 0.8f * alpha), 4.0f * scale);
+        dl->AddText(font, kSz, ImVec2(kMin.x + 5.0f * scale, kMin.y + (kh - kSz) * 0.5f),
+                    dash::withAlpha(dash::textDimCol(), alpha), kbd);
+        dl->AddText(font, smallSz, ImVec2(x + kw + 5.0f * scale, midY),
+                    dash::withAlpha(dash::textDimCol(), 0.8f * alpha), label);
+        rightCursor = x;
+    };
+
     std::string verNum = geode::Mod::get()->getVersion().toVString();
-    std::string right = fmt::format("Axis {} \xE2\x80\xA2 Geode", verNum);
+    std::string right = fmt::format("Axis {}", verNum);
     float rightW = font->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, right.c_str()).x;
-    dl->AddText(font, smallSz, ImVec2(p.x + width - 16.0f * scale - rightW, midY),
-                dash::withAlpha(dash::textDimCol(), alpha), right.c_str());
+    rightCursor = p.x + width - 20.0f * scale - rightW;
+    dl->AddText(font, smallSz, ImVec2(rightCursor, midY),
+                dash::withAlpha(dash::textDimCol(), 0.75f * alpha), right.c_str());
+    rightCursor -= 18.0f * scale;
+
+    if (width > 720.0f * scale) {
+        drawKbdHint("Ctrl Z", "undo");
+        drawKbdHint("Ctrl K", "commands");
+    }
 
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + barH));
     ImGui::Dummy(ImVec2(width, 0.0f));

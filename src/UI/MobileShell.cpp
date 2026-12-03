@@ -63,17 +63,19 @@ constexpr float kTopH = 30.0f;    // title bar
 constexpr float kFootH = 18.0f;   // live status bar
 constexpr float kGap = 8.0f;      // rail -> content
 
-cocos2d::ccColor3B const kStage   {4, 4, 6};
-cocos2d::ccColor3B const kPanel   {9, 9, 12};
-cocos2d::ccColor3B const kRail    {14, 14, 18};
-cocos2d::ccColor3B const kCard    {19, 19, 24};
-cocos2d::ccColor3B const kSheet   {13, 13, 17};
-cocos2d::ccColor3B const kTrack   {38, 38, 48};
-cocos2d::ccColor3B const kBorder  {38, 38, 46};
-cocos2d::ccColor3B const kText    {236, 236, 242};
-cocos2d::ccColor3B const kSoft    {178, 178, 190};
-cocos2d::ccColor3B const kDim     {124, 124, 136};
-cocos2d::ccColor3B const kMuted   {92, 92, 104};
+// Aurora ink palette: shared with the desktop dashboard tokens so both shells
+// read as one product (cool near-black base, layered surfaces, cyan/violet accent).
+cocos2d::ccColor3B const kStage   {5, 6, 10};
+cocos2d::ccColor3B const kPanel   {9, 10, 15};
+cocos2d::ccColor3B const kRail    {13, 14, 21};
+cocos2d::ccColor3B const kCard    {18, 19, 27};
+cocos2d::ccColor3B const kSheet   {12, 13, 19};
+cocos2d::ccColor3B const kTrack   {36, 38, 50};
+cocos2d::ccColor3B const kBorder  {36, 39, 52};
+cocos2d::ccColor3B const kText    {237, 239, 247};
+cocos2d::ccColor3B const kSoft    {176, 180, 196};
+cocos2d::ccColor3B const kDim     {122, 127, 146};
+cocos2d::ccColor3B const kMuted   {90, 94, 110};
 cocos2d::ccColor3B const kSuccess {52, 211, 153};
 cocos2d::ccColor3B const kDanger  {255, 69, 96};
 cocos2d::ccColor3B const kWarning {250, 176, 5};

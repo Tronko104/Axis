@@ -184,6 +184,23 @@ public:
     void disableAllFlaggedCheats();
     std::vector<std::string> getActiveCheatNames() const;
 
+    // Change journal (newest last, capped): every bool flip made through the UI,
+    // so the dashboard can offer Ctrl+Z undo and a "recent changes" timeline.
+    struct ChangeRecord {
+        std::string key;
+        bool before = false;
+        bool after = false;
+    };
+    std::vector<ChangeRecord> const& journal() const { return m_journal; }
+    bool undoLastChange();
+    // Reverts one journal entry by index (0 = oldest) and drops it.
+    bool revertChange(size_t index);
+    void clearJournal() { m_journal.clear(); }
+
+    // Every stored boolean key, sorted: used by the command palette to index
+    // the whole feature set without a hand-maintained registry.
+    std::vector<std::string> boolKeys() const;
+
     // Favorites (ordered, persisted in "home.favorites" as "key|label;key|label")
     struct FavoriteEntry {
         std::string key;
@@ -215,6 +232,9 @@ private:
     bool m_trippedAttempt = false;
     bool m_initialized = false;
     bool m_dirty = false;
+    bool m_journaling = false;
+    bool m_undoing = false;
+    std::vector<ChangeRecord> m_journal;
     double m_lastDirtyTime = 0.0;
 
     mutable std::string m_favCacheSrc = "\x01";

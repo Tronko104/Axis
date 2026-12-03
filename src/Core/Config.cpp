@@ -30,6 +30,7 @@ void Config::init() {
     load();
     syncFastCache();
     m_initialized = true;
+    m_journaling = true;
 }
 
 void Config::applyDefaults() {
@@ -700,8 +701,46 @@ bool Config::hasBool(std::string_view key) const {
 }
 
 void Config::setBool(const std::string& key, bool val) {
+    auto it = m_bools.find(key);
+    bool before = (it != m_bools.end()) ? it->second : false;
     m_bools[key] = val;
+    // Journal only real flips of feature toggles: never the dashboard's own
+    // transient state ("home.*") and never the undo that is being replayed.
+    if (m_journaling && !m_undoing && before != val && key.rfind("home.", 0) != 0) {
+        m_journal.push_back({ key, before, val });
+        if (m_journal.size() > 24) {
+            m_journal.erase(m_journal.begin());
+        }
+    }
     syncFastCache();
+}
+
+std::vector<std::string> Config::boolKeys() const {
+    std::vector<std::string> keys;
+    keys.reserve(m_bools.size());
+    for (auto const& [key, _] : m_bools) {
+        keys.push_back(key);
+    }
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+bool Config::undoLastChange() {
+    if (m_journal.empty()) return false;
+    return revertChange(m_journal.size() - 1);
+}
+
+bool Config::revertChange(size_t index) {
+    if (index >= m_journal.size()) return false;
+    ChangeRecord rec = m_journal[index];
+    m_journal.erase(m_journal.begin() + static_cast<std::vector<ChangeRecord>::difference_type>(index));
+    // A stale entry means the key moved on afterwards; the newer entry owns it.
+    if (getBool(rec.key, rec.after) != rec.after) return true;
+    m_undoing = true;
+    setBool(rec.key, rec.before);
+    m_undoing = false;
+    markDirty();
+    return true;
 }
 
 bool& Config::refBool(const std::string& key, bool defaultVal) {

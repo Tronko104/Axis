@@ -48,6 +48,10 @@ This file is the persistent source of truth for AI coding agents working on **Ax
 ---
 
 ## 4. UI & UX Expectations
+- **Design language — "Aurora" (shared)**: one ink-black + cyan/violet identity across both shells. Tokens live in `src/UI/DashboardUI.hpp` (`bgCol`, `sidebarCol`, `cardCol`, `surfaceHighCol`, `borderCol`, `accentCol`, `accentAltCol`, `gradientFill`, `accentHalo`); Android mirrors the same values as the `kStage`/`kPanel`/`kRail`/`kCard`/`kBorder`/`kText`/`kDim` constants in `src/UI/MobileShell.cpp`. Change the palette in the tokens, never per-widget.
+- **Desktop shell layout**: 236px grouped rail (`WORKSPACE` / `LOOK & FEEL` / `SYSTEM`) with a gliding active indicator, gradient brand badge, a **Commands** launcher and the live status pill in the footer; 56px command bar with breadcrumb (`Axis / <Section>`), inline filter, recent-changes (undo) button, theme, profiles and close; 34px footer with status, FPS/TPS/speed and shortcut hints.
+- **Command palette (`Ctrl+K`, `src/UI/CommandPalette.{hpp,cpp}`)**: keyboard-first launcher that fuzzy-searches **every stored boolean key** (enumerated at runtime through `Config::boolKeys()`, so new toggles appear without a registry), jumps to any section, lists recent changes (click a row to revert it) and pinned favourites. It draws its own text input from `io.InputQueueCharacters`, so the shell's ImGui focus is never stolen; while it is open the shell must ignore Tab/Escape (see `MenuFrame.cpp`).
+- **Undo / change journal**: `Config` records every real bool flip outside `home.*` (`ChangeRecord`, capped at 24). `Ctrl+Z` reverts the last change, the command bar's undo button shows the history popover, and `Config::revertChange(index)` reverts a single entry. Never call `setBool` during journal replay outside `m_undoing` (it would re-journal itself).
 - **Desktop (`Menu*.cpp` / `Panels*.cpp` / `DashboardUI.hpp` / `Theme.cpp`)**:
   - `Tab` keybind must debounce micro double-presses so the menu opens cleanly instead of opening and immediately closing.
   - Closing the menu with `Tab` should clear previous search text so reopening shows a clean menu.
@@ -123,6 +127,7 @@ Axis/
 - **Axis Mobile 1.1 shell (`v1.3.0`)**: Android menu rebuilt as `src/UI/MobileShell.{hpp,cpp}` (nav rail, card grid, slide-over sheets). `MobileUI.cpp` keeps the floating overlay button, macro studio, frame stepper and the rich option-popup bridge (`openHackOptionsPopup`).
 - **Desktop dashboard rework (`v1.3.0`)**: Modular dashboard chrome/frames/sections with a Bot tab, per-attempt HUD stats and corrected Testmode label hiding on Windows.
 - **Unified release `v1.3.0`**: `windows` and `android` were merged through `merge/unify-android-windows`; the Android shell was kept while porting `AxisOverlayButton` (gesture phases, screen clamping, multi-touch hook) from the Windows branch.
+- **UI rewrite — Aurora (desktop shell + mobile retint)**: new token layer and card/rail/command-bar design; new command palette (`Ctrl+K`) and config change journal with `Ctrl+Z` undo. Panels, config keys and hack logic were not touched, so every existing feature keeps its key and its place.
 
 ---
 
