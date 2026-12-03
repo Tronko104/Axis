@@ -23,6 +23,7 @@
 
 #include "MobileShell.hpp"
 #include "MobileUI.hpp"
+#include "MobileShellModel.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/KeybindManager.hpp"
 #include "../Hacks/Hacks.hpp"
@@ -1877,6 +1878,7 @@ public:
     bool isClosing() const { return m_closing; }
     void closeNow();
     void onClose(CCObject* sender) override;
+    void onExit() override;
 
 protected:
     bool m_closing = false;
@@ -1938,6 +1940,7 @@ protected:
     // Slide-over Sheets (1=Search top, 2=Theme right, 3=Profiles right, 4=Status left)
     CCNode* m_sheetRoot = nullptr;
     int m_sheetKind = 0;
+    bool m_sheetRebuildQueued = false;
     bool m_contentDirty = false;
     int m_searchFilter = 0; // 0=All, 1=Active, 2=Gameplay, 3=Speed, 4=Bot, 5=Cosmetic, 6=Creator, 7=Bypass
     std::string m_query;
@@ -1996,6 +1999,7 @@ protected:
     void fillProfiles(CCNode* body, float w);
     void fillActive(CCNode* body, float w);
     void disableAllActiveModules();
+    void scheduleActiveSheetRebuild();
     void applyBuiltInProfile(int idx);
     void showToast(std::string const& text, cocos2d::ccColor3B col);
     void toastFinished(cocos2d::CCNode* sender);
@@ -2122,9 +2126,9 @@ bool MobileShell::initShell() {
     s_afterChange = [this]() {
         this->refreshRail(false);
         this->refreshTelemetry();
-        if (this->m_sheetKind == 4) {
-            this->openSheet(4);
-        }
+        // Deferred: rebuilding the sheet destroys the menu that is still dispatching
+        // this callback, and the rebuild must keep the panel in place.
+        this->scheduleActiveSheetRebuild();
         if (this->m_section == 0 || this->m_section == 2 || this->m_section == 3) {
             this->rebuildContent(false, true);
         }
@@ -2210,11 +2214,12 @@ void MobileShell::buildRail() {
 
     // 9 Navigation Items (fit cleanly between brand tile & bottom status badge)
     auto const& defs = sections();
-    float regionTop = brandY - 7.0f;
-    float regionBot = 56.0f;
-    float regionH = std::max(1.0f, regionTop - regionBot);
-    float pitch = regionH / static_cast<float>(defs.size());
-    float itemH = std::clamp(pitch - 2.0f, 28.0f, 36.0f);
+    // Pitch/height decision lives in MobileShellModel, where the headless tests
+    // prove the last section never slides underneath the status badge.
+    auto railLayout = model::computeRailLayout(brandY, static_cast<int>(defs.size()));
+    float regionTop = railLayout.regionTop;
+    float pitch = railLayout.pitch;
+    float itemH = railLayout.itemH;
 
     // Gliding active indicator pill (.rail-indicator with 3px left accent bar)
     m_railIndicator = cocos2d::CCNode::create();
@@ -2286,16 +2291,16 @@ void MobileShell::buildRail() {
     // Bottom Compact Status Badge (.rail-status: 58 x 36, r=10)
     m_statusBtnHost = cocos2d::CCNode::create();
     m_statusBtnHost->setAnchorPoint({0.0f, 0.0f});
-    m_statusBtnHost->setContentSize({58.0f, 34.0f});
+    m_statusBtnHost->setContentSize({58.0f, 36.0f});
     m_statusBtnHost->setPosition({7.0f, 9.0f});
     m_railRoot->addChild(m_statusBtnHost, 3);
 
     if (auto* statusMenu = CCMenu::create()) {
         statusMenu->setAnchorPoint({0.0f, 0.0f});
-        statusMenu->setContentSize({58.0f, 34.0f});
+        statusMenu->setContentSize({58.0f, 36.0f});
         statusMenu->setPosition({7.0f, 9.0f});
         auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({58.0f, 34.0f});
+        hit->setContentSize({58.0f, 36.0f});
         if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
             if (this->m_sheetKind == 4) this->closeSheet();
             else this->openSheet(4);
@@ -2572,38 +2577,33 @@ void MobileShell::refreshRail(bool animateIndicator) {
         }
     }
 
-    // Compact status badge at bottom of rail
-    auto activeCheats = Config::get().getActiveCheatNames();
+    // Compact status badge at bottom of rail. Count, word and colour all come from
+    // one model call shared with the telemetry strip, so the badge can never count
+    // something the Active Modules sheet does not list (or the other way round).
     bool safe = Config::get().isSafeModeActive();
-    bool anyActive = !activeCheats.empty() || botMode != 0;
-
-    cocos2d::ccColor3B col = kSuccess;
-    std::string text = "OK";
-    if (anyActive) {
-        col = safe ? kWarning : kDanger;
-        size_t cnt = std::max<size_t>(1, activeCheats.size());
-        text = fmt::format("{}", std::min<size_t>(99, cnt));
-    } else if (safe) {
-        col = kWarning;
-        text = "SAFE";
-    }
+    auto status = model::computeActiveStatus(
+        Config::get().getActiveCheatKeys().size(), botMode != 0, safe);
+    cocos2d::ccColor3B col = status.role == model::StatusRole::Success ? kSuccess
+                           : status.role == model::StatusRole::Warning ? kWarning
+                                                                      : kDanger;
+    std::string text = model::railBadgeText(status);
 
     if (m_statusBtnHost && (m_statusCol[0] != col.r || m_statusCol[1] != col.g || m_statusCol[2] != col.b)) {
         m_statusCol = {col.r, col.g, col.b};
         m_statusBtnHost->removeAllChildren();
-        if (auto* bg = roundBox(58.0f, 34.0f, 10.0f, blend(kBgElevated, col, 0.14f), 255,
+        if (auto* bg = roundBox(58.0f, 36.0f, 10.0f, blend(kBgElevated, col, 0.14f), 255,
                                 blend(kBgElevated, col, 0.42f), 255, 1.0f)) {
             bg->setPosition({0.0f, 0.0f});
             m_statusBtnHost->addChild(bg, 0);
         }
         if (auto* dot = disc(7.0f, col)) {
-            dot->setPosition({11.0f, 13.5f});
+            dot->setPosition({11.0f, 14.5f});
             m_statusBtnHost->addChild(dot, 2);
         }
-        m_statusLbl = lbl(text, FMonoBold, 10.8f, col, 32.0f);
+        m_statusLbl = lbl(text, FMonoBold, 11.0f, col, 32.0f);
         if (m_statusLbl) {
             m_statusLbl->setAnchorPoint({0.0f, 0.5f});
-            m_statusLbl->setPosition({23.0f, 17.0f});
+            m_statusLbl->setPosition({23.0f, 18.0f});
             m_statusBtnHost->addChild(m_statusLbl, 2);
         }
     } else if (m_statusLbl) {
@@ -2615,24 +2615,19 @@ void MobileShell::refreshTelemetry() {
     auto const& rt = axis::hacks::getRuntimeState();
     int fps = static_cast<int>(std::lround(axis::hacks::getMeasuredFPS()));
     int cps = axis::hacks::getCurrentCPS();
-    auto activeCheats = Config::get().getActiveCheatNames();
     bool safe = Config::get().isSafeModeActive();
     int botMode = Config::get().getInt("replay.state", 0);
-    bool anyActive = !activeCheats.empty() || botMode != 0;
+    auto status = model::computeActiveStatus(
+        Config::get().getActiveCheatKeys().size(), botMode != 0, safe);
 
     if (m_teleFpsLbl) m_teleFpsLbl->setString(fmt::format("FPS {}", fps).c_str());
     if (m_teleCpsLbl) m_teleCpsLbl->setString(fmt::format("CPS {}", cps).c_str());
     if (m_teleBestLbl) m_teleBestLbl->setString(fmt::format("Best {:.1f}%", rt.bestRunEnd).c_str());
 
-    char const* liveText = "Live";
-    cocos2d::ccColor3B col = kSuccess;
-    if (anyActive) {
-        liveText = safe ? "Safe" : "Mod";
-        col = safe ? kWarning : kDanger;
-    } else if (safe) {
-        liveText = "Safe";
-        col = kWarning;
-    }
+    char const* liveText = model::telemetryText(status);
+    cocos2d::ccColor3B col = status.role == model::StatusRole::Success ? kSuccess
+                           : status.role == model::StatusRole::Warning ? kWarning
+                                                                      : kDanger;
 
     if (m_teleLiveLbl) {
         m_teleLiveLbl->setString(liveText);
@@ -3772,6 +3767,9 @@ void MobileShell::closeSheet() {
 }
 
 void MobileShell::openSheet(int kind) {
+    // Rebuilding the open sheet (a toggle flipped inside it) must not replay the
+    // slide-in: the panel stays where it is and only its rows change.
+    bool reopening = (m_sheetKind == kind);
     closeSheet();
     m_sheetKind = kind;
     refreshTopbarStates();
@@ -3848,9 +3846,13 @@ void MobileShell::openSheet(int kind) {
     sheet->setPosition(slideFrom);
     m_sheetRoot->addChild(sheet, 2);
 
-    // Spring slide-in animation
-    sheet->runAction(cocos2d::CCEaseBackOut::create(
-        cocos2d::CCMoveTo::create(0.24f * animMult(), {panelX, panelY})));
+    if (reopening) {
+        sheet->setPosition({panelX, panelY});
+    } else {
+        // Spring slide-in animation
+        sheet->runAction(cocos2d::CCEaseBackOut::create(
+            cocos2d::CCMoveTo::create(0.24f * animMult(), {panelX, panelY})));
+    }
 
     if (kind == 1) {
         // Search Sheet Header: search icon + input + close X + filter chips
@@ -3944,17 +3946,19 @@ void MobileShell::openSheet(int kind) {
     hairline(sheet, 0.0f, panelH - 46.0f, panelW, 255, kBorder);
 
     // The Active Modules sheet pins its "Disable All" action to the panel bottom
-    // (.btn danger + margin-top:auto in the prototype), so the list scrolls above it.
-    bool showDisableAll = (kind == 4) && !Config::get().getActiveCheatKeys().empty();
-    float bottomBar = showDisableAll ? 46.0f : 0.0f;
-    float bodyW = panelW - 28.0f;
-    float bodyH = panelH - 68.0f - bottomBar;
+    // (.btn danger + margin-top:auto in the prototype) and only while it has rows to
+    // disable; the geometry itself lives in MobileShellModel and is unit tested.
+    bool hasActiveRows = !Config::get().getActiveCheatKeys().empty() ||
+                         Config::get().getInt("replay.state", 0) != 0;
+    auto layout = model::computeSheetLayout(kind, panelW, panelH, hasActiveRows);
+    float bodyW = layout.bodyW;
+    float bodyH = layout.bodyH;
     auto* scroll = ScrollLayer::create({bodyW, bodyH});
     if (!scroll) return;
     scroll->setAnchorPoint({0.0f, 0.0f});
     scroll->setStealingTouches(true);
     scroll->setCancelTouchLimit(8.0f);
-    scroll->setPosition({14.0f, 12.0f + bottomBar});
+    scroll->setPosition({14.0f, layout.scrollY});
     sheet->addChild(scroll, 2);
 
     if (kind == 2) fillTheme(scroll->m_contentLayer, bodyW);
@@ -3962,7 +3966,7 @@ void MobileShell::openSheet(int kind) {
     else fillActive(scroll->m_contentLayer, bodyW);
     scroll->scrollToTop();
 
-    if (showDisableAll) {
+    if (layout.showDisableAll) {
         if (auto* btn = protoButton("Disable All", panelW - 28.0f, 36.0f, BtnStyle::Danger, nullptr,
                                     [this]() { this->disableAllActiveModules(); })) {
             btn->setPosition({14.0f, 10.0f});
@@ -4357,21 +4361,12 @@ void MobileShell::fillActive(CCNode* body, float w) {
         col->add(safeRow, 44.0f, 8.0f);
     }
 
-    // Active altering modules list
-    struct ActiveMod { std::string label; std::string key; };
-    std::vector<ActiveMod> activeList;
-    // Same source as the rail badge and the telemetry strip, so the three can never
-    // disagree: catalogue only supplies the prettier label.
-    for (auto const& [key, displayName] : Config::get().getActiveCheatKeys()) {
-        std::string label = displayName;
-        for (auto const& e : catalog()) {
-            if (e.key == key) {
-                label = e.label;
-                break;
-            }
-        }
-        activeList.push_back({label, key});
-    }
+    // Active modules list: same source as the rail badge and the telemetry strip,
+    // resolved by the model so the three can never disagree. The catalogue only
+    // supplies the prettier label, and a key it does not know still gets a row.
+    std::vector<std::pair<std::string, std::string>> catalogPairs;
+    for (auto const& e : catalog()) catalogPairs.emplace_back(e.key, e.label);
+    auto activeList = model::resolveActiveModules(Config::get().getActiveCheatKeys(), catalogPairs);
     int botMode = Config::get().getInt("replay.state", 0);
 
     if (activeList.empty() && botMode == 0) {
@@ -4460,6 +4455,18 @@ void MobileShell::fillActive(CCNode* body, float w) {
     placeColumn(body, col);
 }
 
+void MobileShell::scheduleActiveSheetRebuild() {
+    if (m_sheetKind != 4 || m_sheetRebuildQueued) return;
+    m_sheetRebuildQueued = true;
+    geode::WeakRef<MobileShell> self(this);
+    geode::Loader::get()->queueInMainThread([self]() {
+        if (auto shell = self.lock()) {
+            shell->m_sheetRebuildQueued = false;
+            if (shell->m_sheetKind == 4) shell->openSheet(4);
+        }
+    });
+}
+
 void MobileShell::disableAllActiveModules() {
     Config::get().disableAllFlaggedCheats();
     Config::get().setInt("replay.state", 0);
@@ -4467,15 +4474,9 @@ void MobileShell::disableAllActiveModules() {
     Config::get().markDirty();
     this->m_contentDirty = true;
     this->showToast("All active modules disabled", kSuccess);
+    // afterChange() re-derives the badge, the strip and the sheet rows from the new
+    // state, and the queued rebuild removes the rows that were just disabled.
     afterChange();
-    // Rebuild the sheet once the menu callback unwinds: the rows it just disabled
-    // must disappear instead of lingering with stale switches.
-    geode::WeakRef<MobileShell> self(this);
-    geode::Loader::get()->queueInMainThread([self]() {
-        if (auto shell = self.lock()) {
-            if (shell->m_sheetKind == 4) shell->openSheet(4);
-        }
-    });
 }
 
 // ============================================================================
@@ -4512,6 +4513,14 @@ void MobileShell::onClose(CCObject* sender) {
     MobileUI::get().setFloatingButtonHidden(false);
     if (s_shell == this) s_shell = nullptr;
     Popup::onClose(sender);
+}
+
+void MobileShell::onExit() {
+    // Last resort: a scene change or a destroyed popup must still hand the floating
+    // ball back, even when onClose()/closeNow() were skipped or interleaved.
+    MobileUI::get().setFloatingButtonHidden(false);
+    if (s_shell == this) s_shell = nullptr;
+    Popup::onExit();
 }
 
 // ============================================================================

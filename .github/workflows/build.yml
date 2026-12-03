@@ -44,11 +44,29 @@ jobs:
           export-pdb: true
           target: ${{ matrix.config.target }}
 
+  tests:
+    name: UI model tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile and run the mobile shell model tests
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -Wall -Wextra -Isrc/UI \
+            tests/mobile_shell_model_test.cpp -o "$RUNNER_TEMP/axis_model_tests"
+          "$RUNNER_TEMP/axis_model_tests"
+
+      - name: Mobile shell wiring contract
+        run: python3 tests/source_contract_test.py
+
   package:
     name: Package Builds
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: ['build']
+    needs: ['build', 'tests']
 
     steps:
       - uses: geode-sdk/build-geode-mod/combine@main

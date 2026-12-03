@@ -6,6 +6,7 @@
 
 #include "MobileUI.hpp"
 #include "MobileShell.hpp"
+#include "MobileShellModel.hpp"
 #include "Menu.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/Localisation.hpp"
@@ -4055,9 +4056,11 @@ public:
     }
 
     // Hard override used by the mobile shell: the Popup covers the whole screen, so the
-    // ball must not sit on top of it even for the frames before update() runs.
+    // ball must not sit on top of it even for the frames before update() runs. The flag
+    // is static because the ball can be created *while* the shell is open (menu init
+    // racing the popup), and it must then start hidden instead of flashing on top.
     void setHiddenByShell(bool hidden) {
-        m_hiddenByShell = hidden;
+        s_shellHidden = hidden;
         if (hidden) this->setVisible(false);
     }
 
@@ -4161,7 +4164,7 @@ public:
 
     void update(float dt) override {
         bool popupOpen = hasActivePopup();
-        bool vis = isVisibleInContext() && !popupOpen && !m_hiddenByShell;
+        bool vis = model::floatingBallVisible(isVisibleInContext(), popupOpen, s_shellHidden);
         if (m_wasPopupOpen && !popupOpen) {
             // Reset idle fade timer when returning from menu overlay
             m_idleTimer = 0.0f;
@@ -4474,7 +4477,7 @@ private:
     }
 
     static inline AxisOverlayButton* s_instance = nullptr;
-    bool m_hiddenByShell = false;
+    static inline bool s_shellHidden = false;
     CCNode* m_visual = nullptr;
     CCSprite* m_glow = nullptr;
     cocos2d::CCDrawNode* m_bgDraw = nullptr;
