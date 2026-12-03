@@ -17,10 +17,12 @@
 	},
 	"resources": {
 		"sprites": [
-			"resources/icons/*.png"
+			"resources/icons/*.png",
+			"resources/fonts/*.png"
 		],
 		"files": [
 			"resources/fonts/*.ttf",
+			"resources/fonts/*.fnt",
 			"resources/langs/*.json"
 		]
 	},

@@ -57,9 +57,14 @@ This file is the persistent source of truth for AI coding agents working on **Ax
   - Closing the menu with `Tab` should clear previous search text so reopening shows a clean menu.
   - Search results must preserve active/selected hack highlight colours (never turn all active hacks plain white).
   - Avoid empty dark/black walls in tabs such as `Favorites`.
-- **Android (`MobileUI.cpp`)**:
-  - Native Cocos2d UI opened from the draggable floating Axis button.
-  - Keep all `ScrollLayer` instances anchored at `{0.0f, 0.0f}` (see Geode v6 notes below) so content stays inside its container and clips properly.
+- **Android shell (`src/UI/MobileShell.cpp`) — prototype port**:
+  - The layout is authored in **design units `840 x 430`** (the same numbers as the `Axis Mobile UI Prototype.html` CSS: rail `72`, top bar `46`, telemetry strip `28`, row `44`, switch `44 x 25`, radius `12`, content padding `12`, gap `11`). Nothing is positioned in screen points.
+  - At runtime the whole shell is scaled by `min(winWidth / 840, winHeight / 430)` (clamped `0.30 .. 4.0`), recomputed every frame in `update()`, so the same layout stays proportional on any density or aspect ratio. `m_root` holds design space; `m_stage` follows its size.
+  - Typography uses the generated bitmap atlases `resources/fonts/Inter-{Regular,Medium,SemiBold,Bold}.fnt` and `JetBrainsMono-{Medium,Bold}.fnt` (48 px faces, page PNG next to the `.fnt`, absolute paths resolved from `Mod::get()->getResourcesDir()` with a fallback to `bigFont.fnt` / `chatFont.fnt` if an atlas is missing). Sizes in code are design pixels divided by the atlas size.
+  - Surfaces are drawn with `CCDrawNode` rounded polygons (`roundBox`), because a `CCDrawNode` **bakes its vertex colours**: never tint one with `setColor`/`setOpacity` after creation — recreate it or use `setVisible`.
+  - Structure: 9-section rail (Home, Gameplay, Speed, Bot, Cosmetic, Creator, Bypass, Interface, Controls) with an active pill + indicator, top bar (title, subtitle, search pill, close), a scrolling column of cards with tracked uppercase captions and pill badges, collapsible drawers per row (open state lives in `m_openDrawers`, the page rebuilds and keeps the scroll offset), and a bottom telemetry strip (state dot, FPS/CPS, active count).
+  - Overlays (search / theme / profiles / active modules) are dimmed sheets inside the same design space; the floating button stays hidden while the shell is open (`AxisOverlayButton::hasActivePopup()`).
+  - Every row maps to a **real existing config key** or an existing hack entry point; the shell never invents a toggle. Keep all `ScrollLayer` instances anchored at `{0.0f, 0.0f}` (see Geode v6 notes below) so content stays inside its container and clips properly.
 
 ---
 
@@ -128,6 +133,7 @@ Axis/
 - **Desktop dashboard rework (`v1.3.0`)**: Modular dashboard chrome/frames/sections with a Bot tab, per-attempt HUD stats and corrected Testmode label hiding on Windows.
 - **Unified release `v1.3.0`**: `windows` and `android` were merged through `merge/unify-android-windows`; the Android shell was kept while porting `AxisOverlayButton` (gesture phases, screen clamping, multi-touch hook) from the Windows branch.
 - **UI rewrite — Aurora (desktop shell + mobile retint)**: new token layer and card/rail/command-bar design; new command palette (`Ctrl+K`) and config change journal with `Ctrl+Z` undo. Panels, config keys and hack logic were not touched, so every existing feature keeps its key and its place.
+- **Mobile shell rebuilt as a 1:1 port of `Axis Mobile UI Prototype.html`**: design units `840 x 430` with runtime scaling, Inter/JetBrains Mono bitmap atlases and Lucide icons generated into `resources/icons` (`axis_ic_home/target/sparkles/wrench/shield_check/sliders_horizontal/pause/rotate_ccw/copy/plus/check/cpu/list/monitor` at `96 / -hd 128 / -uhd 192`, plus `axis_ui_glow.png`), `CCDrawNode` rounded surfaces, collapsible drawers, segmented controls and in-shell toasts. Only `src/UI/MobileShell.cpp` (plus `mod.json` resources) changed: config keys, hack logic and the desktop dashboard are untouched.
 
 ---
 
