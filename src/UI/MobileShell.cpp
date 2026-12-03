@@ -2028,9 +2028,11 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
     }
 
     if (animate) {
-        scroll->stopAllActions();
-        scroll->setOpacity(0);
-        scroll->runAction(cocos2d::CCFadeTo::create(0.12f * animScale(), 255));
+        // CCLayer is not an RGBA protocol, so the page slides instead of fading.
+        col->stopAllActions();
+        col->setPositionY(pageH - 6.0f);
+        col->runAction(cocos2d::CCEaseOut::create(
+            cocos2d::CCMoveTo::create(0.16f * animScale(), {cw * 0.5f, pageH}), 1.6f));
     }
 }
 
@@ -2681,17 +2683,18 @@ void MobileShell::showToast(std::string const& text, cocos2d::ccColor3B col) {
     }
 
     toast->setPosition({(kDesignW - boxW) * 0.5f, 40.0f});
-    toast->setOpacity(0);
+    toast->setScale(0.92f);
     m_root->addChild(toast, 80);
     m_toast = toast;
 
+    // CCNode is not an RGBA protocol: the toast pops in and lifts away instead.
     float a = animScale();
-    toast->runAction(cocos2d::CCFadeTo::create(0.14f * a, 255));
-    toast->runAction(cocos2d::CCEaseOut::create(
-        cocos2d::CCMoveBy::create(0.14f * a, {0.0f, 6.0f}), 1.6f));
+    toast->runAction(cocos2d::CCEaseBackOut::create(
+        cocos2d::CCScaleTo::create(0.16f * a, 1.0f)));
     toast->runAction(cocos2d::CCSequence::create(
         cocos2d::CCDelayTime::create(1.1f * a),
-        cocos2d::CCFadeTo::create(0.18f * a, 0),
+        cocos2d::CCEaseIn::create(
+            cocos2d::CCMoveBy::create(0.16f * a, {0.0f, 10.0f}), 1.6f),
         cocos2d::CCCallFuncN::create(this, callfuncN_selector(MobileShell::toastFinished)),
         nullptr));
 }
