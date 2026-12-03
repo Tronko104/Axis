@@ -62,6 +62,12 @@ jobs:
       - name: Mobile shell wiring contract
         run: python3 tests/source_contract_test.py
 
+      - name: Layout constants vs the measured prototype
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/axis_model_tests" --dump > "$RUNNER_TEMP/layout_dump.txt"
+          python3 tests/layout_reference_test.py "$RUNNER_TEMP/layout_dump.txt"
+
   package:
     name: Package Builds
     runs-on: ubuntu-latest

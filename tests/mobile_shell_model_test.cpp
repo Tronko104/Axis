@@ -171,23 +171,28 @@ void testSheetLayout() {
     constexpr float panelH = 410.0f;
 
     // Search / theme / profiles keep the full body and no action bar.
+    // Measured prototype body: 47 .. 409 from the panel top, so 362 tall with a
+    // 1px bottom border and no reserved action band.
     for (int kind = 1; kind <= 3; ++kind) {
         auto l = computeSheetLayout(kind, panelW, panelH, true);
         CHECK(!l.showDisableAll);
-        CHECK_EQ(l.bottomBar, 0.0f);
-        CHECK_EQ(l.scrollY, 12.0f);
-        CHECK_EQ(l.bodyH, panelH - 68.0f);
-        CHECK_EQ(l.bodyW, panelW - 28.0f);
+        CHECK_EQ(l.bottomBar, 1.0f);
+        CHECK_EQ(l.scrollY, 1.0f);
+        CHECK_EQ(l.bodyH, panelH - 48.0f);
+        CHECK_EQ(l.bodyH, 362.0f);
+        CHECK_EQ(l.bodyW, 265.0f);
     }
 
-    // Active Modules with something active: row list shrinks, button sits below.
+    // Active Modules with something active: the measured action button is 36 tall
+    // and sits 13 above the panel bottom, so the list ends 49 above it.
     {
         auto l = computeSheetLayout(4, panelW, panelH, true);
         CHECK(l.showDisableAll);
-        CHECK_EQ(l.bottomBar, 46.0f);
-        CHECK_EQ(l.scrollY, 58.0f);
-        CHECK_EQ(l.bodyH, panelH - 114.0f);
-        CHECK(l.scrollY + l.bodyH <= panelH - 46.0f); // never under the header rule
+        CHECK_EQ(l.bottomBar, 49.0f);
+        CHECK_EQ(l.scrollY, 49.0f);
+        CHECK_EQ(l.bodyH, panelH - 96.0f);
+        CHECK_EQ(l.bodyH, 314.0f);
+        CHECK_EQ(l.scrollY + l.bodyH + 47.0f, panelH); // body top is 47 from the top edge
         CHECK(l.bodyH > 100.0f);
     }
 
@@ -195,9 +200,9 @@ void testSheetLayout() {
     {
         auto l = computeSheetLayout(4, panelW, panelH, false);
         CHECK(!l.showDisableAll);
-        CHECK_EQ(l.bottomBar, 0.0f);
-        CHECK_EQ(l.scrollY, 12.0f);
-        CHECK_EQ(l.bodyH, panelH - 68.0f);
+        CHECK_EQ(l.bottomBar, 1.0f);
+        CHECK_EQ(l.scrollY, 1.0f);
+        CHECK_EQ(l.bodyH, 362.0f);
     }
 }
 
@@ -251,13 +256,75 @@ void testFloatingBall() {
     CHECK(!floatingBallVisible(false, false, false));
 }
 
+// ---------------------------------------------------------------------------
+// Telemetry slots: the prototype's measured flex rule (12 padding, 23 lead, 12 gap)
+// ---------------------------------------------------------------------------
+void testTelemetrySlots() {
+    // Text widths measured in the browser for the shipped strip content.
+    std::vector<float> widths{25.2f, 44.1f, 44.1f, 63.0f};
+    auto slots = telemetrySlots(widths);
+    CHECK_EQ(slots.size(), std::size_t{4});
+    auto near = [](float a, float b) { return a > b - 0.06f && a < b + 0.06f; };
+    CHECK(near(slots[0], 23.0f));   // state word starts after dot + gap + padding
+    CHECK(near(slots[1], 60.2f));   // measured 179.2 - 119 (bar left)
+    CHECK(near(slots[2], 116.3f));  // measured 235.3 - 119
+    CHECK(near(slots[3], 172.4f));  // measured 291.41 - 119
+
+    // The rule is width-driven, so a wider "Best" label pushes nothing: it is last.
+    auto wider = telemetrySlots({25.2f, 44.1f, 44.1f, 80.0f});
+    CHECK(near(wider[3], 172.4f));
+    // Every gap is exactly the measured 12.
+    for (std::size_t i = 1; i < slots.size(); ++i) {
+        float prevRight = slots[i - 1] + widths[i - 1];
+        CHECK(near(slots[i] - prevRight, 12.0f));
+    }
+    CHECK(telemetrySlots({}).empty());
+}
+
+// ---------------------------------------------------------------------------
+// The reference list the CI compares against the measured fixture.
+// ---------------------------------------------------------------------------
+void testLayoutReference() {
+    auto ref = layoutReference();
+    CHECK(ref.size() >= 30); // every measured constant is exported
+    for (auto const& [key, value] : ref) {
+        CHECK(!key.empty());
+        CHECK(value > 0.0f);
+    }
+    // Spot-check the values that drive the screenshots' geometry.
+    auto find = [&](std::string const& k) {
+        for (auto const& [key, value] : ref) if (key == k) return value;
+        return -1.0f;
+    };
+    CHECK_EQ(find("sheet.row.h"), 42.0f);
+    CHECK_EQ(find("sheet.row.gap"), 10.0f);
+    CHECK_EQ(find("sheet.close.centerFromRight"), 29.0f);
+    CHECK_EQ(find("rail.badge.h"), 36.0f);
+    CHECK_EQ(find("telemetry.gap"), 12.0f);
+    CHECK_EQ(find("rail.regionBot") - (find("rail.badge.y") + find("rail.badge.h")), badgeClearance());
+    CHECK(badgeClearance() >= 8.0f);
+}
+
 } // namespace
 
-int main() {
+static void dumpReference() {
+    for (auto const& [key, value] : layoutReference()) {
+        std::printf("%s=%.2f\n", key.c_str(), value);
+    }
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string{argv[1]} == "--dump") {
+        dumpReference();
+        return 0;
+    }
+
     testActiveStatus();
     testResolveActiveModules();
     testSheetLayout();
     testRailLayout();
+    testTelemetrySlots();
+    testLayoutReference();
     testFloatingBall();
 
     if (g_failures == 0) {

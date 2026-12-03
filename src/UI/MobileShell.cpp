@@ -1998,6 +1998,7 @@ protected:
     void fillTheme(CCNode* body, float w);
     void fillProfiles(CCNode* body, float w);
     void fillActive(CCNode* body, float w);
+    void layoutTelemetry();
     void disableAllActiveModules();
     void scheduleActiveSheetRebuild();
     void applyBuiltInProfile(int idx);
@@ -2198,13 +2199,14 @@ void MobileShell::buildRail() {
     auto acc = accentCol();
 
     // Top Brand Tile (.rail-logo: 40 x 36, r=10, #0d0d11, accent border + glow)
-    float brandY = kWinH - 9.0f - 36.0f;
+    float brandY = kWinH - 10.0f - model::layout::kRailLogoH;
     if (auto* glow = icon("axis_ui_glow.png", 58.0f, acc, 110)) {
         glow->setPosition({kRailW * 0.5f, brandY + 18.0f});
         m_railRoot->addChild(glow, 1);
     }
-    if (auto* tile = roundBox(40.0f, 36.0f, 10.0f, kBgLogoTile, 255, blend(kBgElevated, acc, 0.42f), 255, 1.0f)) {
-        tile->setPosition({(kRailW - 40.0f) * 0.5f, brandY});
+    if (auto* tile = roundBox(model::layout::kRailLogoW, model::layout::kRailLogoH, 10.0f, kBgLogoTile, 255,
+                              blend(kBgElevated, acc, 0.42f), 255, 1.0f)) {
+        tile->setPosition({(kRailW - model::layout::kRailLogoW) * 0.5f, brandY});
         m_railRoot->addChild(tile, 2);
         if (auto* logo = icon("axis_ic_logo.png", 20.0f, acc)) {
             logo->setPosition({20.0f, 18.0f});
@@ -2502,33 +2504,22 @@ void MobileShell::buildTelemetry() {
         m_teleRoot->addChild(m_teleDot, 2);
     }
 
-    m_teleLiveLbl = lbl("Live", FMonoBold, 10.2f, kSuccess);
-    if (m_teleLiveLbl) {
-        m_teleLiveLbl->setAnchorPoint({0.0f, 0.5f});
-        m_teleLiveLbl->setPosition({23.0f, kTeleH * 0.5f});
-        m_teleRoot->addChild(m_teleLiveLbl, 2);
-    }
-
-    m_teleFpsLbl = lbl("FPS 0", FMono, 10.2f, kTextDim);
-    if (m_teleFpsLbl) {
-        m_teleFpsLbl->setAnchorPoint({0.0f, 0.5f});
-        m_teleFpsLbl->setPosition({68.0f, kTeleH * 0.5f});
-        m_teleRoot->addChild(m_teleFpsLbl, 2);
-    }
-
-    m_teleCpsLbl = lbl("CPS 0", FMono, 10.2f, kTextDim);
-    if (m_teleCpsLbl) {
-        m_teleCpsLbl->setAnchorPoint({0.0f, 0.5f});
-        m_teleCpsLbl->setPosition({134.0f, kTeleH * 0.5f});
-        m_teleRoot->addChild(m_teleCpsLbl, 2);
-    }
-
-    m_teleBestLbl = lbl("Best 0.0%", FMono, 10.2f, kTextDim);
-    if (m_teleBestLbl) {
-        m_teleBestLbl->setAnchorPoint({0.0f, 0.5f});
-        m_teleBestLbl->setPosition({198.0f, kTeleH * 0.5f});
-        m_teleRoot->addChild(m_teleBestLbl, 2);
-    }
+    // Items are placed by layoutTelemetry() from their real text widths, exactly
+    // like the prototype's flex row: 12 padding, dot 6, 5 gap, then 12 between items.
+    auto addTeleItem = [&](cocos2d::CCLabelBMFont** slot, char const* text, char const* font,
+                           cocos2d::ccColor3B col) {
+        auto* l = lbl(text, font, 10.2f, col);
+        if (!l) return;
+        l->setAnchorPoint({0.0f, 0.5f});
+        l->setPosition({model::layout::kTelemetryLead, kTeleH * 0.5f});
+        m_teleRoot->addChild(l, 2);
+        *slot = l;
+    };
+    addTeleItem(&m_teleLiveLbl, "Live", FMonoBold, kSuccess);
+    addTeleItem(&m_teleFpsLbl, "FPS 0", FMono, kTextDim);
+    addTeleItem(&m_teleCpsLbl, "CPS 0", FMono, kTextDim);
+    addTeleItem(&m_teleBestLbl, "Best 0.0%", FMono, kTextDim);
+    layoutTelemetry();
 
     if (auto* rightLbl = lbl("Axis Mobile v1.3  -  Android", FMono, 10.0f, kTextMuted)) {
         rightLbl->setAnchorPoint({1.0f, 0.5f});
@@ -2611,6 +2602,23 @@ void MobileShell::refreshRail(bool animateIndicator) {
     }
 }
 
+void MobileShell::layoutTelemetry() {
+    auto widthOf = [](auto* l) -> float {
+        if (!l) return 0.0f;
+        return l->getContentSize().width * l->getScaleX();
+    };
+    std::vector<float> widths{
+        widthOf(m_teleLiveLbl), widthOf(m_teleFpsLbl),
+        widthOf(m_teleCpsLbl), widthOf(m_teleBestLbl),
+    };
+    auto slots = model::telemetrySlots(widths);
+    if (slots.size() != 4) return;
+    if (m_teleLiveLbl) m_teleLiveLbl->setPositionX(slots[0]);
+    if (m_teleFpsLbl) m_teleFpsLbl->setPositionX(slots[1]);
+    if (m_teleCpsLbl) m_teleCpsLbl->setPositionX(slots[2]);
+    if (m_teleBestLbl) m_teleBestLbl->setPositionX(slots[3]);
+}
+
 void MobileShell::refreshTelemetry() {
     auto const& rt = axis::hacks::getRuntimeState();
     int fps = static_cast<int>(std::lround(axis::hacks::getMeasuredFPS()));
@@ -2633,6 +2641,9 @@ void MobileShell::refreshTelemetry() {
         m_teleLiveLbl->setString(liveText);
         m_teleLiveLbl->setColor(col);
     }
+    // Text widths change with the numbers (FPS 9 -> FPS 117), so the row is
+    // re-flowed every refresh to keep the measured 12-unit gap instead of drifting.
+    layoutTelemetry();
     if (m_teleCol[0] != col.r || m_teleCol[1] != col.g || m_teleCol[2] != col.b) {
         m_teleCol = {col.r, col.g, col.b};
         if (m_teleDot) {
@@ -3815,10 +3826,10 @@ void MobileShell::openSheet(int kind) {
         panelY = 10.0f;
         slideFrom = cocos2d::CCPoint{panelX + 180.0f, panelY};
     } else { // Left Slide-In Active Modules
-        panelW = 295.0f;
-        panelH = kDesignH - 20.0f;
-        panelX = 10.0f;
-        panelY = 10.0f;
+        panelW = model::layout::kPanelW;
+        panelH = model::layout::kPanelH;
+        panelX = model::layout::kPanelX;
+        panelY = model::layout::kPanelY;
         slideFrom = cocos2d::CCPoint{panelX - 180.0f, panelY};
     }
 
@@ -3928,22 +3939,23 @@ void MobileShell::openSheet(int kind) {
     if (auto* cm = CCMenu::create()) {
         cm->setAnchorPoint({0.0f, 0.0f});
         cm->setContentSize({panelW, panelH});
-        if (auto* xb = roundBox(28.0f, 28.0f, 8.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
+        if (auto* xb = roundBox(model::layout::kSheetCloseSize, model::layout::kSheetCloseSize, 8.0f,
+                                kBgCard, 255, kBorder, 255, 1.0f)) {
             if (auto* xIc = icon("axis_ic_x.png", 13.0f, kTextDim)) {
-                xIc->setPosition({14.0f, 14.0f});
+                xIc->setPosition({model::layout::kSheetCloseSize * 0.5f, model::layout::kSheetCloseSize * 0.5f});
                 xb->addChild(xIc, 2);
             }
             if (auto* it = CCMenuItemExt::createSpriteExtra(xb, [this](CCObject*) {
                 this->closeSheet();
             })) {
                 it->m_scaleMultiplier = 0.92f;
-                it->setPosition({panelW - 26.0f, panelH - 23.0f});
+                it->setPosition({panelW - model::layout::kSheetCloseCenterFromRight, panelH - 23.0f});
                 cm->addChild(it);
             }
         }
         sheet->addChild(cm, 4);
     }
-    hairline(sheet, 0.0f, panelH - 46.0f, panelW, 255, kBorder);
+    hairline(sheet, 0.0f, panelH - model::layout::kSheetHeadH, panelW, 255, kBorder);
 
     // The Active Modules sheet pins its "Disable All" action to the panel bottom
     // (.btn danger + margin-top:auto in the prototype) and only while it has rows to
@@ -3958,7 +3970,7 @@ void MobileShell::openSheet(int kind) {
     scroll->setAnchorPoint({0.0f, 0.0f});
     scroll->setStealingTouches(true);
     scroll->setCancelTouchLimit(8.0f);
-    scroll->setPosition({14.0f, layout.scrollY});
+    scroll->setPosition({model::layout::kSheetBodyInsetX, layout.scrollY});
     sheet->addChild(scroll, 2);
 
     if (kind == 2) fillTheme(scroll->m_contentLayer, bodyW);
@@ -3967,9 +3979,10 @@ void MobileShell::openSheet(int kind) {
     scroll->scrollToTop();
 
     if (layout.showDisableAll) {
-        if (auto* btn = protoButton("Disable All", panelW - 28.0f, 36.0f, BtnStyle::Danger, nullptr,
+        if (auto* btn = protoButton("Disable All", panelW - model::layout::kSheetBodyInsetX * 2.0f,
+                                    model::layout::kSheetActionH, BtnStyle::Danger, nullptr,
                                     [this]() { this->disableAllActiveModules(); })) {
-            btn->setPosition({14.0f, 10.0f});
+            btn->setPosition({model::layout::kSheetBodyInsetX, model::layout::kSheetActionBottom});
             sheet->addChild(btn, 3);
         }
     }
@@ -4329,23 +4342,24 @@ void MobileShell::fillActive(CCNode* body, float w) {
 
     // Pinned Safe Mode row (.active-row)
     bool safeOn = Config::get().getBool("cheat_safety.safe_mode", false);
-    if (auto* safeRow = roundBox(w, 44.0f, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
+    if (auto* safeRow = roundBox(w, model::layout::kSheetRowH, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
         if (auto* l = lbl("Safe Mode", FSemi, 12.5f, safeOn ? kWarning : kTextDim)) {
             l->setAnchorPoint({0.0f, 0.5f});
-            l->setPosition({12.0f, 22.0f});
+            l->setPosition({model::layout::kSheetRowLabelInset, model::layout::kSheetRowH * 0.5f});
             safeRow->addChild(l, 2);
         }
         auto* sw = ToggleSwitch::create();
         if (sw) {
-            sw->setPosition({w - kSwW - 10.0f, (44.0f - kSwH) * 0.5f});
+            sw->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight,
+                             (model::layout::kSheetRowH - kSwH) * 0.5f});
             sw->setOn(safeOn, false);
             safeRow->addChild(sw, 3);
         }
         if (auto* m = CCMenu::create()) {
             m->setAnchorPoint({0.0f, 0.0f});
-            m->setContentSize({w, 44.0f});
+            m->setContentSize({w, model::layout::kSheetRowH});
             auto* hit = cocos2d::CCNode::create();
-            hit->setContentSize({w, 44.0f});
+            hit->setContentSize({w, model::layout::kSheetRowH});
             if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
                 applyBool("cheat_safety.safe_mode", !Config::get().getBool("cheat_safety.safe_mode", false));
                 this->m_contentDirty = true;
@@ -4358,7 +4372,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
             }
             safeRow->addChild(m, 4);
         }
-        col->add(safeRow, 44.0f, 8.0f);
+        col->add(safeRow, model::layout::kSheetRowH, model::layout::kSheetRowGap);
     }
 
     // Active modules list: same source as the rail badge and the telemetry strip,
@@ -4381,22 +4395,23 @@ void MobileShell::fillActive(CCNode* body, float w) {
         }
     } else {
         for (auto const& mod : activeList) {
-            if (auto* row = roundBox(w, 42.0f, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
+            if (auto* row = roundBox(w, model::layout::kSheetRowH, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
                 if (auto* l = lbl(mod.label, FSemi, 12.0f, kText, w - kSwW - 28.0f)) {
                     l->setAnchorPoint({0.0f, 0.5f});
-                    l->setPosition({12.0f, 21.0f});
+                    l->setPosition({model::layout::kSheetRowLabelInset, model::layout::kSheetRowH * 0.5f});
                     row->addChild(l, 2);
                 }
                 if (auto* sw = ToggleSwitch::create()) {
-                    sw->setPosition({w - kSwW - 10.0f, (42.0f - kSwH) * 0.5f});
+                    sw->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight,
+                                     (model::layout::kSheetRowH - kSwH) * 0.5f});
                     sw->setOn(true, false);
                     row->addChild(sw, 3);
                 }
                 if (auto* m = CCMenu::create()) {
                     m->setAnchorPoint({0.0f, 0.0f});
-                    m->setContentSize({w, 42.0f});
+                    m->setContentSize({w, model::layout::kSheetRowH});
                     auto* hit = cocos2d::CCNode::create();
-                    hit->setContentSize({w, 42.0f});
+                    hit->setContentSize({w, model::layout::kSheetRowH});
                     std::string k = mod.key;
                     std::string nm = mod.label;
                     if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this, k, nm](CCObject*) {
@@ -4412,7 +4427,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
                     }
                     row->addChild(m, 4);
                 }
-                col->add(row, 42.0f, 6.0f);
+                col->add(row, model::layout::kSheetRowH, model::layout::kSheetRowGap);
             }
         }
 
@@ -4431,9 +4446,9 @@ void MobileShell::fillActive(CCNode* body, float w) {
                 }
                 if (auto* m = CCMenu::create()) {
                     m->setAnchorPoint({0.0f, 0.0f});
-                    m->setContentSize({w, 42.0f});
+                    m->setContentSize({w, model::layout::kSheetRowH});
                     auto* hit = cocos2d::CCNode::create();
-                    hit->setContentSize({w, 42.0f});
+                    hit->setContentSize({w, model::layout::kSheetRowH});
                     if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
                         setReplayMode(0);
                         this->m_contentDirty = true;
@@ -4445,7 +4460,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
                     }
                     row->addChild(m, 4);
                 }
-                col->add(row, 42.0f, 6.0f);
+                col->add(row, model::layout::kSheetRowH, model::layout::kSheetRowGap);
             }
         }
 
