@@ -2506,7 +2506,7 @@ void MobileShell::buildTelemetry() {
 
     // Items are placed by layoutTelemetry() from their real text widths, exactly
     // like the prototype's flex row: 12 padding, dot 6, 5 gap, then 12 between items.
-    auto addTeleItem = [&](cocos2d::CCLabelBMFont** slot, char const* text, char const* font,
+    auto addTeleItem = [&](cocos2d::CCLabelBMFont** slot, char const* text, FontId font,
                            cocos2d::ccColor3B col) {
         auto* l = lbl(text, font, 10.2f, col);
         if (!l) return;
