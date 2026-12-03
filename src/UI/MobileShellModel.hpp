@@ -250,4 +250,122 @@ inline bool floatingBallVisible(bool inContext, bool popupOpen, bool shellHidden
     return inContext && !popupOpen && !shellHidden;
 }
 
+// ===========================================================================
+// Composite rects
+// ===========================================================================
+// The functions above give the numbers; these compose them into the actual rects
+// the shell places its controls at, so a native layout pass (no GPU, no game) can
+// be compared control-by-control with the rects measured on the prototype.
+
+struct Rect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+};
+
+// Column stacking: a child added at `topOffset` from the container top ends up with
+// this bottom edge once the stack is flipped to Cocos' bottom-left origin. Both the
+// shell's Column and the sheet rects below use it.
+inline float stackedBottomFromTop(float containerH, float topOffset, float itemH) {
+    return containerH - topOffset - itemH;
+}
+
+// Stage / window geometry: the 840 x 430 stage carries a centred 808 x 410 window
+// root at (16, 10); the rail and telemetry live in window coordinates.
+inline constexpr float kWindowW = 808.0f;
+inline constexpr float kWindowH = 410.0f;
+inline constexpr float kWindowOriginX = 16.0f;
+inline constexpr float kWindowOriginY = 10.0f;
+inline constexpr float kTelemetryW = 735.0f; // mainAreaW() - 1
+// .telemetry-bar padding-left and the dot + gap that shift the label inside its block.
+inline constexpr float kTelemetryBarPad = 12.0f;
+inline constexpr float kTelemetryBlockInset = layout::kTelemetryLead - kTelemetryBarPad;
+
+// Sheet: stage-absolute rects (the sheet lives in the 840 x 430 stage).
+inline constexpr float kSheetBorder = 1.0f;
+inline constexpr float kSheetRowInsetX = 14.0f; // row inset inside the body container
+inline constexpr float kSheetBodyPadTop = 12.0f;
+
+struct SheetRects {
+    Rect panel, head, close, body, content, action;
+    std::vector<Rect> rows;
+    bool hasAction = false;
+};
+
+inline SheetRects layoutSheet(int kind, std::size_t rowCount, bool hasActive,
+                              float panelW = layout::kPanelW, float panelH = layout::kPanelH,
+                              float originX = layout::kPanelX, float originY = layout::kPanelY) {
+    SheetRects r;
+    auto lay = computeSheetLayout(kind, panelW, panelH, hasActive);
+    r.panel = {originX, originY, panelW, panelH};
+    r.head = {originX + kSheetBorder, originY + panelH - layout::kSheetHeadH - kSheetBorder,
+              panelW - 2.0f * kSheetBorder, layout::kSheetHeadH};
+    r.close = {originX + panelW - layout::kSheetCloseCenterFromRight - layout::kSheetCloseSize * 0.5f,
+               originY + panelH - 23.0f - layout::kSheetCloseSize * 0.5f,
+               layout::kSheetCloseSize, layout::kSheetCloseSize};
+    r.body = {originX + kSheetBorder, originY + lay.scrollY,
+              panelW - 2.0f * kSheetBorder, lay.bodyH};
+    r.content = {r.body.x + kSheetRowInsetX, r.body.y,
+                 r.body.w - 2.0f * kSheetRowInsetX, r.body.h};
+    r.hasAction = lay.showDisableAll;
+    if (r.hasAction) {
+        r.action = {r.content.x, originY + layout::kSheetActionBottom,
+                    r.content.w, layout::kSheetActionH};
+    }
+    r.rows.reserve(rowCount);
+    for (std::size_t i = 0; i < rowCount; ++i) {
+        float topOffset = kSheetBodyPadTop +
+                          static_cast<float>(i) * (layout::kSheetRowH + layout::kSheetRowGap);
+        float bottom = r.content.y +
+                       stackedBottomFromTop(r.content.h, topOffset, layout::kSheetRowH);
+        r.rows.push_back({r.content.x, bottom, r.content.w, layout::kSheetRowH});
+    }
+    return r;
+}
+
+// Rail: window-relative rects (the rail is a child of the 808 x 410 window root).
+inline constexpr float kRailItemW = 60.0f;
+inline constexpr float kRailItemX = 6.0f;
+
+struct RailRects {
+    Rect logo, badge;
+    std::vector<Rect> items;
+    float clearance = 0.0f;
+};
+
+inline RailRects layoutRail(float brandY, int count, float originX, float originY) {
+    RailRects r;
+    auto l = computeRailLayout(brandY, count);
+    r.logo = {originX + (layout::kRailW - layout::kRailLogoW) * 0.5f, originY + brandY,
+              layout::kRailLogoW, layout::kRailLogoH};
+    r.badge = {originX + layout::kRailBadgeX, originY + layout::kRailBadgeY,
+               layout::kRailBadgeW, layout::kRailBadgeH};
+    r.items.reserve(static_cast<std::size_t>(std::max(0, count)));
+    for (int i = 0; i < count; ++i) {
+        float y = l.regionTop - static_cast<float>(i + 1) * l.pitch + (l.pitch - l.itemH) * 0.5f;
+        r.items.push_back({originX + kRailItemX, originY + y, kRailItemW, l.itemH});
+    }
+    r.clearance = (originY + l.regionBot) - (r.badge.y + r.badge.h);
+    return r;
+}
+
+// Telemetry: the bar plus one rect per item, cut from the measured slot rule.
+struct TelemetryRects {
+    Rect bar;
+    std::vector<Rect> items;
+};
+
+inline TelemetryRects layoutTelemetry(float barX, float barY, float barW,
+                                      std::vector<float> const& textWidths) {
+    TelemetryRects r;
+    r.bar = {barX, barY, barW, layout::kTelemetryH};
+    auto slots = telemetrySlots(textWidths);
+    r.items.reserve(slots.size());
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        r.items.push_back({barX + slots[i], barY, textWidths[i], layout::kTelemetryH});
+    }
+    return r;
+}
+
 } // namespace axis::ui::model

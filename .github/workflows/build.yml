@@ -68,6 +68,13 @@ jobs:
           "$RUNNER_TEMP/axis_model_tests" --dump > "$RUNNER_TEMP/layout_dump.txt"
           python3 tests/layout_reference_test.py "$RUNNER_TEMP/layout_dump.txt"
 
+      - name: Composite control rects vs the measured prototype
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/axis_model_tests" --dump-rects > "$RUNNER_TEMP/layout_rects.txt"
+          cat "$RUNNER_TEMP/layout_rects.txt"
+          python3 tests/layout_rects_test.py "$RUNNER_TEMP/layout_rects.txt"
+
   package:
     name: Package Builds
     runs-on: ubuntu-latest

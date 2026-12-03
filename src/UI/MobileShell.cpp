@@ -402,7 +402,7 @@ void flipStack(CCNode* host, float totalH) {
         auto* child = static_cast<CCNode*>(children->objectAtIndex(i));
         if (!child) continue;
         float h = child->getContentSize().height;
-        child->setPositionY(totalH - (child->getPositionY() + h));
+        child->setPositionY(model::stackedBottomFromTop(totalH, child->getPositionY(), h));
     }
 }
 
@@ -2200,13 +2200,16 @@ void MobileShell::buildRail() {
 
     // Top Brand Tile (.rail-logo: 40 x 36, r=10, #0d0d11, accent border + glow)
     float brandY = kWinH - 10.0f - model::layout::kRailLogoH;
+    // Composite rects: the same ones the native layout pass dumps and the tests
+    // compare with the prototype measurement.
+    auto railRects = model::layoutRail(brandY, static_cast<int>(sections().size()), 0.0f, 0.0f);
     if (auto* glow = icon("axis_ui_glow.png", 58.0f, acc, 110)) {
         glow->setPosition({kRailW * 0.5f, brandY + 18.0f});
         m_railRoot->addChild(glow, 1);
     }
     if (auto* tile = roundBox(model::layout::kRailLogoW, model::layout::kRailLogoH, 10.0f, kBgLogoTile, 255,
                               blend(kBgElevated, acc, 0.42f), 255, 1.0f)) {
-        tile->setPosition({(kRailW - model::layout::kRailLogoW) * 0.5f, brandY});
+        tile->setPosition({railRects.logo.x, railRects.logo.y});
         m_railRoot->addChild(tile, 2);
         if (auto* logo = icon("axis_ic_logo.png", 20.0f, acc)) {
             logo->setPosition({20.0f, 18.0f});
@@ -2293,16 +2296,16 @@ void MobileShell::buildRail() {
     // Bottom Compact Status Badge (.rail-status: 58 x 36, r=10)
     m_statusBtnHost = cocos2d::CCNode::create();
     m_statusBtnHost->setAnchorPoint({0.0f, 0.0f});
-    m_statusBtnHost->setContentSize({58.0f, 36.0f});
-    m_statusBtnHost->setPosition({7.0f, 9.0f});
+    m_statusBtnHost->setContentSize({railRects.badge.w, railRects.badge.h});
+    m_statusBtnHost->setPosition({railRects.badge.x, railRects.badge.y});
     m_railRoot->addChild(m_statusBtnHost, 3);
 
     if (auto* statusMenu = CCMenu::create()) {
         statusMenu->setAnchorPoint({0.0f, 0.0f});
-        statusMenu->setContentSize({58.0f, 36.0f});
-        statusMenu->setPosition({7.0f, 9.0f});
+        statusMenu->setContentSize({railRects.badge.w, railRects.badge.h});
+        statusMenu->setPosition({railRects.badge.x, railRects.badge.y});
         auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({58.0f, 36.0f});
+        hit->setContentSize({railRects.badge.w, railRects.badge.h});
         if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
             if (this->m_sheetKind == 4) this->closeSheet();
             else this->openSheet(4);
@@ -2611,12 +2614,13 @@ void MobileShell::layoutTelemetry() {
         widthOf(m_teleLiveLbl), widthOf(m_teleFpsLbl),
         widthOf(m_teleCpsLbl), widthOf(m_teleBestLbl),
     };
-    auto slots = model::telemetrySlots(widths);
-    if (slots.size() != 4) return;
-    if (m_teleLiveLbl) m_teleLiveLbl->setPositionX(slots[0]);
-    if (m_teleFpsLbl) m_teleFpsLbl->setPositionX(slots[1]);
-    if (m_teleCpsLbl) m_teleCpsLbl->setPositionX(slots[2]);
-    if (m_teleBestLbl) m_teleBestLbl->setPositionX(slots[3]);
+    float barW = m_teleRoot ? m_teleRoot->getContentSize().width : 0.0f;
+    auto rects = model::layoutTelemetry(0.0f, 0.0f, barW, widths);
+    if (rects.items.size() != 4) return;
+    if (m_teleLiveLbl) m_teleLiveLbl->setPositionX(rects.items[0].x);
+    if (m_teleFpsLbl) m_teleFpsLbl->setPositionX(rects.items[1].x);
+    if (m_teleCpsLbl) m_teleCpsLbl->setPositionX(rects.items[2].x);
+    if (m_teleBestLbl) m_teleBestLbl->setPositionX(rects.items[3].x);
 }
 
 void MobileShell::refreshTelemetry() {
@@ -3833,6 +3837,14 @@ void MobileShell::openSheet(int kind) {
         slideFrom = cocos2d::CCPoint{panelX - 180.0f, panelY};
     }
 
+    // The Active Modules sheet pins its "Disable All" action to the panel bottom
+    // (.btn danger + margin-top:auto in the prototype) and only while it has rows to
+    // disable. One composite layout drives every control's rect, and the native
+    // layout pass in tests/ dumps the same rects for comparison with the prototype.
+    bool hasActiveRows = !Config::get().getActiveCheatKeys().empty() ||
+                         Config::get().getInt("replay.state", 0) != 0;
+    auto sheetRects = model::layoutSheet(kind, 0, hasActiveRows, panelW, panelH, panelX, panelY);
+
     // Tap-outside backdrop dismiss zones
     auto addDismiss = [&](float zx, float zy, float zw, float zh) {
         if (zw <= 0.5f || zh <= 0.5f || !dimMenu) return;
@@ -3949,28 +3961,24 @@ void MobileShell::openSheet(int kind) {
                 this->closeSheet();
             })) {
                 it->m_scaleMultiplier = 0.92f;
-                it->setPosition({panelW - model::layout::kSheetCloseCenterFromRight, panelH - 23.0f});
+                it->setPosition({sheetRects.close.x + sheetRects.close.w * 0.5f - panelX,
+                                 sheetRects.close.y + sheetRects.close.h * 0.5f - panelY});
                 cm->addChild(it);
             }
         }
         sheet->addChild(cm, 4);
     }
-    hairline(sheet, 0.0f, panelH - model::layout::kSheetHeadH, panelW, 255, kBorder);
+    hairline(sheet, 0.0f, sheetRects.head.y - panelY, panelW, 255, kBorder);
 
-    // The Active Modules sheet pins its "Disable All" action to the panel bottom
-    // (.btn danger + margin-top:auto in the prototype) and only while it has rows to
-    // disable; the geometry itself lives in MobileShellModel and is unit tested.
-    bool hasActiveRows = !Config::get().getActiveCheatKeys().empty() ||
-                         Config::get().getInt("replay.state", 0) != 0;
-    auto layout = model::computeSheetLayout(kind, panelW, panelH, hasActiveRows);
-    float bodyW = layout.bodyW;
-    float bodyH = layout.bodyH;
+    // bodyW/bodyH come from the composite layout computed above.
+    float bodyW = sheetRects.content.w;
+    float bodyH = sheetRects.content.h;
     auto* scroll = ScrollLayer::create({bodyW, bodyH});
     if (!scroll) return;
     scroll->setAnchorPoint({0.0f, 0.0f});
     scroll->setStealingTouches(true);
     scroll->setCancelTouchLimit(8.0f);
-    scroll->setPosition({model::layout::kSheetBodyInsetX, layout.scrollY});
+    scroll->setPosition({sheetRects.content.x - panelX, sheetRects.content.y - panelY});
     sheet->addChild(scroll, 2);
 
     if (kind == 2) fillTheme(scroll->m_contentLayer, bodyW);
@@ -3978,11 +3986,11 @@ void MobileShell::openSheet(int kind) {
     else fillActive(scroll->m_contentLayer, bodyW);
     scroll->scrollToTop();
 
-    if (layout.showDisableAll) {
-        if (auto* btn = protoButton("Disable All", panelW - model::layout::kSheetBodyInsetX * 2.0f,
-                                    model::layout::kSheetActionH, BtnStyle::Danger, nullptr,
+    if (sheetRects.hasAction) {
+        if (auto* btn = protoButton("Disable All", sheetRects.action.w, sheetRects.action.h,
+                                    BtnStyle::Danger, nullptr,
                                     [this]() { this->disableAllActiveModules(); })) {
-            btn->setPosition({model::layout::kSheetBodyInsetX, model::layout::kSheetActionBottom});
+            btn->setPosition({sheetRects.action.x - panelX, sheetRects.action.y - panelY});
             sheet->addChild(btn, 3);
         }
     }
@@ -4339,6 +4347,13 @@ void MobileShell::fillActive(CCNode* body, float w) {
 
     auto* col = Column::create(w, 8.0f);
     if (!col) return;
+
+    // Prototype rows start 12 design units below the body's top edge; the spacer
+    // keeps the Column's stacking equal to model::layoutSheet().rows.
+    if (auto* pad = cocos2d::CCNode::create()) {
+        pad->setContentSize({w, model::kSheetBodyPadTop});
+        col->add(pad, model::kSheetBodyPadTop, 0.0f);
+    }
 
     // Pinned Safe Mode row (.active-row)
     bool safeOn = Config::get().getBool("cheat_safety.safe_mode", false);

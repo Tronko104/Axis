@@ -76,8 +76,22 @@ def main() -> int:
 
     open_sheet = body_of(shell, "void MobileShell::openSheet(int kind)")
     check(open_sheet is not None, "MobileShell::openSheet not found")
-    check(open_sheet is not None and "computeSheetLayout(" in open_sheet,
-          "openSheet must use computeSheetLayout()")
+    check(open_sheet is not None and "layoutSheet(" in open_sheet,
+          "openSheet must use layoutSheet(), the composite geometry the rect test checks")
+    check(open_sheet is not None and "sheetRects.close." in open_sheet,
+          "the close button must take its rect from layoutSheet()")
+    check(open_sheet is not None and "sheetRects.action." in open_sheet,
+          "the Disable All button must take its rect from layoutSheet()")
+    # The rail and the telemetry bar must not re-inline their measured rects.
+    shell = read(SHELL)
+    check("railRects.badge" in shell and "railRects.logo" in shell,
+          "the rail badge and logo must take their rects from layoutRail()")
+    check("model::layoutTelemetry(" in shell,
+          "the telemetry labels must take their slots from layoutTelemetry()")
+    check("model::stackedBottomFromTop(" in shell,
+          "flipStack must use the shared stacking rule")
+    check("kSheetBodyPadTop" in shell,
+          "fillActive must pad the first row by kSheetBodyPadTop, like the prototype")
     check(open_sheet is not None and "panelH - 68.0f" not in open_sheet,
           "openSheet must not re-inline the sheet body height")
     # Rebuilding the sheet while it is open must not replay the slide-in.

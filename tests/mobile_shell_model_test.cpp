@@ -10,6 +10,7 @@
 
 #include "MobileShellModel.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <utility>
@@ -305,7 +306,81 @@ void testLayoutReference() {
     CHECK(badgeClearance() >= 8.0f);
 }
 
+// The sheet rows are placed by the shell's Column: a 12-unit pad, then one entry per
+// row, flipped by flipStack. This mirrors that arithmetic (it is what the shell runs)
+// and proves it lands on the same rects layoutSheet() reports, which are the ones
+// compared with the prototype.
+static void testSheetRowStack() {
+    constexpr float panelX = 10.0f, panelY = 10.0f;
+    constexpr float panelW = 295.0f, panelH = 410.0f;
+    const float rowH = axis::ui::model::layout::kSheetRowH;
+    const float gap = axis::ui::model::layout::kSheetRowGap;
+    const int rows = 2;
+
+    auto lay = axis::ui::model::computeSheetLayout(4, panelW, panelH, true);
+    auto rects = axis::ui::model::layoutSheet(4, rows, true, panelW, panelH, panelX, panelY);
+
+    // Column::add order: pad (gap 0), then rows with the sheet gap.
+    std::vector<float> top{0.0f};
+    float cursor = axis::ui::model::kSheetBodyPadTop;
+    float lastGap = 0.0f;
+    for (int i = 0; i < rows; ++i) {
+        top.push_back(cursor);
+        cursor += rowH + gap;
+        lastGap = gap;
+    }
+    float total = std::max(0.0f, cursor - lastGap);
+    float bodyTopAbs = panelY + lay.scrollY + lay.bodyH; // column top edge
+    float columnBottom = bodyTopAbs - total;
+
+    CHECK_EQ(static_cast<float>(rects.rows.size()), static_cast<float>(rows));
+    for (int i = 0; i < rows; ++i) {
+        float bottom = columnBottom + axis::ui::model::stackedBottomFromTop(total, top[static_cast<std::size_t>(i + 1)], rowH);
+        CHECK(std::fabs(bottom - rects.rows[static_cast<std::size_t>(i)].y) < 0.01f);
+        CHECK(std::fabs(rects.rows[static_cast<std::size_t>(i)].x - (panelX + axis::ui::model::kSheetBorder + axis::ui::model::kSheetRowInsetX)) < 0.01f);
+        CHECK(std::fabs(rects.rows[static_cast<std::size_t>(i)].w - (panelW - 2.0f * axis::ui::model::kSheetBorder - 2.0f * axis::ui::model::kSheetRowInsetX)) < 0.01f);
+    }
+    // The prototype stacks rows 10 apart and starts 12 below the body top.
+    CHECK_EQ(rects.rows[0].y - rects.rows[1].y, rowH + gap);
+    CHECK_EQ(bodyTopAbs - (rects.rows[0].y + rowH), axis::ui::model::kSheetBodyPadTop);
+}
+
 } // namespace
+
+static void dumpRect(char const* key, axis::ui::model::Rect const& r) {
+    std::printf("rect.%s=%.2f,%.2f,%.2f,%.2f\n", key, r.x, r.y, r.w, r.h);
+}
+
+// Composite rects of every control the shell places, in stage coordinates (the same
+// frame the prototype was measured in), produced by the layout code the shell runs.
+static void dumpRects() {
+    auto sheet = axis::ui::model::layoutSheet(4, 2, true);
+    dumpRect("sheet.panel", sheet.panel);
+    dumpRect("sheet.head", sheet.head);
+    dumpRect("sheet.close", sheet.close);
+    dumpRect("sheet.body", sheet.body);
+    dumpRect("sheet.content", sheet.content);
+    dumpRect("sheet.action", sheet.action);
+    dumpRect("sheet.row0", sheet.rows[0]);
+    dumpRect("sheet.row1", sheet.rows[1]);
+
+    auto rail = axis::ui::model::layoutRail(axis::ui::model::kWindowH - 10.0f - axis::ui::model::layout::kRailLogoH, 9,
+                                  axis::ui::model::kWindowOriginX, axis::ui::model::kWindowOriginY);
+    dumpRect("rail.badge", rail.badge);
+    dumpRect("rail.logo", rail.logo);
+
+    // The prototype's own label widths, fed to the slot rule the shell uses.
+    auto tele = axis::ui::model::layoutTelemetry(axis::ui::model::kWindowOriginX + axis::ui::model::layout::kRailW + 1.0f,
+                                       axis::ui::model::kWindowOriginY + 1.0f, axis::ui::model::kTelemetryW,
+                                       {36.2f, 44.1f, 44.1f, 63.0f});
+    dumpRect("telemetry.bar", tele.bar);
+    for (std::size_t i = 0; i < tele.items.size(); ++i) {
+        std::printf("slot.telemetry.%zu=%.2f\n", i,
+                    tele.items[i].x - tele.bar.x - axis::ui::model::kTelemetryBlockInset);
+    }
+
+    std::printf("ball.visible=%d\n", axis::ui::model::floatingBallVisible(true, false, true) ? 1 : 0);
+}
 
 static void dumpReference() {
     for (auto const& [key, value] : layoutReference()) {
@@ -318,6 +393,10 @@ int main(int argc, char** argv) {
         dumpReference();
         return 0;
     }
+    if (argc > 1 && std::string{argv[1]} == "--dump-rects") {
+        dumpRects();
+        return 0;
+    }
 
     testActiveStatus();
     testResolveActiveModules();
@@ -325,6 +404,7 @@ int main(int argc, char** argv) {
     testRailLayout();
     testTelemetrySlots();
     testLayoutReference();
+    testSheetRowStack();
     testFloatingBall();
 
     if (g_failures == 0) {

@@ -92,6 +92,22 @@
     "rail.badge.y": "430 - 10 - 375 - 36 = 9",
     "rail.regionBot": "badge top 45 + 11 clearance, measured: the visible rail area above the badge ends at y = 375"
   },
+  "rects": {
+    "note": "Composite control rects of the shell, compared by tests/layout_rects_test.py against the 'raw' measurement above (converted with y = 430 - y_css - h, because the dump is in Cocos stage coordinates). Tolerance 1.1 covers the prototype's 1px CSS border that the shell draws inside the rounded box.",
+    "tolerance": 1.1,
+    "ballVisibleWhileShellOpen": 0,
+    "map": {
+      "sheet.panel": "sheet.rect",
+      "sheet.head": "head.rect",
+      "sheet.close": "close.rect",
+      "sheet.action": "disableAll.rect",
+      "sheet.row0": "row.rect",
+      "sheet.row1": "row2.rect",
+      "rail.badge": "badge.rect",
+      "rail.logo": "logo.rect",
+      "telemetry.bar": "telemetry.rect"
+    }
+  },
   "intentional": {
     "rail.item.h": "prototype scrolls the rail (.rail-item 44px, 9 x 47 = 423 > the 309 visible units); the shell compresses to a 28..36 pitch instead of scrolling, so this one is deliberately not copied",
     "search.pill.w": "the prototype pill is flex-grown (88.04 at a 408px stage, no fixed width); the shell fixes 196 design units"
