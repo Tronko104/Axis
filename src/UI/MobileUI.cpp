@@ -4119,7 +4119,10 @@ public:
             Config::get().getFloat("home.floating_button.size", model::kFabSize),
             Config::get().getFloat("home.floating_button.x", -1.0f) / ds,
             Config::get().getFloat("home.floating_button.y", -1.0f) / ds);
-        m_world = {fab.center.x * ds, fab.center.y * ds};
+        // Assign the components: CCPoint also has operator=(CCSize), so a braced
+        // assignment here is ambiguous for clang.
+        m_world.x = fab.center.x * ds;
+        m_world.y = fab.center.y * ds;
         applyPosition();
         this->scheduleUpdate();
         return true;
