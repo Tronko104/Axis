@@ -3923,7 +3923,7 @@ static cocos2d::ccColor3B protoAccentCol() {
 
 static float protoDesignScale() {
     auto win = CCDirector::sharedDirector()->getWinSize();
-    return std::clamp(std::min(win.width / 840.0f, win.height / 430.0f), 0.30f, 4.0f);
+    return model::designScaleFor(win.width, win.height);
 }
 
 static cocos2d::ccColor3B protoBlend(cocos2d::ccColor3B a, cocos2d::ccColor3B b, float t) {
@@ -4111,18 +4111,18 @@ public:
         rebuildVisuals(1.0f);
 
         auto winSize = m_lastWin;
-        // Prototype default (16 from the left, 180 from the top in design units); the
-        // rect, the drag clamp and the snap targets come from the shared layout code.
-        float ds = protoDesignScale();
-        auto fab = model::layoutFab(
-            winSize.width / ds, winSize.height / ds,
+        // Prototype default (16 from the left, 180 from the top in design units), then
+        // composed at the runtime scale by the shared layout code, so the centre below
+        // is already in screen pixels.
+        auto fab = model::layoutFabScreen(
+            winSize.width, winSize.height,
             Config::get().getFloat("home.floating_button.size", model::kFabSize),
-            Config::get().getFloat("home.floating_button.x", -1.0f) / ds,
-            Config::get().getFloat("home.floating_button.y", -1.0f) / ds);
+            Config::get().getFloat("home.floating_button.x", -1.0f),
+            Config::get().getFloat("home.floating_button.y", -1.0f));
         // Assign the components: CCPoint also has operator=(CCSize), so a braced
         // assignment here is ambiguous for clang.
-        m_world.x = fab.center.x * ds;
-        m_world.y = fab.center.y * ds;
+        m_world.x = fab.center.x;
+        m_world.y = fab.center.y;
         applyPosition();
         this->scheduleUpdate();
         return true;
@@ -4322,12 +4322,11 @@ public:
                 moveToWorld(world + m_grabOffset);
                 if (Config::get().getBool("home.floating_button.snap_to_edge", true)) {
                     auto winSize = CCDirector::sharedDirector()->getWinSize();
-                    float ds = protoDesignScale();
-                    auto fab = model::layoutFab(winSize.width / ds, winSize.height / ds,
-                                                m_cachedDesignSize, m_world.x / ds, m_world.y / ds);
+                    auto fab = model::layoutFabScreen(winSize.width, winSize.height,
+                                                      m_cachedDesignSize, m_world.x, m_world.y);
                     float targetX = (m_world.x < winSize.width * 0.5f)
-                        ? fab.snapLeftCenterX * ds
-                        : fab.snapRightCenterX * ds;
+                        ? fab.snapLeftCenterX
+                        : fab.snapRightCenterX;
                     m_snapFrom = m_world;
                     m_snapTarget = clampToScreen({targetX, m_world.y});
                     m_snapElapsed = 0.0f;
@@ -4384,12 +4383,14 @@ private:
         });
 
         // Top-right status dot: measured 11 x 11 box (radius 5.5) whose centre sits 4
-        // design units inside the top-right corner, ring drawn inside that box.
-        auto dotGeo = model::fabDotGeometry(m_cachedDesignSize);
-        float dotX = dotGeo.offset.x * ds;
-        float dotY = dotGeo.offset.y * ds;
-        float ringR = dotGeo.radius * ds;
-        float dotR = (dotGeo.radius - dotGeo.ring) * ds;
+        // design units inside the top-right corner, ring drawn inside that box. The
+        // screen-pixel offsets come from the same composed layout as the squircle.
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        auto dotPx = model::layoutFabScreen(winSize.width, winSize.height, m_cachedDesignSize);
+        float dotX = dotPx.dotOffset.x;
+        float dotY = dotPx.dotOffset.y;
+        float ringR = dotPx.dotRadius;
+        float dotR = dotPx.dotRadius - dotPx.dotRing;
         auto sc = statusColor(m_cachedStatus);
         protoDrawDisc(m_bgDraw, dotX, dotY, ringR, {
             10.0f / 255.0f, 10.0f / 255.0f, 12.0f / 255.0f, alpha
@@ -4459,10 +4460,9 @@ private:
 
     CCPoint clampToScreen(CCPoint pt) const {
         auto winSize = CCDirector::sharedDirector()->getWinSize();
-        float ds = protoDesignScale();
-        auto fab = model::layoutFab(winSize.width / ds, winSize.height / ds,
-                                    m_cachedDesignSize, pt.x / ds, pt.y / ds);
-        return {fab.center.x * ds, fab.center.y * ds};
+        auto fab = model::layoutFabScreen(winSize.width, winSize.height,
+                                          m_cachedDesignSize, pt.x, pt.y);
+        return {fab.center.x, fab.center.y};
     }
 
     CCPoint worldCenter() {

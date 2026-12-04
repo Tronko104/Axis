@@ -439,4 +439,57 @@ inline FabLayout layoutFab(float screenW, float screenH, float size = kFabSize,
     return r;
 }
 
+// --- The same geometry composed at the shell's runtime scale ---------------
+// The shell scales the whole 840 x 430 design stage by
+// min(winWidth / 840, winHeight / 430), clamped to 0.30 .. 4.0. The rects below are
+// what the nodes end up with in screen pixels (the units Cocos positions in), so the
+// multiplication itself is testable without a device.
+inline constexpr float kDesignW = 840.0f;
+inline constexpr float kDesignH = 430.0f;
+inline constexpr float kScaleMin = 0.30f;
+inline constexpr float kScaleMax = 4.0f;
+
+inline float designScaleFor(float winW, float winH) {
+    float s = std::min(winW / kDesignW, winH / kDesignH);
+    return std::clamp(s, kScaleMin, kScaleMax);
+}
+
+struct FabScreenLayout {
+    float designScale = 1.0f;
+    float size = kFabSize; // design units, the configured size before scaling
+    float pxSize = 0.0f;
+    Point center;          // screen pixels
+    Rect rect;             // squircle, screen pixels, y grows upwards
+    Rect dotRect;          // status dot box, screen pixels
+    Point dotOffset;       // from the squircle centre, screen pixels
+    float dotRadius = 0.0f;
+    float dotRing = 0.0f;
+    float snapLeftCenterX = 0.0f, snapRightCenterX = 0.0f; // screen pixels
+};
+
+// winW/winH and centreX/centreY are screen pixels (centre < 0 means "default").
+inline FabScreenLayout layoutFabScreen(float winW, float winH, float size = kFabSize,
+                                       float centreX = -1.0f, float centreY = -1.0f) {
+    float ds = designScaleFor(winW, winH);
+    auto d = layoutFab(winW / ds, winH / ds, size,
+                       centreX >= 0.0f ? centreX / ds : -1.0f,
+                       centreY >= 0.0f ? centreY / ds : -1.0f);
+
+    FabScreenLayout r;
+    r.designScale = ds;
+    r.size = d.size;
+    r.pxSize = d.size * ds;
+    r.center = {d.center.x * ds, d.center.y * ds};
+    r.rect = {r.center.x - r.pxSize * 0.5f, r.center.y - r.pxSize * 0.5f, r.pxSize, r.pxSize};
+    r.dotOffset = {d.dot.offset.x * ds, d.dot.offset.y * ds};
+    r.dotRadius = d.dot.radius * ds;
+    r.dotRing = d.dot.ring * ds;
+    r.dotRect = {r.center.x + r.dotOffset.x - r.dotRadius,
+                 r.center.y + r.dotOffset.y - r.dotRadius,
+                 r.dotRadius * 2.0f, r.dotRadius * 2.0f};
+    r.snapLeftCenterX = d.snapLeftCenterX * ds;
+    r.snapRightCenterX = d.snapRightCenterX * ds;
+    return r;
+}
+
 } // namespace axis::ui::model

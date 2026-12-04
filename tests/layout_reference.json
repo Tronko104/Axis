@@ -54,6 +54,8 @@
     "fab.snap.left": 12,
     "fab.snap.right": 776,
     "fab.size": 52,
+    "fab.screen.rect": [32, 360, 104, 104],
+    "fab.screen.dot.rect": [117, 357, 22, 22],
     "fabWhileShellOpen": {"opacity": "0", "pointerEvents": "none", "transform": "matrix(0.65, 0, 0, 0.65, 0, 0)"}
   },
   "values": {
@@ -123,6 +125,14 @@
       "fab.snap.left": "fab.snap.left",
       "fab.snap.right": "fab.snap.right",
       "fab.size": "fab.size"
+    },
+    "screen": {
+      "stage": "1680x860",
+      "measured": "Same prototype, viewport 1680x860: #phoneStage is pinned at the stage origin and scaled by transform: scale(2) with transform-origin 0 0 (a 1680x860 window is exactly twice the 840x430 design stage, i.e. the shell's designScale = 2), the overlay is closed by clicking #overlayScrim so the FAB is back at its saved 16/180 with scale(1), then #axisFab and #fabStatusDot are read with getBoundingClientRect. That is what the shell must produce after it multiplies by designScale, so the shell's composition is compared against a measurement, not against arithmetic.",
+      "map": {
+        "fab.screen.rect": "fab.screen.rect",
+        "fab.screen.dot": "fab.screen.dot.rect"
+      }
     }
   },
   "intentional": {

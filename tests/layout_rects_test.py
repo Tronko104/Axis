@@ -9,6 +9,10 @@ action button, rail badge and logo, telemetry bar and slots, ball visibility).
 (y grows downwards). The dump is in Cocos stage coordinates (y grows upwards), so the
 script converts each measured rect with y = stageH - y_css - h before comparing.
 
+The `screen` section compares the same FAB composta at the shell's runtime scale
+(designScale), measured on the prototype with its stage scaled by 2 in a 1680x860
+window, so even that multiplication is a compared number and not device-only.
+
 Usage: layout_rects_test.py <dump-file>
 Exit code 0 when every rect matches within the recorded tolerance, 1 otherwise.
 """
@@ -56,25 +60,36 @@ def main(argv):
     failures = []
     checks = 0
 
-    for name, source in layout["map"].items():
-        key = f"rect.{name}"
-        if key not in dump:
-            failures.append(f"{key}: missing from the dump")
-            continue
-        if source not in raw:
-            failures.append(f"{key}: fixture has no measurement '{source}'")
-            continue
-        x, y, w, h = raw[source]
-        # CSS stage coordinates grow downwards; the dump grows upwards.
-        expected = (x, stage_h - y - h, w, h)
-        got = dump[key]
-        for axis, want, have in zip(("x", "y", "w", "h"), expected, got):
-            checks += 1
-            if abs(want - have) > tol:
-                failures.append(
-                    f"{name}.{axis}: shell places {have:.2f} but the prototype measured {want:.2f} "
-                    f"(tolerance {tol})"
-                )
+    def compare_map(mapping, height):
+        """Compare one {dump name: fixture measurement} map against the dump."""
+        nonlocal checks
+        for name, source in mapping.items():
+            key = f"rect.{name}"
+            if key not in dump:
+                failures.append(f"{key}: missing from the dump")
+                continue
+            if source not in raw:
+                failures.append(f"{key}: fixture has no measurement '{source}'")
+                continue
+            x, y, w, h = raw[source]
+            # CSS stage coordinates grow downwards; the dump grows upwards.
+            expected = (x, height - y - h, w, h)
+            got = dump[key]
+            for axis, want, have in zip(("x", "y", "w", "h"), expected, got):
+                checks += 1
+                if abs(want - have) > tol:
+                    failures.append(
+                        f"{name}.{axis}: shell places {have:.2f} but the prototype measured {want:.2f} "
+                        f"(tolerance {tol})"
+                    )
+
+    compare_map(layout["map"], stage_h)
+
+    # The FAB after designScale: the prototype measured with its stage scaled by 2 in a
+    # 1680x860 window, so the flip uses that stage height.
+    screen = layout.get("screen")
+    if screen:
+        compare_map(screen["map"], float(screen["stage"].split("x")[1]))
 
     # Absolute drag bounds (no y flip: the allowed interval is symmetric).
     for name, source in layout.get("bounds", {}).items():

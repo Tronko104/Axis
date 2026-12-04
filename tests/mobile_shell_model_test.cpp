@@ -254,6 +254,68 @@ void testFabLayout() {
     CHECK_EQ(dot.radius - dot.ring, 3.5f);
 }
 
+void testFabScreen() {
+    // The scale the shell applies to the whole design stage, from the window size.
+    CHECK_EQ(designScaleFor(1680.0f, 860.0f), 2.0f);
+    CHECK_EQ(designScaleFor(840.0f, 430.0f), 1.0f);
+    // It follows the tighter of the two ratios, then the 0.30 .. 4.0 clamp.
+    CHECK_EQ(designScaleFor(1680.0f, 430.0f), 1.0f);
+    CHECK_EQ(designScaleFor(400.0f, 200.0f), 200.0f / 430.0f);
+    CHECK_EQ(designScaleFor(100.0f, 100.0f), 0.30f);
+    CHECK_EQ(designScaleFor(20000.0f, 20000.0f), 4.0f);
+
+    // Composed exactly like the design layout, multiplied once by that scale.
+    auto design = axis::ui::model::layoutFab(840.0f, 430.0f);
+    auto screen = axis::ui::model::layoutFabScreen(1680.0f, 860.0f);
+    CHECK_EQ(screen.designScale, 2.0f);
+    CHECK_EQ(screen.size, 52.0f);
+    CHECK_EQ(screen.pxSize, 104.0f);
+    CHECK_EQ(screen.rect.x, design.rect.x * 2.0f);
+    CHECK_EQ(screen.rect.y, design.rect.y * 2.0f);
+    CHECK_EQ(screen.rect.w, design.rect.w * 2.0f);
+    CHECK_EQ(screen.rect.h, design.rect.h * 2.0f);
+    CHECK_EQ(screen.center.x, design.center.x * 2.0f);
+    CHECK_EQ(screen.center.y, design.center.y * 2.0f);
+    CHECK_EQ(screen.snapLeftCenterX, design.snapLeftCenterX * 2.0f);
+    CHECK_EQ(screen.snapRightCenterX, design.snapRightCenterX * 2.0f);
+
+    // The values the prototype shows with its stage measured at 2x (1680 x 860).
+    CHECK_EQ(screen.rect.x, 32.0f);
+    CHECK_EQ(screen.rect.y, 396.0f);
+    CHECK_EQ(screen.rect.w, 104.0f);
+    CHECK_EQ(screen.dotRect.x, 117.0f);
+    CHECK_EQ(screen.dotRect.y, 481.0f);
+    CHECK_EQ(screen.dotRect.w, 22.0f);
+    CHECK_EQ(screen.dotRect.h, 22.0f);
+
+    // The dot keeps its relation to the corner: 4 units in, 11 unit box, 2 unit ring.
+    CHECK_EQ(screen.dotOffset.x, design.dot.offset.x * 2.0f);
+    CHECK_EQ(screen.dotOffset.y, design.dot.offset.y * 2.0f);
+    CHECK_EQ(screen.dotRadius, design.dot.radius * 2.0f);
+    CHECK_EQ(screen.dotRing, design.dot.ring * 2.0f);
+    // Its centre sits 4 design units (8 screen pixels) inside the squircle's corner.
+    CHECK_EQ(screen.dotRect.x + screen.dotRect.w * 0.5f, screen.rect.x + screen.rect.w - 8.0f);
+    CHECK_EQ(screen.dotRect.y + screen.dotRect.h * 0.5f, screen.rect.y + screen.rect.h - 8.0f);
+
+    // The drag box and the snap edges scale with the rest of the stage.
+    CHECK_EQ(screen.snapLeftCenterX - screen.pxSize * 0.5f, 24.0f);
+    CHECK_EQ(screen.snapRightCenterX - screen.pxSize * 0.5f, 1552.0f);
+
+    // A centre given in screen pixels is clamped in screen pixels, not design units.
+    auto placed = axis::ui::model::layoutFabScreen(1680.0f, 860.0f, 52.0f, 1620.0f, 900.0f);
+    CHECK_EQ(placed.center.x, 1604.0f);
+    CHECK_EQ(placed.center.y, 784.0f);
+    auto kept = axis::ui::model::layoutFabScreen(1680.0f, 860.0f, 52.0f, 800.0f, 400.0f);
+    CHECK_EQ(kept.center.x, 800.0f);
+    CHECK_EQ(kept.center.y, 400.0f);
+
+    // A larger configured size goes through the same composition (120 -> 68 -> 136 px).
+    auto big = axis::ui::model::layoutFabScreen(1680.0f, 860.0f, 120.0f);
+    CHECK_EQ(big.size, 68.0f);
+    CHECK_EQ(big.pxSize, 136.0f);
+    CHECK_EQ(big.rect.w, 136.0f);
+}
+
 void testFloatingBall() {
     // Every combination of the three inputs.
     for (int ctx = 0; ctx < 2; ++ctx) {
@@ -413,6 +475,15 @@ static void dumpRects() {
     std::printf("fab.snap.right=%.2f\n", fab.snapRightCenterX - fab.size * 0.5f);
     std::printf("fab.size=%.2f\n", fab.size);
 
+    // The same FAB composed at the runtime scale of the shell. A 1680 x 860 window is the
+    // 840 x 430 stage at exactly 2x, which is what the prototype shows when its stage is
+    // scaled by 2 before measuring.
+    auto fabScreen = axis::ui::model::layoutFabScreen(1680.0f, 860.0f);
+    dumpRect("fab.screen.rect", fabScreen.rect);
+    dumpRect("fab.screen.dot", fabScreen.dotRect);
+    std::printf("fab.screen.scale=%.2f\n", fabScreen.designScale);
+    std::printf("fab.screen.size=%.2f\n", fabScreen.pxSize);
+
     std::printf("ball.visible=%d\n", axis::ui::model::floatingBallVisible(true, false, true) ? 1 : 0);
 }
 
@@ -440,6 +511,7 @@ int main(int argc, char** argv) {
     testLayoutReference();
     testSheetRowStack();
     testFabLayout();
+    testFabScreen();
     testFloatingBall();
 
     if (g_failures == 0) {

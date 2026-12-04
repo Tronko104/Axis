@@ -91,10 +91,14 @@ def main() -> int:
     check("model::stackedBottomFromTop(" in shell,
           "flipStack must use the shared stacking rule")
     mobile_ui = read(MOBILE_UI)
-    check("model::layoutFab(" in mobile_ui,
-          "the FAB default position, drag clamp and snap targets must come from layoutFab()")
-    check("model::fabDotGeometry(" in mobile_ui,
-          "the FAB status dot must come from fabDotGeometry()")
+    check("model::layoutFabScreen(" in mobile_ui,
+          "the FAB default position, drag clamp, snap targets and dot must come from layoutFabScreen()")
+    check("model::designScaleFor(" in mobile_ui,
+          "protoDesignScale must be the model's designScaleFor, not a second copy of the formula")
+    check("win.width / 840.0f" not in mobile_ui,
+          "the design scale formula must not be re-inlined in the shell")
+    check("model::layoutFab(" not in mobile_ui,
+          "the shell must compose the FAB at the runtime scale, not in design units")
     check("model::fabDesignSize(" in mobile_ui,
           "the FAB size clamp must come from fabDesignSize()")
     check("12.0f * protoDesignScale()" not in mobile_ui,
