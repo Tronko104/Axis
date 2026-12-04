@@ -4380,14 +4380,20 @@ private:
         float bw = std::max(1.0f, 1.5f * ds);
         auto acc = m_cachedAccent;
 
-        // Outer accent border (72% alpha scaled by current opacity)
+        // The body and its ring are drawn at full strength whatever the idle fade
+        // does: the fade is a 0.55 multiplier, and tinting a 98%-opaque body with it
+        // let the accent halo behind show straight through the button, which is why
+        // it read as blue until a touch reset the fade to 1.0 and turned it black.
+        // Only the glyph (and the glow, if it ever comes back) follows the fade.
+        (void)alpha;
+        // Outer accent border (72% alpha)
         protoDrawRoundRect(m_bgDraw, -half, -half, m_pxSize, m_pxSize, r, {
-            acc.r / 255.0f, acc.g / 255.0f, acc.b / 255.0f, 0.72f * alpha
+            acc.r / 255.0f, acc.g / 255.0f, acc.b / 255.0f, 0.72f
         });
         // Inner near-black fill of the circle
         protoDrawRoundRect(m_bgDraw, -half + bw, -half + bw, m_pxSize - bw * 2.0f, m_pxSize - bw * 2.0f,
                            std::max(1.0f, r - bw), {
-            6.0f / 255.0f, 6.0f / 255.0f, 8.0f / 255.0f, 0.98f * alpha
+            6.0f / 255.0f, 6.0f / 255.0f, 8.0f / 255.0f, 1.0f
         });
 
         // Top-right status dot: measured 11 x 11 box (radius 5.5) whose centre sits 4
@@ -4446,16 +4452,10 @@ private:
         m_cachedStatus = computeStatusState();
         this->setContentSize({m_pxSize, m_pxSize});
 
-        // Soft accent halo behind the squircle
-        if (auto* glow = CCSprite::create("axis_ui_glow.png"_spr)) {
-            auto gsz = glow->getContentSize();
-            float gMax = std::max(gsz.width, gsz.height);
-            if (gMax > 0.01f) glow->setScale((m_pxSize * 1.75f) / gMax);
-            glow->setColor(m_cachedAccent);
-            glow->setOpacity(static_cast<GLubyte>(56.0f * alpha));
-            m_visual->addChild(glow, 0);
-            m_glow = glow;
-        }
+        // No accent halo: a 1.75x sprite of the theme colour behind a 52px button
+        // is what produced the coloured rim and the "orange glow on one side" the
+        // button kept showing. The accent ring drawn in drawVectorLayers is the only
+        // colour left, so the button is the same black in every state.
 
         // Vector squircle + status dot
         m_bgDraw = cocos2d::CCDrawNode::create();

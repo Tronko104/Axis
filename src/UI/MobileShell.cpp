@@ -3818,6 +3818,70 @@ void placeColumn(CCNode* body, Column* col) {
     body->addChild(col);
 }
 
+// Axis-aligned world rectangle of a local rect inside `node` (rotation is zero
+// everywhere in the shell, so two converted corners carry the whole transform).
+cocos2d::CCRect worldRect(cocos2d::CCNode* node, cocos2d::CCRect local) {
+    if (!node) return cocos2d::CCRect(0.0f, 0.0f, 0.0f, 0.0f);
+    auto a = node->convertToWorldSpace({local.origin.x, local.origin.y});
+    auto b = node->convertToWorldSpace({local.origin.x + local.size.width,
+                                        local.origin.y + local.size.height});
+    return cocos2d::CCRect(std::min(a.x, b.x), std::min(a.y, b.y),
+                           std::fabs(b.x - a.x), std::fabs(b.y - a.y));
+}
+
+// The sheet's modality gate. Every tap outside the panel closes the sheet, and the
+// tap is swallowed so nothing behind the sheet can act on it. The previous version
+// tiled four rectangles around the panel, which left the bands outside the stage
+// and the 10-unit strips above and below the panel dead, so in practice only the
+// wide side of the panel dismissed. A single catcher that treats the panel as a
+// hole has no gaps, and it runs ahead of the menus (priority -1000 vs -128) so a
+// scrim or a menu can never eat the tap first; taps inside the panel return false
+// and are handled normally, which is why the sheet's own controls still work.
+class SheetDismissGate : public cocos2d::CCLayer {
+public:
+    static SheetDismissGate* create(cocos2d::CCRect panelWorld, std::function<void()> onDismiss) {
+        auto* ret = new SheetDismissGate();
+        if (ret && ret->initGate(panelWorld, std::move(onDismiss))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!m_onDismiss || !touch) return false;
+        if (m_panel.containsPoint(touch->getLocation())) return false;
+        m_armed = true;
+        return true;
+    }
+
+    void ccTouchMoved(cocos2d::CCTouch*, cocos2d::CCEvent*) override {}
+
+    void ccTouchEnded(cocos2d::CCTouch*, cocos2d::CCEvent*) override {
+        bool fire = m_armed;
+        m_armed = false;
+        if (fire && m_onDismiss) m_onDismiss();
+    }
+
+    void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override { m_armed = false; }
+
+protected:
+    bool initGate(cocos2d::CCRect panelWorld, std::function<void()> cb) {
+        if (!cocos2d::CCLayer::init()) return false;
+        m_panel = panelWorld;
+        m_onDismiss = std::move(cb);
+        this->setTouchEnabled(true);
+        this->setTouchPriority(-1000);
+        this->setTouchMode(cocos2d::kCCTouchModeOneByOne);
+        return true;
+    }
+
+    cocos2d::CCRect m_panel;
+    std::function<void()> m_onDismiss;
+    bool m_armed = false;
+};
+
 } // anonymous namespace
 
 void MobileShell::closeSheet() {
@@ -3874,13 +3938,6 @@ void MobileShell::openSheet(int kind) {
         m_sheetRoot->addChild(dim, 0);
     }
 
-    auto* dimMenu = CCMenu::create();
-    if (dimMenu) {
-        dimMenu->setAnchorPoint({0.0f, 0.0f});
-        dimMenu->setContentSize({kDesignW, kDesignH});
-        m_sheetRoot->addChild(dimMenu, 1);
-    }
-
     // Exact directional geometry matching prototype CSS (.sheet-top / .sheet-right / .sheet-left)
     float panelW = 300.0f;
     float panelH = kDesignH - 20.0f;
@@ -3916,24 +3973,12 @@ void MobileShell::openSheet(int kind) {
                          Config::get().getInt("replay.state", 0) != 0;
     auto sheetRects = model::layoutSheet(kind, 0, hasActiveRows, panelW, panelH, panelX, panelY);
 
-    // Tap-outside backdrop dismiss zones
-    auto addDismiss = [&](float zx, float zy, float zw, float zh) {
-        if (zw <= 0.5f || zh <= 0.5f || !dimMenu) return;
-        auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({zw, zh});
-        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
-            this->closeSheet();
-        })) {
-            item->m_scaleMultiplier = 1.0f;
-            item->setAnchorPoint({0.0f, 0.0f});
-            item->setPosition({zx, zy});
-            dimMenu->addChild(item);
-        }
-    };
-    addDismiss(0.0f, 0.0f, kDesignW, panelY);
-    addDismiss(0.0f, panelY + panelH, kDesignW, kDesignH - panelY - panelH);
-    addDismiss(0.0f, panelY, panelX, panelH);
-    addDismiss(panelX + panelW, panelY, kDesignW - panelX - panelW, panelH);
+    // Tap anywhere outside the panel to dismiss, the panel itself excepted.
+    if (auto* gate = SheetDismissGate::create(
+            worldRect(m_sheetRoot, {panelX, panelY, panelW, panelH}),
+            [this]() { this->closeSheet(); })) {
+        m_sheetRoot->addChild(gate, 1);
+    }
 
     auto* sheet = roundBox(panelW, panelH, 14.0f, kBgSheet, 255, kBorderHi, 255, 1.0f);
     if (!sheet) return;
