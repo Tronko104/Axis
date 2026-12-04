@@ -441,10 +441,35 @@ void disableSubtree(CCNode* root) {
     if (auto* menu = typeinfo_cast<CCMenu*>(root)) {
         menu->setEnabled(false);
     }
+    // Sliders, switches and scroll layers are CCLayers with their own touch
+    // handlers; disabling only the menus left them live under an open sheet, which
+    // is how a tap meant for the sheet flipped a hack behind it.
+    if (auto* layer = typeinfo_cast<cocos2d::CCLayer*>(root)) {
+        layer->setTouchEnabled(false);
+    }
     if (auto* children = root->getChildren()) {
         for (unsigned int i = 0; i < children->count(); ++i) {
             if (auto* ch = static_cast<CCNode*>(children->objectAtIndex(i))) {
                 disableSubtree(ch);
+            }
+        }
+    }
+}
+
+// Mirror of disableSubtree, used when the sheet closes: the shell is interactive
+// again without a full rebuild (so the scroll offset survives).
+void enableSubtree(CCNode* root) {
+    if (!root) return;
+    if (auto* menu = typeinfo_cast<CCMenu*>(root)) {
+        menu->setEnabled(true);
+    }
+    if (auto* layer = typeinfo_cast<cocos2d::CCLayer*>(root)) {
+        layer->setTouchEnabled(true);
+    }
+    if (auto* children = root->getChildren()) {
+        for (unsigned int i = 0; i < children->count(); ++i) {
+            if (auto* ch = static_cast<CCNode*>(children->objectAtIndex(i))) {
+                enableSubtree(ch);
             }
         }
     }
@@ -1461,16 +1486,23 @@ CCNode* accentSwatchRow(float w, std::string const& labelText = "Accent Color") 
             ? roundBox(swSize, swSize, 7.0f, col, 255, {255, 255, 255}, 255, 2.0f)
             : roundBox(swSize, swSize, 7.0f, col, 255);
         if (!sw) continue;
+        // The colour is drawn by the row itself and the tap is taken by an
+        // invisible item on top: routing the swatch through CCMenuItemSpriteExtra
+        // meant the menu owned the art, and the row came up empty on device.
+        sw->setPosition({x, (h - swSize) * 0.5f});
+        host->addChild(sw, 2);
+
         std::string name = list[i].name;
-        if (auto* item = CCMenuItemExt::createSpriteExtra(sw, [rgb, name](CCObject*) {
+        auto* hit = cocos2d::CCNode::create();
+        hit->setContentSize({swSize, swSize});
+        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [rgb, name](CCObject*) {
             setAccent(rgb);
             postToast(fmt::format("Accent: {}", name), toC3B(rgb));
             afterTheme();
         })) {
-            item->m_scaleMultiplier = 0.92f;
+            item->m_scaleMultiplier = 1.0f;
             item->setAnchorPoint({0.5f, 0.5f});
             item->setPosition({x + swSize * 0.5f, h * 0.5f});
-            if (active) item->setScale(1.08f);
             menu->addChild(item);
         }
     }
@@ -3811,6 +3843,7 @@ void MobileShell::closeSheet() {
         });
     }
     refreshTopbarStates();
+    enableSubtree(m_windowRoot);
     if (refreshPage) rebuildContent(false, true);
 }
 
@@ -3822,6 +3855,10 @@ void MobileShell::openSheet(int kind) {
     m_sheetKind = kind;
     refreshTopbarStates();
 
+    // The sheet is modal: every control under it stops responding, so a tap that
+    // misses a sheet control can never flip a hack on the page behind it.
+    disableSubtree(m_windowRoot);
+
     m_sheetRoot = cocos2d::CCNode::create();
     if (!m_sheetRoot) return;
     m_sheetRoot->setAnchorPoint({0.0f, 0.0f});
@@ -3829,8 +3866,9 @@ void MobileShell::openSheet(int kind) {
     m_sheetRoot->setPosition({0.0f, 0.0f});
     m_stageRoot->addChild(m_sheetRoot, 60);
 
-    // Sheet Backdrop (rgba(5, 5, 8, 0.65))
-    if (auto* dim = cocos2d::CCLayerColor::create({5, 5, 8, 166}, kDesignW, kDesignH)) {
+    // Sheet Backdrop: heavy enough that the page behind reads as background rather
+    // than as something still clickable (it is dark, but no longer ambiguous).
+    if (auto* dim = cocos2d::CCLayerColor::create({5, 5, 8, 204}, kDesignW, kDesignH)) {
         dim->setAnchorPoint({0.0f, 0.0f});
         dim->setPosition({0.0f, 0.0f});
         m_sheetRoot->addChild(dim, 0);

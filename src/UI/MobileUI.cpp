@@ -4372,7 +4372,10 @@ private:
         if (!m_bgDraw) return;
         m_bgDraw->clear();
         float half = m_pxSize * 0.5f;
-        float r = m_pxSize * 0.30f;
+        // Round button: the prototype's squircle radius (0.30 of the side) is replaced
+        // by a full circle of radius half, and the body gets darker so the accent
+        // ring is the only thing that glows.
+        float r = half;
         float ds = protoDesignScale();
         float bw = std::max(1.0f, 1.5f * ds);
         auto acc = m_cachedAccent;
@@ -4381,10 +4384,10 @@ private:
         protoDrawRoundRect(m_bgDraw, -half, -half, m_pxSize, m_pxSize, r, {
             acc.r / 255.0f, acc.g / 255.0f, acc.b / 255.0f, 0.72f * alpha
         });
-        // Inner #101014 squircle fill
+        // Inner near-black fill of the circle
         protoDrawRoundRect(m_bgDraw, -half + bw, -half + bw, m_pxSize - bw * 2.0f, m_pxSize - bw * 2.0f,
                            std::max(1.0f, r - bw), {
-            16.0f / 255.0f, 16.0f / 255.0f, 20.0f / 255.0f, 0.96f * alpha
+            6.0f / 255.0f, 6.0f / 255.0f, 8.0f / 255.0f, 0.98f * alpha
         });
 
         // Top-right status dot: measured 11 x 11 box (radius 5.5) whose centre sits 4
@@ -4396,6 +4399,16 @@ private:
         float dotY = dotPx.dotOffset.y;
         float ringR = dotPx.dotRadius;
         float dotR = dotPx.dotRadius - dotPx.dotRing;
+        // The dot's measured spot is the squircle's top-right corner; on a circle that
+        // corner is empty space outside the rim, so pull the dot in along its own
+        // direction until it sits on the edge instead of floating next to the button.
+        float len = std::sqrt(dotX * dotX + dotY * dotY);
+        float maxLen = half - ringR;
+        if (len > maxLen && len > 0.001f) {
+            float k = maxLen / len;
+            dotX *= k;
+            dotY *= k;
+        }
         auto sc = statusColor(m_cachedStatus);
         protoDrawDisc(m_bgDraw, dotX, dotY, ringR, {
             10.0f / 255.0f, 10.0f / 255.0f, 12.0f / 255.0f, alpha
