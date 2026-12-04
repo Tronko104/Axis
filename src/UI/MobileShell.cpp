@@ -301,11 +301,34 @@ CCNode* tracked(std::string const& text, float px, cocos2d::ccColor3B col, float
 // ============================================================================
 // Sprite Helper (always resolves GEODE_MOD_ID "/" prefix for Geode sprites!)
 // ============================================================================
+
+// Design units -> screen points, the same clamp the shell's stage uses. Icons are
+// drawn at 12-24 design units, i.e. 25-60 real pixels; picking the texture density
+// that matches that size keeps Cocos from minifying a 192/256 px icon down to a
+// couple dozen pixels with a 2x2 bilinear tap, which is what turns the thin Lucide
+// strokes into broken, blobby shapes on a phone.
+float currentDesignScale() {
+    auto win = cocos2d::CCDirector::sharedDirector()->getWinSize();
+    if (win.width < 20.0f || win.height < 20.0f) return 0.6f;
+    return std::clamp(std::min(win.width / kDesignW, win.height / kDesignH), 0.30f, 4.0f);
+}
+
+// The icon set ships 64 / 128 / 256 px variants (`-hd`, `-uhd`); pick the smallest
+// one that already covers the drawn size so the sprite is never magnified.
+std::string iconVariant(char const* spriteName, float size) {
+    std::string name{spriteName};
+    float drawnPx = size * currentDesignScale();
+    if (drawnPx <= 64.0f) return name;
+    std::string stem = name.size() > 4 ? name.substr(0, name.size() - 4) : name;
+    return stem + (drawnPx <= 128.0f ? "-hd.png" : "-uhd.png");
+}
+
 CCSprite* icon(char const* spriteName, float size, cocos2d::ccColor3B col = {255, 255, 255},
                GLubyte opacity = 255) {
     if (!spriteName || !spriteName[0]) return nullptr;
-    std::string prefixed = std::string(GEODE_MOD_ID "/") + spriteName;
-    auto* spr = cocos2d::CCSprite::create(prefixed.c_str());
+    std::string variant = iconVariant(spriteName, size);
+    auto* spr = cocos2d::CCSprite::create((std::string(GEODE_MOD_ID "/") + variant).c_str());
+    if (!spr) spr = cocos2d::CCSprite::create((std::string(GEODE_MOD_ID "/") + spriteName).c_str());
     if (!spr) spr = cocos2d::CCSprite::create(spriteName);
     if (!spr) return nullptr;
     auto sz = spr->getContentSize();
@@ -2251,7 +2274,8 @@ void MobileShell::buildRail() {
         m_railItemY.push_back(y);
         bool active = (static_cast<int>(i) == m_section);
 
-        auto* tabIcon = icon(defs[i].iconName, 16.0f, active ? acc : kTextDim, active ? 255 : 210);
+        // .rail-item svg is 17 x 17 in the prototype, and the active one is scaled 1.08.
+        auto* tabIcon = icon(defs[i].iconName, 17.0f, active ? acc : kTextDim, active ? 255 : 210);
         if (tabIcon) {
             tabIcon->setPosition({kRailW * 0.5f, y + itemH - 11.5f});
             m_railRoot->addChild(tabIcon, 3);
