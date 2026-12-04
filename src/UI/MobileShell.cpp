@@ -25,6 +25,7 @@
 #include "MobileUI.hpp"
 #include "MobileShellModel.hpp"
 #include "AssetDensity.hpp"
+#include "RoundedGeometry.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/KeybindManager.hpp"
 #include "../Hacks/Hacks.hpp"
@@ -348,24 +349,13 @@ cocos2d::CCDrawNode* roundPoly(float w, float h, float radius, cocos2d::ccColor3
     node->setAnchorPoint({0.0f, 0.0f});
     node->setContentSize({w, h});
 
-    float r = std::clamp(radius, 0.0f, std::min(w, h) * 0.5f);
+    // Vertex pitch and small-corner handling live in RoundedGeometry.hpp. The fixed
+    // 8 segments per corner this used to emit gave a 6 unit dot 36 vertices half a
+    // unit apart, and those degenerate triangles rasterised as wedges on a phone.
+    auto outline = axis::ui::geom::roundedRect(w, h, radius);
     std::vector<cocos2d::CCPoint> pts;
-    if (r < 0.4f) {
-        pts = {{0.0f, 0.0f}, {w, 0.0f}, {w, h}, {0.0f, h}};
-    } else {
-        constexpr int kSeg = 8;
-        constexpr float kHalfPi = 1.57079633f;
-        float cx[4] = {w - r, w - r, r, r};
-        float cy[4] = {r, h - r, h - r, r};
-        float start[4] = {-kHalfPi, 0.0f, kHalfPi, 3.14159265f};
-        pts.reserve(4 * (kSeg + 1));
-        for (int c = 0; c < 4; ++c) {
-            for (int i = 0; i <= kSeg; ++i) {
-                float ang = start[c] + (kHalfPi * static_cast<float>(i)) / static_cast<float>(kSeg);
-                pts.push_back({cx[c] + std::cos(ang) * r, cy[c] + std::sin(ang) * r});
-            }
-        }
-    }
+    pts.reserve(outline.size());
+    for (auto const& p : outline) pts.push_back({p.x, p.y});
     node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
         c4f(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
     return node;
@@ -400,8 +390,23 @@ cocos2d::CCNode* roundBox(float w, float h, float radius, cocos2d::ccColor3B fil
     return host;
 }
 
+// Dots, switch knobs and the slider thumb go through geom::circle, which keeps the
+// sides at least 1.8 design units apart at every size the shell uses (a 36-gon
+// inside 6 units is the shape that came out as an arrow).
 cocos2d::CCDrawNode* disc(float diameter, cocos2d::ccColor3B col, GLubyte alpha = 255) {
-    return roundPoly(diameter, diameter, diameter * 0.5f, col, alpha);
+    auto* node = cocos2d::CCDrawNode::create();
+    if (!node) return nullptr;
+    float d = std::max(1.0f, diameter);
+    node->setAnchorPoint({0.0f, 0.0f});
+    node->setContentSize({d, d});
+
+    auto outline = axis::ui::geom::circle(d);
+    std::vector<cocos2d::CCPoint> pts;
+    pts.reserve(outline.size());
+    for (auto const& p : outline) pts.push_back({p.x, p.y});
+    node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+        c4f(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+    return node;
 }
 
 void hairline(CCNode* parent, float x, float y, float w, GLubyte alpha = 15,
@@ -689,12 +694,16 @@ protected:
         if (m_thumb) {
             m_thumb->setAnchorPoint({0.5f, 0.5f});
             m_thumb->setContentSize({18.0f, 18.0f});
+            // m_thumb is anchored at its centre, so local (0,0) is that centre: both
+            // discs sit centred on it. The ring used to be placed at (0,0) and the
+            // core at (2.5,2.5), which drew the whole thumb half a size up and right
+            // of the track it slides on.
             if (auto* ring = disc(18.0f, acc)) {
-                ring->setPosition({0.0f, 0.0f});
+                ring->setPosition({-9.0f, -9.0f});
                 m_thumb->addChild(ring, 0);
             }
             if (auto* core = disc(13.0f, {255, 255, 255})) {
-                core->setPosition({2.5f, 2.5f});
+                core->setPosition({-6.5f, -6.5f});
                 m_thumb->addChild(core, 1);
             }
             this->addChild(m_thumb, 3);
@@ -705,14 +714,17 @@ protected:
         if (m_bubbleHost) {
             m_bubbleHost->setAnchorPoint({0.5f, 0.0f});
             m_bubbleHost->setContentSize({52.0f, 20.0f});
+            // m_bubbleHost is anchored bottom-centre, so the 52 wide bubble is
+            // centred on the thumb by starting at -26; it used to hang 26 units to
+            // the right of the thumb it belongs to.
             if (auto* bg = roundBox(52.0f, 20.0f, 6.0f, kBgLogoTile, 245, acc, 160, 1.0f)) {
-                bg->setPosition({0.0f, 0.0f});
+                bg->setPosition({-26.0f, 0.0f});
                 m_bubbleHost->addChild(bg, 0);
             }
             m_bubbleLbl = lbl("", FMonoBold, 10.5f, acc, 46.0f);
             if (m_bubbleLbl) {
                 m_bubbleLbl->setAnchorPoint({0.5f, 0.5f});
-                m_bubbleLbl->setPosition({26.0f, 10.0f});
+                m_bubbleLbl->setPosition({0.0f, 10.0f});
                 m_bubbleHost->addChild(m_bubbleLbl, 1);
             }
             m_bubbleHost->setVisible(false);
