@@ -81,6 +81,8 @@ void Config::applyDefaults() {
     m_bools["speedhack.audio"] = true;
     m_bools["speedhack.classic"] = false;
     m_bools["speedhack.gameplay_only"] = true;
+    // Speed Multiplier preset chips: user savable, rendered sorted by value.
+    m_strings["speedhack.speed.presets"] = "0.25,0.5,0.75,1,1.5,2";
 
     // Creator sub-settings defaults
     m_floats["creator.multiple_trails.opacity"] = 0.65f;

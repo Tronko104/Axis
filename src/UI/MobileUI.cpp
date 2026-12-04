@@ -2749,6 +2749,7 @@ static OptionsBuilderFn makeNoclipOptions() {
         b.addToggle("Player 2", "level.noclip.p2");
         b.addToggle("Complete on 0 Deaths", "level.noclip.complete_on_0_deaths");
         b.addToggle("Passable Plat", "level.noclip.passable_plat");
+        b.addToggle("Noclip Accuracy HUD", "status.noclip_accuracy");
         b.addToggleWithColor("Noclip Tint", "level.noclip.tint", "level.noclip.tint_color");
     };
 }
@@ -2835,6 +2836,8 @@ static OptionsBuilderFn makeStartPosOptions() {
         b.addToggle("Allow in Rated", "level.startpos_switcher.allow_rated");
         b.addToggle("Disable in Practice", "level.startpos_switcher.disable_practice");
         b.addToggle("Switch on Death", "level.startpos_switcher.switch_after_death");
+        b.addToggle("Smart StartPos", "level.smart_startpos");
+        b.addToggle("Reset Camera", "cosmetic.startpos_reset_camera");
         b.addFloatSlider("Switcher Scale", "level.startpos_switcher.ui_scale", 0.4f, 2.5f, 2, "x");
         b.addSplitButtons(
             "Prev StartPos", [] { hacks::switchStartPosDelta(-1); },
@@ -2928,6 +2931,13 @@ static OptionsBuilderFn makeCbfOptions() {
     };
 }
 
+static OptionsBuilderFn makeFrameStepperOptions() {
+    return [](MobileContentBuilder& b) {
+        b.addToggle("Floating Step Button", "level.frame_stepper.floating_btn");
+        b.addToggle("Hold to Advance", "level.frame_stepper.hold_advance");
+    };
+}
+
 static std::vector<SearchableHack> getAllSearchableHacks() {
     std::vector<SearchableHack> hacks = {
         // Level (working Android gameplay features only)
@@ -2954,7 +2964,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
         {"Level", "Show Trajectory", "level.show_trajectory", makeShowTrajectoryOptions()},
         {"Level", "Show Triggers", "level.show_triggers", nullptr},
         {"Level", "Hitbox Multiplier", "level.hitbox_multiplier", makeHitboxMultOptions()},
-        {"Level", "Frame Stepper", "level.frame_stepper", nullptr},
+        {"Level", "Frame Stepper", "level.frame_stepper", makeFrameStepperOptions()},
         {"Level", "Auto Clicker", "level.auto_clicker", makeAutoClickerOptions()},
         {"Level", "Auto Kill", "level.auto_kill", makeAutoKillOptions()},
         {"Level", "Respawn Time", "level.respawn_time", makeRespawnTimeOptions()},
@@ -3063,7 +3073,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
 // ============================================================================
 // Rich option popup bridge (used by the new MobileShell.cpp shell)
 // ============================================================================
-void openHackOptionsPopupImpl(std::string const& key, std::string const& title) {
+static OptionsBuilderFn hackOptionsBuilder(std::string const& key) {
     OptionsBuilderFn builder = nullptr;
     if (key == "level.noclip") builder = makeNoclipOptions();
     else if (key == "level.noclip_limits") builder = makeNoclipLimitsOptions();
@@ -3082,6 +3092,7 @@ void openHackOptionsPopupImpl(std::string const& key, std::string const& title) 
     else if (key == "level.respawn_time") builder = makeRespawnTimeOptions();
     else if (key == "level.random_seed") builder = makeRandomSeedOptions();
     else if (key == "level.cbf") builder = makeCbfOptions();
+    else if (key == "level.frame_stepper") builder = makeFrameStepperOptions();
     else if (key == "cosmetic.accurate_percentage") builder = makeAccuratePctOptions();
     else if (key == "cosmetic.wave_pulse_size") builder = makeWavePulseOptions();
     else if (key == "cosmetic.trail_cutting") builder = makeTrailCuttingOptions();
@@ -3091,6 +3102,11 @@ void openHackOptionsPopupImpl(std::string const& key, std::string const& title) 
         };
     }
 
+    return builder;
+}
+
+void openHackOptionsPopupImpl(std::string const& key, std::string const& title) {
+    auto builder = hackOptionsBuilder(key);
     if (!builder) {
         hacks::showQuickToast("No extra options for this module", hacks::ToastIcon::Info, 0.8f);
         return;
@@ -4885,6 +4901,22 @@ private:
 #endif
 
 } // namespace
+
+bool hasHackOptionsPopup(std::string const& key) {
+    return hackOptionsBuilder(key) != nullptr;
+}
+
+void openSpeedValueEditor(std::function<void(float)> onApply) {
+    float cur = Config::get().getFloat("speedhack.speed", 1.0f);
+    auto* pop = AxisValueEditPopup::create("Speed Multiplier", cur, 0.05f, 5.0f, false, 2,
+        [onApply = std::move(onApply)](float v) {
+            Config::get().setFloat("speedhack.speed", v);
+            Config::get().syncFastCache();
+            Config::get().markDirty();
+            if (onApply) onApply(v);
+        });
+    if (pop) pop->show();
+}
 
 void openHackOptionsPopup(std::string const& key, std::string const& title) {
     openHackOptionsPopupImpl(key, title);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 
 // ============================================================================
@@ -21,6 +22,14 @@ namespace axis::ui {
 // Opens the rich per-hack options popup owned by MobileUI.cpp (no-op when the
 // key has no dedicated options panel).
 void openHackOptionsPopup(std::string const& key, std::string const& title);
+
+// True when that popup exists for the key, so the shell's gear can open it instead
+// of expanding the inline drawer.
+bool hasHackOptionsPopup(std::string const& key);
+
+// Numeric keyboard entry for the Speed Multiplier (0.05x .. 5.00x), applied through
+// the callback the shell passes in.
+void openSpeedValueEditor(std::function<void(float)> onApply);
 
 // Lifecycle of the new mobile shell popup.
 void openMobileShell();

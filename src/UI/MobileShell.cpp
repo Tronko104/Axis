@@ -715,41 +715,43 @@ protected:
         }
 
         // 18px white thumb with 2.5px accent border ring (exact prototype .slider-thumb)
-        m_thumb = cocos2d::CCNode::create();
-        if (m_thumb) {
-            m_thumb->setAnchorPoint({0.5f, 0.5f});
-            m_thumb->setContentSize({18.0f, 18.0f});
-            // m_thumb is anchored at its centre, so local (0,0) is that centre: both
-            // discs sit centred on it. The ring used to be placed at (0,0) and the
-            // core at (2.5,2.5), which drew the whole thumb half a size up and right
-            // of the track it slides on.
-            if (auto* ring = disc(18.0f, acc)) {
-                ring->setPosition({-9.0f, -9.0f});
-                m_thumb->addChild(ring, 0);
+                    m_thumb = cocos2d::CCNode::create();
+            if (m_thumb) {
+                m_thumb->setAnchorPoint({0.5f, 0.5f});
+                m_thumb->setContentSize({18.0f, 18.0f});
+                // Children are laid out from the node's bottom-left corner, never from
+                // its anchor point: an 18 unit disc at (0,0) already fills the 18x18
+                // box centred on the anchor, and a 13 unit core at (2.5,2.5) centres
+                // on the same spot. Offsetting them by -9/-6.5 drew the whole thumb
+                // one radius below-left of the track, which is the knob "under the
+                // line" seen on device.
+                if (auto* ring = disc(18.0f, acc)) {
+                    ring->setPosition({0.0f, 0.0f});
+                    m_thumb->addChild(ring, 0);
+                }
+                if (auto* core = disc(13.0f, {255, 255, 255})) {
+                    core->setPosition({2.5f, 2.5f});
+                    m_thumb->addChild(core, 1);
+                }
+                this->addChild(m_thumb, 3);
             }
-            if (auto* core = disc(13.0f, {255, 255, 255})) {
-                core->setPosition({-6.5f, -6.5f});
-                m_thumb->addChild(core, 1);
-            }
-            this->addChild(m_thumb, 3);
-        }
 
         // Floating drag-only bubble above thumb (.slider-bubble)
         m_bubbleHost = cocos2d::CCNode::create();
         if (m_bubbleHost) {
             m_bubbleHost->setAnchorPoint({0.5f, 0.0f});
             m_bubbleHost->setContentSize({52.0f, 20.0f});
-            // m_bubbleHost is anchored bottom-centre, so the 52 wide bubble is
-            // centred on the thumb by starting at -26; it used to hang 26 units to
-            // the right of the thumb it belongs to.
+            // Same bottom-left rule as the thumb: the 52 wide bubble starts at the
+            // host's own origin (0,0), which is what centres it on the thumb, and the
+            // label sits at half its width.
             if (auto* bg = roundBox(52.0f, 20.0f, 6.0f, kBgLogoTile, 245, acc, 160, 1.0f)) {
-                bg->setPosition({-26.0f, 0.0f});
+                bg->setPosition({0.0f, 0.0f});
                 m_bubbleHost->addChild(bg, 0);
             }
             m_bubbleLbl = lbl("", FMonoBold, 10.5f, acc, 46.0f);
             if (m_bubbleLbl) {
                 m_bubbleLbl->setAnchorPoint({0.5f, 0.5f});
-                m_bubbleLbl->setPosition({0.0f, 10.0f});
+                m_bubbleLbl->setPosition({26.0f, 10.0f});
                 m_bubbleHost->addChild(m_bubbleLbl, 1);
             }
             m_bubbleHost->setVisible(false);
@@ -1022,10 +1024,6 @@ CCNode* wrapDrawerBox(float w, Column* inner) {
         host->addChild(bg, 0);
     }
     // 2.5px solid left accent bar
-    if (auto* stripe = roundPoly(2.5f, std::max(4.0f, totalH - 4.0f), 1.25f, accentCol())) {
-        stripe->setPosition({2.0f, 6.0f});
-        host->addChild(stripe, 2);
-    }
     inner->setAnchorPoint({0.0f, 0.0f});
     inner->setPosition({2.0f + padX, 4.0f + padY});
     host->addChild(inner, 3);
@@ -1046,6 +1044,9 @@ struct RowSpec {
     bool inverted = false;
     bool showDivider = true;
     std::function<void()> toggleDrawer;
+    // Opens the hack's own settings popup above the shell. When empty the gear falls
+    // back to expanding the inline drawer.
+    std::function<void()> openOptions;
     std::function<void(bool)> onAfterToggle;
 };
 
@@ -1141,22 +1142,25 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
             menu->addChild(lblItem, 4);
         }
 
-        // Prototype 32x32 rotating Gear button (.gear-btn)
+        // Settings affordance: the gear is just a glyph now (no box, no border), the
+        // same way the labels list draws its own gear. Tapping it opens the hack's
+        // settings popup over the whole shell when the row registered one; modules
+        // without a dedicated popup still expand their inline drawer.
         auto acc = accentCol();
-        auto* gearBg = spec.drawerOpen
-            ? roundBox(32.0f, 32.0f, 8.0f, blend(kBgCard, acc, 0.16f), 255, blend(kBgCard, acc, 0.45f), 255, 1.0f)
-            : roundBox(32.0f, 32.0f, 8.0f, {30, 30, 36}, 235, {255, 255, 255}, 12, 1.0f);
-        if (gearBg) {
-            if (auto* gIc = icon("axis_ic_settings.png", 15.0f, spec.drawerOpen ? acc : kTextDim)) {
-                gIc->setPosition({16.0f, 16.0f});
-                gIc->setRotation(spec.drawerOpen ? 90.0f : 0.0f);
-                gearBg->addChild(gIc, 2);
-            }
-            auto cb = spec.toggleDrawer;
-            if (auto* gItem = CCMenuItemExt::createSpriteExtra(gearBg, [cb](CCObject*) {
+        auto* gearHit = cocos2d::CCNode::create();
+        gearHit->setContentSize({34.0f, 34.0f});
+        if (auto* gIc = icon("axis_ic_settings.png", 16.0f, spec.drawerOpen ? acc : kTextDim,
+                             spec.drawerOpen ? 255 : 225)) {
+            gIc->setPosition({17.0f, 17.0f});
+            gIc->setRotation(spec.drawerOpen ? 90.0f : 0.0f);
+            gearHit->addChild(gIc, 1);
+        }
+        auto cb = spec.openOptions ? spec.openOptions : spec.toggleDrawer;
+        if (cb) {
+            if (auto* gItem = CCMenuItemExt::createSpriteExtra(gearHit, [cb](CCObject*) {
                 if (cb) cb();
             })) {
-                gItem->m_scaleMultiplier = 0.92f;
+                gItem->m_scaleMultiplier = 0.90f;
                 gItem->setAnchorPoint({0.5f, 0.5f});
                 gItem->setPosition({gearX + 16.0f, h * 0.5f});
                 menu->addChild(gItem, 5);
@@ -1323,38 +1327,122 @@ CCNode* protoButton(std::string const& text, float w, float h, BtnStyle style,
     return box;
 }
 
-CCNode* speedPresetRow(float w, std::vector<float> const& presets, float curSpeed,
-                       std::function<void(float)> onPick) {
+// ============================================================================
+// Speed Multiplier presets: user savable, always sorted by value so a new chip
+// lands to the left or right of the existing ones instead of at the end.
+// ============================================================================
+constexpr char const* kSpeedPresetKey = "speedhack.speed.presets";
+constexpr char const* kSpeedPresetDefault = "0.25,0.5,0.75,1,1.5,2";
+constexpr size_t kSpeedPresetMax = 9;
+
+std::string speedChipText(float v) {
+    return fmt::format("{:.2f}x", v);
+}
+
+std::string speedPresetStore(std::vector<float> const& values) {
+    std::string out;
+    for (size_t i = 0; i < values.size(); ++i) {
+        if (i) out += ',';
+        out += fmt::format("{:.2f}", values[i]);
+    }
+    return out;
+}
+
+std::vector<float> loadSpeedPresets() {
+    std::vector<float> out;
+    auto push = [&out](std::string const& token) {
+        try {
+            float v = std::round(std::stof(token) * 100.0f) / 100.0f;
+            v = std::clamp(v, 0.05f, 5.0f);
+            for (float existing : out) {
+                if (std::abs(existing - v) < 0.005f) return;
+            }
+            out.push_back(v);
+        } catch (...) {
+        }
+    };
+    auto parse = [&push](std::string const& raw) {
+        std::string token;
+        for (char c : raw) {
+            if (c == ',' || c == ';' || c == ' ' || c == '\t') {
+                if (!token.empty()) push(token);
+                token.clear();
+            } else {
+                token += c;
+            }
+        }
+        if (!token.empty()) push(token);
+    };
+    parse(Config::get().getString(kSpeedPresetKey, kSpeedPresetDefault));
+    if (out.empty()) parse(kSpeedPresetDefault);
+    std::sort(out.begin(), out.end());
+    if (out.size() > kSpeedPresetMax) out.resize(kSpeedPresetMax);
+    return out;
+}
+
+void saveSpeedPreset(float value) {
+    float v = std::clamp(std::round(value * 100.0f) / 100.0f, 0.05f, 5.0f);
+    auto list = loadSpeedPresets();
+    for (float existing : list) {
+        if (std::abs(existing - v) < 0.005f) {
+            postToast(fmt::format("{} is already a preset", speedChipText(v)), kTextDim);
+            return;
+        }
+    }
+    if (list.size() >= kSpeedPresetMax) {
+        postToast("Preset list is full", kWarning);
+        return;
+    }
+    list.push_back(v);
+    // Ordering is the whole point: 0.10 saved next to 5.00 belongs left of it.
+    std::sort(list.begin(), list.end());
+    Config::get().setString(kSpeedPresetKey, speedPresetStore(list));
+    Config::get().markDirty();
+    postToast(fmt::format("Preset {} saved", speedChipText(v)), kSuccess);
+}
+
+// One menu over the whole row (the per-chip menus this used to build never took a
+// tap on device): the chips, then a "+" that stores the live multiplier.
+CCNode* speedPresetRow(float w, float curSpeed, std::function<void(float)> onPick,
+                       std::function<void(float)> onAdd) {
     constexpr float h = 30.0f;
+    constexpr float gap = 5.0f;
+    constexpr float addW = 30.0f;
     auto* host = cocos2d::CCNode::create();
     host->setAnchorPoint({0.0f, 0.0f});
     host->setContentSize({w, h});
-    if (presets.empty()) return host;
 
-    float gap = 6.0f;
-    float bw = (w - gap * static_cast<float>(presets.size() - 1)) / static_cast<float>(presets.size());
+    auto presets = loadSpeedPresets();
     auto acc = accentCol();
+    size_t count = presets.size();
+    float chipsW = std::max(60.0f, w - addW - gap);
+    float bw = count > 0
+        ? (chipsW - gap * static_cast<float>(count - 1)) / static_cast<float>(count)
+        : chipsW;
 
-    for (size_t i = 0; i < presets.size(); ++i) {
+    auto* menu = CCMenu::create();
+    if (menu) {
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setContentSize({w, h});
+        host->addChild(menu, 3);
+    }
+
+    for (size_t i = 0; i < count; ++i) {
         float v = presets[i];
-        bool active = std::abs(v - curSpeed) < 0.01f;
+        bool active = std::abs(v - curSpeed) < 0.005f;
+        float bx = static_cast<float>(i) * (bw + gap);
         auto* box = roundBox(bw, h, 8.0f,
             active ? blend(kBgCard, acc, 0.16f) : kBgDrawer, 255,
             active ? blend(kBgCard, acc, 0.52f) : kBorder, 255, 1.0f);
         if (!box) continue;
-        std::string txt = (std::abs(v - std::round(v)) < 0.01f)
-            ? fmt::format("{:.0f}x", v)
-            : (std::abs(v * 10.0f - std::round(v * 10.0f)) < 0.01f
-                ? fmt::format("{:.1f}x", v) : fmt::format("{:.2f}x", v));
-        if (auto* l = lbl(txt, FMonoBold, 10.5f, active ? acc : kTextDim, bw - 6.0f)) {
+        if (auto* l = lbl(speedChipText(v), FMonoBold, 9.8f, active ? acc : kTextDim, bw - 4.0f)) {
             l->setAnchorPoint({0.5f, 0.5f});
             l->setPosition({bw * 0.5f, h * 0.5f});
             box->addChild(l, 2);
         }
-        auto* menu = CCMenu::create();
+        box->setPosition({bx, 0.0f});
+        host->addChild(box, 1);
         if (menu) {
-            menu->setAnchorPoint({0.0f, 0.0f});
-            menu->setContentSize({bw, h});
             auto* hit = cocos2d::CCNode::create();
             hit->setContentSize({bw, h});
             auto cb = onPick;
@@ -1363,13 +1451,36 @@ CCNode* speedPresetRow(float w, std::vector<float> const& presets, float curSpee
             })) {
                 item->m_scaleMultiplier = 0.94f;
                 item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({0.0f, 0.0f});
-                menu->addChild(item);
+                item->setPosition({bx, 0.0f});
+                menu->addChild(item, 2);
             }
-            box->addChild(menu, 4);
         }
-        box->setPosition({static_cast<float>(i) * (bw + gap), 0.0f});
-        host->addChild(box, 2);
+    }
+
+    if (auto* addBox = roundBox(addW, h, 8.0f, blend(kBgDrawer, acc, 0.10f), 255,
+                                blend(kBgDrawer, acc, 0.42f), 255, 1.0f)) {
+        addBox->setPosition({w - addW, 0.0f});
+        if (auto* pIc = icon("axis_ic_plus.png", 13.0f, acc)) {
+            pIc->setPosition({addW * 0.5f, h * 0.5f});
+            addBox->addChild(pIc, 2);
+        }
+        host->addChild(addBox, 1);
+        if (menu) {
+            auto* hit = cocos2d::CCNode::create();
+            hit->setContentSize({addW, h});
+            auto cb = onAdd;
+            if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb](CCObject*) {
+                if (!cb) return;
+                // Read the live multiplier: the slider writes it while dragging and
+                // this row is not rebuilt on every step.
+                cb(Config::get().getFloat("speedhack.speed", 1.0f));
+            })) {
+                item->m_scaleMultiplier = 0.92f;
+                item->setAnchorPoint({0.0f, 0.0f});
+                item->setPosition({w - addW, 0.0f});
+                menu->addChild(item, 2);
+            }
+        }
     }
     return host;
 }
@@ -2299,10 +2410,10 @@ void MobileShell::buildRail() {
         indBg->setPosition({0.0f, 0.0f});
         m_railIndicator->addChild(indBg, 0);
     }
-    if (auto* bar = roundPoly(3.0f, std::max(8.0f, itemH - 12.0f), 1.5f, acc)) {
-        bar->setPosition({-1.0f, 6.0f});
-        m_railIndicator->addChild(bar, 2);
-    }
+    // The active rail item is signalled by the pill, the accent icon and the accent
+    // caption only. The 3 x (itemH-12) accent bar the prototype draws on the pill's
+    // left edge read as a stray vertical rectangle next to every selected icon on a
+    // phone, so it is gone.
     m_railRoot->addChild(m_railIndicator, 2);
 
     m_railItemY.clear();
@@ -2848,7 +2959,11 @@ void MobileShell::addToggle(Card* card, char const* label, char const* key, char
     spec.showDivider = showDivider;
     spec.onAfterToggle = std::move(onAfter);
     std::string k = key;
+    std::string rowLabel = label ? label : "";
     spec.toggleDrawer = [this, k]() { this->toggleDrawer(k); };
+    if (hasDrawer && hasHackOptionsPopup(k)) {
+        spec.openOptions = [k, rowLabel]() { openHackOptionsPopup(k, rowLabel); };
+    }
     card->add(moduleRow(card->bodyW(), spec), spec.desc.empty() ? kRowMinH : 48.0f, 0.0f);
 }
 
@@ -3036,8 +3151,11 @@ void MobileShell::buildHome(Column* col, float w) {
             [](float v) { return fmt::format("{:.2f}x", v); },
             [](float v) { applyFloat("speedhack.speed", v); });
         c2->add(spdSlider.node, 52.0f, 4.0f);
-        c2->add(speedPresetRow(c2->bodyW(), {0.5f, 0.75f, 1.0f, 1.5f}, curSpd, [this](float v) {
+        c2->add(speedPresetRow(c2->bodyW(), curSpd, [this](float v) {
             applyFloat("speedhack.speed", v);
+            afterChange();
+        }, [this](float v) {
+            saveSpeedPreset(v);
             afterChange();
         }), 30.0f, 4.0f);
         addToggle(c2, "TPS Bypass", "display.physics_tps", "Unlock physics tickrate");
@@ -3186,10 +3304,22 @@ void MobileShell::buildSpeed(Column* col, float w) {
             [](float v) { return fmt::format("{:.2f}x", v); },
             [](float v) { applyFloat("speedhack.speed", v); });
         c1->add(spd.node, 52.0f, 4.0f);
-        c1->add(speedPresetRow(c1->bodyW(), {0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f}, curSpd, [this](float v) {
+        c1->add(speedPresetRow(c1->bodyW(), curSpd, [this](float v) {
             applyFloat("speedhack.speed", v);
             afterChange();
+        }, [this](float v) {
+            saveSpeedPreset(v);
+            afterChange();
         }), 30.0f, 4.0f);
+        // Typing the exact multiplier: the value pill is not a keypad, so the card
+        // gets an explicit entry point that opens a numeric editor above the shell.
+        c1->add(protoButton("Type exact value", c1->bodyW(), 30.0f, BtnStyle::Default,
+            "axis_ic_pencil.png", [this]() {
+                openSpeedValueEditor([this](float v) {
+                    applyFloat("speedhack.speed", v);
+                    afterChange();
+                });
+            }), 30.0f, 4.0f);
         addToggle(c1, "Audio Pitch Sync", "speedhack.audio", "Sync FMOD pitch with speed");
         addToggle(c1, "Gameplay Only", "speedhack.gameplay_only", "Only apply inside levels");
         addToggle(c1, "Classic Mode", "speedhack.classic", "No pitch adjustment", false, false, false);
