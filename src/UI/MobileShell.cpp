@@ -3873,7 +3873,7 @@ protected:
         m_onDismiss = std::move(cb);
         this->setTouchEnabled(true);
         this->setTouchPriority(-1000);
-        this->setTouchMode(cocos2d::kCCTouchModeOneByOne);
+        this->setTouchMode(cocos2d::kCCTouchesOneByOne);
         return true;
     }
 
