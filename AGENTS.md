@@ -204,7 +204,13 @@ Axis/
    2. GitHub Actions for compilation, packaging, and automated checks.
    3. Minimal VM operations for tasks that cannot be delegated remotely.
    4. Heavy VM operations **only** as an absolute last resort, **after explaining why** and **obtaining explicit user approval first**.
-5. **Integrity & Honesty**:
+5. **Always hand the user a download link after a build** (explicit standing request):
+   - Host: the Freebuff Sites project `Axis Builds`, site id `3f6b9a52-7c1e-4c58-9a0d-6b2c1f8e4d17`, **preview** environment, published. The URL is stable across builds: `https://axis-builds-40cbqo-preview.freebuff.site/axis.geode` (page: `/`).
+   - Use it instead of temporary links: GitHub artifact zips need an authenticated token and the signed R2 URL the integration returns expires in an hour, so neither is a link the user can keep.
+   - Recipe: download the run's artifact (`GITHUB_DOWNLOAD_AN_ARTIFACT`, then `curl` the `s3url`) and check its `sha256` against the digest GitHub reports for that artifact; unzip it; copy `axis.geode` into `site-dist/public/` and `bin/` (both git-ignored); update the run/commit/sha text in `site-dist/index.js`; `sites_deploy` the preview with a **new** `requestId` and the same `manifestPath` (`site-dist/deploy.json`), then `sites_set_published` `true` only if the environment is not already published; verify with a real GET of `/axis.geode` (200, exact byte count, `sha256` equal to the local file, `unzip -l` opens) before giving the link.
+   - Report byte count, `sha256`, run number and commit next to the link. The link is public: say so.
+   - Do not upload the artifact to third-party hosts: `0x0.st` has uploads disabled, `catbox`/`litterbox` answer "Invalid uploader", `pixeldrain` requires an API key, `bashupload` does not resolve, `temp.sh` rejects PUT, `filebin` resets the connection, and `gofile` only gives a JS page rather than a direct file.
+6. **Integrity & Honesty**:
    - Never overwrite existing work without checking remote branch state first, and never delete branches/history unnecessarily.
    - Always verify that changes were actually committed and pushed to your branch on GitHub.
    - Never claim a build succeeded without verifying the actual CI/build result.
