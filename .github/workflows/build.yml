@@ -75,8 +75,8 @@ jobs:
           cat "$RUNNER_TEMP/layout_rects.txt"
           python3 tests/layout_rects_test.py "$RUNNER_TEMP/layout_rects.txt"
 
-      - name: Icon assets vs the sizes the shell draws
-        run: python3 tests/icon_assets_test.py
+      - name: Every texture vs the size the UI draws it
+        run: python3 tests/asset_quality_test.py
 
   package:
     name: Package Builds

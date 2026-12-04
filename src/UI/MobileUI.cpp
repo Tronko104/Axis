@@ -7,6 +7,7 @@
 #include "MobileUI.hpp"
 #include "MobileShell.hpp"
 #include "MobileShellModel.hpp"
+#include "AssetDensity.hpp"
 #include "Menu.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/Localisation.hpp"
@@ -113,7 +114,11 @@ static std::string toLowerAscii(std::string_view sv) {
 
 static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSize, cocos2d::ccColor3B color = {255, 255, 255}) {
     if (!spritePath || !spritePath[0]) return nullptr;
-    auto* spr = CCSprite::create(spritePath);
+    // targetSize is in screen pixels here, so the density variant can be picked
+    // directly. Variants ship only for the Axis art; GD frames fall back to the name.
+    std::string variant = axis::ui::densityVariant(spritePath, targetSize);
+    auto* spr = CCSprite::create(variant.c_str());
+    if (!spr && variant != spritePath) spr = CCSprite::create(spritePath);
     if (!spr) return nullptr;
     auto sz = spr->getContentSize();
     float maxDim = std::max(sz.width, sz.height);

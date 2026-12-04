@@ -24,6 +24,7 @@
 #include "MobileShell.hpp"
 #include "MobileUI.hpp"
 #include "MobileShellModel.hpp"
+#include "AssetDensity.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/KeybindManager.hpp"
 #include "../Hacks/Hacks.hpp"
@@ -316,11 +317,7 @@ float currentDesignScale() {
 // The icon set ships 64 / 128 / 256 px variants (`-hd`, `-uhd`); pick the smallest
 // one that already covers the drawn size so the sprite is never magnified.
 std::string iconVariant(char const* spriteName, float size) {
-    std::string name{spriteName};
-    float drawnPx = size * currentDesignScale();
-    if (drawnPx <= 64.0f) return name;
-    std::string stem = name.size() > 4 ? name.substr(0, name.size() - 4) : name;
-    return stem + (drawnPx <= 128.0f ? "-hd.png" : "-uhd.png");
+    return axis::ui::densityVariant(std::string{spriteName}, size * currentDesignScale());
 }
 
 CCSprite* icon(char const* spriteName, float size, cocos2d::ccColor3B col = {255, 255, 255},
