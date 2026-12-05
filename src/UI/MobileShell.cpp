@@ -563,6 +563,17 @@ void applyFloat(std::string const& key, float val) {
     }
 }
 
+// Every path that changes the multiplier (preset chip, slider, numeric editor) goes
+// through here: a preset is only useful if the mode is actually on, and 1.00x stays
+// neutral so the ruleset never flags it.
+void applySpeedValue(float val) {
+    applyFloat("speedhack.speed", val);
+    if (std::abs(val - 1.0f) > 0.001f) {
+        applyBool("speedhack.enabled", true);
+    }
+    Config::get().syncFastCache();
+}
+
 void applyInt(std::string const& key, int val) {
     auto& cfg = Config::get();
     cfg.setInt(key, val);
@@ -1753,6 +1764,10 @@ protected:
 
     bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
         if (!touch || !this->isVisible() || !this->isTouchEnabled()) return false;
+        // A slider drag owns the gesture: the quick strip must not start its own
+        // horizontal swipe under the same finger. This is the Quick Access half of
+        // the slider scroll protection the cards already had.
+        if (model::sliderDragActive()) return false;
         auto local = this->convertToNodeSpace(touch->getLocation());
         if (local.x < 0.0f || local.x > m_viewW || local.y < 0.0f || local.y > 40.0f) {
             return false;
@@ -2068,6 +2083,7 @@ protected:
 
     // Navigation Rail
     CCNode* m_railRoot = nullptr;
+    CCNode* m_railScroll = nullptr;
     CCNode* m_railIndicator = nullptr;
     std::vector<float> m_railItemY;
     std::vector<CCSprite*> m_railIcons;
@@ -2402,6 +2418,7 @@ void MobileShell::buildRail() {
     if (m_railRoot) {
         m_railRoot->removeFromParent();
         m_railRoot = nullptr;
+        m_railScroll = nullptr;
     }
     m_railRoot = cocos2d::CCNode::create();
     if (!m_railRoot) return;
@@ -2449,16 +2466,33 @@ void MobileShell::buildRail() {
         }
     }
 
-    // 9 Navigation Items (fit cleanly between brand tile & bottom status badge)
+    // 9 Navigation Items in a real scroll view: the prototype rail is 44px per item
+    // with a 47px pitch, so 9 x 47 does not fit in the ~309 units between the brand
+    // tile and the status badge and the HTML scrolls. The shell now does the same:
+    // the list is clipped at the badge and scrolls up/down instead of compressing
+    // every item until the captions are unreadable.
     auto const& defs = sections();
-    // Pitch/height decision lives in MobileShellModel, where the headless tests
-    // prove the last section never slides underneath the status badge.
     auto railLayout = model::computeRailLayout(brandY, static_cast<int>(defs.size()));
-    float regionTop = railLayout.regionTop;
-    float pitch = railLayout.pitch;
-    float itemH = railLayout.itemH;
+    float viewH = std::max(32.0f, railLayout.regionTop - railLayout.regionBot);
+    constexpr float kRailPitch = 47.0f;
+    constexpr float kRailItemH = 44.0f;
+    float itemH = kRailItemH;
+    float contentH = static_cast<float>(defs.size()) * kRailPitch + 6.0f;
 
-    // Gliding active indicator pill (.rail-indicator with 3px left accent bar)
+    auto* railScroll = ScrollLayer::create({kRailW, viewH});
+    if (!railScroll) return;
+    railScroll->setAnchorPoint({0.0f, 0.0f});
+    railScroll->setPosition({0.0f, railLayout.regionBot});
+    railScroll->setStealingTouches(true);
+    railScroll->setCancelTouchLimit(8.0f);
+    m_railRoot->addChild(railScroll, 2);
+    m_railScroll = railScroll;
+    auto* railContent = railScroll->m_contentLayer;
+    railContent->setContentSize({kRailW, contentH});
+    railContent->setPosition({0.0f, 0.0f});
+
+    // Gliding active indicator pill, inside the scrolled content so it travels with
+    // its section.
     m_railIndicator = cocos2d::CCNode::create();
     m_railIndicator->setAnchorPoint({0.0f, 0.0f});
     m_railIndicator->setContentSize({60.0f, itemH});
@@ -2471,7 +2505,7 @@ void MobileShell::buildRail() {
     // caption only. The 3 x (itemH-12) accent bar the prototype draws on the pill's
     // left edge read as a stray vertical rectangle next to every selected icon on a
     // phone, so it is gone.
-    m_railRoot->addChild(m_railIndicator, 2);
+    railContent->addChild(m_railIndicator, 2);
 
     m_railItemY.clear();
     m_railIcons.clear();
@@ -2479,7 +2513,8 @@ void MobileShell::buildRail() {
     m_railBotDot = nullptr;
 
     for (size_t i = 0; i < defs.size(); ++i) {
-        float y = regionTop - static_cast<float>(i + 1) * pitch + (pitch - itemH) * 0.5f;
+        float y = contentH - 3.0f - static_cast<float>(i + 1) * kRailPitch +
+                  (kRailPitch - itemH) * 0.5f;
         m_railItemY.push_back(y);
         bool active = (static_cast<int>(i) == m_section);
 
@@ -2487,7 +2522,7 @@ void MobileShell::buildRail() {
         auto* tabIcon = icon(defs[i].iconName, 17.0f, active ? acc : kTextDim, active ? 255 : 210);
         if (tabIcon) {
             tabIcon->setPosition({kRailW * 0.5f, y + itemH - 11.5f});
-            m_railRoot->addChild(tabIcon, 3);
+            railContent->addChild(tabIcon, 3);
         }
         m_railIcons.push_back(tabIcon);
 
@@ -2495,7 +2530,7 @@ void MobileShell::buildRail() {
         if (cap) {
             cap->setAnchorPoint({0.5f, 0.5f});
             cap->setPosition({kRailW * 0.5f, y + 7.5f});
-            m_railRoot->addChild(cap, 3);
+            railContent->addChild(cap, 3);
         }
         m_railLabels.push_back(cap);
 
@@ -2504,7 +2539,7 @@ void MobileShell::buildRail() {
             m_railBotDot = cocos2d::CCNode::create();
             m_railBotDot->setAnchorPoint({0.0f, 0.0f});
             m_railBotDot->setPosition({kRailW - 15.0f, y + itemH - 10.0f});
-            m_railRoot->addChild(m_railBotDot, 4);
+            railContent->addChild(m_railBotDot, 4);
         }
 
         auto* menu = CCMenu::create();
@@ -2522,9 +2557,10 @@ void MobileShell::buildRail() {
                 item->setPosition({0.0f, 0.0f});
                 menu->addChild(item);
             }
-            m_railRoot->addChild(menu, 5);
+            railContent->addChild(menu, 5);
         }
     }
+    railScroll->scrollToTop();
 
     // Bottom Compact Status Badge (.rail-status: 58 x 36, r=10)
     m_statusBtnHost = cocos2d::CCNode::create();
@@ -3222,10 +3258,10 @@ void MobileShell::buildHome(Column* col, float w) {
         float curSpd = Config::get().getFloat("speedhack.speed", 1.0f);
         auto spdSlider = makeSliderBlock(c2->bodyW(), "Speed Multiplier", 0.10f, 5.00f, 0.05f, curSpd, 1.00f,
             [](float v) { return fmt::format("{:.2f}x", v); },
-            [](float v) { applyFloat("speedhack.speed", v); });
+            [](float v) { applySpeedValue(v); });
         c2->add(spdSlider.node, 52.0f, 4.0f);
         c2->add(speedPresetRow(c2->bodyW(), curSpd, [this](float v) {
-            applyFloat("speedhack.speed", v);
+            applySpeedValue(v);
             afterChange();
         }, [this](float v) {
             saveSpeedPreset(v);
@@ -3375,10 +3411,10 @@ void MobileShell::buildSpeed(Column* col, float w) {
         addToggle(c1, "Speedhack", "speedhack.enabled", "Enable speed multiplier");
         auto spd = makeSliderBlock(c1->bodyW(), "Speed Multiplier", 0.10f, 5.00f, 0.05f, curSpd, 1.00f,
             [](float v) { return fmt::format("{:.2f}x", v); },
-            [](float v) { applyFloat("speedhack.speed", v); });
+            [](float v) { applySpeedValue(v); });
         c1->add(spd.node, 52.0f, 4.0f);
         c1->add(speedPresetRow(c1->bodyW(), curSpd, [this](float v) {
-            applyFloat("speedhack.speed", v);
+            applySpeedValue(v);
             afterChange();
         }, [this](float v) {
             saveSpeedPreset(v);
@@ -3389,7 +3425,7 @@ void MobileShell::buildSpeed(Column* col, float w) {
         c1->add(protoButton("Type exact value", c1->bodyW(), 30.0f, BtnStyle::Default,
             "axis_ic_pencil.png", [this]() {
                 openSpeedValueEditor([this](float v) {
-                    applyFloat("speedhack.speed", v);
+                    applySpeedValue(v);
                     afterChange();
                 });
             }), 30.0f, 4.0f);
@@ -3838,6 +3874,25 @@ void MobileShell::buildInterface(Column* col, float w) {
         grid.addHalf(c2);
     }
 
+    // Card 3 (span-2): Reset — the global counterpart of the Reset row every hack
+    // menu carries. Deferred to the next frame because it rebuilds the page it is
+    // called from.
+    if (auto* c3 = Card::create(grid.fullW(), "Reset", "axis_ic_eraser.png", "Defaults")) {
+        c3->add(protoButton("Reset all settings to default", c3->bodyW(), 36.0f, BtnStyle::Danger, nullptr,
+            [this]() {
+                geode::Loader::get()->queueInMainThread([this]() {
+                    Config::get().resetAllToDefaults();
+                    Config::get().flushSave(true);
+                    this->rebuildWindowBg();
+                    this->buildRail();
+                    this->buildTelemetry();
+                    this->rebuildContent(false, false);
+                    this->showToast("All settings reset to default", kWarning);
+                });
+            }), 36.0f, 0.0f);
+        grid.addSpan2(c3);
+    }
+
     grid.flush();
 }
 
@@ -3942,6 +3997,8 @@ void MobileShell::buildControls(Column* col, float w) {
         addToggle(c3, "Best Run", "status.best_run", "Session best percentage");
         addToggle(c3, "Noclip Accuracy", "status.noclip_accuracy", "Noclip survival percentage");
         addToggle(c3, "Noclip Deaths", "status.noclip_deaths", "Noclip hit count", false, false, false);
+        c3->add(protoButton("Manage Labels", c3->bodyW(), 32.0f, BtnStyle::Primary, "axis_ic_list.png",
+            []() { openHackOptionsPopup("status.labels", "HUD Labels"); }), 32.0f, 4.0f);
         grid.addSpan2(c3);
     }
 

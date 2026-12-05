@@ -279,6 +279,29 @@ def main() -> int:
     check("setScaleX" not in body_of(mobile_ui, "void updateVisuals()") if body_of(mobile_ui, "void updateVisuals()") else True,
           "the popup slider fill must not be scaled")
 
+    # --- hack menu stacking, reset, labels, rail, speed ------------------
+    finalize = body_of(mobile_ui, "void finalize() {")
+    check(finalize is not None and "createDefaultListLayout" not in finalize,
+          "hack menus must stack their rows themselves, not leave them to the ScrollLayer layout")
+    check("void attachRow(" in mobile_ui and "void layoutRows(" in mobile_ui,
+          "every hack-menu row must be placed by attachRow/layoutRows")
+    check("Reset to Default" in mobile_ui,
+          "every hack menu needs a Reset to Default row")
+    check("Config::get().resetKeyToDefault(" in mobile_ui,
+          "the Reset row must restore each tracked key through Config")
+    check("m_defaultBools = m_bools;" in config and "resetAllToDefaults" in config,
+          "Config must snapshot applyDefaults() and expose resetAllToDefaults()")
+    check("Reset all settings to default" in shell,
+          "the Interface page needs one global Reset all settings button")
+    check("labelsOptionsBuilder" in mobile_ui and '"status.labels"' in mobile_ui,
+          "the HUD Labels menu must be its own popup with its own builder")
+    check("applySpeedValue" in shell,
+          "speed presets must go through applySpeedValue so the mode is enabled")
+    check("sliderDragActive()" in shell,
+          "the Quick Access strip must stand down while a slider is being dragged")
+    check("ScrollLayer::create({kRailW, viewH})" in shell,
+          "the navigation rail must scroll like the prototype instead of compressing")
+
     # --- report ----------------------------------------------------------
     if failures:
         print(f"FAILED: {len(failures)} of {checks} contract checks")

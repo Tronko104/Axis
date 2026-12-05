@@ -328,6 +328,7 @@ void testScrollLock(std::string const& label, std::size_t scrollCount, int other
 
     SliderDragLock lock;
     check(lock.begin(), label + ": beginning a drag acquires the lock");
+    check(sliderDragActive(), label + ": a drag publishes the global gesture flag");
     check(setAncestorScrollsEnabled(chain, false) == static_cast<int>(scrollCount),
           label + ": every ancestor scroll layer is touched");
     for (auto const& s : chain.scrolls) {
@@ -338,6 +339,7 @@ void testScrollLock(std::string const& label, std::size_t scrollCount, int other
           label + ": begin toggles each ancestor exactly once");
 
     check(lock.release(), label + ": ending the drag releases the lock");
+    check(!sliderDragActive(), label + ": release clears the global gesture flag");
     check(setAncestorScrollsEnabled(chain, true) == static_cast<int>(scrollCount),
           label + ": every ancestor scroll layer is restored on release");
     for (auto const& s : chain.scrolls) {
@@ -349,6 +351,7 @@ void testScrollLock(std::string const& label, std::size_t scrollCount, int other
     lock.begin();
     setAncestorScrollsEnabled(chain, false);
     check(lock.cancel(), label + ": cancel releases the lock");
+    check(!sliderDragActive(), label + ": cancel clears the global gesture flag");
     setAncestorScrollsEnabled(chain, true);
     for (auto const& s : chain.scrolls) {
         check(s.enabled, label + ": cancel restored scroll layer " + std::to_string(s.id));

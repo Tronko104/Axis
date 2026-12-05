@@ -338,6 +338,65 @@ void Config::applyDefaults() {
     registerCheatKey("level.show_triggers", "Show Triggers");
     registerCheatKey("speedhack.enabled", "Speedhack");
     registerCheatKey("display.physics_tps", "Physics TPS");
+
+    // Snapshot of everything above. The UI's "Reset to Default" restores these
+    // values, so the defaults exist in exactly one place (this function).
+    m_defaultBools = m_bools;
+    m_defaultInts = m_ints;
+    m_defaultFloats = m_floats;
+    m_defaultStrings = m_strings;
+    m_defaultColors = m_colors;
+}
+
+bool Config::hasDefault(std::string_view key) const {
+    std::string k(key);
+    return m_defaultBools.contains(k) || m_defaultInts.contains(k) ||
+           m_defaultFloats.contains(k) || m_defaultStrings.contains(k) ||
+           m_defaultColors.contains(k);
+}
+
+bool Config::resetKeyToDefault(std::string_view key) {
+    std::string k(key);
+    bool any = false;
+    if (auto it = m_defaultBools.find(k); it != m_defaultBools.end()) {
+        m_bools[k] = it->second;
+        any = true;
+    }
+    if (auto it = m_defaultInts.find(k); it != m_defaultInts.end()) {
+        m_ints[k] = it->second;
+        any = true;
+    }
+    if (auto it = m_defaultFloats.find(k); it != m_defaultFloats.end()) {
+        m_floats[k] = it->second;
+        any = true;
+    }
+    if (auto it = m_defaultStrings.find(k); it != m_defaultStrings.end()) {
+        m_strings[k] = it->second;
+        any = true;
+    }
+    if (auto it = m_defaultColors.find(k); it != m_defaultColors.end()) {
+        m_colors[k] = it->second;
+        any = true;
+    }
+    if (any) {
+        m_dirty = true;
+        syncFastCache();
+    }
+    return any;
+}
+
+std::size_t Config::resetAllToDefaults() {
+    std::size_t count = m_bools.size() + m_ints.size() + m_floats.size() +
+                        m_strings.size() + m_colors.size();
+    m_bools = m_defaultBools;
+    m_ints = m_defaultInts;
+    m_floats = m_defaultFloats;
+    m_strings = m_defaultStrings;
+    m_colors = m_defaultColors;
+    m_dirty = true;
+    m_trippedAttempt = false;
+    syncFastCache();
+    return count;
 }
 
 void Config::syncFastCache() {

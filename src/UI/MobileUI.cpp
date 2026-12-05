@@ -1291,6 +1291,14 @@ public:
 
     void finalize() {
         flushPendingGrid();
+        // The reset row is part of the same stack, so it scrolls with the rest and can
+        // never land on top of the last control.
+        if (m_resetHandler && !m_keys.empty()) {
+            addButton("Reset to Default", [handler = m_resetHandler]() {
+                if (handler) handler();
+            });
+        }
+        layoutRows();
         // One press feel for the whole menu. CCMenuItemSpriteExtra defaults to a 1.1
         // multiplier (the button grows on press) while the shell's own buttons shrink,
         // so the same control read differently in the popup and in the shell. Every
@@ -1302,6 +1310,15 @@ public:
     void setFavoriteCallback(std::function<void()> cb) {
         m_onFavToggled = std::move(cb);
     }
+
+    // The row that restores every key this menu touched. Called by
+    // AxisMobileOptionsPopup after the builder ran; the row itself is only added when
+    // at least one key was registered, so a pure text/info menu has no dead button.
+    void setResetHandler(std::function<void()> handler) {
+        m_resetHandler = std::move(handler);
+    }
+
+    std::vector<std::string> const& keys() const { return m_keys; }
 
     static void normalizePressFeedback(cocos2d::CCNode* node) {
         if (!node) return;
@@ -1331,7 +1348,7 @@ public:
             row->addChild(line);
         }
 
-        m_parent->addChild(row);
+        attachRow(row);
     }
 
     void addNote(std::string const& text) {
@@ -1342,7 +1359,7 @@ public:
             note->setAnchorPoint({0.0f, 0.5f});
             row->addChildAtPosition(note, Anchor::Left, {6.0f, 0.0f});
         }
-        m_parent->addChild(row);
+        attachRow(row);
     }
 
     // 2-column grid item: the whole row card and the switch are tappable.
@@ -1353,6 +1370,7 @@ public:
         std::function<void(bool)> onChanged = nullptr
     ) {
         float colW = (m_width - 4.0f) * 0.5f;
+        trackKey(key);
         auto* card = makeToggleCard(colW, label, key, std::move(optionsFn), std::move(onChanged));
         pushGridItem(card);
     }
@@ -1439,7 +1457,9 @@ public:
         });
         menu->addChildAtPosition(colBtn, Anchor::Right, {-17.0f, 0.0f});
 
-        m_parent->addChild(menu);
+        trackKey(toggleKey);
+        trackKey(colorKey);
+        attachRow(menu);
     }
 
     void addColor(
@@ -1475,7 +1495,8 @@ public:
         });
         menu->addChildAtPosition(colBtn, Anchor::Right, {-18.0f, 0.0f});
 
-        m_parent->addChild(menu);
+        trackKey(colorKey);
+        attachRow(menu);
     }
 
     // Smooth draggable touch slider + clickable value badge to enter exact values
@@ -1552,7 +1573,8 @@ public:
         badgeMenu->addChildAtPosition(valBtn, Anchor::Center);
         container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-38.0f, -10.0f});
 
-        m_parent->addChild(container);
+        trackKey(key);
+        attachRow(container);
     }
 
     void addIntSlider(
@@ -1631,7 +1653,8 @@ public:
         badgeMenu->addChildAtPosition(valBtn, Anchor::Center);
         container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-38.0f, -10.0f});
 
-        m_parent->addChild(container);
+        trackKey(key);
+        attachRow(container);
     }
 
     void addCycle(
@@ -1687,7 +1710,8 @@ public:
         });
         menu->addChildAtPosition(rightBtn, Anchor::Right, {-14.0f, 0.0f});
 
-        m_parent->addChild(menu);
+        trackKey(key);
+        attachRow(menu);
     }
 
     void addTextInput(
@@ -1717,7 +1741,8 @@ public:
         });
         menu->addChildAtPosition(input, Anchor::Right, {-m_width * 0.25f - 8.0f, 0.0f});
 
-        m_parent->addChild(menu);
+        trackKey(key);
+        attachRow(menu);
     }
 
     void addButton(
@@ -1756,7 +1781,7 @@ public:
             }
         });
         menu->addChildAtPosition(btn, Anchor::Center);
-        m_parent->addChild(menu);
+        attachRow(menu);
     }
 
     void addSplitButtons(
@@ -1803,7 +1828,7 @@ public:
 
         makeBtn(label1, std::move(cb1), accent1, icon1, Anchor::Left, btnW * 0.5f + 2.0f);
         makeBtn(label2, std::move(cb2), accent2, icon2, Anchor::Right, -(btnW * 0.5f + 2.0f));
-        m_parent->addChild(menu);
+        attachRow(menu);
     }
 
     void addButtonRow(std::vector<std::pair<std::string, std::function<void()>>> items) {
@@ -1834,7 +1859,7 @@ public:
             btn->setPosition({cx, 14.0f});
             menu->addChild(btn);
         }
-        m_parent->addChild(menu);
+        attachRow(menu);
     }
 
     void addAlignmentGrid(std::string const& label, std::string const& key) {
@@ -1943,13 +1968,14 @@ public:
             }
         }
         refreshGrid(curPos);
-        m_parent->addChild(menu);
+        trackKey(key);
+        attachRow(menu);
     }
 
     void addCustomNode(CCNode* node) {
         flushPendingGrid();
         if (node && m_parent) {
-            m_parent->addChild(node);
+            attachRow(node);
         }
     }
 
@@ -1962,6 +1988,44 @@ private:
     ScrollLayer* m_scroll = nullptr;
     CCNode* m_pendingLeftCard = nullptr;
     std::function<void()> m_onFavToggled;
+    std::function<void()> m_resetHandler;
+    // Rows in the order they were added, top to bottom. The positions are assigned in
+    // layoutRows() from the real heights, which is what stops two rows overlapping:
+    // the old path let the ScrollLayer layout place each CCMenu by its centre anchor,
+    // so every menu row sat half a row lower than the one above it.
+    std::vector<std::pair<cocos2d::CCNode*, float>> m_rows;
+    std::vector<std::string> m_keys;
+    float m_rowGap = 3.0f;
+
+    void trackKey(std::string const& key) {
+        if (key.empty()) return;
+        if (std::find(m_keys.begin(), m_keys.end(), key) == m_keys.end()) {
+            m_keys.push_back(key);
+        }
+    }
+
+    void attachRow(cocos2d::CCNode* node, float height = 0.0f) {
+        if (!node) return;
+        float h = height > 0.0f ? height : node->getContentHeight();
+        node->setAnchorPoint({0.0f, 0.0f});
+        node->setContentSize({m_width, h});
+        m_parent->addChild(node);
+        m_rows.emplace_back(node, h);
+    }
+
+    void layoutRows() {
+        float total = 0.0f;
+        for (auto const& [node, h] : m_rows) total += h + m_rowGap;
+        if (!m_rows.empty()) total -= m_rowGap;
+        if (total < 1.0f) total = 1.0f;
+        float y = total;
+        for (auto const& [node, h] : m_rows) {
+            y -= h;
+            node->setPosition({0.0f, y});
+            y -= m_rowGap;
+        }
+        m_parent->setContentSize({m_width, total});
+    }
 
     CCNode* makeToggleCard(
         float colW,
@@ -1981,7 +2045,7 @@ private:
             card->setPosition({m_width - card->getContentWidth(), 0.0f});
             row->addChild(m_pendingLeftCard);
             row->addChild(card);
-            m_parent->addChild(row);
+            attachRow(row, 30.0f);
             m_pendingLeftCard = nullptr;
         }
     }
@@ -1992,7 +2056,7 @@ private:
             row->setContentSize({m_width, 30.0f});
             m_pendingLeftCard->setPosition({0.0f, 0.0f});
             row->addChild(m_pendingLeftCard);
-            m_parent->addChild(row);
+            attachRow(row, 30.0f);
             m_pendingLeftCard = nullptr;
         }
     }
@@ -2030,9 +2094,15 @@ public:
 protected:
     bool m_closing = false;
     bool m_closed = false;
+    OptionsBuilderFn m_builder;
+    geode::WeakRef<ScrollLayer> m_scroll;
+    std::vector<std::string> m_keys;
 
     bool initWithBuilder(std::string const& title, OptionsBuilderFn builder) {
-        if (!Popup::init(370.0f, 236.0f)) return false;
+        // Taller and wider than the old 370 x 236 sheet: every hack menu now has room
+        // for a real list of rows plus the Reset row.
+        if (!Popup::init(430.0f, 320.0f)) return false;
+        m_builder = std::move(builder);
 
         m_bgSprite->setVisible(false);
         if (m_closeBtn) m_closeBtn->setVisible(false);
@@ -2040,7 +2110,7 @@ protected:
         auroraPopupChrome(m_mainLayer, m_size, title, false,
                           [this]() { safeClosePopupDeferred(this); });
 
-        CCSize listSize{342.0f, 190.0f};
+        CCSize listSize{402.0f, 268.0f};
         if (auto* listBg = aurora::box(listSize.width + 12.0f, listSize.height + 10.0f, 12.0f,
                                        aurora::sheet(), 245, aurora::borderSubtle(), 230, 1.0f)) {
             m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, listSize.height * 0.5f + 10.0f});
@@ -2052,14 +2122,8 @@ protected:
         scroll->setCancelTouchLimit(8.0f);
         scroll->setPosition({(m_size.width - listSize.width) * 0.5f - 4.0f, 10.0f});
 
-        {
-            MobileContentBuilder contentBuilder(scroll->m_contentLayer, listSize.width - 8.0f);
-            if (builder) builder(contentBuilder);
-            contentBuilder.finalize();
-        }
-
-        scroll->m_contentLayer->setLayout(ScrollLayer::createDefaultListLayout(3.0f));
-        scroll->scrollToTop();
+        m_scroll = scroll;
+        buildList(scroll);
         m_mainLayer->addChild(scroll, 2);
 
         auto* scrollbar = Scrollbar::create(scroll);
@@ -2067,6 +2131,35 @@ protected:
         m_mainLayer->addChild(scrollbar, 3);
 
         return true;
+    }
+
+    void buildList(ScrollLayer* scroll) {
+        auto* content = scroll->m_contentLayer;
+        content->removeAllChildren();
+        MobileContentBuilder contentBuilder(content, scroll->getContentSize().width - 8.0f, scroll);
+        contentBuilder.setResetHandler([this]() { this->resetToDefaults(); });
+        if (m_builder) m_builder(contentBuilder);
+        contentBuilder.finalize();
+        m_keys = contentBuilder.keys();
+        scroll->scrollToTop();
+    }
+
+    // Restores every key the current menu touched. The rebuild is deferred twice: the
+    // Reset button already runs on the next main-thread tick, and swapping the rows under
+    // a dispatching CCMenu would otherwise free the item that is still on the stack.
+    void resetToDefaults() {
+        std::size_t changed = 0;
+        for (auto const& key : m_keys) {
+            if (Config::get().resetKeyToDefault(key)) ++changed;
+        }
+        if (changed == 0) return;
+        Config::get().flushSave(true);
+        geode::WeakRef<AxisMobileOptionsPopup> self(this);
+        geode::Loader::get()->queueInMainThread([self]() {
+            if (auto pop = self.lock()) {
+                if (auto scroll = pop->m_scroll.lock()) pop->buildList(scroll);
+            }
+        });
     }
 };
 
@@ -2280,6 +2373,19 @@ static std::vector<StatusLabelSpec> getAllStatusLabelSpecs() {
         mk("Dead", "status.dead", false, StatusQuickKind::None),
         mk("Replay State", "status.replay_state", false, StatusQuickKind::None),
     };
+}
+
+// Dedicated HUD Labels menu: every status label is one toggle, each keeps its own
+// gear for per-label options, and the standard Reset row restores all of them.
+static void labelsOptionsBuilder(MobileContentBuilder& b) {
+    b.addNote("Toggle the labels shown in game. The gear on a row opens that label's own options.");
+    b.addToggle("Hide All Labels", "status.hide");
+    for (auto const& sp : getAllStatusLabelSpecs()) {
+        b.addToggle(sp.label, sp.key, sp.extraOptions);
+    }
+    b.addHeader("Appearance");
+    b.addFloatSlider("Label Scale", "status.scale", 0.20f, 3.00f, 2, "x");
+    b.addFloatSlider("Label Opacity", "status.opacity", 0.05f, 1.00f, 2);
 }
 
 class AxisLabelsReorderList : public cocos2d::CCNode {
@@ -3190,6 +3296,7 @@ static OptionsBuilderFn hackOptionsBuilder(std::string const& key) {
             b.addToggle("Disable Ice", "level.force_ice.disable");
         };
     }
+    else if (key == "status.labels") builder = labelsOptionsBuilder;
 
     return builder;
 }

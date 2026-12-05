@@ -194,6 +194,15 @@ inline float snapSliderValue(float value, float step, float minValue, float maxV
 // One drag at a time per slider. `begin` mutes the ancestor scroll layers; `release`
 // and `cancel` unmute them, and both are idempotent so a duplicated end event can
 // never leave the page unscrollable.
+// True while any slider on screen is being dragged. Horizontal strips (the Quick
+// Access bar) and anything else that scrolls by hand consult it, so a slider drag can
+// never be stolen by a neighbouring swipe surface, not only by a ScrollLayer above it.
+inline bool& sliderDragFlag() {
+    static bool active = false;
+    return active;
+}
+inline bool sliderDragActive() { return sliderDragFlag(); }
+
 class SliderDragLock {
 public:
     bool active() const { return m_locked; }
@@ -201,11 +210,13 @@ public:
     bool begin() {
         if (m_locked) return false;
         m_locked = true;
+        sliderDragFlag() = true;
         return true;
     }
     bool release() {
         if (!m_locked) return false;
         m_locked = false;
+        sliderDragFlag() = false;
         return true;
     }
     bool cancel() { return release(); }

@@ -2,6 +2,7 @@
 
 #include <Geode/Geode.hpp>
 #include <array>
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -179,6 +180,13 @@ public:
     bool isFlaggedCheatActive() const;
     bool isCheating() const { return isFlaggedCheatActive(); }
     bool isSafeModeActive() const;
+    // --- Reset to Default -------------------------------------------------
+    // applyDefaults() snapshots every map, so the UI can restore exactly the
+    // shipped value of a key (or of every key) without keeping a second list of
+    // defaults that could drift from the real defaults.
+    bool hasDefault(std::string_view key) const;
+    bool resetKeyToDefault(std::string_view key);
+    std::size_t resetAllToDefaults();
     void markAttemptCheated();
     void resetAttemptCheated();
     bool hasAttemptCheated() const { return m_trippedAttempt; }
@@ -231,6 +239,11 @@ private:
     mutable StringMap<float> m_floats;
     mutable StringMap<std::string> m_strings;
     mutable StringMap<std::array<float, 4>> m_colors;
+    StringMap<bool> m_defaultBools;
+    StringMap<int> m_defaultInts;
+    StringMap<float> m_defaultFloats;
+    StringMap<std::string> m_defaultStrings;
+    StringMap<std::array<float, 4>> m_defaultColors;
     StringMap<CheatEntry> m_cheatKeys;
     FastConfig m_fast;
     bool m_trippedAttempt = false;

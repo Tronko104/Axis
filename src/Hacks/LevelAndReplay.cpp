@@ -114,10 +114,18 @@ static cocos2d::ccColor3B toCCColor3B(std::array<float, 4> const& col) {
 // A single-frame hazard touch is invisible at high TPS. Keep the noclip tint
 // fully lit for a short minimum window (like the CPS green click flash), then
 // fade it out so even the tiniest hit is clearly readable.
-static void updateNoclipTintFade(float& alpha, float& hold, bool colliding, float dt) {
+static void updateNoclipTintFade(float& alpha, float& hold, bool colliding, bool dead, float dt) {
     if (colliding) {
         alpha = 1.0f;
         hold = 0.12f;
+        return;
+    }
+    // Death gets its own, longer hold: a hit that kills the player is often a single
+    // frame, so without this the red tint was gone before it could be seen. The tint
+    // stays lit through the death pause, then fades over ~0.35 s after the respawn.
+    if (dead) {
+        alpha = 1.0f;
+        hold = std::max(hold, 0.35f);
         return;
     }
     if (hold > 0.0f) {
@@ -4033,7 +4041,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             }
             updateNoclipTintFade(
                 m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
-                s_runtime.noclipCollidingNow, dt);
+                s_runtime.noclipCollidingNow, s_runtime.isDead, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
             float maxOp = std::clamp(fast.noclipTintColor[3], 0.05f, 1.0f) * 95.0f;
@@ -4378,7 +4386,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             }
             updateNoclipTintFade(
                 m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
-                s_runtime.noclipCollidingNow, dt);
+                s_runtime.noclipCollidingNow, s_runtime.isDead, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
             float maxOp = std::clamp(fast.noclipTintColor[3], 0.05f, 1.0f) * 95.0f;

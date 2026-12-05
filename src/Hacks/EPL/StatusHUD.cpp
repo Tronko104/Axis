@@ -263,7 +263,12 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         m_fields->m_normScale = normScale;
 
         auto& cfg = Config::get();
-        float initBaseScale = normScale * std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, 3.0f);
+        // A saved status.scale of 2-3x used to render labels at 30-50% of the screen
+        // height. The user slider still has its full range, but the effective scale is
+        // capped so no label can ever take over the screen again.
+        float maxRenderedPt = std::max(11.0f, winSize.height * 0.075f);
+        float maxUserScale = std::clamp(maxRenderedPt / std::max(1.0f, targetPtHeight), 0.2f, 3.0f);
+        float initBaseScale = normScale * std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, maxUserScale);
         GLubyte initOpacity = static_cast<GLubyte>(std::clamp(cfg.getFloat("status.opacity", 0.65f), 0.05f, 1.0f) * 255.0f);
 
         for (int s = 0; s < kSlotCount; ++s) {
@@ -378,7 +383,11 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         }
 
         auto& rt = getRuntimeState();
-        float userScale = std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, 3.0f);
+        auto winSz = CCDirector::sharedDirector()->getWinSize();
+        float maxRenderedPt = std::max(11.0f, winSz.height * 0.075f);
+        float targetPtHeight = std::clamp(winSz.height * 0.042f, 12.0f, 16.0f);
+        float maxUserScale = std::clamp(maxRenderedPt / targetPtHeight, 0.2f, 3.0f);
+        float userScale = std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, maxUserScale);
         float baseScale = m_fields->m_normScale * userScale;
         float opacityF = std::clamp(cfg.getFloat("status.opacity", 0.65f), 0.05f, 1.0f);
         GLubyte opacity = static_cast<GLubyte>(opacityF * 255.0f);
