@@ -4463,7 +4463,10 @@ public:
                 if (m_glow) m_glow->setOpacity(110);
             }
             if (m_drag.phase() == GesturePhase::Dragging) {
-                m_world = {m_drag.position().x, m_drag.position().y};
+                // CCPoint also takes operator=(CCSize), so a braced assignment here
+                // is ambiguous for clang; assign the components instead.
+                m_world.x = m_drag.position().x;
+                m_world.y = m_drag.position().y;
                 applyPosition();
             }
             return true;
@@ -4474,7 +4477,8 @@ public:
             auto end = m_drag.end({world.x, world.y}, winSize.width, winSize.height,
                                   m_cachedDesignSize, dragAllowed(), cancelled);
             bool moved = end.dragged;
-            m_world = {end.position.x, end.position.y};
+            m_world.x = end.position.x;
+            m_world.y = end.position.y;
             m_idleTimer = 0.0f;
             m_visual->stopAllActions();
             m_visual->setPosition({0.0f, 0.0f});

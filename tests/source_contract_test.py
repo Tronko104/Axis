@@ -226,7 +226,8 @@ def main() -> int:
         check("m_drag.begin(" in fab_touch, "the FAB drag must start through model::FabDrag::begin")
         check("m_drag.move(" in fab_touch, "the FAB drag must advance through model::FabDrag::move")
         check("m_drag.end(" in fab_touch, "the FAB drag must finish through model::FabDrag::end")
-        check("m_world = {end.position.x, end.position.y};" in fab_touch,
+        check("m_world.x = end.position.x;" in fab_touch
+              and "m_world.y = end.position.y;" in fab_touch,
               "the FAB must save the position the model reports on release")
         check("if (end.tap)" in fab_touch,
               "a tap without a drag must open the menu through end.tap")
