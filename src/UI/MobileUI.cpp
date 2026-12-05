@@ -1249,7 +1249,9 @@ public:
             menu->addChild(toggler, 3);
         }
         auto* swHit = cocos2d::CCNode::create();
-        swHit->setContentSize({kSwW * 0.80f + 10.0f, 32.0f});
+        // 44 x 25 is the switch's own design box (axis::ui::aurora::Switch), scaled
+        // down to 0.80 here, so the hit zone is a little wider than the drawn pill.
+        swHit->setContentSize({44.0f * 0.80f + 10.0f, 32.0f});
         auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(toggleKey, false);
             Config::get().setBool(toggleKey, newVal);
