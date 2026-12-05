@@ -1104,7 +1104,7 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
             if (auto* gItem = CCMenuItemExt::createSpriteExtra(gearHit, [cb](CCObject*) {
                 if (cb) cb();
             })) {
-                gItem->m_scaleMultiplier = 0.90f;
+                gItem->m_scaleMultiplier = 0.94f;
                 gItem->setAnchorPoint({0.5f, 0.5f});
                 gItem->setPosition({gearX + 16.0f, h * 0.5f});
                 menu->addChild(gItem, 5);
@@ -1261,7 +1261,7 @@ CCNode* protoButton(std::string const& text, float w, float h, BtnStyle style,
         if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb](CCObject*) {
             if (cb) cb();
         })) {
-            item->m_scaleMultiplier = 0.95f;
+            item->m_scaleMultiplier = 0.94f;
             item->setAnchorPoint({0.0f, 0.0f});
             item->setPosition({0.0f, 0.0f});
             menu->addChild(item);
@@ -1419,7 +1419,7 @@ CCNode* speedPresetRow(float w, float curSpeed, std::function<void(float)> onPic
                 // this row is not rebuilt on every step.
                 cb(Config::get().getFloat("speedhack.speed", 1.0f));
             })) {
-                item->m_scaleMultiplier = 0.92f;
+                item->m_scaleMultiplier = 0.94f;
                 item->setAnchorPoint({0.0f, 0.0f});
                 item->setPosition({w - addW, 0.0f});
                 menu->addChild(item, 2);
@@ -2206,7 +2206,16 @@ void restoreMenuFramePacing() {
     if (!s_menuPacing) return;
     s_menuPacing = false;
     if (auto* dir = cocos2d::CCDirector::sharedDirector()) {
-        dir->setAnimationInterval(s_savedAnimInterval);
+        // Restore the live FPS setting, not just the value captured on open: the FPS
+        // bypass only writes the director interval when its own cached values change,
+        // so putting back a stale interval after the user picked another rate in the
+        // menu would leave the game stuck at the pre-menu cap.
+        double restore = s_savedAnimInterval;
+        auto const& fast = Config::get().fast();
+        if (fast.unlockFps && fast.targetFps > 0) {
+            restore = 1.0 / static_cast<double>(fast.targetFps);
+        }
+        dir->setAnimationInterval(restore);
     }
 }
 
@@ -2546,7 +2555,7 @@ void MobileShell::buildTopbar() {
     // 3 Top-Right 34x34 Icon Buttons (.icon-btn): Close, Profiles, Theme
     // 1) Close (X)
     float closeX = rightX - 34.0f;
-    if (auto* closeBox = roundBox(34.0f, 34.0f, 9.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
+    if (auto* closeBox = roundBox(34.0f, 34.0f, 17.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
         if (auto* xIc = icon("axis_ic_x.png", 15.0f, kTextDim)) {
             xIc->setPosition({17.0f, 17.0f});
             closeBox->addChild(xIc, 2);
@@ -2554,7 +2563,7 @@ void MobileShell::buildTopbar() {
         if (auto* item = CCMenuItemExt::createSpriteExtra(closeBox, [this](CCObject*) {
             this->closeNow();
         })) {
-            item->m_scaleMultiplier = 0.92f;
+            item->m_scaleMultiplier = 0.94f;
             item->setAnchorPoint({0.5f, 0.5f});
             item->setPosition({closeX + 17.0f, midY});
             menu->addChild(item);
@@ -2575,7 +2584,7 @@ void MobileShell::buildTopbar() {
             if (this->m_sheetKind == 3) this->closeSheet();
             else this->openSheet(3);
         })) {
-            item->m_scaleMultiplier = 0.92f;
+            item->m_scaleMultiplier = 0.94f;
             item->setAnchorPoint({0.5f, 0.5f});
             item->setPosition({profX + 17.0f, midY});
             menu->addChild(item);
@@ -2596,7 +2605,7 @@ void MobileShell::buildTopbar() {
             if (this->m_sheetKind == 2) this->closeSheet();
             else this->openSheet(2);
         })) {
-            item->m_scaleMultiplier = 0.92f;
+            item->m_scaleMultiplier = 0.94f;
             item->setAnchorPoint({0.5f, 0.5f});
             item->setPosition({themeX + 17.0f, midY});
             menu->addChild(item);
@@ -2620,7 +2629,7 @@ void MobileShell::buildTopbar() {
         if (auto* item = CCMenuItemExt::createSpriteExtra(pill, [this](CCObject*) {
             this->openSheet(1);
         })) {
-            item->m_scaleMultiplier = 0.97f;
+            item->m_scaleMultiplier = 0.94f;
             item->setAnchorPoint({0.5f, 0.5f});
             item->setPosition({pillX + pillW * 0.5f, midY});
             menu->addChild(item);
@@ -2636,8 +2645,8 @@ void MobileShell::refreshTopbarStates() {
         if (!host) return;
         host->removeAllChildren();
         auto* bg = active
-            ? roundBox(34.0f, 34.0f, 9.0f, blend(kBgCard, acc, 0.16f), 255, blend(kBgCard, acc, 0.48f), 255, 1.0f)
-            : roundBox(34.0f, 34.0f, 9.0f, kBgCard, 255, kBorder, 255, 1.0f);
+            ? roundBox(34.0f, 34.0f, 17.0f, blend(kBgCard, acc, 0.16f), 255, blend(kBgCard, acc, 0.48f), 255, 1.0f)
+            : roundBox(34.0f, 34.0f, 17.0f, kBgCard, 255, kBorder, 255, 1.0f);
         if (bg) {
             bg->setPosition({0.0f, 0.0f});
             host->addChild(bg, 0);
@@ -3559,7 +3568,7 @@ void MobileShell::buildBot(Column* col, float w) {
                     m->setContentSize({bw, rH});
                     std::string fName = file;
 
-                    if (auto* loadBox = roundBox(28.0f, 28.0f, 7.0f, {32, 32, 40}, 255)) {
+                    if (auto* loadBox = roundBox(28.0f, 28.0f, 14.0f, kBgHover, 255)) {
                         if (auto* ic = icon("axis_ic_play.png", 12.0f, selected ? acc : kTextDim)) {
                             ic->setPosition({14.0f, 14.0f});
                             loadBox->addChild(ic, 2);
@@ -3572,13 +3581,13 @@ void MobileShell::buildBot(Column* col, float w) {
                                 afterChange();
                             }
                         })) {
-                            it->m_scaleMultiplier = 0.92f;
+                            it->m_scaleMultiplier = 0.94f;
                             it->setPosition({bw - 48.0f, rH * 0.5f});
                             m->addChild(it);
                         }
                     }
 
-                    if (auto* delBox = roundBox(28.0f, 28.0f, 7.0f, {32, 32, 40}, 255)) {
+                    if (auto* delBox = roundBox(28.0f, 28.0f, 14.0f, kBgHover, 255)) {
                         if (auto* ic = icon("axis_ic_trash_2.png", 12.0f, kDanger)) {
                             ic->setPosition({14.0f, 14.0f});
                             delBox->addChild(ic, 2);
@@ -3589,7 +3598,7 @@ void MobileShell::buildBot(Column* col, float w) {
                             postToast(fmt::format("Deleted: {}", fName), kWarning);
                             afterChange();
                         })) {
-                            it->m_scaleMultiplier = 0.92f;
+                            it->m_scaleMultiplier = 0.94f;
                             it->setPosition({bw - 18.0f, rH * 0.5f});
                             m->addChild(it);
                         }
@@ -3859,7 +3868,7 @@ void MobileShell::buildControls(Column* col, float w) {
                             this->showToast(fmt::format("Press a key for {}", name), accentCol());
                         }
                     })) {
-                        it->m_scaleMultiplier = 0.95f;
+                        it->m_scaleMultiplier = 0.94f;
                         it->setPosition({bw - pillW * 0.5f - 2.0f, 21.0f});
                         m->addChild(it);
                     }
@@ -4155,7 +4164,7 @@ void MobileShell::openSheet(int kind) {
         if (auto* cm = CCMenu::create()) {
             cm->setAnchorPoint({0.0f, 0.0f});
             cm->setContentSize({panelW, panelH});
-            if (auto* xb = roundBox(28.0f, 28.0f, 8.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
+            if (auto* xb = roundBox(28.0f, 28.0f, 14.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
                 if (auto* xIc = icon("axis_ic_x.png", 13.0f, kTextDim)) {
                     xIc->setPosition({14.0f, 14.0f});
                     xb->addChild(xIc, 2);
@@ -4163,7 +4172,7 @@ void MobileShell::openSheet(int kind) {
                 if (auto* it = CCMenuItemExt::createSpriteExtra(xb, [this](CCObject*) {
                     this->closeSheet();
                 })) {
-                    it->m_scaleMultiplier = 0.92f;
+                    it->m_scaleMultiplier = 0.94f;
                     it->setPosition({panelW - 24.0f, panelH - 25.0f});
                     cm->addChild(it);
                 }
@@ -4218,7 +4227,7 @@ void MobileShell::openSheet(int kind) {
             if (auto* it = CCMenuItemExt::createSpriteExtra(xb, [this](CCObject*) {
                 this->closeSheet();
             })) {
-                it->m_scaleMultiplier = 0.92f;
+                it->m_scaleMultiplier = 0.94f;
                 it->setPosition({sheetRects.close.x + sheetRects.close.w * 0.5f - panelX,
                                  sheetRects.close.y + sheetRects.close.h * 0.5f - panelY});
                 cm->addChild(it);
@@ -4292,7 +4301,7 @@ void MobileShell::refreshSearchFilters() {
                 this->refreshSearchFilters();
                 this->refreshSearchResults();
             })) {
-                it->m_scaleMultiplier = 0.95f;
+                it->m_scaleMultiplier = 0.94f;
                 it->setAnchorPoint({0.0f, 0.5f});
                 it->setPosition({x, 17.0f});
                 menu->addChild(it);
@@ -4584,7 +4593,7 @@ void MobileShell::fillProfiles(CCNode* body, float w) {
             if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this, i](CCObject*) {
                 this->applyBuiltInProfile(i);
             })) {
-                it->m_scaleMultiplier = 0.98f;
+                it->m_scaleMultiplier = 0.94f;
                 it->setAnchorPoint({0.0f, 0.0f});
                 it->setPosition({0.0f, 0.0f});
                 m->addChild(it);

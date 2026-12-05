@@ -133,12 +133,16 @@ static void auroraPopupChrome(cocos2d::CCNode* mainLayer, cocos2d::CCSize size,
 // one on a toggle change is not possible without rebuilding it.
 static cocos2d::CCNode* auroraRowSurface(float w, float h, bool active) {
     auto acc = aurora::accent();
+    // Pill radius (half the height) on every tappable row, so rows, buttons, chips
+    // and the position grid all read as one family instead of squarish rows sitting
+    // between fully rounded buttons.
+    float r = h * 0.5f;
     if (active) {
-        return aurora::box(w, h, aurora::cornerRadiusSm(),
+        return aurora::box(w, h, r,
                            aurora::blend(aurora::card(), acc, 0.14f), 255,
                            aurora::blend(aurora::card(), acc, 0.46f), 255, 1.0f);
     }
-    return aurora::box(w, h, aurora::cornerRadiusSm(), aurora::drawer(), 240,
+    return aurora::box(w, h, r, aurora::drawer(), 240,
                        aurora::border(), 235, 1.0f);
 }
 
@@ -168,6 +172,27 @@ static void setRowActive(cocos2d::CCNode* host, bool active) {
     if (!host) return;
     if (auto* on = host->getChildByTag(kRowOnTag)) on->setVisible(active);
     if (auto* off = host->getChildByTag(kRowOffTag)) off->setVisible(!active);
+}
+
+// Colour rows used the stock GD ColorChannelSprite, the last piece of GD artwork in
+// the option popups. The swatch is now a circular chip drawn with the shell's own
+// geometry; repainting rebuilds the polygon, because a CCDrawNode bakes its colours.
+static void paintColorChip(cocos2d::CCNode* host, cocos2d::ccColor3B col) {
+    if (!host) return;
+    host->removeAllChildren();
+    if (auto* chip = aurora::box(22.0f, 22.0f, 11.0f, col, 255,
+                                 aurora::borderStrong(), 255, 1.0f)) {
+        chip->setPosition({0.0f, 0.0f});
+        host->addChild(chip, 0);
+    }
+}
+
+static cocos2d::CCNode* makeColorChip(cocos2d::ccColor3B col) {
+    auto* host = cocos2d::CCNode::create();
+    if (!host) return nullptr;
+    host->setContentSize({22.0f, 22.0f});
+    paintColorChip(host, col);
+    return host;
 }
 
 static std::string toLowerAscii(std::string_view sv) {
@@ -1179,10 +1204,28 @@ public:
 
     void finalize() {
         flushPendingGrid();
+        // One press feel for the whole menu. CCMenuItemSpriteExtra defaults to a 1.1
+        // multiplier (the button grows on press) while the shell's own buttons shrink,
+        // so the same control read differently in the popup and in the shell. Every
+        // item is normalised to the shell's 0.94 factor here, once, instead of at 40
+        // call sites.
+        normalizePressFeedback(m_parent);
     }
 
     void setFavoriteCallback(std::function<void()> cb) {
         m_onFavToggled = std::move(cb);
+    }
+
+    static void normalizePressFeedback(cocos2d::CCNode* node) {
+        if (!node) return;
+        if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) {
+            item->m_scaleMultiplier = 0.94f;
+        }
+        if (auto* kids = node->getChildren()) {
+            for (unsigned int i = 0; i < kids->count(); ++i) {
+                normalizePressFeedback(static_cast<cocos2d::CCNode*>(kids->objectAtIndex(i)));
+            }
+        }
     }
 
     void addHeader(std::string const& title) {
@@ -1292,10 +1335,8 @@ public:
             menu->addChildAtPosition(infoBtn, Anchor::Right, {-38.0f, 0.0f});
         }
 
-        auto* swatch = ColorChannelSprite::create();
-        swatch->setScale(0.60f);
-        swatch->setColor(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
-        geode::WeakRef<ColorChannelSprite> weakSwatch(swatch);
+        auto* swatch = makeColorChip(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
+        geode::WeakRef<cocos2d::CCNode> weakSwatch(swatch);
         auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
             auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
             auto* picker = ColorPickPopup::create(to4B(c));
@@ -1304,7 +1345,7 @@ public:
                     chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
                 });
                 Config::get().markDirty();
-                if (auto sw = weakSwatch.lock()) sw->setColor({chosen.r, chosen.g, chosen.b});
+                if (auto sw = weakSwatch.lock()) paintColorChip(sw.data(), {chosen.r, chosen.g, chosen.b});
                 if (onChanged) onChanged();
             });
             picker->show();
@@ -1330,10 +1371,8 @@ public:
             menu->addChildAtPosition(nameLbl, Anchor::Left, {12.0f, 0.0f});
         }
 
-        auto* swatch = ColorChannelSprite::create();
-        swatch->setScale(0.60f);
-        swatch->setColor(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
-        geode::WeakRef<ColorChannelSprite> weakSwatch(swatch);
+        auto* swatch = makeColorChip(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
+        geode::WeakRef<cocos2d::CCNode> weakSwatch(swatch);
         auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
             auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
             auto* picker = ColorPickPopup::create(to4B(c));
@@ -1342,7 +1381,7 @@ public:
                     chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
                 });
                 Config::get().markDirty();
-                if (auto sw = weakSwatch.lock()) sw->setColor({chosen.r, chosen.g, chosen.b});
+                if (auto sw = weakSwatch.lock()) paintColorChip(sw.data(), {chosen.r, chosen.g, chosen.b});
                 if (onChanged) onChanged();
             });
             picker->show();
@@ -1784,13 +1823,13 @@ public:
                 int targetPos = kGridPos[cell];
                 auto* spr = cocos2d::CCNode::create();
                 spr->setContentSize({cellW, cellH});
-                if (auto* on = aurora::box(cellW, cellH, 6.0f, getAccentColor(), 255)) {
+                if (auto* on = aurora::box(cellW, cellH, std::min(cellW, cellH) * 0.5f, getAccentColor(), 255)) {
                     on->setPosition({0.0f, 0.0f});
                     on->setVisible(kGridPos[cell] == curPos);
                     spr->addChild(on, 0);
                     refs->onBg[cell] = on;
                 }
-                if (auto* off = aurora::box(cellW, cellH, 6.0f, aurora::card(), 255,
+                if (auto* off = aurora::box(cellW, cellH, std::min(cellW, cellH) * 0.5f, aurora::card(), 255,
                                             aurora::borderSubtle(), 220, 1.0f)) {
                     off->setPosition({0.0f, 0.0f});
                     off->setVisible(kGridPos[cell] != curPos);
@@ -4308,7 +4347,7 @@ public:
                 // stay where it was put. Dropped away from both edges it now stays
                 // exactly there.
                 bool snapped = false;
-                if (Config::get().getBool("home.floating_button.snap_to_edge", true)) {
+                if (Config::get().getBool("home.floating_button.snap_to_edge", false)) {
                     auto winSize = CCDirector::sharedDirector()->getWinSize();
                     auto fab = model::layoutFabScreen(winSize.width, winSize.height,
                                                       m_cachedDesignSize, m_world.x, m_world.y);

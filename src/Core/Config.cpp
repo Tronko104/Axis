@@ -64,7 +64,9 @@ void Config::applyDefaults() {
     m_bools["home.floating_button.show_in_editor"] = true;
     m_bools["home.floating_button.allow_drag"] = true;
     m_bools["home.floating_button.smooth_move"] = true;
-    m_bools["home.floating_button.snap_to_edge"] = true;
+    // Off by default: the ball must stay exactly where it is dropped. Magnetic
+    // snapping is an opt-in extra, never a thing that moves the button on its own.
+    m_bools["home.floating_button.snap_to_edge"] = false;
     m_ints["home.floating_button.shape"] = 0; // 0=Circle, 1=Squircle, 2=Rounded, 3=Square, 4=Oval, 5=M3 Cookie
     m_floats["home.floating_button.scale"] = 0.85f;
     m_floats["home.floating_button.size"] = 52.0f;
