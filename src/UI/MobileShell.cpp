@@ -362,6 +362,35 @@ cocos2d::CCDrawNode* roundPoly(float w, float h, float radius, cocos2d::ccColor3
     return node;
 }
 
+// Redraws a pill into an existing draw node. The sliders used to build one full-width
+// fill and scale it with setScaleX(t): that squashes the trailing cap flat, so the fill
+// ended in a square edge while the track was round. Redrawing keeps both caps round at
+// every value, and clearing the node is cheap enough for a drag.
+void drawPillInto(cocos2d::CCDrawNode* node, float w, float h, cocos2d::ccColor3B col,
+                  GLubyte alpha = 255) {
+    if (!node) return;
+    node->clear();
+    if (w < 0.05f || h < 0.05f) return;
+    auto outline = axis::ui::geom::roundedRect(w, h, h * 0.5f);
+    std::vector<cocos2d::CCPoint> pts;
+    pts.reserve(outline.size());
+    for (auto const& p : outline) pts.push_back({p.x, p.y});
+    node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+        c4f(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+}
+
+// While a slider is being dragged its ScrollLayer must not steal the touch (Geode's
+// ScrollLayer claims any drag that travels 8 px, which cancelled the slider 8 px in and
+// scrolled the page instead). Every slider calls this on begin/end, so it applies to all
+// of them, in the shell and in the popups, not to one hand-picked control.
+void setAncestorScrollsEnabled(cocos2d::CCNode* node, bool enabled) {
+    for (auto* p = node ? node->getParent() : nullptr; p; p = p->getParent()) {
+        if (auto* scroll = typeinfo_cast<ScrollLayer*>(p)) {
+            scroll->setTouchEnabled(enabled);
+        }
+    }
+}
+
 cocos2d::CCNode* roundBox(float w, float h, float radius, cocos2d::ccColor3B fillCol,
                           GLubyte fillAlpha = 255,
                           cocos2d::ccColor3B borderCol = kBorder,
@@ -651,11 +680,14 @@ protected:
             this->addChild(track, 1);
         }
 
-        // Accent fill bar
-        m_fill = roundPoly(m_w, 7.0f, 3.5f, acc);
+        // Accent fill bar, redrawn at its real width so both caps stay round.
+        m_fill = cocos2d::CCDrawNode::create();
         if (m_fill) {
+            m_fill->setAnchorPoint({0.0f, 0.0f});
+            m_fill->setContentSize({m_w, 7.0f});
             m_fill->setPosition({0.0f, 12.5f});
             this->addChild(m_fill, 2);
+            drawPillInto(m_fill, m_w * m_t, 7.0f, acc);
         }
 
         // 18px white thumb with 2.5px accent border ring (exact prototype .slider-thumb)
@@ -708,7 +740,10 @@ protected:
 
     void refresh() {
         float x = m_w * m_t;
-        if (m_fill) m_fill->setScaleX(std::max(0.001f, m_t));
+        if (m_fill) {
+            drawPillInto(m_fill, x, 7.0f, accentCol());
+            m_fill->setVisible(x > 0.75f);
+        }
         if (m_thumb) m_thumb->setPosition({x, 16.0f});
         if (m_bubbleHost) {
             float half = 26.0f;
@@ -760,6 +795,7 @@ protected:
         }
         m_lastTap = now;
         m_drag = true;
+        setAncestorScrollsEnabled(this, false);
         setDraggingVisual(true);
         updateFrom(local.x, true);
         return true;
@@ -773,12 +809,14 @@ protected:
     void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
         if (!m_drag) return;
         m_drag = false;
+        setAncestorScrollsEnabled(this, true);
         setDraggingVisual(false);
         if (touch) updateFrom(this->convertToNodeSpace(touch->getLocation()).x, true);
     }
 
     void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override {
         m_drag = false;
+        setAncestorScrollsEnabled(this, true);
         setDraggingVisual(false);
     }
 };
@@ -1394,9 +1432,11 @@ CCNode* speedPresetRow(float w, float curSpeed, std::function<void(float)> onPic
                 if (cb) cb(v);
             })) {
                 item->m_scaleMultiplier = 0.94f;
-                item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({bx, 0.0f});
-                menu->addChild(item, 2);
+                // Centre each item through the menu's own content box. Positioning it
+                // by hand with a (0,0) anchor left only the lower half of the chip
+                // inside the item's bounding box, so presses on the visible chip
+                // missed it and the presets felt dead.
+                menu->addChildAtPosition(item, Anchor::BottomLeft, {bx + bw * 0.5f, h * 0.5f});
             }
         }
     }
@@ -1420,9 +1460,7 @@ CCNode* speedPresetRow(float w, float curSpeed, std::function<void(float)> onPic
                 cb(Config::get().getFloat("speedhack.speed", 1.0f));
             })) {
                 item->m_scaleMultiplier = 0.94f;
-                item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({w - addW, 0.0f});
-                menu->addChild(item, 2);
+                menu->addChildAtPosition(item, Anchor::BottomLeft, {w - addW * 0.5f, h * 0.5f});
             }
         }
     }

@@ -8,6 +8,7 @@
 #include "MobileShell.hpp"
 #include "MobileShellModel.hpp"
 #include "AssetDensity.hpp"
+#include "RoundedGeometry.hpp"
 #include "Menu.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/Localisation.hpp"
@@ -199,6 +200,32 @@ static cocos2d::CCNode* makeColorChip(cocos2d::ccColor3B col) {
 // z=0 and the label above it, so the chip can be repainted on a state change. It used
 // to be a NineSlice with the GD bitmap font, the last square buttons in the menu.
 static constexpr int kChipBgTag = 9200;
+
+// Redraws the slider fill at its real width. Scaling a full-width pill with setScaleX
+// squashes the trailing cap flat, so the drawn fill ended in a square edge.
+static void redrawPill(cocos2d::CCDrawNode* node, float w, float h, cocos2d::ccColor3B col) {
+    if (!node) return;
+    node->clear();
+    if (w < 0.05f || h < 0.05f) return;
+    auto outline = axis::ui::geom::roundedRect(w, h, h * 0.5f);
+    std::vector<cocos2d::CCPoint> pts;
+    pts.reserve(outline.size());
+    for (auto const& p : outline) pts.push_back({p.x, p.y});
+    node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+        {col.r / 255.0f, col.g / 255.0f, col.b / 255.0f, 1.0f}, 0.0f,
+        {0.0f, 0.0f, 0.0f, 0.0f});
+}
+
+// A slider that is being dragged owns the gesture: its ancestor ScrollLayer must not
+// steal the touch (Geode's ScrollLayer claims a drag after 8 px, which used to cancel
+// the slider and scroll the page at the same time). Called by every slider.
+static void setAncestorScrollsEnabled(cocos2d::CCNode* node, bool enabled) {
+    for (auto* p = node ? node->getParent() : nullptr; p; p = p->getParent()) {
+        if (auto* scroll = typeinfo_cast<ScrollLayer*>(p)) {
+            scroll->setTouchEnabled(enabled);
+        }
+    }
+}
 
 static void paintChipBg(cocos2d::CCNode* host, float w, float h, cocos2d::ccColor3B fill,
                         GLubyte fillAlpha, cocos2d::ccColor3B border, GLubyte borderAlpha) {
@@ -1085,7 +1112,7 @@ protected:
     float m_max = 1.0f;
     float m_t = 0.0f;
     cocos2d::CCNode* m_track = nullptr;
-    cocos2d::CCNode* m_fill = nullptr;
+    cocos2d::CCDrawNode* m_fill = nullptr;
     cocos2d::CCNode* m_thumb = nullptr;
     bool m_dragging = false;
     std::function<void(float)> m_onSlide;
@@ -1121,11 +1148,13 @@ protected:
             m_track->setPosition({6.0f, 8.0f});
             this->addChild(m_track, 1);
         }
-        m_fill = aurora::box(std::max(3.0f, m_width - 12.0f), 6.0f, 3.0f, acc, 255);
+        m_fill = cocos2d::CCDrawNode::create();
         if (m_fill) {
             m_fill->setAnchorPoint({0.0f, 0.0f});
+            m_fill->setContentSize({m_width - 12.0f, 6.0f});
             m_fill->setPosition({6.0f, 8.0f});
             this->addChild(m_fill, 2);
+            redrawPill(m_fill, (m_width - 12.0f), 6.0f, acc);
         }
         m_thumb = cocos2d::CCNode::create();
         if (m_thumb) {
@@ -1149,9 +1178,12 @@ protected:
         float usable = std::max(1.0f, m_width - 12.0f);
         float x = 6.0f + usable * m_t;
         if (m_fill) {
-            // Scaled, not resized: the surface is a baked polygon, so its geometry
-            // cannot be rebuilt every drag step.
-            m_fill->setScaleX(std::max(0.001f, m_t));
+            // Redrawn, not scaled: scaling squashed the trailing cap into a square
+            // edge. Clearing and rebuilding one polygon per drag step is cheap and
+            // keeps both ends round at every value.
+            float fillW = usable * m_t;
+            redrawPill(m_fill, fillW, 6.0f, getAccentColor());
+            m_fill->setVisible(fillW > 0.75f);
         }
         if (m_thumb) {
             m_thumb->setPosition({x, 11.0f});
@@ -1178,6 +1210,7 @@ protected:
             return false;
         }
         m_dragging = true;
+        setAncestorScrollsEnabled(this, false);
         if (m_thumb) {
             m_thumb->stopAllActions();
             m_thumb->runAction(cocos2d::CCEaseBackOut::create(
@@ -1195,6 +1228,7 @@ protected:
     void ccTouchEnded(CCTouch* touch, CCEvent*) override {
         if (!m_dragging) return;
         m_dragging = false;
+        setAncestorScrollsEnabled(this, true);
         if (m_thumb) {
             m_thumb->stopAllActions();
             m_thumb->runAction(cocos2d::CCEaseBackOut::create(
@@ -4101,6 +4135,51 @@ public:
 
     static constexpr float kTouchSlop = 8.0f;
 
+    // Direct touch target. The ball used to rely only on the global
+    // CCTouchDispatcher hook, so when that path did not deliver a move the button
+    // could not be dragged at all. It now also owns a CCLayer over its own square:
+    // whatever the hook does, a press inside the circle reaches handleTouch().
+    class TouchProxy : public cocos2d::CCLayer {
+    public:
+        static TouchProxy* create(AxisOverlayButton* owner) {
+            auto* ret = new TouchProxy();
+            if (!ret) return nullptr;
+            ret->m_owner = owner;
+            if (ret->init()) {
+                ret->autorelease();
+                return ret;
+            }
+            CC_SAFE_DELETE(ret);
+            return nullptr;
+        }
+
+        bool init() override {
+            if (!CCLayer::init()) return false;
+            this->ignoreAnchorPointForPosition(false);
+            this->setAnchorPoint({0.5f, 0.5f});
+            this->setTouchMode(kCCTouchesOneByOne);
+            this->setTouchPriority(-300);
+            this->setTouchEnabled(true);
+            return true;
+        }
+
+        bool ccTouchBegan(cocos2d::CCTouch* t, cocos2d::CCEvent*) override {
+            return m_owner && m_owner->handleTouch(t, ccTouchType::CCTOUCHBEGAN);
+        }
+        void ccTouchMoved(cocos2d::CCTouch* t, cocos2d::CCEvent*) override {
+            if (m_owner) m_owner->handleTouch(t, ccTouchType::CCTOUCHMOVED);
+        }
+        void ccTouchEnded(cocos2d::CCTouch* t, cocos2d::CCEvent*) override {
+            if (m_owner) m_owner->handleTouch(t, ccTouchType::CCTOUCHENDED);
+        }
+        void ccTouchCancelled(cocos2d::CCTouch* t, cocos2d::CCEvent*) override {
+            if (m_owner) m_owner->handleTouch(t, ccTouchType::CCTOUCHCANCELLED);
+        }
+
+    protected:
+        AxisOverlayButton* m_owner = nullptr;
+    };
+
     static AxisOverlayButton* active() {
         return s_instance;
     }
@@ -4158,6 +4237,13 @@ public:
         m_visual->setAnchorPoint({0.5f, 0.5f});
         m_visual->setPosition({0.0f, 0.0f});
         this->addChild(m_visual, 1);
+
+        if (auto* proxy = TouchProxy::create(this)) {
+            proxy->setContentSize({m_pxSize, m_pxSize});
+            proxy->setPosition({0.0f, 0.0f});
+            this->addChild(proxy, 2);
+            m_touchProxy = proxy;
+        }
 
         m_lastWin = CCDirector::sharedDirector()->getWinSize();
         rebuildVisuals(1.0f);
@@ -4233,6 +4319,7 @@ public:
         }
         m_wasPopupOpen = popupOpen;
         this->setVisible(vis);
+        if (m_touchProxy) m_touchProxy->setTouchEnabled(vis);
 
         auto winSize = CCDirector::sharedDirector()->getWinSize();
         if (winSize.width != m_lastWin.width || winSize.height != m_lastWin.height) {
@@ -4508,6 +4595,7 @@ private:
         m_cachedStatus = computeStatusState();
         this->setContentSize({m_pxSize, m_pxSize});
         if (m_visual) m_visual->setContentSize({m_pxSize, m_pxSize});
+        if (m_touchProxy) m_touchProxy->setContentSize({m_pxSize, m_pxSize});
 
         // No accent halo: a 1.75x sprite of the theme colour behind a 52px button
         // is what produced the coloured rim and the "orange glow on one side" the
@@ -4566,6 +4654,7 @@ private:
     static inline AxisOverlayButton* s_instance = nullptr;
     static inline bool s_shellHidden = false;
     CCNode* m_visual = nullptr;
+    cocos2d::CCLayer* m_touchProxy = nullptr;
     CCSprite* m_glow = nullptr;
     cocos2d::CCDrawNode* m_bgDraw = nullptr;
     CCSprite* m_icon = nullptr;
