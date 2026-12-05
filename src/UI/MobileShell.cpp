@@ -46,6 +46,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -564,67 +565,10 @@ void setAccent(std::array<float, 4> const& rgb) {
 
 // ============================================================================
 // Tactile Spring Switch (.switch: 44 x 25, 19px white knob, accent border)
+// Defined as axis::ui::aurora::Switch so the option popups in MobileUI.cpp can
+// reuse it; the shell keeps its local name for readability.
 // ============================================================================
-class ToggleSwitch : public cocos2d::CCNode {
-public:
-    static ToggleSwitch* create() {
-        auto* ret = new ToggleSwitch();
-        if (ret && ret->initSwitch()) {
-            ret->autorelease();
-            return ret;
-        }
-        CC_SAFE_DELETE(ret);
-        return nullptr;
-    }
-
-    bool isOn() const { return m_on; }
-
-    void setOn(bool on, bool animated) {
-        m_on = on;
-        if (!m_knob) return;
-        if (m_track) {
-            m_track->removeFromParent();
-            m_track = nullptr;
-        }
-        auto acc = accentCol();
-        if (on) {
-            // rgba(accent, 0.8) over the card the switch sits on, never over the stage.
-            m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, blend(kBgCard, acc, 0.80f), 255, acc, 255, 1.0f);
-        } else {
-            m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, kTrackOff, 255, {255, 255, 255}, 18, 1.0f);
-        }
-        if (m_track) {
-            m_track->setPosition({0.0f, 0.0f});
-            this->addChild(m_track, 1);
-        }
-        // Prototype: 19px knob, 2px inset, 19px travel (left 2 -> left 21 of 44)
-        cocos2d::CCPoint target{on ? 21.0f : 2.0f, 3.0f};
-        m_knob->stopAllActions();
-        if (animated) {
-            m_knob->runAction(cocos2d::CCEaseBackOut::create(
-                cocos2d::CCMoveTo::create(0.24f * animMult(), target)));
-        } else {
-            m_knob->setPosition(target);
-        }
-    }
-
-protected:
-    cocos2d::CCNode* m_track = nullptr;
-    cocos2d::CCDrawNode* m_knob = nullptr;
-    bool m_on = false;
-
-    bool initSwitch() {
-        if (!cocos2d::CCNode::init()) return false;
-        this->setAnchorPoint({0.0f, 0.0f});
-        this->setContentSize({kSwW, kSwH});
-
-        m_knob = disc(19.0f, {255, 255, 255});
-        if (m_knob) this->addChild(m_knob, 2);
-
-        setOn(false, false);
-        return true;
-    }
-};
+using ToggleSwitch = aurora::Switch;
 
 // ============================================================================
 // Touch Slider (.slider-control: 7px track, 18px white/accent-ring thumb,
@@ -2219,6 +2163,56 @@ void MobileShell::applyShellScale(float s) {
 }
 
 // ============================================================================
+// Frame pacing: while the shell is open it asks the director for at least 120 Hz
+// pacing (a 120 Hz panel then really paints 120 frames a second instead of the
+// 60/30 the game happened to be running at). Live gameplay is never touched, and
+// the game's own interval is put back on every teardown path.
+// ============================================================================
+namespace {
+
+template <typename T, typename = void>
+struct HasAnimationInterval : std::false_type {};
+template <typename T>
+struct HasAnimationInterval<T, std::void_t<decltype(std::declval<T&>().getAnimationInterval())>>
+    : std::true_type {};
+
+double s_savedAnimInterval = 1.0 / 60.0;
+bool s_menuPacing = false;
+
+void raiseMenuFramePacing() {
+    if (s_menuPacing) return;
+    auto* dir = cocos2d::CCDirector::sharedDirector();
+    if (!dir) return;
+    // Never re-pace a running attempt: the shell can be opened over live gameplay,
+    // and changing the frame interval there would change the run itself.
+    if (auto* pl = PlayLayer::get()) {
+        if (!pl->m_isPaused && !pl->m_hasCompletedLevel && !pl->getChildByType<EndLevelLayer>(0)) {
+            return;
+        }
+    }
+    double current = 1.0 / 60.0;
+    if constexpr (HasAnimationInterval<cocos2d::CCDirector>::value) {
+        current = static_cast<double>(dir->getAnimationInterval());
+    }
+    if (!(current > 0.0)) current = 1.0 / 60.0;
+    s_savedAnimInterval = current;
+    double target = std::min(current, 1.0 / 120.0);
+    if (target >= current) return;
+    dir->setAnimationInterval(target);
+    s_menuPacing = true;
+}
+
+void restoreMenuFramePacing() {
+    if (!s_menuPacing) return;
+    s_menuPacing = false;
+    if (auto* dir = cocos2d::CCDirector::sharedDirector()) {
+        dir->setAnimationInterval(s_savedAnimInterval);
+    }
+}
+
+} // anonymous namespace
+
+// ============================================================================
 // Shell Init & Chrome
 // ============================================================================
 bool MobileShell::initShell() {
@@ -2324,6 +2318,7 @@ bool MobileShell::initShell() {
         cocos2d::CCScaleTo::create(0.28f * animMult(), 1.0f)));
 
     this->scheduleUpdate();
+    raiseMenuFramePacing();
     return true;
 }
 
@@ -2942,7 +2937,9 @@ bool MobileShell::isDrawerOpen(std::string const& key) const {
 void MobileShell::toggleDrawer(std::string const& key) {
     if (isDrawerOpen(key)) m_openDrawers.erase(key);
     else m_openDrawers.insert(key);
-    rebuildContent(false, true);
+    // The drawer grows out of the row it belongs to: a short, soft scale keeps the
+    // eye on it instead of the page snapping to a new height.
+    rebuildContent(true, true);
 }
 
 void MobileShell::addToggle(Card* card, char const* label, char const* key, char const* desc,
@@ -3085,10 +3082,24 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
 
     if (animate) {
         col->stopAllActions();
-        float dy = (m_tabDir >= 0) ? -10.0f : 10.0f;
-        col->setPositionY(pageH - kPadTop + dy);
-        col->runAction(cocos2d::CCEaseOut::create(
-            cocos2d::CCMoveTo::create(0.22f * animMult(), {cw * 0.5f, pageH - kPadTop}), 2.2f));
+        float m = animMult();
+        if (keepScroll) {
+            // Drawer open/close: expand from the top edge without moving the rows the
+            // user is currently looking at.
+            col->setScaleY(0.985f);
+            col->runAction(cocos2d::CCEaseSineOut::create(
+                cocos2d::CCScaleTo::create(0.18f * m, 1.0f)));
+        } else {
+            // Tab change: a 10 unit slide with a soft sine ease. The old quadratic
+            // ease-out front-loaded almost all of the motion and read as a snap.
+            float dy = (m_tabDir >= 0) ? -10.0f : 10.0f;
+            col->setPositionY(pageH - kPadTop + dy);
+            col->runAction(cocos2d::CCSpawn::create(
+                cocos2d::CCEaseSineOut::create(cocos2d::CCMoveTo::create(
+                    0.24f * m, {cw * 0.5f, pageH - kPadTop})),
+                cocos2d::CCEaseSineOut::create(cocos2d::CCScaleTo::create(0.24f * m, 1.0f)),
+                nullptr));
+        }
     }
 }
 
@@ -4118,8 +4129,9 @@ void MobileShell::openSheet(int kind) {
     if (reopening) {
         sheet->setPosition({panelX, panelY});
     } else {
-        // Spring slide-in animation
-        sheet->runAction(cocos2d::CCEaseBackOut::create(
+        // Clean slide-in: a full-height panel with a back-out overshoot wobbles the
+        // whole menu, so panels use a sine ease and only the small controls spring.
+        sheet->runAction(cocos2d::CCEaseSineOut::create(
             cocos2d::CCMoveTo::create(0.24f * animMult(), {panelX, panelY})));
     }
 
@@ -4767,6 +4779,7 @@ void MobileShell::closeNow() {
     closeSheet();
     Config::get().flushSave(true);
     MobileUI::get().setFloatingButtonHidden(false);
+    restoreMenuFramePacing();
     if (s_shell == this) s_shell = nullptr;
     disableSubtree(this);
     this->setVisible(false);
@@ -4787,6 +4800,7 @@ void MobileShell::onClose(CCObject* sender) {
     disableSubtree(this);
     Config::get().flushSave(true);
     MobileUI::get().setFloatingButtonHidden(false);
+    restoreMenuFramePacing();
     if (s_shell == this) s_shell = nullptr;
     Popup::onClose(sender);
 }
@@ -4795,9 +4809,152 @@ void MobileShell::onExit() {
     // Last resort: a scene change or a destroyed popup must still hand the floating
     // ball back, even when onClose()/closeNow() were skipped or interleaved.
     MobileUI::get().setFloatingButtonHidden(false);
+    restoreMenuFramePacing();
     if (s_shell == this) s_shell = nullptr;
     Popup::onExit();
 }
+
+// ============================================================================
+// Aurora primitives shared with the option popups (MobileUI.cpp). They read the
+// same live config as the shell, so the popups inherit the accent, corner radius
+// and animation speed the user picked instead of a second, fixed palette.
+// ============================================================================
+namespace aurora {
+
+cocos2d::ccColor3B accent() { return accentCol(); }
+cocos2d::ccColor3B text() { return kText; }
+cocos2d::ccColor3B textDim() { return kTextDim; }
+cocos2d::ccColor3B textMuted() { return kTextMuted; }
+cocos2d::ccColor3B border() { return kBorder; }
+cocos2d::ccColor3B borderStrong() { return kBorderHi; }
+cocos2d::ccColor3B borderSubtle() { return kBorderSub; }
+cocos2d::ccColor3B bg() { return kBg; }
+cocos2d::ccColor3B bgElevated() { return kBgElevated; }
+cocos2d::ccColor3B card() { return kBgCard; }
+cocos2d::ccColor3B drawer() { return kBgDrawer; }
+cocos2d::ccColor3B sheet() { return kBgSheet; }
+cocos2d::ccColor3B success() { return kSuccess; }
+cocos2d::ccColor3B danger() { return kDanger; }
+cocos2d::ccColor3B warning() { return kWarning; }
+
+cocos2d::ccColor3B blend(cocos2d::ccColor3B a, cocos2d::ccColor3B b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return {
+        static_cast<GLubyte>(a.r + (b.r - a.r) * t),
+        static_cast<GLubyte>(a.g + (b.g - a.g) * t),
+        static_cast<GLubyte>(a.b + (b.b - a.b) * t)
+    };
+}
+
+float cornerRadius() {
+    return static_cast<float>(std::clamp(Config::get().getInt("home.theme.corner_radius", 12), 4, 20));
+}
+
+float cornerRadiusSm() {
+    return std::max(5.0f, std::round(cornerRadius() * 0.68f));
+}
+
+float animMult() {
+    int ms = std::clamp(Config::get().getInt("home.anim_speed", 250), 100, 1200);
+    return static_cast<float>(ms) / 250.0f;
+}
+
+float designScale() { return currentDesignScale(); }
+
+static FontId fontIdForWeight(int weight) {
+    switch (weight) {
+        case 1: return FMed;
+        case 2: return FSemi;
+        case 3: return FBold;
+        case 4: return FMono;
+        case 5: return FMonoBold;
+        default: return FReg;
+    }
+}
+
+CCLabelBMFont* label(std::string const& text, int weight, float px,
+                     cocos2d::ccColor3B col, float maxWidth) {
+    return lbl(text, fontIdForWeight(weight), px, col, maxWidth);
+}
+
+CCLabelBMFont* labelWrapped(std::string const& text, int weight, float px,
+                            cocos2d::ccColor3B col, float width) {
+    initFonts();
+    FontId f = fontIdForWeight(weight);
+    int idx = static_cast<int>(f);
+    CCLabelBMFont* out = nullptr;
+    if (!g_fontFallback[idx]) {
+        out = CCLabelBMFont::create(text.c_str(), g_fontPath[idx].c_str(), width, kCCTextAlignmentLeft);
+    }
+    if (!out) {
+        out = CCLabelBMFont::create(text.c_str(), (f >= FMono) ? "chatFont.fnt" : "bigFont.fnt",
+                                    width, kCCTextAlignmentLeft);
+    }
+    if (!out) return nullptr;
+    out->setScale(fontScaleFor(f, px));
+    out->setColor(col);
+    return out;
+}
+
+cocos2d::CCNode* box(float w, float h, float radius, cocos2d::ccColor3B fill,
+                     GLubyte fillAlpha, cocos2d::ccColor3B borderCol,
+                     GLubyte borderAlpha, float borderW) {
+    return roundBox(w, h, radius, fill, fillAlpha, borderCol, borderAlpha, borderW);
+}
+
+cocos2d::CCDrawNode* circle(float diameter, cocos2d::ccColor3B col, GLubyte alpha) {
+    return disc(diameter, col, alpha);
+}
+
+Switch* Switch::create() {
+    auto* ret = new Switch();
+    if (ret && ret->initSwitch()) {
+        ret->autorelease();
+        return ret;
+    }
+    CC_SAFE_DELETE(ret);
+    return nullptr;
+}
+
+bool Switch::initSwitch() {
+    if (!cocos2d::CCNode::init()) return false;
+    this->setAnchorPoint({0.0f, 0.0f});
+    this->setContentSize({kSwW, kSwH});
+    m_knob = disc(19.0f, {255, 255, 255});
+    if (m_knob) this->addChild(m_knob, 2);
+    setOn(false, false);
+    return true;
+}
+
+void Switch::setOn(bool on, bool animated) {
+    m_on = on;
+    if (!m_knob) return;
+    if (m_track) {
+        m_track->removeFromParent();
+        m_track = nullptr;
+    }
+    auto acc = accentCol();
+    if (on) {
+        m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, blend(kBgCard, acc, 0.80f), 255, acc, 255, 1.0f);
+    } else {
+        m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, kTrackOff, 255, {255, 255, 255}, 18, 1.0f);
+    }
+    if (m_track) {
+        m_track->setPosition({0.0f, 0.0f});
+        this->addChild(m_track, 1);
+    }
+    // Prototype: 19px knob, 2px inset, 19px travel (left 2 -> left 21 of 44)
+    cocos2d::CCPoint target{on ? 21.0f : 2.0f, 3.0f};
+    m_knob->stopAllActions();
+    if (animated) {
+        m_knob->runAction(cocos2d::CCEaseBackOut::create(
+            cocos2d::CCMoveTo::create(0.24f * animMult(), target)));
+    } else {
+        m_knob->setPosition(target);
+    }
+}
+
+} // namespace aurora
 
 // ============================================================================
 // Public Lifecycle API

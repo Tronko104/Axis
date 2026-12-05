@@ -19,6 +19,72 @@
 
 namespace axis::ui {
 
+// ============================================================================
+// Aurora primitives — the same tokens, typography and rounded surfaces the shell
+// draws with, exposed so the per-hack option popups (MobileUI.cpp) are the same
+// menu instead of a second, QOL-coloured one. Everything here reads the live
+// config (accent, corner radius, animation speed), so a theme change reaches the
+// popups too. Sizes are design pixels, exactly like the shell's.
+// ============================================================================
+namespace aurora {
+
+cocos2d::ccColor3B accent();
+cocos2d::ccColor3B text();
+cocos2d::ccColor3B textDim();
+cocos2d::ccColor3B textMuted();
+cocos2d::ccColor3B border();
+cocos2d::ccColor3B borderStrong();
+cocos2d::ccColor3B borderSubtle();
+cocos2d::ccColor3B bg();
+cocos2d::ccColor3B bgElevated();
+cocos2d::ccColor3B card();
+cocos2d::ccColor3B drawer();
+cocos2d::ccColor3B sheet();
+cocos2d::ccColor3B success();
+cocos2d::ccColor3B danger();
+cocos2d::ccColor3B warning();
+
+cocos2d::ccColor3B blend(cocos2d::ccColor3B a, cocos2d::ccColor3B b, float t);
+
+float cornerRadius();
+float cornerRadiusSm();
+float animMult();
+float designScale();
+
+// Inter / JetBrains Mono label. weight: 0 Regular, 1 Medium, 2 SemiBold, 3 Bold,
+// 4 Mono Medium, 5 Mono Bold. maxWidth shrinks the label to fit (0 = no limit).
+cocos2d::CCLabelBMFont* label(std::string const& text, int weight, float px,
+                              cocos2d::ccColor3B col, float maxWidth = 0.0f);
+
+// Same typography, word-wrapped to `width` (used by the description panels).
+cocos2d::CCLabelBMFont* labelWrapped(std::string const& text, int weight, float px,
+                                     cocos2d::ccColor3B col, float width);
+
+// Rounded surface with a crisp 1-unit border drawn as its own polygon.
+cocos2d::CCNode* box(float w, float h, float radius,
+                     cocos2d::ccColor3B fill, GLubyte fillAlpha = 255,
+                     cocos2d::ccColor3B borderCol = {0, 0, 0}, GLubyte borderAlpha = 0,
+                     float borderW = 1.0f);
+cocos2d::CCDrawNode* circle(float diameter, cocos2d::ccColor3B col, GLubyte alpha = 255);
+
+// The shell's 44 x 25 tactile switch, reused by the option popups so they do not
+// fall back to the stock GD toggler artwork.
+class Switch : public cocos2d::CCNode {
+public:
+    static Switch* create();
+    void setOn(bool on, bool animated);
+    bool isOn() const { return m_on; }
+
+protected:
+    cocos2d::CCNode* m_track = nullptr;
+    cocos2d::CCDrawNode* m_knob = nullptr;
+    bool m_on = false;
+    bool initSwitch();
+};
+
+} // namespace aurora
+
+
 // Opens the rich per-hack options popup owned by MobileUI.cpp (no-op when the
 // key has no dedicated options panel).
 void openHackOptionsPopup(std::string const& key, std::string const& title);

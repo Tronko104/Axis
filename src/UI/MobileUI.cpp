@@ -68,39 +68,106 @@ static cocos2d::ccColor4B to4B(std::array<float, 4> const& c) {
     };
 }
 
+// The option popups used the old QOL-derived palette: Catppuccin #1e1e2e panels,
+// the QOL violet accent and a purple fallback. They now read the same Aurora tokens
+// as the shell, so opening a hack's settings looks like part of the same menu.
 static cocos2d::ccColor3B getAccentColor() {
-    return to3B(Config::get().getColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f}));
+    return aurora::accent();
 }
 
 static cocos2d::ccColor3B getPanelBgColor() {
-    return to3B(Config::get().getColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f}));
+    return aurora::bg();
 }
 
 static cocos2d::ccColor3B getSubPanelBgColor() {
-    auto bg = Config::get().getColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
-    return {
-        static_cast<GLubyte>(std::clamp(bg[0] * 0.72f, 0.04f, 1.0f) * 255.0f),
-        static_cast<GLubyte>(std::clamp(bg[1] * 0.72f, 0.04f, 1.0f) * 255.0f),
-        static_cast<GLubyte>(std::clamp(bg[2] * 0.72f, 0.04f, 1.0f) * 255.0f)
-    };
+    return aurora::drawer();
 }
 
 static cocos2d::ccColor3B getCardBgColor(bool active) {
-    if (active) {
-        auto acc = Config::get().getColor("home.theme.accent", {0.796f, 0.651f, 0.969f, 1.0f});
-        auto bg = Config::get().getColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
-        return {
-            static_cast<GLubyte>(std::clamp(bg[0] * 0.72f + acc[0] * 0.28f, 0.0f, 1.0f) * 255.0f),
-            static_cast<GLubyte>(std::clamp(bg[1] * 0.72f + acc[1] * 0.28f, 0.0f, 1.0f) * 255.0f),
-            static_cast<GLubyte>(std::clamp(bg[2] * 0.72f + acc[2] * 0.28f, 0.0f, 1.0f) * 255.0f)
-        };
+    if (active) return aurora::blend(aurora::card(), aurora::accent(), 0.14f);
+    return aurora::drawer();
+}
+
+// ----------------------------------------------------------------------------
+// Aurora popup kit: the shell's rounded, ink-black, Inter-typeset surfaces, so the
+// per-hack options popups stop looking like a second (QOL) mod.
+// ----------------------------------------------------------------------------
+static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSize,
+                                         cocos2d::ccColor3B color);
+
+static void auroraPopupChrome(cocos2d::CCNode* mainLayer, cocos2d::CCSize size,
+                              std::string const& title, bool danger,
+                              std::function<void()> onClose) {
+    if (!mainLayer) return;
+    auto acc = danger ? aurora::danger() : aurora::accent();
+    if (auto* panel = aurora::box(size.width, size.height, 15.0f, aurora::bg(), 252,
+                                  aurora::borderStrong(), 255, 1.0f)) {
+        mainLayer->addChildAtPosition(panel, Anchor::Center);
     }
-    auto bg = Config::get().getColor("home.theme.background", {0.118f, 0.118f, 0.180f, 1.0f});
-    return {
-        static_cast<GLubyte>(std::clamp(bg[0] + 0.045f, 0.0f, 1.0f) * 255.0f),
-        static_cast<GLubyte>(std::clamp(bg[1] + 0.045f, 0.0f, 1.0f) * 255.0f),
-        static_cast<GLubyte>(std::clamp(bg[2] + 0.060f, 0.0f, 1.0f) * 255.0f)
-    };
+    if (auto* titleLbl = aurora::label(title, 3, 14.5f, aurora::text(), size.width - 78.0f)) {
+        titleLbl->setAnchorPoint({0.0f, 0.5f});
+        mainLayer->addChildAtPosition(titleLbl, Anchor::TopLeft, {18.0f, -21.0f});
+    }
+    if (onClose) {
+        auto* menu = CCMenu::create();
+        menu->setContentSize({30.0f, 30.0f});
+        auto* chip = aurora::box(30.0f, 30.0f, 10.0f, aurora::card(), 255,
+                                 aurora::border(), 255, 1.0f);
+        if (chip) {
+            if (auto* x = makeIconSprite("axis_ic_x.png"_spr, 13.0f, aurora::textDim())) {
+                x->setPosition({15.0f, 15.0f});
+                chip->addChild(x, 2);
+            }
+            auto* item = CCMenuItemExt::createSpriteExtra(chip, [onClose](CCObject*) { onClose(); });
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.0f, 0.0f});
+            item->setPosition({0.0f, 0.0f});
+            menu->addChild(item);
+        }
+        mainLayer->addChildAtPosition(menu, Anchor::TopRight, {-18.0f, -18.0f});
+    }
+}
+
+// One rounded option row. Two surfaces (accent "on" and neutral "off") are built
+// and switched by visibility: a CCDrawNode bakes its vertex colours, so recolouring
+// one on a toggle change is not possible without rebuilding it.
+static cocos2d::CCNode* auroraRowSurface(float w, float h, bool active) {
+    auto acc = aurora::accent();
+    if (active) {
+        return aurora::box(w, h, aurora::cornerRadiusSm(),
+                           aurora::blend(aurora::card(), acc, 0.14f), 255,
+                           aurora::blend(aurora::card(), acc, 0.46f), 255, 1.0f);
+    }
+    return aurora::box(w, h, aurora::cornerRadiusSm(), aurora::drawer(), 240,
+                       aurora::border(), 235, 1.0f);
+}
+
+static constexpr int kRowOnTag = 9101;
+static constexpr int kRowOffTag = 9102;
+
+static void addRowBackgrounds(cocos2d::CCNode* host, float w, float h, bool active) {
+    if (!host) return;
+    auto size = host->getContentSize();
+    cocos2d::CCPoint at{std::max(0.0f, (size.width - w) * 0.5f),
+                         std::max(0.0f, (size.height - h) * 0.5f)};
+    if (auto* on = auroraRowSurface(w, h, true)) {
+        on->setPosition(at);
+        on->setVisible(active);
+        on->setTag(kRowOnTag);
+        host->addChild(on, 0);
+    }
+    if (auto* off = auroraRowSurface(w, h, false)) {
+        off->setPosition(at);
+        off->setVisible(!active);
+        off->setTag(kRowOffTag);
+        host->addChild(off, 0);
+    }
+}
+
+static void setRowActive(cocos2d::CCNode* host, bool active) {
+    if (!host) return;
+    if (auto* on = host->getChildByTag(kRowOnTag)) on->setVisible(active);
+    if (auto* off = host->getChildByTag(kRowOffTag)) off->setVisible(!active);
 }
 
 static std::string toLowerAscii(std::string_view sv) {
@@ -424,94 +491,38 @@ protected:
     bool initInfo(std::string const& title, std::string const& description) {
         if (!Popup::init(320.0f, 166.0f)) return false;
         m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
 
         auto acc = getAccentColor();
-        auto* border = NineSlice::create("square02b_001.png");
-        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
-        border->setColor(acc);
-        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+        auroraPopupChrome(m_mainLayer, m_size, title, false,
+                          [this]() { safeClosePopupDeferred(this); });
 
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize(m_size);
-        bg->setColor(getPanelBgColor());
-        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
-
-        if (auto* ic = makeIconSprite("axis_ic_info.png"_spr, 14.0f, acc)) {
-            m_mainLayer->addChildAtPosition(ic, Anchor::TopLeft, {18.0f, -18.0f});
-        }
-
-        auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
-        titleLbl->setAnchorPoint({0.0f, 0.5f});
-        titleLbl->limitLabelWidth(240.0f, 0.44f, 0.2f);
-        titleLbl->setColor(acc);
-        m_mainLayer->addChildAtPosition(titleLbl, Anchor::TopLeft, {32.0f, -18.0f});
-
-        if (m_closeBtn) {
-            m_closeBtn->setPosition({m_size.width - 16.0f, m_size.height - 16.0f});
-            m_closeBtn->setScale(0.65f);
-        }
-
-        auto* boxBg = NineSlice::create("square02b_001.png");
-        boxBg->setContentSize({292.0f, 84.0f});
-        boxBg->setColor(getSubPanelBgColor());
-        m_mainLayer->addChildAtPosition(boxBg, Anchor::Center, {0.0f, 4.0f});
-
-        auto* descLbl = CCLabelBMFont::create(description.c_str(), "chatFont.fnt", 300.0f, kCCTextAlignmentCenter);
-        if (descLbl) {
-            descLbl->setWidth(300.0f);
-            auto sz = descLbl->getContentSize();
-            float realW = sz.width;
-            float realH = sz.height;
-            float centerOffX = 0.0f;
-            if (auto* children = descLbl->getChildren(); children && children->count() > 0) {
-                float minX = 1e9f, maxX = -1e9f;
-                float minY = 1e9f, maxY = -1e9f;
-                for (unsigned int i = 0; i < children->count(); ++i) {
-                    if (auto* ch = static_cast<CCNode*>(children->objectAtIndex(i))) {
-                        auto bb = ch->boundingBox();
-                        minX = std::min(minX, bb.getMinX());
-                        maxX = std::max(maxX, bb.getMaxX());
-                        minY = std::min(minY, bb.getMinY());
-                        maxY = std::max(maxY, bb.getMaxY());
-                    }
-                }
-                if (maxX > minX) {
-                    realW = std::max(realW, maxX - minX);
-                    centerOffX = ((minX + maxX) * 0.5f) - (sz.width * 0.5f);
-                }
-                if (maxY > minY) {
-                    realH = std::max(realH, maxY - minY);
-                }
+        if (auto* boxBg = aurora::box(292.0f, 86.0f, 12.0f, aurora::drawer(), 245,
+                                      aurora::borderSubtle(), 225, 1.0f)) {
+            m_mainLayer->addChildAtPosition(boxBg, Anchor::Center, {0.0f, 2.0f});
+            if (auto* descLbl = aurora::labelWrapped(description, 0, 10.8f, aurora::text(), 264.0f)) {
+                descLbl->setAnchorPoint({0.5f, 0.5f});
+                descLbl->setPosition({146.0f, 43.0f});
+                boxBg->addChild(descLbl, 2);
             }
-            float sc = 0.62f;
-            constexpr float kMaxW = 248.0f;
-            constexpr float kMaxH = 72.0f;
-            if (realW > 1.0f && realW * sc > kMaxW) {
-                sc = std::min(sc, kMaxW / realW);
-            }
-            if (realH > 1.0f && realH * sc > kMaxH) {
-                sc = std::min(sc, kMaxH / realH);
-            }
-            sc = std::max(0.24f, sc);
-            descLbl->setScale(sc);
-            descLbl->setColor({236, 238, 248});
-            boxBg->addChildAtPosition(descLbl, Anchor::Center, {-centerOffX * sc, 0.0f});
         }
 
         auto* okMenu = CCMenu::create();
         okMenu->setContentSize({120.0f, 28.0f});
-        auto* okSpr = NineSlice::create("square02b_001.png");
-        okSpr->setContentSize({96.0f, 24.0f});
-        okSpr->setColor(acc);
-        auto* okLbl = CCLabelBMFont::create("OK", "bigFont.fnt");
-        okLbl->setScale(0.40f);
-        okLbl->setColor({20, 20, 34});
-        okSpr->addChildAtPosition(okLbl, Anchor::Center);
-        geode::WeakRef<AxisInfoPopup> self(this);
-        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self](auto) {
-            if (auto p = self.lock()) safeClosePopupDeferred(p.data());
-        });
-        okMenu->addChildAtPosition(okBtn, Anchor::Center);
+        if (auto* okSpr = aurora::box(100.0f, 27.0f, 13.5f,
+                                      aurora::blend(aurora::card(), acc, 0.28f), 255,
+                                      aurora::blend(aurora::card(), acc, 0.62f), 255, 1.0f)) {
+            if (auto* okLbl = aurora::label("OK", 2, 12.0f, acc)) {
+                okLbl->setAnchorPoint({0.5f, 0.5f});
+                okLbl->setPosition({50.0f, 13.5f});
+                okSpr->addChild(okLbl, 2);
+            }
+            geode::WeakRef<AxisInfoPopup> self(this);
+            auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self](auto) {
+                if (auto p = self.lock()) safeClosePopupDeferred(p.data());
+            });
+            okMenu->addChildAtPosition(okBtn, Anchor::Center);
+        }
         m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 18.0f});
 
         return true;
@@ -559,32 +570,15 @@ protected:
     ) {
         if (!Popup::init(280.0f, 144.0f)) return false;
         m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        auto* border = NineSlice::create("square02b_001.png");
-        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
-        border->setColor({195, 58, 82});
-        m_mainLayer->addChildAtPosition(border, Anchor::Center);
+        auroraPopupChrome(m_mainLayer, m_size, title, true,
+                          [this]() { safeClosePopupDeferred(this); });
 
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize(m_size);
-        bg->setColor(getPanelBgColor());
-        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
-
-        auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
-        titleLbl->limitLabelWidth(220.0f, 0.46f, 0.22f);
-        titleLbl->setColor({245, 115, 138});
-        m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -18.0f});
-
-        if (m_closeBtn) {
-            m_closeBtn->setPosition({m_size.width - 16.0f, m_size.height - 16.0f});
-            m_closeBtn->setScale(0.65f);
-        }
-
-        auto* msgLbl = CCLabelBMFont::create(message.c_str(), "chatFont.fnt", 320.0f, kCCTextAlignmentCenter);
-        if (msgLbl) {
-            msgLbl->setScale(0.75f);
-            msgLbl->setColor({236, 238, 248});
-            m_mainLayer->addChildAtPosition(msgLbl, Anchor::Center, {0.0f, 4.0f});
+        if (auto* msgLbl = aurora::labelWrapped(message, 0, 10.8f, aurora::text(), 236.0f)) {
+            msgLbl->setAnchorPoint({0.5f, 0.5f});
+            msgLbl->setPosition({m_size.width * 0.5f, m_size.height * 0.5f});
+            m_mainLayer->addChild(msgLbl, 2);
         }
 
         auto* btnMenu = CCMenu::create();
@@ -592,25 +586,30 @@ protected:
         m_mainLayer->addChildAtPosition(btnMenu, Anchor::Bottom, {0.0f, 20.0f});
 
         geode::WeakRef<AxisConfirmPopup> self(this);
-        auto* cancelSpr = NineSlice::create("square02b_001.png");
-        cancelSpr->setContentSize({96.0f, 25.0f});
-        cancelSpr->setColor(getCardBgColor(false));
-        auto* cancelLbl = CCLabelBMFont::create("Cancel", "bigFont.fnt");
-        cancelLbl->setScale(0.37f);
-        cancelLbl->setColor({235, 238, 250});
-        cancelSpr->addChildAtPosition(cancelLbl, Anchor::Center);
+        auto* cancelSpr = aurora::box(96.0f, 27.0f, 13.5f, aurora::card(), 255,
+                                      aurora::border(), 255, 1.0f);
+        if (cancelSpr) {
+            if (auto* cancelLbl = aurora::label("Cancel", 2, 11.8f, aurora::text())) {
+                cancelLbl->setAnchorPoint({0.5f, 0.5f});
+                cancelLbl->setPosition({48.0f, 13.5f});
+                cancelSpr->addChild(cancelLbl, 2);
+            }
+        }
         auto* cancelBtn = CCMenuItemExt::createSpriteExtra(cancelSpr, [self](auto) {
             if (auto p = self.lock()) safeClosePopupDeferred(p.data());
         });
         btnMenu->addChildAtPosition(cancelBtn, Anchor::Left, {52.0f, 0.0f});
 
-        auto* okSpr = NineSlice::create("square02b_001.png");
-        okSpr->setContentSize({96.0f, 25.0f});
-        okSpr->setColor({185, 52, 76});
-        auto* okLbl = CCLabelBMFont::create(confirmText.c_str(), "bigFont.fnt");
-        okLbl->setScale(0.37f);
-        okLbl->setColor({255, 255, 255});
-        okSpr->addChildAtPosition(okLbl, Anchor::Center);
+        auto* okSpr = aurora::box(96.0f, 27.0f, 13.5f,
+                                  aurora::blend(aurora::card(), aurora::danger(), 0.26f), 255,
+                                  aurora::blend(aurora::card(), aurora::danger(), 0.58f), 255, 1.0f);
+        if (okSpr) {
+            if (auto* okLbl = aurora::label(confirmText, 2, 11.8f, cocos2d::ccColor3B{255, 255, 255})) {
+                okLbl->setAnchorPoint({0.5f, 0.5f});
+                okLbl->setPosition({48.0f, 13.5f});
+                okSpr->addChild(okLbl, 2);
+            }
+        }
         auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self, onConfirm](auto) {
             auto p = self.lock();
             if (!p || p->isClosing()) return;
@@ -704,21 +703,10 @@ protected:
         m_onApply = std::move(onApply);
 
         m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        auto* border = NineSlice::create("square02b_001.png");
-        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
-        border->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(border, Anchor::Center);
-
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize(m_size);
-        bg->setColor(getPanelBgColor());
-        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
-
-        auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
-        titleLbl->limitLabelWidth(180.0f, 0.45f, 0.2f);
-        titleLbl->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -18.0f});
+        auroraPopupChrome(m_mainLayer, m_size, title, false,
+                          [this]() { safeClosePopupDeferred(this); });
 
         m_input = TextInput::create(160.0f, "Value");
         m_input->setCommonFilter(isInt ? CommonFilter::Int : CommonFilter::Float);
@@ -730,25 +718,22 @@ protected:
 
         auto* okMenu = CCMenu::create();
         okMenu->setContentSize({180.0f, 30.0f});
-        auto* okSpr = NineSlice::create("square02b_001.png");
-        okSpr->setContentSize({96.0f, 26.0f});
-        okSpr->setColor(getAccentColor());
-        auto* okLbl = CCLabelBMFont::create("Apply", "bigFont.fnt");
-        okLbl->setScale(0.45f);
-        okLbl->setColor({20, 20, 34});
-        okSpr->addChildAtPosition(okLbl, Anchor::Center);
-
-        geode::WeakRef<AxisValueEditPopup> self(this);
-        auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self](auto) {
-            if (auto p = self.lock()) p->applyAndClose();
-        });
-        okMenu->addChildAtPosition(okBtn, Anchor::Center);
-        m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 20.0f});
-
-        if (m_closeBtn) {
-            m_closeBtn->setPosition({m_size.width - 16.0f, m_size.height - 16.0f});
-            m_closeBtn->setScale(0.65f);
+        auto acc = getAccentColor();
+        if (auto* okSpr = aurora::box(100.0f, 28.0f, 14.0f,
+                                      aurora::blend(aurora::card(), acc, 0.28f), 255,
+                                      aurora::blend(aurora::card(), acc, 0.62f), 255, 1.0f)) {
+            if (auto* okLbl = aurora::label("Apply", 2, 12.0f, acc)) {
+                okLbl->setAnchorPoint({0.5f, 0.5f});
+                okLbl->setPosition({50.0f, 14.0f});
+                okSpr->addChild(okLbl, 2);
+            }
+            geode::WeakRef<AxisValueEditPopup> self(this);
+            auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self](auto) {
+                if (auto p = self.lock()) p->applyAndClose();
+            });
+            okMenu->addChildAtPosition(okBtn, Anchor::Center);
         }
+        m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 20.0f});
         return true;
     }
 
@@ -835,21 +820,11 @@ protected:
         if (!Popup::init(260.0f, 132.0f)) return false;
         m_onApply = std::move(onApply);
         m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        auto* border = NineSlice::create("square02b_001.png");
-        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
-        border->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(border, Anchor::Center);
-
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize(m_size);
-        bg->setColor(getPanelBgColor());
-        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
-
-        auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
-        titleLbl->limitLabelWidth(200.0f, 0.45f, 0.2f);
-        titleLbl->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -18.0f});
+        auto acc = getAccentColor();
+        auroraPopupChrome(m_mainLayer, m_size, title, false,
+                          [this]() { safeClosePopupDeferred(this); });
 
         m_input = TextInput::create(205.0f, placeholder);
         m_input->setString(initialText);
@@ -857,16 +832,20 @@ protected:
 
         auto* okMenu = CCMenu::create();
         okMenu->setContentSize({180.0f, 30.0f});
-        auto* okSpr = NineSlice::create("square02b_001.png");
-        okSpr->setContentSize({104.0f, 26.0f});
-        okSpr->setColor(getAccentColor());
-        if (auto* ic = makeIconSprite("axis_ic_save.png"_spr, 12.0f, {20, 20, 34})) {
-            okSpr->addChildAtPosition(ic, Anchor::Left, {14.0f, 0.0f});
+        auto* okSpr = aurora::box(108.0f, 28.0f, 14.0f,
+                                  aurora::blend(aurora::card(), acc, 0.28f), 255,
+                                  aurora::blend(aurora::card(), acc, 0.62f), 255, 1.0f);
+        if (okSpr && (true)) {
+            if (auto* ic = makeIconSprite("axis_ic_save.png"_spr, 12.0f, acc)) {
+                ic->setPosition({22.0f, 14.0f});
+                okSpr->addChild(ic, 2);
+            }
+            if (auto* okLbl = aurora::label("Apply", 2, 12.0f, acc)) {
+                okLbl->setAnchorPoint({0.5f, 0.5f});
+                okLbl->setPosition({57.0f, 14.0f});
+                okSpr->addChild(okLbl, 2);
+            }
         }
-        auto* okLbl = CCLabelBMFont::create("Apply", "bigFont.fnt");
-        okLbl->setScale(0.43f);
-        okLbl->setColor({20, 20, 34});
-        okSpr->addChildAtPosition(okLbl, Anchor::Center, {7.0f, 0.0f});
 
         geode::WeakRef<AxisTextEditPopup> self(this);
         auto* okBtn = CCMenuItemExt::createSpriteExtra(okSpr, [self](auto) {
@@ -944,26 +923,10 @@ protected:
     ) {
         if (!Popup::init(212.0f, 174.0f)) return false;
         m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        auto* border = NineSlice::create("square02b_001.png");
-        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
-        border->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(border, Anchor::Center);
-
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize(m_size);
-        bg->setColor(getPanelBgColor());
-        m_mainLayer->addChildAtPosition(bg, Anchor::Center);
-
-        auto* titleLbl = CCLabelBMFont::create(fmt::format("{} Position", labelTitle).c_str(), "bigFont.fnt");
-        titleLbl->limitLabelWidth(164.0f, 0.42f, 0.2f);
-        titleLbl->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -16.0f});
-
-        if (m_closeBtn) {
-            m_closeBtn->setPosition({m_size.width - 15.0f, m_size.height - 15.0f});
-            m_closeBtn->setScale(0.65f);
-        }
+        auroraPopupChrome(m_mainLayer, m_size, fmt::format("{} Position", labelTitle), false,
+                          [this]() { safeClosePopupDeferred(this); });
 
         static constexpr std::array<char const*, 9> kFullNames = {
             "Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right",
@@ -1072,9 +1035,9 @@ protected:
     float m_min = 0.0f;
     float m_max = 1.0f;
     float m_t = 0.0f;
-    NineSlice* m_track = nullptr;
-    NineSlice* m_fill = nullptr;
-    CCSprite* m_thumb = nullptr;
+    cocos2d::CCNode* m_track = nullptr;
+    cocos2d::CCNode* m_fill = nullptr;
+    cocos2d::CCNode* m_thumb = nullptr;
     bool m_dragging = false;
     std::function<void(float)> m_onSlide;
     std::function<void(float)> m_onEnd;
@@ -1100,25 +1063,32 @@ protected:
         this->setTouchEnabled(true);
         this->setTouchPriority(-129);
 
-        m_track = NineSlice::create("square02b_001.png");
-        m_track->setContentSize({m_width - 12.0f, 5.0f});
-        m_track->setColor({28, 28, 42});
-        m_track->setPosition({m_width * 0.5f, 11.0f});
-        this->addChild(m_track, 1);
-
-        m_fill = NineSlice::create("square02b_001.png");
-        m_fill->setAnchorPoint({0.0f, 0.5f});
-        m_fill->setPosition({6.0f, 11.0f});
-        m_fill->setColor(getAccentColor());
-        this->addChild(m_fill, 2);
-
-        m_thumb = CCSprite::create("sliderthumb.png");
-        if (!m_thumb) {
-            m_thumb = CCSprite::createWithSpriteFrameName("GJ_button_01.png");
+        // Aurora slider: 6 unit capsule track, accent fill, 18 unit thumb with an
+        // accent ring. The GD thumb sprite and the square02b NineSlice track made the
+        // popup sliders look like a different mod from the shell's own sliders.
+        auto acc = getAccentColor();
+        m_track = aurora::box(m_width - 12.0f, 6.0f, 3.0f, aurora::borderSubtle(), 255);
+        if (m_track) {
+            m_track->setPosition({6.0f, 8.0f});
+            this->addChild(m_track, 1);
         }
+        m_fill = aurora::box(std::max(3.0f, m_width - 12.0f), 6.0f, 3.0f, acc, 255);
+        if (m_fill) {
+            m_fill->setAnchorPoint({0.0f, 0.0f});
+            m_fill->setPosition({6.0f, 8.0f});
+            this->addChild(m_fill, 2);
+        }
+        m_thumb = cocos2d::CCNode::create();
         if (m_thumb) {
-            m_thumb->setScale(0.62f);
-            m_thumb->setColor({245, 240, 255});
+            m_thumb->setAnchorPoint({0.5f, 0.5f});
+            m_thumb->setContentSize({18.0f, 18.0f});
+            if (auto* ring = aurora::circle(18.0f, acc)) {
+                m_thumb->addChild(ring, 0);
+            }
+            if (auto* core = aurora::circle(12.0f, {255, 255, 255})) {
+                core->setPosition({3.0f, 3.0f});
+                m_thumb->addChild(core, 1);
+            }
             this->addChild(m_thumb, 3);
         }
 
@@ -1130,8 +1100,9 @@ protected:
         float usable = std::max(1.0f, m_width - 12.0f);
         float x = 6.0f + usable * m_t;
         if (m_fill) {
-            m_fill->setContentSize({std::max(3.0f, usable * m_t), 5.0f});
-            m_fill->setColor(getAccentColor());
+            // Scaled, not resized: the surface is a baked polygon, so its geometry
+            // cannot be rebuilt every drag step.
+            m_fill->setScaleX(std::max(0.001f, m_t));
         }
         if (m_thumb) {
             m_thumb->setPosition({x, 11.0f});
@@ -1158,7 +1129,11 @@ protected:
             return false;
         }
         m_dragging = true;
-        if (m_thumb) m_thumb->setScale(0.74f);
+        if (m_thumb) {
+            m_thumb->stopAllActions();
+            m_thumb->runAction(cocos2d::CCEaseBackOut::create(
+                cocos2d::CCScaleTo::create(0.14f * aurora::animMult(), 1.18f)));
+        }
         updateFromTouch(touch);
         return true;
     }
@@ -1171,7 +1146,11 @@ protected:
     void ccTouchEnded(CCTouch* touch, CCEvent*) override {
         if (!m_dragging) return;
         m_dragging = false;
-        if (m_thumb) m_thumb->setScale(0.62f);
+        if (m_thumb) {
+            m_thumb->stopAllActions();
+            m_thumb->runAction(cocos2d::CCEaseBackOut::create(
+                cocos2d::CCScaleTo::create(0.18f * aurora::animMult(), 1.0f)));
+        }
         if (!this->isTouchEnabled()) return;
         updateFromTouch(touch);
         if (m_onEnd) m_onEnd(getRangedValue());
@@ -1211,15 +1190,16 @@ public:
         auto* row = CCNode::create();
         row->setContentSize({m_width, 19.0f});
 
-        auto* lbl = CCLabelBMFont::create(title.c_str(), "goldFont.fnt");
-        lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 12.0f, 0.44f, 0.2f);
-        lbl->setColor(getAccentColor());
-        row->addChildAtPosition(lbl, Anchor::Left, {4.0f, 0.0f});
+        if (auto* cap = aurora::label(title, 3, 10.5f, aurora::textMuted(), m_width - 12.0f)) {
+            cap->setAnchorPoint({0.0f, 0.5f});
+            row->addChildAtPosition(cap, Anchor::Left, {4.0f, 0.0f});
+        }
 
-        auto* line = CCLayerColor::create({203, 166, 247, 70}, m_width - 8.0f, 1.0f);
-        line->setPosition({4.0f, 1.0f});
-        row->addChild(line);
+        if (auto* line = CCLayerColor::create(
+                {aurora::border().r, aurora::border().g, aurora::border().b, 210}, m_width - 8.0f, 1.0f)) {
+            line->setPosition({4.0f, 1.0f});
+            row->addChild(line);
+        }
 
         m_parent->addChild(row);
     }
@@ -1228,15 +1208,14 @@ public:
         flushPendingGrid();
         auto* row = CCNode::create();
         row->setContentSize({m_width, 18.0f});
-        auto* lbl = CCLabelBMFont::create(text.c_str(), "chatFont.fnt");
-        lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 14.0f, 0.62f, 0.3f);
-        lbl->setColor({185, 190, 210});
-        row->addChildAtPosition(lbl, Anchor::Left, {6.0f, 0.0f});
+        if (auto* note = aurora::label(text, 0, 10.2f, aurora::textDim(), m_width - 16.0f)) {
+            note->setAnchorPoint({0.0f, 0.5f});
+            row->addChildAtPosition(note, Anchor::Left, {6.0f, 0.0f});
+        }
         m_parent->addChild(row);
     }
 
-    // 2-column grid item (QOLMod-style): whole row card + checkbox are tappable!
+    // 2-column grid item: the whole row card and the switch are tappable.
     void addToggle(
         std::string const& label,
         std::string const& key,
@@ -1257,43 +1236,49 @@ public:
     ) {
         flushPendingGrid();
         auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 30.0f});
+        menu->setContentSize({m_width, 32.0f});
 
         bool curVal = Config::get().getBool(toggleKey, false);
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 2.0f, 28.0f});
-        bg->setColor(getCardBgColor(curVal));
-        bg->setOpacity(curVal ? 215 : 170);
-        menu->addChildAtPosition(bg, Anchor::Center);
+        addRowBackgrounds(menu, m_width - 2.0f, 30.0f, curVal);
 
-        geode::WeakRef<NineSlice> weakBg(bg);
-        auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.70f, [toggleKey, weakBg, onChanged](CCMenuItemToggler* sender) {
-            bool newVal = !sender->isToggled();
+        auto* toggler = aurora::Switch::create();
+        if (toggler) {
+            toggler->setScale(0.80f);
+            toggler->setPosition({9.0f, 4.0f});
+            toggler->setOn(curVal, false);
+            menu->addChild(toggler, 3);
+        }
+        auto* swHit = cocos2d::CCNode::create();
+        swHit->setContentSize({kSwW * 0.80f + 10.0f, 32.0f});
+        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
+            bool newVal = !Config::get().getBool(toggleKey, false);
             Config::get().setBool(toggleKey, newVal);
             Config::get().markDirty();
-            if (auto b = weakBg.lock()) {
-                b->setColor(getCardBgColor(newVal));
-                b->setOpacity(newVal ? 215 : 170);
-            }
+            if (toggler) toggler->setOn(newVal, true);
+            setRowActive(menu, newVal);
             if (onChanged) onChanged();
         });
-        toggler->toggle(curVal);
-        menu->addChildAtPosition(toggler, Anchor::Left, {16.0f, 0.0f});
+        swBtn->m_scaleMultiplier = 1.0f;
+        menu->addChildAtPosition(swBtn, Anchor::Left, {26.0f, 0.0f});
 
-        auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 92.0f, 0.42f, 0.2f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {33.0f, 0.0f});
+        if (auto* nameLbl = aurora::label(label, 2, 11.8f, aurora::text(), m_width - 110.0f)) {
+            nameLbl->setAnchorPoint({0.0f, 0.5f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {55.0f, 0.0f});
+        }
 
-        // Wide invisible hit area over label so tapping the text also toggles!
+        // Wide invisible hit area over the label so tapping the text toggles too.
         auto* tapHit = CCNode::create();
-        tapHit->setContentSize({m_width - 84.0f, 28.0f});
-        geode::WeakRef<CCMenuItemToggler> weakTg(toggler);
-        auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapHit, [weakTg](auto) {
-            if (auto tg = weakTg.lock()) tg->activate();
+        tapHit->setContentSize({m_width - 110.0f, 30.0f});
+        auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
+            bool newVal = !Config::get().getBool(toggleKey, false);
+            Config::get().setBool(toggleKey, newVal);
+            Config::get().markDirty();
+            if (toggler) toggler->setOn(newVal, true);
+            setRowActive(menu, newVal);
+            if (onChanged) onChanged();
         });
         tapBtn->m_scaleMultiplier = 1.0f;
-        menu->addChildAtPosition(tapBtn, Anchor::Left, {(m_width - 84.0f) * 0.5f + 26.0f, 0.0f});
+        menu->addChildAtPosition(tapBtn, Anchor::Left, {(m_width - 110.0f) * 0.5f + 60.0f, 0.0f});
 
         if (auto* infoSpr = makeIconSprite("axis_ic_info.png"_spr, 11.0f, {175, 182, 212})) {
             infoSpr->setOpacity(195);
@@ -1336,16 +1321,12 @@ public:
         auto* menu = CCMenu::create();
         menu->setContentSize({m_width, 30.0f});
 
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 2.0f, 28.0f});
-        bg->setColor(getCardBgColor(false));
-        bg->setOpacity(175);
-        menu->addChildAtPosition(bg, Anchor::Center);
+        addRowBackgrounds(menu, m_width - 2.0f, 28.0f, false);
 
-        auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 60.0f, 0.42f, 0.2f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {10.0f, 0.0f});
+        if (auto* nameLbl = aurora::label(label, 1, 11.8f, aurora::text(), m_width - 60.0f)) {
+            nameLbl->setAnchorPoint({0.0f, 0.5f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {12.0f, 0.0f});
+        }
 
         auto* swatch = ColorChannelSprite::create();
         swatch->setScale(0.60f);
@@ -1383,30 +1364,27 @@ public:
         auto* container = CCNode::create();
         container->setContentSize({m_width, 40.0f});
 
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 2.0f, 38.0f});
-        bg->setColor(getCardBgColor(false));
-        bg->setOpacity(175);
-        container->addChildAtPosition(bg, Anchor::Center);
+        addRowBackgrounds(container, m_width - 2.0f, 38.0f, false);
 
-        auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 84.0f, 0.38f, 0.18f);
-        container->addChildAtPosition(lbl, Anchor::TopLeft, {8.0f, -10.0f});
+        if (auto* nameLbl = aurora::label(label, 1, 11.5f, aurora::textDim(), m_width - 84.0f)) {
+            nameLbl->setAnchorPoint({0.0f, 0.5f});
+            container->addChildAtPosition(nameLbl, Anchor::TopLeft, {10.0f, -11.0f});
+        }
 
         float initVal = std::clamp(Config::get().getFloat(key, minVal), minVal, maxVal);
         auto fmtVal = [decimals, suffix](float v) {
             return fmt::format("{:.{}f}{}", v, decimals, suffix);
         };
 
-        auto* valBadgeBg = NineSlice::create("square02b_001.png");
-        valBadgeBg->setContentSize({64.0f, 15.0f});
-        valBadgeBg->setColor(getAccentColor());
-        valBadgeBg->setOpacity(225);
-        auto* valLbl = CCLabelBMFont::create(fmtVal(initVal).c_str(), "bigFont.fnt");
-        valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
-        valLbl->setColor({20, 20, 34});
-        valBadgeBg->addChildAtPosition(valLbl, Anchor::Center);
+        auto* valBadgeBg = aurora::box(64.0f, 18.0f, 9.0f,
+            aurora::blend(aurora::card(), getAccentColor(), 0.22f), 255,
+            aurora::blend(aurora::card(), getAccentColor(), 0.50f), 255, 1.0f);
+        auto* valLbl = aurora::label(fmtVal(initVal), 5, 10.0f, getAccentColor(), 56.0f);
+        if (valBadgeBg && valLbl) {
+            valLbl->setAnchorPoint({0.5f, 0.5f});
+            valLbl->setPosition({32.0f, 9.0f});
+            valBadgeBg->addChild(valLbl, 2);
+        }
 
         geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
         AxisTouchSlider* slider = AxisTouchSlider::create(
@@ -1416,7 +1394,6 @@ public:
                 Config::get().syncFastCache();
                 if (auto l = weakLbl.lock()) {
                     l->setString(fmtVal(val).c_str());
-                    l->limitLabelWidth(58.0f, 0.31f, 0.16f);
                 }
                 if (onChanged) onChanged(val);
             },
@@ -1438,7 +1415,6 @@ public:
                     Config::get().markDirty();
                     if (auto l = weakLbl.lock()) {
                         l->setString(fmtVal(v).c_str());
-                        l->limitLabelWidth(58.0f, 0.31f, 0.16f);
                     }
                     if (auto s = weakSlider.lock()) s->setRangedValue(v);
                     if (onChanged) onChanged(v);
@@ -1463,30 +1439,27 @@ public:
         auto* container = CCNode::create();
         container->setContentSize({m_width, 40.0f});
 
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 2.0f, 38.0f});
-        bg->setColor(getCardBgColor(false));
-        bg->setOpacity(175);
-        container->addChildAtPosition(bg, Anchor::Center);
+        addRowBackgrounds(container, m_width - 2.0f, 38.0f, false);
 
-        auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 84.0f, 0.38f, 0.18f);
-        container->addChildAtPosition(lbl, Anchor::TopLeft, {8.0f, -10.0f});
+        if (auto* nameLbl = aurora::label(label, 1, 11.5f, aurora::textDim(), m_width - 84.0f)) {
+            nameLbl->setAnchorPoint({0.0f, 0.5f});
+            container->addChildAtPosition(nameLbl, Anchor::TopLeft, {10.0f, -11.0f});
+        }
 
         int initVal = std::clamp(Config::get().getInt(key, minVal), minVal, maxVal);
         auto fmtVal = [suffix](int v) {
             return fmt::format("{}{}", v, suffix);
         };
 
-        auto* valBadgeBg = NineSlice::create("square02b_001.png");
-        valBadgeBg->setContentSize({64.0f, 15.0f});
-        valBadgeBg->setColor(getAccentColor());
-        valBadgeBg->setOpacity(225);
-        auto* valLbl = CCLabelBMFont::create(fmtVal(initVal).c_str(), "bigFont.fnt");
-        valLbl->limitLabelWidth(58.0f, 0.31f, 0.16f);
-        valLbl->setColor({20, 20, 34});
-        valBadgeBg->addChildAtPosition(valLbl, Anchor::Center);
+        auto* valBadgeBg = aurora::box(64.0f, 18.0f, 9.0f,
+            aurora::blend(aurora::card(), getAccentColor(), 0.22f), 255,
+            aurora::blend(aurora::card(), getAccentColor(), 0.50f), 255, 1.0f);
+        auto* valLbl = aurora::label(fmtVal(initVal), 5, 10.0f, getAccentColor(), 56.0f);
+        if (valBadgeBg && valLbl) {
+            valLbl->setAnchorPoint({0.5f, 0.5f});
+            valLbl->setPosition({32.0f, 9.0f});
+            valBadgeBg->addChild(valLbl, 2);
+        }
 
         geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
         AxisTouchSlider* slider = AxisTouchSlider::create(
@@ -1497,7 +1470,6 @@ public:
                 Config::get().syncFastCache();
                 if (auto l = weakLbl.lock()) {
                     l->setString(fmtVal(iv).c_str());
-                    l->limitLabelWidth(58.0f, 0.31f, 0.16f);
                 }
                 if (onChanged) onChanged(iv);
             },
@@ -1522,7 +1494,6 @@ public:
                     Config::get().markDirty();
                     if (auto l = weakLbl.lock()) {
                         l->setString(fmtVal(iv).c_str());
-                        l->limitLabelWidth(58.0f, 0.31f, 0.16f);
                     }
                     if (auto s = weakSlider.lock()) s->setRangedValue(static_cast<float>(iv));
                     if (onChanged) onChanged(iv);
@@ -1546,26 +1517,23 @@ public:
         auto* menu = CCMenu::create();
         menu->setContentSize({m_width, 30.0f});
 
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 2.0f, 28.0f});
-        bg->setColor(getCardBgColor(false));
-        bg->setOpacity(175);
-        menu->addChildAtPosition(bg, Anchor::Center);
+        addRowBackgrounds(menu, m_width - 2.0f, 28.0f, false);
 
-        auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width - 154.0f, 0.40f, 0.18f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {8.0f, 0.0f});
+        if (auto* nameLbl = aurora::label(label, 1, 11.5f, aurora::text(), m_width - 154.0f)) {
+            nameLbl->setAnchorPoint({0.0f, 0.5f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {12.0f, 0.0f});
+        }
 
         int cur = std::clamp(Config::get().getInt(key, 0), 0, static_cast<int>(options.size()) - 1);
-        auto* valLbl = CCLabelBMFont::create(options[cur].c_str(), "bigFont.fnt");
-        valLbl->limitLabelWidth(90.0f, 0.37f, 0.18f);
-        valLbl->setColor(getAccentColor());
-        menu->addChildAtPosition(valLbl, Anchor::Right, {-68.0f, 0.0f});
+        auto* valLbl = aurora::label(options[cur], 2, 11.2f, getAccentColor(), 90.0f);
+        if (valLbl) {
+            valLbl->setAnchorPoint({0.5f, 0.5f});
+            menu->addChildAtPosition(valLbl, Anchor::Right, {-68.0f, 0.0f});
+        }
 
         geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
-        auto* leftSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
-        leftSpr->setScale(0.46f);
+        auto* leftSpr = makeIconSprite("axis_ic_chevron_right.png"_spr, 12.0f, aurora::textDim());
+        if (leftSpr) leftSpr->setFlipX(true);
         auto* leftBtn = CCMenuItemExt::createSpriteExtra(leftSpr, [key, options, weakLbl, onChanged](auto) {
             int count = static_cast<int>(options.size());
             int idx = (Config::get().getInt(key, 0) - 1 + count) % count;
@@ -1573,15 +1541,12 @@ public:
             Config::get().markDirty();
             if (auto l = weakLbl.lock()) {
                 l->setString(options[idx].c_str());
-                l->limitLabelWidth(90.0f, 0.37f, 0.18f);
             }
             if (onChanged) onChanged(idx);
         });
         menu->addChildAtPosition(leftBtn, Anchor::Right, {-124.0f, 0.0f});
 
-        auto* rightSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
-        rightSpr->setScale(0.46f);
-        rightSpr->setFlipX(true);
+        auto* rightSpr = makeIconSprite("axis_ic_chevron_right.png"_spr, 12.0f, aurora::textDim());
         auto* rightBtn = CCMenuItemExt::createSpriteExtra(rightSpr, [key, options, weakLbl, onChanged](auto) {
             int count = static_cast<int>(options.size());
             int idx = (Config::get().getInt(key, 0) + 1) % count;
@@ -1589,7 +1554,6 @@ public:
             Config::get().markDirty();
             if (auto l = weakLbl.lock()) {
                 l->setString(options[idx].c_str());
-                l->limitLabelWidth(90.0f, 0.37f, 0.18f);
             }
             if (onChanged) onChanged(idx);
         });
@@ -1608,16 +1572,12 @@ public:
         auto* menu = CCMenu::create();
         menu->setContentSize({m_width, 32.0f});
 
-        auto* bg = NineSlice::create("square02b_001.png");
-        bg->setContentSize({m_width - 2.0f, 30.0f});
-        bg->setColor(getCardBgColor(false));
-        bg->setOpacity(175);
-        menu->addChildAtPosition(bg, Anchor::Center);
+        addRowBackgrounds(menu, m_width - 2.0f, 30.0f, false);
 
-        auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->setAnchorPoint({0.0f, 0.5f});
-        lbl->limitLabelWidth(m_width * 0.36f, 0.38f, 0.18f);
-        menu->addChildAtPosition(lbl, Anchor::Left, {8.0f, 0.0f});
+        if (auto* nameLbl = aurora::label(label, 1, 11.5f, aurora::text(), m_width * 0.36f)) {
+            nameLbl->setAnchorPoint({0.0f, 0.5f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {12.0f, 0.0f});
+        }
 
         auto* input = TextInput::create(m_width * 0.54f, placeholder);
         input->setScale(0.76f);
@@ -1642,22 +1602,25 @@ public:
         auto* menu = CCMenu::create();
         menu->setContentSize({m_width, 30.0f});
 
-        auto* spr = NineSlice::create("square02b_001.png");
-        spr->setContentSize({m_width - 4.0f, 26.0f});
-        spr->setColor(accent ? getAccentColor() : getCardBgColor(false));
-        spr->setOpacity(accent ? 235 : 210);
+        auto accC = getAccentColor();
+        auto* spr = aurora::box(m_width - 4.0f, 28.0f, 14.0f,
+            accent ? aurora::blend(aurora::card(), accC, 0.24f) : aurora::card(), 255,
+            accent ? aurora::blend(aurora::card(), accC, 0.55f) : aurora::border(), 255, 1.0f);
+        if (!spr) return;
 
-        ccColor3B fg = accent ? ccColor3B{20, 20, 34} : ccColor3B{245, 246, 252};
+        ccColor3B fg = accent ? accC : aurora::text();
         bool hasIcon = false;
-        if (auto* ic = makeIconSprite(iconPath, 13.0f, accent ? fg : getAccentColor())) {
-            spr->addChildAtPosition(ic, Anchor::Left, {14.0f, 0.0f});
+        if (auto* ic = makeIconSprite(iconPath, 13.0f, accent ? accC : aurora::textDim())) {
+            ic->setPosition({16.0f, 14.0f});
+            spr->addChild(ic, 2);
             hasIcon = true;
         }
 
-        auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        lbl->limitLabelWidth(m_width - (hasIcon ? 42.0f : 22.0f), 0.41f, 0.18f);
-        if (accent) lbl->setColor(fg);
-        spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 7.0f : 0.0f, 0.0f});
+        if (auto* lbl = aurora::label(label, 2, 11.8f, fg, m_width - (hasIcon ? 48.0f : 24.0f))) {
+            lbl->setAnchorPoint({hasIcon ? 0.0f : 0.5f, 0.5f});
+            lbl->setPosition({hasIcon ? 30.0f : (m_width - 4.0f) * 0.5f, 14.0f});
+            spr->addChild(lbl, 2);
+        }
 
         auto* btn = CCMenuItemExt::createSpriteExtra(spr, [onClick](auto) {
             if (onClick) {
@@ -1684,20 +1647,23 @@ public:
         float btnW = (m_width - 8.0f) * 0.5f;
 
         auto makeBtn = [&](std::string const& label, std::function<void()> cb, bool accent, char const* iconPath, Anchor anchor, float xOff) {
-            auto* spr = NineSlice::create("square02b_001.png");
-            spr->setContentSize({btnW, 25.0f});
-            spr->setColor(accent ? getAccentColor() : getCardBgColor(false));
-            spr->setOpacity(accent ? 235 : 210);
-            ccColor3B fg = accent ? ccColor3B{20, 20, 34} : ccColor3B{245, 246, 252};
+            auto accC = getAccentColor();
+            auto* spr = aurora::box(btnW, 27.0f, 13.5f,
+                accent ? aurora::blend(aurora::card(), accC, 0.24f) : aurora::card(), 255,
+                accent ? aurora::blend(aurora::card(), accC, 0.55f) : aurora::border(), 255, 1.0f);
+            if (!spr) return;
+            ccColor3B fg = accent ? accC : aurora::text();
             bool hasIcon = false;
-            if (auto* ic = makeIconSprite(iconPath, 12.0f, accent ? fg : getAccentColor())) {
-                spr->addChildAtPosition(ic, Anchor::Left, {12.0f, 0.0f});
+            if (auto* ic = makeIconSprite(iconPath, 12.0f, accent ? accC : aurora::textDim())) {
+                ic->setPosition({14.0f, 13.5f});
+                spr->addChild(ic, 2);
                 hasIcon = true;
             }
-            auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-            lbl->limitLabelWidth(btnW - (hasIcon ? 30.0f : 12.0f), 0.38f, 0.17f);
-            if (accent) lbl->setColor(fg);
-            spr->addChildAtPosition(lbl, Anchor::Center, {hasIcon ? 6.0f : 0.0f, 0.0f});
+            if (auto* lbl = aurora::label(label, 2, 11.4f, fg, btnW - (hasIcon ? 34.0f : 14.0f))) {
+                lbl->setAnchorPoint({hasIcon ? 0.0f : 0.5f, 0.5f});
+                lbl->setPosition({hasIcon ? 26.0f : btnW * 0.5f, 13.5f});
+                spr->addChild(lbl, 2);
+            }
 
             auto* btn = CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
                 if (cb) {
@@ -1721,14 +1687,14 @@ public:
         float gap = 4.0f;
         float btnW = (m_width - gap * static_cast<float>(n - 1) - 2.0f) / static_cast<float>(n);
         for (int i = 0; i < n; ++i) {
-            auto* spr = NineSlice::create("square02b_001.png");
-            spr->setContentSize({btnW, 24.0f});
-            spr->setColor(getCardBgColor(false));
-            spr->setOpacity(210);
-            auto* lbl = CCLabelBMFont::create(items[i].first.c_str(), "bigFont.fnt");
-            lbl->limitLabelWidth(btnW - 8.0f, 0.36f, 0.16f);
-            lbl->setColor(getAccentColor());
-            spr->addChildAtPosition(lbl, Anchor::Center);
+            auto* spr = aurora::box(btnW, 26.0f, 13.0f, aurora::card(), 255,
+                                    aurora::border(), 255, 1.0f);
+            if (!spr) continue;
+            if (auto* lbl = aurora::label(items[i].first, 2, 11.0f, getAccentColor(), btnW - 10.0f)) {
+                lbl->setAnchorPoint({0.5f, 0.5f});
+                lbl->setPosition({btnW * 0.5f, 13.0f});
+                spr->addChild(lbl, 2);
+            }
 
             auto cb = items[i].second;
             auto* btn = CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
@@ -1749,11 +1715,10 @@ public:
         auto* menu = CCMenu::create();
         menu->setContentSize({m_width, kRowH});
 
-        auto* card = NineSlice::create("square02b_001.png");
-        card->setContentSize({m_width - 2.0f, kRowH - 4.0f});
-        card->setColor(getCardBgColor(false));
-        card->setOpacity(170);
-        menu->addChildAtPosition(card, Anchor::Center);
+        if (auto* card = aurora::box(m_width - 2.0f, kRowH - 4.0f, aurora::cornerRadiusSm(),
+                                     aurora::drawer(), 240, aurora::border(), 220, 1.0f)) {
+            menu->addChildAtPosition(card, Anchor::Center);
+        }
 
         static constexpr std::array<char const*, 9> kNames = {
             "Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right",
@@ -1771,20 +1736,20 @@ public:
         };
 
         int curPos = std::clamp(Config::get().getInt(key, 0), 0, 8);
-        auto* titleLbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-        titleLbl->setAnchorPoint({0.0f, 0.5f});
-        titleLbl->limitLabelWidth(130.0f, 0.37f, 0.16f);
-        titleLbl->setColor({245, 246, 252});
-        menu->addChildAtPosition(titleLbl, Anchor::Left, {12.0f, 10.0f});
+        if (auto* titleLbl = aurora::label(label, 2, 11.4f, aurora::text(), 130.0f)) {
+            titleLbl->setAnchorPoint({0.0f, 0.5f});
+            menu->addChildAtPosition(titleLbl, Anchor::Left, {14.0f, 10.0f});
+        }
 
-        auto* subLbl = CCLabelBMFont::create(kNames[curPos], "chatFont.fnt");
-        subLbl->setAnchorPoint({0.0f, 0.5f});
-        subLbl->setScale(0.66f);
-        subLbl->setColor(getAccentColor());
-        menu->addChildAtPosition(subLbl, Anchor::Left, {12.0f, -10.0f});
+        auto* subLbl = aurora::label(kNames[curPos], 1, 10.0f, getAccentColor(), 130.0f);
+        if (subLbl) {
+            subLbl->setAnchorPoint({0.0f, 0.5f});
+            menu->addChildAtPosition(subLbl, Anchor::Left, {14.0f, -10.0f});
+        }
 
         struct GridRefs {
-            std::array<geode::WeakRef<NineSlice>, 9> bgs{};
+            std::array<geode::WeakRef<cocos2d::CCNode>, 9> onBg{};
+            std::array<geode::WeakRef<cocos2d::CCNode>, 9> offBg{};
             std::array<geode::WeakRef<CCLabelBMFont>, 9> lbls{};
             geode::WeakRef<CCLabelBMFont> sub;
         };
@@ -1792,15 +1757,12 @@ public:
         refs->sub = subLbl;
 
         auto refreshGrid = [refs, key](int selPos) {
-            auto acc = getAccentColor();
             for (int cell = 0; cell < 9; ++cell) {
                 bool on = (kGridPos[cell] == selPos);
-                if (auto b = refs->bgs[cell].lock()) {
-                    b->setColor(on ? acc : ccColor3B{34, 35, 52});
-                    b->setOpacity(on ? 245 : 210);
-                }
+                if (auto b = refs->onBg[cell].lock()) b->setVisible(on);
+                if (auto b = refs->offBg[cell].lock()) b->setVisible(!on);
                 if (auto l = refs->lbls[cell].lock()) {
-                    l->setColor(on ? ccColor3B{20, 20, 34} : ccColor3B{215, 218, 236});
+                    l->setColor(on ? aurora::bg() : aurora::textDim());
                 }
             }
             if (auto s = refs->sub.lock(); s && selPos >= 0 && selPos < 9) {
@@ -1818,13 +1780,28 @@ public:
             for (int c = 0; c < 3; ++c) {
                 int cell = r * 3 + c;
                 int targetPos = kGridPos[cell];
-                auto* spr = NineSlice::create("square02b_001.png");
+                auto* spr = cocos2d::CCNode::create();
                 spr->setContentSize({cellW, cellH});
-                auto* cLbl = CCLabelBMFont::create(kShort[cell], "bigFont.fnt");
-                cLbl->setScale(0.28f);
-                spr->addChildAtPosition(cLbl, Anchor::Center);
-                refs->bgs[cell] = spr;
-                refs->lbls[cell] = cLbl;
+                if (auto* on = aurora::box(cellW, cellH, 6.0f, getAccentColor(), 255)) {
+                    on->setPosition({0.0f, 0.0f});
+                    on->setVisible(kGridPos[cell] == curPos);
+                    spr->addChild(on, 0);
+                    refs->onBg[cell] = on;
+                }
+                if (auto* off = aurora::box(cellW, cellH, 6.0f, aurora::card(), 255,
+                                            aurora::borderSubtle(), 220, 1.0f)) {
+                    off->setPosition({0.0f, 0.0f});
+                    off->setVisible(kGridPos[cell] != curPos);
+                    spr->addChild(off, 0);
+                    refs->offBg[cell] = off;
+                }
+                if (auto* cLbl = aurora::label(kShort[cell], 2, 8.5f,
+                        (kGridPos[cell] == curPos) ? aurora::bg() : aurora::textDim())) {
+                    cLbl->setAnchorPoint({0.5f, 0.5f});
+                    cLbl->setPosition({cellW * 0.5f, cellH * 0.5f});
+                    spr->addChild(cLbl, 2);
+                    refs->lbls[cell] = cLbl;
+                }
 
                 auto* btn = CCMenuItemExt::createSpriteExtra(spr, [key, targetPos, refreshGrid](auto) {
                     Config::get().setInt(key, targetPos);
@@ -1871,7 +1848,7 @@ private:
             m_pendingLeftCard = card;
         } else {
             auto* row = CCNode::create();
-            row->setContentSize({m_width, 29.0f});
+            row->setContentSize({m_width, 30.0f});
             m_pendingLeftCard->setPosition({0.0f, 0.0f});
             card->setPosition({m_width - card->getContentWidth(), 0.0f});
             row->addChild(m_pendingLeftCard);
@@ -1884,7 +1861,7 @@ private:
     void flushPendingGrid() {
         if (m_pendingLeftCard) {
             auto* row = CCNode::create();
-            row->setContentSize({m_width, 29.0f});
+            row->setContentSize({m_width, 30.0f});
             m_pendingLeftCard->setPosition({0.0f, 0.0f});
             row->addChild(m_pendingLeftCard);
             m_parent->addChild(row);
@@ -1930,32 +1907,16 @@ protected:
         if (!Popup::init(370.0f, 236.0f)) return false;
 
         m_bgSprite->setVisible(false);
+        if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        auto* border = NineSlice::create("square02b_001.png");
-        border->setContentSize(m_size + CCSize{3.0f, 3.0f});
-        border->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(border, Anchor::Center);
-
-        auto* panel = NineSlice::create("square02b_001.png");
-        panel->setContentSize(m_size);
-        panel->setColor(getPanelBgColor());
-        m_mainLayer->addChildAtPosition(panel, Anchor::Center);
-
-        auto* titleLbl = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
-        titleLbl->limitLabelWidth(290.0f, 0.52f, 0.25f);
-        titleLbl->setColor(getAccentColor());
-        m_mainLayer->addChildAtPosition(titleLbl, Anchor::Top, {0.0f, -18.0f});
-
-        if (m_closeBtn) {
-            m_closeBtn->setPosition({m_size.width - 18.0f, m_size.height - 18.0f});
-            m_closeBtn->setScale(0.75f);
-        }
+        auroraPopupChrome(m_mainLayer, m_size, title, false,
+                          [this]() { safeClosePopupDeferred(this); });
 
         CCSize listSize{342.0f, 190.0f};
-        auto* listBg = NineSlice::create("square02b_001.png");
-        listBg->setContentSize(listSize + CCSize{8.0f, 6.0f});
-        listBg->setColor(getSubPanelBgColor());
-        m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, listSize.height * 0.5f + 10.0f});
+        if (auto* listBg = aurora::box(listSize.width + 12.0f, listSize.height + 10.0f, 12.0f,
+                                       aurora::sheet(), 245, aurora::borderSubtle(), 230, 1.0f)) {
+            m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, listSize.height * 0.5f + 10.0f});
+        }
 
         auto* scroll = ScrollLayer::create(listSize);
         scroll->setAnchorPoint({0.0f, 0.0f});
@@ -1989,49 +1950,43 @@ CCNode* MobileContentBuilder::makeToggleCard(
     std::function<void(bool)> onChanged
 ) {
     auto* menu = CCMenu::create();
-    menu->setContentSize({colW, 28.0f});
+    menu->setContentSize({colW, 30.0f});
     menu->setAnchorPoint({0.0f, 0.0f});
 
     bool curVal = Config::get().getBool(key, false);
-    auto* bg = NineSlice::create("square02b_001.png");
-    bg->setContentSize({colW, 27.0f});
-    bg->setColor(getCardBgColor(curVal));
-    bg->setOpacity(curVal ? 225 : 170);
-    menu->addChildAtPosition(bg, Anchor::Center);
+    addRowBackgrounds(menu, colW - 2.0f, 30.0f, curVal);
 
     bool isCheating = Config::get().isKeyFlaggedByRuleset(key);
-    auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-    lbl->setAnchorPoint({0.0f, 0.5f});
     float rightReserve = optionsFn ? 50.0f : 34.5f;
-    float textMaxW = std::max(40.0f, colW - 26.5f - rightReserve);
-    lbl->limitLabelWidth(textMaxW, 0.34f, 0.14f);
-    lbl->setColor(isCheating ? ccColor3B{243, 165, 188} : ccColor3B{245, 246, 252});
-    menu->addChildAtPosition(lbl, Anchor::Left, {25.0f, 0.0f});
+    float textMaxW = std::max(40.0f, colW - 40.0f - rightReserve);
+    if (auto* nameLbl = aurora::label(label, 2, 11.2f,
+            isCheating ? ccColor3B{243, 165, 188} : aurora::text(), textMaxW)) {
+        nameLbl->setAnchorPoint({0.0f, 0.5f});
+        menu->addChildAtPosition(nameLbl, Anchor::Left, {38.0f, 0.0f});
+    }
 
-    geode::WeakRef<NineSlice> weakBg(bg);
-    auto* toggler = CCMenuItemExt::createTogglerWithStandardSprites(0.62f, [key, weakBg, onChanged](CCMenuItemToggler* sender) {
-        bool newVal = !sender->isToggled();
+    auto* toggler = aurora::Switch::create();
+    if (toggler) {
+        toggler->setScale(0.66f);
+        toggler->setPosition({4.0f, 6.75f});
+        toggler->setOn(curVal, false);
+        menu->addChild(toggler, 3);
+    }
+
+    // Whole row (minus the ! / star / gear glyphs) toggles, like the shell's rows.
+    float tapW = std::max(40.0f, colW - rightReserve - 4.0f);
+    auto* tapZone = CCNode::create();
+    tapZone->setContentSize({tapW, 30.0f});
+    auto* rowTapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [key, menu, toggler, onChanged](CCObject*) {
+        bool newVal = !Config::get().getBool(key, false);
         Config::get().setBool(key, newVal);
         Config::get().markDirty();
-        if (auto b = weakBg.lock()) {
-            b->setColor(getCardBgColor(newVal));
-            b->setOpacity(newVal ? 225 : 170);
-        }
+        if (toggler) toggler->setOn(newVal, true);
+        setRowActive(menu, newVal);
         if (onChanged) onChanged(newVal);
     });
-    toggler->toggle(curVal);
-    menu->addChildAtPosition(toggler, Anchor::Left, {13.5f, 0.0f});
-
-    // Make the label/card area toggle the hack on tap (stopping before ! / star / gear icons)
-    float tapW = std::max(40.0f, colW - rightReserve);
-    auto* tapZone = CCNode::create();
-    tapZone->setContentSize({tapW, 27.0f});
-    geode::WeakRef<CCMenuItemToggler> weakTg(toggler);
-    auto* rowTapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [weakTg](auto) {
-        if (auto tg = weakTg.lock()) tg->activate();
-    });
     rowTapBtn->m_scaleMultiplier = 1.0f;
-    menu->addChildAtPosition(rowTapBtn, Anchor::Left, {tapW * 0.5f + 1.0f, 0.0f});
+    menu->addChildAtPosition(rowTapBtn, Anchor::Left, {tapW * 0.5f + 2.0f, 0.0f});
 
     // Info "!" button showing what the hack does
     if (auto* infoSpr = makeIconSprite("axis_ic_info.png"_spr, 10.5f, {175, 182, 212})) {
@@ -3985,7 +3940,10 @@ static void protoDrawRoundRect(cocos2d::CCDrawNode* dn, float x, float y, float 
 static void protoDrawDisc(cocos2d::CCDrawNode* dn, float cx, float cy, float radius,
                           cocos2d::ccColor4F const& col) {
     if (!dn || radius <= 0.2f) return;
-    constexpr int kSeg = 20;
+    // 48 sides: the floating button's ring is drawn at 52 design units, i.e. 100-230
+    // real pixels, and a 20-gon there has ~0.8 px facets on every edge — the "not
+    // really round" look. At 48 the sagitta is under 0.05 px at any phone density.
+    constexpr int kSeg = 48;
     cocos2d::CCPoint pts[kSeg];
     for (int i = 0; i < kSeg; ++i) {
         float a = 6.2831853072f * (static_cast<float>(i) / kSeg);
@@ -4126,6 +4084,8 @@ public:
 
         m_visual = cocos2d::CCNode::create();
         if (!m_visual) return false;
+        m_visual->setAnchorPoint({0.5f, 0.5f});
+        m_visual->setPosition({0.0f, 0.0f});
         this->addChild(m_visual, 1);
 
         m_lastWin = CCDirector::sharedDirector()->getWinSize();
@@ -4341,6 +4301,11 @@ public:
 
             if (moved) {
                 moveToWorld(world + m_grabOffset);
+                // The magnet only engages when the ball is dropped near an edge: it
+                // used to snap from anywhere on the screen, so the button could never
+                // stay where it was put. Dropped away from both edges it now stays
+                // exactly there.
+                bool snapped = false;
                 if (Config::get().getBool("home.floating_button.snap_to_edge", true)) {
                     auto winSize = CCDirector::sharedDirector()->getWinSize();
                     auto fab = model::layoutFabScreen(winSize.width, winSize.height,
@@ -4348,14 +4313,17 @@ public:
                     float targetX = (m_world.x < winSize.width * 0.5f)
                         ? fab.snapLeftCenterX
                         : fab.snapRightCenterX;
-                    m_snapFrom = m_world;
-                    m_snapTarget = clampToScreen({targetX, m_world.y});
-                    m_snapElapsed = 0.0f;
-                    m_snapping = true;
-                    savePosition(m_snapTarget);
-                } else {
-                    savePosition(m_world);
+                    float threshold = 30.0f * protoDesignScale();
+                    if (std::abs(m_world.x - targetX) <= threshold) {
+                        m_snapFrom = m_world;
+                        m_snapTarget = clampToScreen({targetX, m_world.y});
+                        m_snapElapsed = 0.0f;
+                        m_snapping = true;
+                        savePosition(m_snapTarget);
+                        snapped = true;
+                    }
                 }
+                if (!snapped) savePosition(m_world);
             } else if (!blockedDrag && touchEventType == ccTouchType::CCTOUCHENDED) {
                 triggerMenuToggle();
             }
@@ -4387,13 +4355,13 @@ private:
     void drawVectorLayers(float alpha) {
         if (!m_bgDraw) return;
         m_bgDraw->clear();
-        float half = m_pxSize * 0.5f;
-        // Round button: the prototype's squircle radius (0.30 of the side) is replaced
-        // by a full circle of radius half, and the body gets darker so the accent
-        // ring is the only thing that glows.
-        float r = half;
-        float ds = protoDesignScale();
-        float bw = std::max(1.0f, 1.5f * ds);
+                float half = m_pxSize * 0.5f;
+        // A real circle, built from two concentric discs: the body was drawn through
+        // the rounded-rect path with radius == half, which is *meant* to be a circle
+        // but leaves four corner seams and a slightly squarer silhouette at large
+        // sizes. A ring drawn as an outer disc plus an inset dark disc has one
+        // continuous edge at every size.
+        float ring = std::max(1.5f, 1.7f * protoDesignScale());
         auto acc = m_cachedAccent;
 
         // The body and its ring are drawn at full strength whatever the idle fade
@@ -4402,13 +4370,12 @@ private:
         // it read as blue until a touch reset the fade to 1.0 and turned it black.
         // Only the glyph (and the glow, if it ever comes back) follows the fade.
         (void)alpha;
-        // Outer accent border (72% alpha)
-        protoDrawRoundRect(m_bgDraw, -half, -half, m_pxSize, m_pxSize, r, {
-            acc.r / 255.0f, acc.g / 255.0f, acc.b / 255.0f, 0.72f
+        // Outer accent ring (solid, so the silhouette is one clean colour) and the
+        // near-black body inset by exactly the ring width.
+        protoDrawDisc(m_bgDraw, 0.0f, 0.0f, half, {
+            acc.r / 255.0f, acc.g / 255.0f, acc.b / 255.0f, 0.90f
         });
-        // Inner near-black fill of the circle
-        protoDrawRoundRect(m_bgDraw, -half + bw, -half + bw, m_pxSize - bw * 2.0f, m_pxSize - bw * 2.0f,
-                           std::max(1.0f, r - bw), {
+        protoDrawDisc(m_bgDraw, 0.0f, 0.0f, std::max(1.0f, half - ring), {
             6.0f / 255.0f, 6.0f / 255.0f, 8.0f / 255.0f, 1.0f
         });
 
@@ -4425,7 +4392,9 @@ private:
         // corner is empty space outside the rim, so pull the dot in along its own
         // direction until it sits on the edge instead of floating next to the button.
         float len = std::sqrt(dotX * dotX + dotY * dotY);
-        float maxLen = half - ringR;
+        // Keep the dot fully inside the rim (plus a 1 unit breathing gap) so it reads
+        // as a status light on the button instead of a bump stuck to its edge.
+        float maxLen = std::max(0.0f, half - ringR - 1.0f * protoDesignScale());
         if (len > maxLen && len > 0.001f) {
             float k = maxLen / len;
             dotX *= k;
@@ -4467,6 +4436,7 @@ private:
         m_cachedAccent = protoAccentCol();
         m_cachedStatus = computeStatusState();
         this->setContentSize({m_pxSize, m_pxSize});
+        if (m_visual) m_visual->setContentSize({m_pxSize, m_pxSize});
 
         // No accent halo: a 1.75x sprite of the theme colour behind a 52px button
         // is what produced the coloured rim and the "orange glow on one side" the
