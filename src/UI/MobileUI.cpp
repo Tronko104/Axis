@@ -2007,6 +2007,7 @@ private:
     void attachRow(cocos2d::CCNode* node, float height = 0.0f) {
         if (!node) return;
         float h = height > 0.0f ? height : node->getContentHeight();
+        if (h < 1.0f) h = 30.0f;
         node->setAnchorPoint({0.0f, 0.0f});
         node->setContentSize({m_width, h});
         m_parent->addChild(node);
@@ -2095,7 +2096,7 @@ protected:
     bool m_closing = false;
     bool m_closed = false;
     OptionsBuilderFn m_builder;
-    geode::WeakRef<ScrollLayer> m_scroll;
+    ScrollLayer* m_scroll = nullptr;
     std::vector<std::string> m_keys;
 
     bool initWithBuilder(std::string const& title, OptionsBuilderFn builder) {
@@ -2157,7 +2158,7 @@ protected:
         geode::WeakRef<AxisMobileOptionsPopup> self(this);
         geode::Loader::get()->queueInMainThread([self]() {
             if (auto pop = self.lock()) {
-                if (auto scroll = pop->m_scroll.lock()) pop->buildList(scroll);
+                if (pop->m_scroll) pop->buildList(pop->m_scroll);
             }
         });
     }
