@@ -66,6 +66,13 @@ jobs:
             tests/rounded_geometry_test.cpp -o "$RUNNER_TEMP/axis_geometry_tests"
           "$RUNNER_TEMP/axis_geometry_tests"
 
+      - name: Touch behaviour (FAB drag/hit, preset chips, slider fill and scroll lock)
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -Wall -Wextra -Isrc/UI \
+            tests/touch_model_test.cpp -o "$RUNNER_TEMP/axis_touch_tests"
+          "$RUNNER_TEMP/axis_touch_tests"
+
       - name: Mobile shell wiring contract
         run: python3 tests/source_contract_test.py
 

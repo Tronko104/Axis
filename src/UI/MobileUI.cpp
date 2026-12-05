@@ -9,6 +9,7 @@
 #include "MobileShellModel.hpp"
 #include "AssetDensity.hpp"
 #include "RoundedGeometry.hpp"
+#include "TouchModel.hpp"
 #include "Menu.hpp"
 #include "../Core/Config.hpp"
 #include "../Core/Localisation.hpp"
@@ -207,7 +208,7 @@ static void redrawPill(cocos2d::CCDrawNode* node, float w, float h, cocos2d::ccC
     if (!node) return;
     node->clear();
     if (w < 0.05f || h < 0.05f) return;
-    auto outline = axis::ui::geom::roundedRect(w, h, h * 0.5f);
+    auto outline = model::pillOutline(w, h);
     std::vector<cocos2d::CCPoint> pts;
     pts.reserve(outline.size());
     for (auto const& p : outline) pts.push_back({p.x, p.y});
@@ -216,15 +217,34 @@ static void redrawPill(cocos2d::CCDrawNode* node, float w, float h, cocos2d::ccC
         {0.0f, 0.0f, 0.0f, 0.0f});
 }
 
+// Cocos adapter for the shared ancestor walk in TouchModel.hpp: the walk itself (every
+// scroll layer on the chain, no exceptions) is the tested code, this only names the
+// Cocos calls it makes.
+struct CcScrollAncestors {
+    cocos2d::CCNode* self = nullptr;
+
+    struct ScrollRef {
+        ScrollLayer* layer = nullptr;
+        void setTouchEnabled(bool enabled) { if (layer) layer->setTouchEnabled(enabled); }
+    };
+
+    template <class F>
+    void forEachScroll(F&& fn) {
+        for (auto* p = self ? self->getParent() : nullptr; p; p = p->getParent()) {
+            if (auto* scroll = typeinfo_cast<ScrollLayer*>(p)) {
+                ScrollRef ref{scroll};
+                fn(ref);
+            }
+        }
+    }
+};
+
 // A slider that is being dragged owns the gesture: its ancestor ScrollLayer must not
 // steal the touch (Geode's ScrollLayer claims a drag after 8 px, which used to cancel
 // the slider and scroll the page at the same time). Called by every slider.
 static void setAncestorScrollsEnabled(cocos2d::CCNode* node, bool enabled) {
-    for (auto* p = node ? node->getParent() : nullptr; p; p = p->getParent()) {
-        if (auto* scroll = typeinfo_cast<ScrollLayer*>(p)) {
-            scroll->setTouchEnabled(enabled);
-        }
-    }
+    CcScrollAncestors chain{node};
+    model::setAncestorScrollsEnabled(chain, enabled);
 }
 
 static void paintChipBg(cocos2d::CCNode* host, float w, float h, cocos2d::ccColor3B fill,
@@ -1097,13 +1117,12 @@ public:
     }
 
     void setRangedValue(float val) {
-        float span = std::max(0.0001f, m_max - m_min);
-        m_t = std::clamp((val - m_min) / span, 0.0f, 1.0f);
+        m_t = model::sliderFraction(val, m_min, m_max);
         updateVisuals();
     }
 
     float getRangedValue() const {
-        return m_min + (m_max - m_min) * m_t;
+        return model::sliderValueAt(m_t, m_min, m_max);
     }
 
 protected:
@@ -1115,6 +1134,7 @@ protected:
     cocos2d::CCDrawNode* m_fill = nullptr;
     cocos2d::CCNode* m_thumb = nullptr;
     bool m_dragging = false;
+    model::SliderDragLock m_scrollLock;
     std::function<void(float)> m_onSlide;
     std::function<void(float)> m_onEnd;
 
@@ -1181,9 +1201,9 @@ protected:
             // Redrawn, not scaled: scaling squashed the trailing cap into a square
             // edge. Clearing and rebuilding one polygon per drag step is cheap and
             // keeps both ends round at every value.
-            float fillW = usable * m_t;
+            float fillW = model::sliderFillWidth(usable, m_t);
             redrawPill(m_fill, fillW, 6.0f, getAccentColor());
-            m_fill->setVisible(fillW > 0.75f);
+            m_fill->setVisible(model::sliderFillVisible(fillW));
         }
         if (m_thumb) {
             m_thumb->setPosition({x, 11.0f});
@@ -1194,7 +1214,7 @@ protected:
         if (!touch || !this->isTouchEnabled()) return;
         CCPoint local = this->convertToNodeSpace(touch->getLocation());
         float usable = std::max(1.0f, m_width - 12.0f);
-        m_t = std::clamp((local.x - 6.0f) / usable, 0.0f, 1.0f);
+        m_t = model::sliderFraction(local.x - 6.0f, 0.0f, usable);
         updateVisuals();
         if (m_onSlide) m_onSlide(getRangedValue());
     }
@@ -1210,7 +1230,7 @@ protected:
             return false;
         }
         m_dragging = true;
-        setAncestorScrollsEnabled(this, false);
+        if (m_scrollLock.begin()) setAncestorScrollsEnabled(this, false);
         if (m_thumb) {
             m_thumb->stopAllActions();
             m_thumb->runAction(cocos2d::CCEaseBackOut::create(
@@ -1228,7 +1248,7 @@ protected:
     void ccTouchEnded(CCTouch* touch, CCEvent*) override {
         if (!m_dragging) return;
         m_dragging = false;
-        setAncestorScrollsEnabled(this, true);
+        if (m_scrollLock.release()) setAncestorScrollsEnabled(this, true);
         if (m_thumb) {
             m_thumb->stopAllActions();
             m_thumb->runAction(cocos2d::CCEaseBackOut::create(
@@ -1241,6 +1261,15 @@ protected:
 
     void ccTouchCancelled(CCTouch* touch, CCEvent* ev) override {
         ccTouchEnded(touch, ev);
+        // A cancel can arrive without a started drag (the old scroll layer or a popup
+        // eating the event); the lock is released anyway, so the page can never be
+        // left unscrollable.
+        if (m_scrollLock.release()) setAncestorScrollsEnabled(this, true);
+    }
+
+    void onExit() override {
+        if (m_scrollLock.release()) setAncestorScrollsEnabled(this, true);
+        CCLayer::onExit();
     }
 };
 
@@ -4127,13 +4156,9 @@ static cocos2d::CCLabelBMFont* protoMonoLabel(std::string const& text, float px,
 // ============================================================================
 class AxisOverlayButton : public cocos2d::CCNodeRGBA {
 public:
-    enum class GesturePhase {
-        Idle,
-        Pressed,
-        Dragging
-    };
+    using GesturePhase = model::FabPhase;
 
-    static constexpr float kTouchSlop = 8.0f;
+    static constexpr float kTouchSlop = model::kFabTouchSlop;
 
     // Direct touch target. The ball used to rely only on the global
     // CCTouchDispatcher hook, so when that path did not deliver a move the button
@@ -4239,7 +4264,8 @@ public:
         this->addChild(m_visual, 1);
 
         if (auto* proxy = TouchProxy::create(this)) {
-            proxy->setContentSize({m_pxSize, m_pxSize});
+            float hitSide = model::fabHitRect({{0.0f, 0.0f}, m_pxSize * 0.5f, kTouchSlop}).w;
+            proxy->setContentSize({hitSide, hitSide});
             proxy->setPosition({0.0f, 0.0f});
             this->addChild(proxy, 2);
             m_touchProxy = proxy;
@@ -4353,12 +4379,12 @@ public:
 
         // Idle opacity fade (2.0s timeout, matching prototype resetFabIdleTimer)
         float idleTarget = std::clamp(Config::get().getFloat("home.floating_button.idle_opacity", 0.55f), 0.25f, 1.0f);
-        if (m_phase == GesturePhase::Idle && !m_snapping) {
+        if (m_drag.phase() == GesturePhase::Idle && !m_snapping) {
             m_idleTimer += dt;
         } else {
             m_idleTimer = 0.0f;
         }
-        float targetAlpha = (m_idleTimer >= 2.0f && m_phase == GesturePhase::Idle) ? idleTarget : 1.0f;
+        float targetAlpha = (m_idleTimer >= 2.0f && m_drag.phase() == GesturePhase::Idle) ? idleTarget : 1.0f;
         if (std::abs(m_curAlpha - targetAlpha) > 0.005f) {
             float rate = std::min(1.0f, dt * 8.0f);
             m_curAlpha += (targetAlpha - m_curAlpha) * rate;
@@ -4388,19 +4414,17 @@ public:
         CCPoint world = touch->getLocation();
         int touchId = touch->getID();
 
-        if (touchEventType == ccTouchType::CCTOUCHBEGAN) {
-            if (m_phase != GesturePhase::Idle) return false;
-            CCPoint center = worldCenter();
-            float reach = m_pxSize * 0.5f + kTouchSlop;
-            float dx = world.x - center.x;
-            float dy = world.y - center.y;
-            if (dx * dx + dy * dy > reach * reach) return false;
+        auto winSize = cocos2d::CCDirector::sharedDirector()->getWinSize();
 
-            m_phase = GesturePhase::Pressed;
-            m_activeTouchId = touchId;
-            m_pressOrigin = world;
-            m_grabOffset = center - world;
-            m_lockedNotified = false;
+        if (touchEventType == ccTouchType::CCTOUCHBEGAN) {
+            if (m_drag.phase() != GesturePhase::Idle) return false;
+            CCPoint center = worldCenter();
+            // The hit shape the test drives: the drawn disc plus the slop, never the
+            // node's box (whose corner anchor left the top half of the ball dead).
+            model::FabHit hit{{center.x, center.y}, m_pxSize * 0.5f, kTouchSlop};
+            if (!model::fabHitTest(hit, {world.x, world.y})) return false;
+
+            m_drag.begin(touchId, {world.x, world.y}, {center.x, center.y});
             m_snapping = false;
             m_idleTimer = 0.0f;
             m_curAlpha = 1.0f;
@@ -4410,47 +4434,47 @@ public:
             return true;
         }
 
-        if (m_phase == GesturePhase::Idle || touchId != m_activeTouchId) {
+        if (m_drag.phase() == GesturePhase::Idle || touchId != m_drag.activeTouch()) {
             return false;
         }
 
         if (touchEventType == ccTouchType::CCTOUCHMOVED) {
-            float dx = world.x - m_pressOrigin.x;
-            float dy = world.y - m_pressOrigin.y;
-            if (m_phase == GesturePhase::Pressed && (dx * dx + dy * dy) > (kTouchSlop * kTouchSlop)) {
-                if (!dragAllowed()) {
-                    if (!m_lockedNotified) {
-                        m_lockedNotified = true;
-                        float ds = protoDesignScale();
-                        m_visual->stopAllActions();
-                        m_visual->setPosition({0.0f, 0.0f});
-                        m_visual->setScale(1.0f);
-                        m_visual->runAction(cocos2d::CCSequence::create(
-                            cocos2d::CCMoveTo::create(0.06f, {-4.0f * ds, 0.0f}),
-                            cocos2d::CCMoveTo::create(0.11f, {4.0f * ds, 0.0f}),
-                            cocos2d::CCMoveTo::create(0.07f, {0.0f, 0.0f}),
-                            nullptr));
-                        hacks::showQuickToast("FAB position locked", hacks::ToastIcon::Warning, 0.85f);
-                    }
-                    return true;
+            auto mv = m_drag.move({world.x, world.y}, winSize.width, winSize.height,
+                                  m_cachedDesignSize, dragAllowed());
+            if (mv.blocked) {
+                if (!m_drag.blockedNotified()) {
+                    m_drag.markBlockedNotified();
+                    float ds = protoDesignScale();
+                    m_visual->stopAllActions();
+                    m_visual->setPosition({0.0f, 0.0f});
+                    m_visual->setScale(1.0f);
+                    m_visual->runAction(cocos2d::CCSequence::create(
+                        cocos2d::CCMoveTo::create(0.06f, {-4.0f * ds, 0.0f}),
+                        cocos2d::CCMoveTo::create(0.11f, {4.0f * ds, 0.0f}),
+                        cocos2d::CCMoveTo::create(0.07f, {0.0f, 0.0f}),
+                        nullptr));
+                    hacks::showQuickToast("FAB position locked", hacks::ToastIcon::Warning, 0.85f);
                 }
-                m_phase = GesturePhase::Dragging;
+                return true;
+            }
+            if (mv.startedDrag) {
                 m_visual->stopAllActions();
                 m_visual->runAction(cocos2d::CCScaleTo::create(0.12f, 1.08f));
                 if (m_glow) m_glow->setOpacity(110);
             }
-            if (m_phase == GesturePhase::Dragging) {
-                moveToWorld(world + m_grabOffset);
+            if (m_drag.phase() == GesturePhase::Dragging) {
+                m_world = {m_drag.position().x, m_drag.position().y};
+                applyPosition();
             }
             return true;
         }
 
         if (touchEventType == ccTouchType::CCTOUCHENDED || touchEventType == ccTouchType::CCTOUCHCANCELLED) {
-            bool moved = (m_phase == GesturePhase::Dragging);
-            bool blockedDrag = m_lockedNotified;
-            m_phase = GesturePhase::Idle;
-            m_activeTouchId = -1;
-            m_lockedNotified = false;
+            bool cancelled = (touchEventType == ccTouchType::CCTOUCHCANCELLED);
+            auto end = m_drag.end({world.x, world.y}, winSize.width, winSize.height,
+                                  m_cachedDesignSize, dragAllowed(), cancelled);
+            bool moved = end.dragged;
+            m_world = {end.position.x, end.position.y};
             m_idleTimer = 0.0f;
             m_visual->stopAllActions();
             m_visual->setPosition({0.0f, 0.0f});
@@ -4458,14 +4482,13 @@ public:
             applyAlpha(1.0f);
 
             if (moved) {
-                moveToWorld(world + m_grabOffset);
+                applyPosition();
                 // The magnet only engages when the ball is dropped near an edge: it
                 // used to snap from anywhere on the screen, so the button could never
                 // stay where it was put. Dropped away from both edges it now stays
                 // exactly there.
                 bool snapped = false;
                 if (Config::get().getBool("home.floating_button.snap_to_edge", false)) {
-                    auto winSize = CCDirector::sharedDirector()->getWinSize();
                     auto fab = model::layoutFabScreen(winSize.width, winSize.height,
                                                       m_cachedDesignSize, m_world.x, m_world.y);
                     float targetX = (m_world.x < winSize.width * 0.5f)
@@ -4482,7 +4505,7 @@ public:
                     }
                 }
                 if (!snapped) savePosition(m_world);
-            } else if (!blockedDrag && touchEventType == ccTouchType::CCTOUCHENDED) {
+            } else if (end.tap) {
                 triggerMenuToggle();
             }
             return true;
@@ -4572,7 +4595,7 @@ private:
         alpha = std::clamp(alpha, 0.0f, 1.0f);
         if (m_icon) m_icon->setOpacity(static_cast<GLubyte>(alpha * 255.0f));
         if (m_glow) {
-            float gBase = (m_phase == GesturePhase::Dragging) ? 110.0f : 56.0f;
+            float gBase = (m_drag.phase() == GesturePhase::Dragging) ? 110.0f : 56.0f;
             m_glow->setOpacity(static_cast<GLubyte>(alpha * gBase));
         }
         if (std::abs(m_drawnAlpha - alpha) > 0.02f) {
@@ -4595,7 +4618,10 @@ private:
         m_cachedStatus = computeStatusState();
         this->setContentSize({m_pxSize, m_pxSize});
         if (m_visual) m_visual->setContentSize({m_pxSize, m_pxSize});
-        if (m_touchProxy) m_touchProxy->setContentSize({m_pxSize, m_pxSize});
+        if (m_touchProxy) {
+            float hitSide = model::fabHitRect({{0.0f, 0.0f}, m_pxSize * 0.5f, kTouchSlop}).w;
+            m_touchProxy->setContentSize({hitSide, hitSide});
+        }
 
         // No accent halo: a 1.75x sprite of the theme colour behind a 52px button
         // is what produced the coloured rim and the "orange glow on one side" the
@@ -4638,11 +4664,6 @@ private:
         this->setPosition(parent ? parent->convertToNodeSpace(m_world) : m_world);
     }
 
-    void moveToWorld(CCPoint world) {
-        m_world = clampToScreen(world);
-        applyPosition();
-    }
-
     void savePosition(CCPoint pt) {
         auto& cfg = Config::get();
         cfg.setFloat("home.floating_button.x", pt.x);
@@ -4660,8 +4681,6 @@ private:
     CCSprite* m_icon = nullptr;
     CCPoint m_world{32.0f, 160.0f};
     cocos2d::CCSize m_lastWin{};
-    CCPoint m_pressOrigin{};
-    CCPoint m_grabOffset{};
     CCPoint m_snapFrom{};
     CCPoint m_snapTarget{};
     float m_pxSize = 36.0f;
@@ -4675,9 +4694,7 @@ private:
     float m_snapElapsed = 0.0f;
     bool m_snapping = false;
     bool m_wasPopupOpen = false;
-    bool m_lockedNotified = false;
-    int m_activeTouchId = -1;
-    GesturePhase m_phase = GesturePhase::Idle;
+    model::FabDrag m_drag;
 };
 
 #ifdef GEODE_IS_MOBILE

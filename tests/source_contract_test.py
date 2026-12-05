@@ -203,6 +203,81 @@ def main() -> int:
     check(re.search(r"static\s+inline\s+bool\s+s_shellHidden", mobile_ui) is not None,
           "the shell-hidden flag must be static so a ball created while the shell is open starts hidden")
 
+    # --- touch behaviour, wired to the tested model ---------------------
+    # tests/touch_model_test.cpp proves the geometry and the state machine. These
+    # checks prove the game code asks that model and cannot keep a second copy.
+    touch_model = read(ROOT / "src/UI/TouchModel.hpp")
+    for banned in ("cocos2d", "Geode/"):
+        check(banned not in touch_model,
+              f"TouchModel.hpp must stay dependency-free, found '{banned}'")
+
+    check('#include "TouchModel.hpp"' in mobile_ui,
+          "MobileUI.cpp must include the shared touch model")
+    check('#include "TouchModel.hpp"' in shell,
+          "MobileShell.cpp must include the shared touch model")
+
+    # FAB: hit shape, drag state machine and saved position come from the model.
+    fab_touch = body_of(mobile_ui, "bool handleTouch(CCTouch* touch, unsigned int touchEventType)")
+    check(fab_touch is not None, "AxisOverlayButton::handleTouch not found")
+    if fab_touch:
+        check("model::fabHitTest(" in fab_touch,
+              "the FAB hit test must be model::fabHitTest(), the shape the test verifies")
+        check("model::FabHit" in fab_touch, "the FAB must build the model's hit descriptor")
+        check("m_drag.begin(" in fab_touch, "the FAB drag must start through model::FabDrag::begin")
+        check("m_drag.move(" in fab_touch, "the FAB drag must advance through model::FabDrag::move")
+        check("m_drag.end(" in fab_touch, "the FAB drag must finish through model::FabDrag::end")
+        check("m_world = {end.position.x, end.position.y};" in fab_touch,
+              "the FAB must save the position the model reports on release")
+        check("if (end.tap)" in fab_touch,
+              "a tap without a drag must open the menu through end.tap")
+    check("model::fabHitRect(" in mobile_ui,
+          "the direct touch proxy must be sized from model::fabHitRect()")
+    check("float reach = m_pxSize" not in mobile_ui,
+          "the FAB must not re-inline the hit radius; it comes from model::fabHitTest")
+
+    # Preset chips: one shared layout, used for the art and for the hit item.
+    preset_row = body_of(shell, "CCNode* speedPresetRow(")
+    check(preset_row is not None, "speedPresetRow not found")
+    if preset_row:
+        check("model::speedChipRow(" in preset_row,
+              "the preset chips must use model::speedChipRow()")
+        check("row.chips[i].x" in preset_row and "row.chips[i].y" in preset_row,
+              "each chip item must be placed at the layout rect the test checks")
+        check("row.chips.back()" in preset_row,
+              "the + chip must be placed at the layout rect too")
+        check("addChildAtPosition" not in preset_row,
+              "the chip items must not go back through the anchor helper that shifted them")
+        check("speedChipLabel" in shell, "the chip label must come from the model")
+
+    # Sliders: both classes own the gesture through the same lock, and the fill is a
+    # redrawn pill (never a scaled one).
+    for source, name in ((shell, "shell SliderBar"), (mobile_ui, "popup AxisTouchSlider")):
+        check("model::SliderDragLock m_scrollLock;" in source,
+              f"{name} must own a model::SliderDragLock")
+        check("if (m_scrollLock.begin()) setAncestorScrollsEnabled(this, false);" in source,
+              f"{name} must mute its ancestor scroll layers on touch begin")
+        check("if (m_scrollLock.release()) setAncestorScrollsEnabled(this, true);" in source,
+              f"{name} must restore its ancestor scroll layers on release and cancel")
+        check(source.count("setAncestorScrollsEnabled(this, true)") >= 2,
+              f"{name} must restore the scroll layers on both end and cancel")
+
+    for source, name in ((shell, "MobileShell.cpp"), (mobile_ui, "MobileUI.cpp")):
+        check("model::setAncestorScrollsEnabled(chain, enabled);" in source,
+              f"{name} must delegate the ancestor walk to the tested model")
+        check("typeinfo_cast<ScrollLayer*>(p)" in source,
+              f"{name} must filter the chain to scroll layers, not a hand-picked control")
+        check("model::pillOutline(" in source,
+              f"{name} must build slider fills from model::pillOutline (radius h/2)")
+        check("model::sliderFillWidth(" in source,
+              f"{name} must size slider fills by width, never by a scale factor")
+        check("m_fill->setScaleX" not in source,
+              f"{name} must never scale the slider fill")
+
+    check("setScaleX" not in body_of(shell, "void refresh() {") if body_of(shell, "void refresh() {") else True,
+          "the shell slider fill must not be scaled")
+    check("setScaleX" not in body_of(mobile_ui, "void updateVisuals()") if body_of(mobile_ui, "void updateVisuals()") else True,
+          "the popup slider fill must not be scaled")
+
     # --- report ----------------------------------------------------------
     if failures:
         print(f"FAILED: {len(failures)} of {checks} contract checks")
