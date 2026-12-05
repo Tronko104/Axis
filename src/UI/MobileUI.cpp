@@ -195,6 +195,22 @@ static cocos2d::CCNode* makeColorChip(cocos2d::ccColor3B col) {
     return host;
 }
 
+// Small pill chip (position / alignment / quick badge): a host node holds the pill at
+// z=0 and the label above it, so the chip can be repainted on a state change. It used
+// to be a NineSlice with the GD bitmap font, the last square buttons in the menu.
+static constexpr int kChipBgTag = 9200;
+
+static void paintChipBg(cocos2d::CCNode* host, float w, float h, cocos2d::ccColor3B fill,
+                        GLubyte fillAlpha, cocos2d::ccColor3B border, GLubyte borderAlpha) {
+    if (!host) return;
+    if (auto* old = host->getChildByTag(kChipBgTag)) old->removeFromParent();
+    if (auto* pill = aurora::box(w, h, h * 0.5f, fill, fillAlpha, border, borderAlpha, 1.0f)) {
+        pill->setPosition({0.0f, 0.0f});
+        pill->setTag(kChipBgTag);
+        host->addChild(pill, 0);
+    }
+}
+
 static std::string toLowerAscii(std::string_view sv) {
     std::string out;
     out.reserve(sv.size());
@@ -969,10 +985,11 @@ protected:
         };
 
         int curPos = std::clamp(Config::get().getInt(posKey, 0), 0, 8);
-        auto* subLbl = CCLabelBMFont::create(kFullNames[curPos], "chatFont.fnt");
-        subLbl->setScale(0.70f);
-        subLbl->setColor({210, 214, 232});
-        m_mainLayer->addChildAtPosition(subLbl, Anchor::Top, {0.0f, -33.0f});
+        if (auto* subLbl = aurora::label(kFullNames[curPos], 1, 10.2f, aurora::textDim(),
+                                         m_size.width - 60.0f)) {
+            subLbl->setAnchorPoint({0.5f, 0.5f});
+            m_mainLayer->addChildAtPosition(subLbl, Anchor::Top, {0.0f, -33.0f});
+        }
 
         auto* menu = CCMenu::create();
         menu->setContentSize({180.0f, 118.0f});
@@ -990,15 +1007,21 @@ protected:
                 int targetPos = kGridPos[cell];
                 bool active = (targetPos == curPos);
 
-                auto* spr = NineSlice::create("square02b_001.png");
-                spr->setContentSize({cellW, cellH});
-                spr->setColor(active ? acc : getCardBgColor(false));
-                spr->setOpacity(active ? 245 : 215);
-
-                auto* cLbl = CCLabelBMFont::create(kShort[cell], "bigFont.fnt");
-                cLbl->setScale(0.38f);
-                cLbl->setColor(active ? ccColor3B{20, 20, 34} : ccColor3B{235, 238, 250});
-                spr->addChildAtPosition(cLbl, Anchor::Center);
+                // Aurora chips, like every other control in the menu: the GD
+                // NineSlice + bigFont cells were the last square, off-theme buttons
+                // left in an options popup (this picker is opened from the position
+                // rows). Pill radius = half the cell height.
+                auto* spr = aurora::box(cellW, cellH, cellH * 0.5f,
+                                        active ? acc : aurora::card(), 255,
+                                        active ? acc : aurora::borderSubtle(), 255, 1.0f);
+                if (!spr) continue;
+                if (auto* cLbl = aurora::label(kShort[cell], 2, 10.0f,
+                                              active ? aurora::bg() : aurora::text(),
+                                              cellW - 10.0f)) {
+                    cLbl->setAnchorPoint({0.5f, 0.5f});
+                    cLbl->setPosition({cellW * 0.5f, cellH * 0.5f});
+                    spr->addChild(cLbl, 2);
+                }
 
                 auto* btn = CCMenuItemExt::createSpriteExtra(spr, [self, posKey, targetPos, onPicked](auto) {
                     auto p = self.lock();
@@ -1013,6 +1036,7 @@ protected:
                         });
                     }
                 });
+                btn->m_scaleMultiplier = 0.94f;
                 float cx = 90.0f + (c - 1) * (cellW + gap);
                 float cy = 59.0f + (1 - r) * (cellH + gap);
                 btn->setPosition({cx, cy});
@@ -2301,11 +2325,11 @@ protected:
         NineSlice* cardBg = nullptr;
         std::array<CCLayerColor*, 3> gripBars{};
         CCMenuItemToggler* checkbox = nullptr;
-        NineSlice* quickBg = nullptr;
+        cocos2d::CCNode* quickBg = nullptr;
         CCLabelBMFont* quickLbl = nullptr;
-        NineSlice* alignBg = nullptr;
+        cocos2d::CCNode* alignBg = nullptr;
         CCLabelBMFont* alignLbl = nullptr;
-        NineSlice* posBg = nullptr;
+        cocos2d::CCNode* posBg = nullptr;
         CCLabelBMFont* posLbl = nullptr;
     };
 
@@ -2392,7 +2416,6 @@ protected:
         if (r.alignLbl) {
             int al = cfg.getInt(r.spec.key + ".align", 0);
             r.alignLbl->setString(getShortAlignName(al));
-            r.alignLbl->limitLabelWidth(34.0f, 0.27f, 0.14f);
         }
 
         if (r.quickBg && r.quickLbl) {
@@ -2417,10 +2440,11 @@ protected:
                 default:
                     break;
             }
-            r.quickLbl->limitLabelWidth(40.0f, 0.27f, 0.14f);
-            r.quickBg->setColor(on ? acc : ccColor3B{36, 38, 56});
-            r.quickBg->setOpacity(on ? 225 : 210);
-            r.quickLbl->setColor(on ? ccColor3B{20, 20, 34} : ccColor3B{210, 214, 232});
+            paintChipBg(r.quickBg, 42.0f, 19.0f,
+                        on ? aurora::blend(aurora::card(), acc, 0.22f) : ccColor3B{36, 38, 56},
+                        on ? 235 : 210,
+                        on ? acc : aurora::borderSubtle(), 210);
+            r.quickLbl->setColor(on ? aurora::bg() : aurora::text());
         }
     }
 
@@ -2583,12 +2607,11 @@ protected:
             row.checkbox = toggler;
 
             // Label name
-            auto* lbl = CCLabelBMFont::create(label.c_str(), "bigFont.fnt");
-            lbl->setAnchorPoint({0.0f, 0.5f});
-            lbl->limitLabelWidth(104.0f, 0.34f, 0.15f);
-            lbl->setColor({245, 246, 252});
-            lbl->setPosition({45.0f, kRowH * 0.5f});
-            menu->addChild(lbl, 2);
+            if (auto* lbl = aurora::label(label, 2, 11.0f, aurora::text(), 104.0f)) {
+                lbl->setAnchorPoint({0.0f, 0.5f});
+                lbl->setPosition({45.0f, kRowH * 0.5f});
+                menu->addChild(lbl, 2);
+            }
 
             // Tap zone over label name toggles checkbox cleanly
             auto* tapZone = CCNode::create();
@@ -2645,13 +2668,15 @@ protected:
             }
 
             // 4. Position Pill [TL] (x = width - 65, w = 28) -> 1-tap 3x3 picker
-            auto* posBg = NineSlice::create("square02b_001.png");
+            auto* posBg = cocos2d::CCNode::create();
             posBg->setContentSize({28.0f, 19.0f});
-            posBg->setColor({36, 38, 56});
-            posBg->setOpacity(220);
-            auto* posLbl = CCLabelBMFont::create("TL", "bigFont.fnt");
-            posLbl->setScale(0.27f);
-            posBg->addChildAtPosition(posLbl, Anchor::Center);
+            paintChipBg(posBg, 28.0f, 19.0f, {36, 38, 56}, 220, aurora::borderSubtle(), 210);
+            auto* posLbl = aurora::label("TL", 2, 8.2f, aurora::text(), 24.0f);
+            if (posLbl) {
+                posLbl->setAnchorPoint({0.5f, 0.5f});
+                posLbl->setPosition({14.0f, 9.5f});
+                posBg->addChild(posLbl, 2);
+            }
             row.posBg = posBg;
             row.posLbl = posLbl;
             auto* posBtn = CCMenuItemExt::createSpriteExtra(posBg, [self, label, key](auto) {
@@ -2665,14 +2690,15 @@ protected:
             menu->addChild(posBtn, 2);
 
             // 5. Text Align Pill [Auto] (x = width - 99, w = 35) -> 1-tap cycle
-            auto* alignBg = NineSlice::create("square02b_001.png");
+            auto* alignBg = cocos2d::CCNode::create();
             alignBg->setContentSize({35.0f, 19.0f});
-            alignBg->setColor({36, 38, 56});
-            alignBg->setOpacity(215);
-            auto* alignLbl = CCLabelBMFont::create("Auto", "bigFont.fnt");
-            alignLbl->setScale(0.26f);
-            alignLbl->setColor({220, 224, 240});
-            alignBg->addChildAtPosition(alignLbl, Anchor::Center);
+            paintChipBg(alignBg, 35.0f, 19.0f, {36, 38, 56}, 215, aurora::borderSubtle(), 210);
+            auto* alignLbl = aurora::label("Auto", 2, 8.0f, aurora::textDim(), 31.0f);
+            if (alignLbl) {
+                alignLbl->setAnchorPoint({0.5f, 0.5f});
+                alignLbl->setPosition({17.5f, 9.5f});
+                alignBg->addChild(alignLbl, 2);
+            }
             row.alignBg = alignBg;
             row.alignLbl = alignLbl;
             auto* alignBtn = CCMenuItemExt::createSpriteExtra(alignBg, [self, key](auto) {
@@ -2686,11 +2712,15 @@ protected:
 
             // 6. Quick Label-Specific Pill (x = width - 140, w = 42)
             if (row.spec.quick != StatusQuickKind::None) {
-                auto* qBg = NineSlice::create("square02b_001.png");
+                auto* qBg = cocos2d::CCNode::create();
                 qBg->setContentSize({42.0f, 19.0f});
-                auto* qLbl = CCLabelBMFont::create("", "bigFont.fnt");
-                qLbl->setScale(0.26f);
-                qBg->addChildAtPosition(qLbl, Anchor::Center);
+                paintChipBg(qBg, 42.0f, 19.0f, {36, 38, 56}, 210, aurora::borderSubtle(), 210);
+                auto* qLbl = aurora::label("", 2, 8.0f, aurora::text(), 38.0f);
+                if (qLbl) {
+                    qLbl->setAnchorPoint({0.5f, 0.5f});
+                    qLbl->setPosition({21.0f, 9.5f});
+                    qBg->addChild(qLbl, 2);
+                }
                 row.quickBg = qBg;
                 row.quickLbl = qLbl;
 
