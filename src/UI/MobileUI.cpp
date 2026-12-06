@@ -2308,7 +2308,7 @@ protected:
             m_mainLayer->addChildAtPosition(m_titleLbl, Anchor::TopLeft, {18.0f, -21.0f});
         }
 
-        m_listSize = {m_size.width - 28.0f, m_size.height - 62.0f};
+        m_listSize = CCSize(m_size.width - 28.0f, m_size.height - 62.0f);
         if (auto* listBg = aurora::box(m_listSize.width + 10.0f, m_listSize.height + 8.0f, 14.0f,
                                        aurora::sheet(), 245, aurora::borderSubtle(), 230, 1.0f)) {
             m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, m_listSize.height * 0.5f + 9.0f});
