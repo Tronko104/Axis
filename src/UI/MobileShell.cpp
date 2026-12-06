@@ -1571,7 +1571,6 @@ protected:
         clip->setAnchorPoint({0.0f, 0.0f});
         clip->setContentSize({m_layout.viewW, model::kSpeedStripH});
         clip->setPosition({0.0f, 0.0f});
-        clip->setAlphaThreshold(0.03f);
         this->addChild(clip, 1);
 
         m_strip = cocos2d::CCNode::create();

@@ -44,6 +44,21 @@ jobs:
           export-pdb: true
           target: ${{ matrix.config.target }}
 
+      # A failed compile only shows up as "exit code 1" in the check summary; this
+      # replays the same build (ccache makes it cheap) and turns the first errors into
+      # annotations on the pull request, where they can be read without the raw log.
+      - name: Surface the compiler errors
+        if: failure() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set +e
+          [ -d build ] || exit 0
+          cmake --build build --config Release -- -k 0 2>&1 \
+            | grep -aE "error:|error C|undefined reference|FAILED" \
+            | head -10 \
+            | while IFS= read -r line; do echo "::error file=src/UI/MobileShell.cpp::$line"; done
+          exit 0
+
   tests:
     name: UI model tests
     runs-on: ubuntu-latest
