@@ -69,6 +69,12 @@ cocos2d::CCNode* box(float w, float h, float radius,
                      float borderW = 1.0f);
 cocos2d::CCDrawNode* circle(float diameter, cocos2d::ccColor3B col, GLubyte alpha = 255);
 
+// The shell's top-centre toast pill (opaque capsule, status dot, Inter label),
+// composed once so the shell and the option popup draw exactly the same toast. The
+// content size is set; the caller positions and animates it.
+cocos2d::CCNode* toast(std::string const& text, cocos2d::ccColor3B dotColor,
+                       float maxTextWidth = 440.0f);
+
 // Small red "CHEAT" pill. Shown on every hack registered as a cheat, always —
 // including while the hack is off — so it is recognisable before it trips Auto Safe
 // Mode. Replaces the old red naming convention.
@@ -95,11 +101,6 @@ protected:
 // Opens the rich per-hack options popup owned by MobileUI.cpp (no-op when the
 // key has no dedicated options panel).
 void openHackOptionsPopup(std::string const& key, std::string const& title);
-
-// Applies a hack toggle from an options popup through the shell's own mutator, so
-// the Auto Safe Mode warning follows the same one-per-streak rule as the shell rows
-// and the rail/telemetry behind the popup stay in sync.
-void applyHackToggle(std::string const& key, bool value);
 
 // Shows a toast inside the open hack-options popup (returns false when none is
 // open), so a message posted while that popup covers the shell stays visible.

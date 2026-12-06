@@ -1528,7 +1528,7 @@ public:
             bool newVal = !Config::get().getBool(key, false);
             // Same mutator as the shell rows: Auto Safe Mode warns exactly once per
             // cheat streak no matter which surface enabled the hack.
-            applyHackToggle(key, newVal);
+            applyBool(key, newVal);
             if (toggler) toggler->setOn(newVal, true);
             setRowActive(menu, newVal);
             if (onChanged) onChanged(newVal);
@@ -1611,7 +1611,7 @@ public:
         swHit->setContentSize({kSwitchW + 10.0f, kSwitchH + 10.0f});
         auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(toggleKey, false);
-            applyHackToggle(toggleKey, newVal);
+            applyBool(toggleKey, newVal);
             if (toggler) toggler->setOn(newVal, true);
             setRowActive(menu, newVal);
             if (onChanged) onChanged();
@@ -2391,6 +2391,10 @@ public:
         disableInteractiveSubtree(this);
         Config::get().flushSave(true);
         refreshLabelsListBadges();
+        // One refresh for the whole editing session: it covers toggles (through
+        // applyBool) as well as sliders and cycles that write config directly, and it
+        // avoids rebuilding the page behind the popup on every single toggle.
+        afterChange();
         Popup::onClose(sender);
     }
 
@@ -2410,29 +2414,8 @@ public:
             m_toast->removeFromParent();
             m_toast = nullptr;
         }
-        auto* toast = cocos2d::CCNode::create();
+        auto* toast = aurora::toast(text, col);
         if (!toast) return;
-        toast->setAnchorPoint({0.5f, 0.5f});
-
-        auto* label = aurora::label(text, 2, 11.5f, aurora::text(), 440.0f);
-        float tw = label ? label->getContentSize().width * label->getScaleX() : 100.0f;
-        float boxW = std::max(160.0f, tw + 42.0f);
-        float boxH = 30.0f;
-        toast->setContentSize({boxW, boxH});
-        if (auto* bg = aurora::box(boxW, boxH, boxH * 0.5f, aurora::bgElevated(), 248,
-                                   aurora::borderStrong(), 255, 1.0f)) {
-            bg->setPosition({0.0f, 0.0f});
-            toast->addChild(bg, 0);
-        }
-        if (auto* dot = aurora::circle(7.0f, col)) {
-            dot->setPosition({14.0f, (boxH - 7.0f) * 0.5f});
-            toast->addChild(dot, 2);
-        }
-        if (label) {
-            label->setAnchorPoint({0.0f, 0.5f});
-            label->setPosition({27.0f, boxH * 0.5f});
-            toast->addChild(label, 2);
-        }
 
         float targetY = kDesignH - 27.0f;
         toast->setPosition({kDesignW * 0.5f, targetY + 14.0f});

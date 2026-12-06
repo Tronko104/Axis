@@ -4510,29 +4510,8 @@ void MobileShell::showToast(std::string const& text, cocos2d::ccColor3B col) {
         m_toast = nullptr;
     }
 
-    auto* toast = cocos2d::CCNode::create();
+    auto* toast = aurora::toast(text, col);
     if (!toast) return;
-    toast->setAnchorPoint({0.5f, 0.5f});
-
-    auto* label = lbl(text, FSemi, 11.5f, kText, 440.0f);
-    float tw = label ? label->getContentSize().width * label->getScaleX() : 100.0f;
-    float boxW = tw + 42.0f;
-    float boxH = 30.0f;
-    toast->setContentSize({boxW, boxH});
-
-    if (auto* bg = roundBox(boxW, boxH, boxH * 0.5f, kBgToast, 248, {53, 53, 69}, 255, 1.0f)) {
-        bg->setPosition({0.0f, 0.0f});
-        toast->addChild(bg, 0);
-    }
-    if (auto* dot = disc(7.0f, col)) {
-        dot->setPosition({14.0f, (boxH - 7.0f) * 0.5f});
-        toast->addChild(dot, 2);
-    }
-    if (label) {
-        label->setAnchorPoint({0.0f, 0.5f});
-        label->setPosition({27.0f, boxH * 0.5f});
-        toast->addChild(label, 2);
-    }
 
     float targetY = kDesignH - 27.0f;
     toast->setPosition({kDesignW * 0.5f, targetY + 14.0f});
@@ -5558,6 +5537,33 @@ cocos2d::CCDrawNode* circle(float diameter, cocos2d::ccColor3B col, GLubyte alph
     return disc(diameter, col, alpha);
 }
 
+cocos2d::CCNode* toast(std::string const& text, cocos2d::ccColor3B dotColor, float maxTextWidth) {
+    auto* host = cocos2d::CCNode::create();
+    if (!host) return nullptr;
+    host->setAnchorPoint({0.5f, 0.5f});
+
+    auto* label = lbl(text, FSemi, 11.5f, kText, maxTextWidth);
+    float textW = label ? label->getContentSize().width * label->getScaleX() : 100.0f;
+    float boxW = std::max(160.0f, textW + 42.0f);
+    constexpr float boxH = 30.0f;
+    host->setContentSize({boxW, boxH});
+
+    if (auto* bg = roundBox(boxW, boxH, boxH * 0.5f, kBgToast, 248, {53, 53, 69}, 255, 1.0f)) {
+        bg->setPosition({0.0f, 0.0f});
+        host->addChild(bg, 0);
+    }
+    if (auto* dot = disc(7.0f, dotColor)) {
+        dot->setPosition({14.0f, (boxH - 7.0f) * 0.5f});
+        host->addChild(dot, 2);
+    }
+    if (label) {
+        label->setAnchorPoint({0.0f, 0.5f});
+        label->setPosition({27.0f, boxH * 0.5f});
+        host->addChild(label, 2);
+    }
+    return host;
+}
+
 Switch* Switch::create() {
     auto* ret = new Switch();
     if (ret && ret->initSwitch()) {
@@ -5613,12 +5619,6 @@ void Switch::setOn(bool on, bool animated) {
 // ============================================================================
 // Public Lifecycle API
 // ============================================================================
-void applyHackToggle(std::string const& key, bool value) {
-    applyBool(key, value);
-    // Feed the rail badge, the telemetry strip and the page behind the popup.
-    afterChange();
-}
-
 void openMobileShell() {
     if (s_shell) return;
     if (auto* shell = MobileShell::create()) {
