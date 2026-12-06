@@ -126,8 +126,11 @@ inline ActiveStatus computeActiveStatus(std::size_t cheatCount, bool botActive, 
     ActiveStatus s;
     s.viewCount = cheatCount + (botActive ? 1u : 0u);
     s.safe = safe;
-    if (s.viewCount > 0) s.role = safe ? StatusRole::Warning : StatusRole::Danger;
-    else s.role = safe ? StatusRole::Warning : StatusRole::Success;
+    // Safe Mode is protection, not a warning: the SAFE badge and telemetry word are
+    // green in every state, exactly like the clean OK state.
+    if (safe) s.role = StatusRole::Success;
+    else if (s.viewCount > 0) s.role = StatusRole::Danger;
+    else s.role = StatusRole::Success;
     return s;
 }
 

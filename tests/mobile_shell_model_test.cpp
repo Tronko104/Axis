@@ -63,7 +63,7 @@ void testActiveStatus() {
         auto s = computeActiveStatus(0, false, true);
         CHECK_EQ(railBadgeText(s), std::string{"SAFE"});
         CHECK_EQ(std::string{telemetryText(s)}, std::string{"Safe"});
-        CHECK(s.role == StatusRole::Warning);
+        CHECK(s.role == StatusRole::Success);
     }
     // Two cheats active, no protection: badge counts them, strip says Mod.
     {
@@ -73,12 +73,12 @@ void testActiveStatus() {
         CHECK_EQ(std::string{telemetryText(s)}, std::string{"Mod"});
         CHECK(s.role == StatusRole::Danger);
     }
-    // Cheats active with safe mode on: both views keep the warning role.
+    // Cheats active with safe mode on: protection keeps the green role.
     {
         auto s = computeActiveStatus(3, false, true);
         CHECK_EQ(railBadgeText(s), std::string{"3"});
         CHECK_EQ(std::string{telemetryText(s)}, std::string{"Safe"});
-        CHECK(s.role == StatusRole::Warning);
+        CHECK(s.role == StatusRole::Success);
     }
     // Replay only: the sheet draws one Bot Playback row, so the badge counts 1
     // and the strip leaves "Live" behind.

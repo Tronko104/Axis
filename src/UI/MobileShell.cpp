@@ -608,6 +608,10 @@ void postToast(std::string const& msg, cocos2d::ccColor3B col) {
 
 void applyBool(std::string const& key, bool val) {
     auto& cfg = Config::get();
+    // The Auto Safe Mode warning is one per cheat streak: it comes back every time
+    // the user disables every flagged hack and then enables one again, instead of
+    // being spent forever by the first toggle of the session.
+    bool startedClean = cfg.getActiveCheatKeys().empty();
     cfg.setBool(key, val);
     // Sync CBF settings immediately when changed
     if (key == "level.cbf" || key == "level.cbf.click_on_steps") {
@@ -622,11 +626,13 @@ void applyBool(std::string const& key, bool val) {
         s_autoSafeWarned = false;
     }
     if (val && cfg.getBool("cheat_safety.auto_safe_mode", false) && cfg.isKeyFlaggedByRuleset(key)) {
-        if (!s_autoSafeWarned) {
+        if (startedClean || !s_autoSafeWarned) {
             postToast("Auto Safe Mode protecting progress", kWarning);
             s_autoSafeWarned = true;
         }
     }
+    // Disabling the last flagged hack ends the streak; the next one warns again.
+    if (cfg.getActiveCheatKeys().empty()) s_autoSafeWarned = false;
     cfg.markDirty();
     if (key.rfind("home.floating_button", 0) == 0) {
         MobileUI::get().refreshFloatingButton();
@@ -2323,8 +2329,8 @@ std::vector<SectionDef> const& sections() {
         {"cosmetic",  "Cosmetic", "Cosmetic",         "Visual clarity and player style",      "axis_ic_sparkles.png"},
         {"creator",   "Creator",  "Creator",          "Editor tools and bypasses",            "axis_ic_wrench.png"},
         {"bypass",    "Bypass",   "Bypass",           "Client unlocks and limits",            "axis_ic_shield_check.png"},
-        {"interface", "UI",       "Interface",        "Theme, animations, widgets and keybinds", "axis_ic_sliders_horizontal.png"},
-        {"labels",    "Labels",   "HUD Labels",       "Show, hide and style every HUD label",  "axis_ic_list.png"}
+        {"labels",    "Labels",   "HUD Labels",       "Show, hide and style every HUD label",  "axis_ic_list.png"},
+        {"interface", "UI",       "Interface",        "Theme, animations, widgets and keybinds", "axis_ic_sliders_horizontal.png"}
     };
     return defs;
 }
@@ -2429,15 +2435,15 @@ std::vector<CatalogEntry> const& catalog() {
         {"Keymaster Bypass", "bypass.keymaster", 6, "Unlock Keymaster doors"},
 
         // Interface & Controls / HUD
-        {"Floating Button", "home.floating_button", 7, "Show draggable Axis FAB"},
-        {"Snap to Edge", "home.floating_button.snap_to_edge", 7, "Magnetic snap to screen sides"},
-        {"FAB In Gameplay", "home.floating_button.show_in_level", 7, "Show FAB inside levels"},
-        {"FAB In Editor", "home.floating_button.show_in_editor", 7, "Show FAB in level editor"},
+        {"Floating Button", "home.floating_button", 8, "Show draggable Axis FAB"},
+        {"Snap to Edge", "home.floating_button.snap_to_edge", 8, "Magnetic snap to screen sides"},
+        {"FAB In Gameplay", "home.floating_button.show_in_level", 8, "Show FAB inside levels"},
+        {"FAB In Editor", "home.floating_button.show_in_editor", 8, "Show FAB in level editor"},
         {"FPS Counter", "status.fps", 0, "Show live FPS in HUD"},
         {"CPS / Clicks", "status.cps", 0, "Show clicks per second in HUD"},
         {"Best Run", "status.best_run", 0, "Show session best percentage"},
         {"Noclip Accuracy Label", "status.noclip_accuracy", 0, "Show Noclip accuracy label"},
-        {"Hide All Labels", "status.hide", 8, "Hide all HUD labels"}
+        {"Hide All Labels", "status.hide", 7, "Hide all HUD labels"}
     };
     return entries;
 }
@@ -3587,8 +3593,8 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
         case 4: buildCosmetic(col, cw); break;
         case 5: buildCreator(col, cw); break;
         case 6: buildBypass(col, cw); break;
-        case 7: buildInterface(col, cw); break;
-        case 8: buildLabels(col, cw); break;
+        case 7: buildLabels(col, cw); break;
+        case 8: buildInterface(col, cw); break;
         default: buildHome(col, cw); break;
     }
     col->finalize();
@@ -5311,7 +5317,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
 
     // Pinned Safe Mode row (.active-row)
     bool safeOn = Config::get().getBool("cheat_safety.safe_mode", false);
-    addRow("Safe Mode", safeOn ? kWarning : kTextDim, safeOn, rowH, [this]() {
+    addRow("Safe Mode", safeOn ? kSuccess : kTextDim, safeOn, rowH, [this]() {
         applyBool("cheat_safety.safe_mode", !Config::get().getBool("cheat_safety.safe_mode", false));
         this->m_contentDirty = true;
         afterChange();
@@ -5381,6 +5387,7 @@ void MobileShell::scheduleActiveSheetRebuild() {
 
 void MobileShell::disableAllActiveModules() {
     Config::get().disableAllFlaggedCheats();
+    s_autoSafeWarned = false;
     Config::get().setInt("replay.state", 0);
     Config::get().syncFastCache();
     Config::get().markDirty();

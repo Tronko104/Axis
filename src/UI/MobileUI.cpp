@@ -270,68 +270,75 @@ static std::string toLowerAscii(std::string_view sv) {
 static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSize, cocos2d::ccColor3B color = {255, 255, 255}) {
     if (!spritePath || !spritePath[0]) return nullptr;
     // targetSize is in screen pixels here, so the density variant can be picked
-    // directly. Variants ship only for the Axis art; GD frames fall back to the name.
-    //
-    // The Axis icons live under resources/<mod-id>/, which Cocos only resolves for a
-    // "name"_spr path. Half the call sites pass the bare name, and a missing texture
-    // used to come back as GD's 64 px magenta placeholder (never scaled, because a
-    // failed sprite has a zero content size) — that was every magenta square in the
-    // hack options popup. Try the mod-prefixed file too, then GD's sprite frames, and
-    // give up with nothing drawn instead of a placeholder.
+    // directly. The shipped file is loaded by absolute path from resources/icons:
+    // CCSprite::create() on a name the engine cannot resolve returns GD's magenta
+    // "missing texture" placeholder, which has a real texture and a non-zero size,
+    // so no check after the fact can reject it. That placeholder was every magenta
+    // square in the hack options popup.
     std::string base{spritePath};
-    std::string prefixed = std::string(GEODE_MOD_ID "/") + base;
-    std::vector<std::string> files;
-    auto addFile = [&files](std::string const& name) {
+    std::string file = base;
+    if (auto slash = file.find_last_of('/'); slash != std::string::npos) {
+        file = file.substr(slash + 1);
+    }
+    std::vector<std::string> names;
+    auto addName = [&names](std::string name) {
         if (name.empty()) return;
-        for (auto const& existing : files) {
-            if (existing == name) return;
+        if (std::find(names.begin(), names.end(), name) == names.end()) {
+            names.push_back(std::move(name));
         }
-        files.push_back(name);
     };
-    addFile(axis::ui::densityVariant(base, targetSize));
-    addFile(base);
-    addFile(axis::ui::densityVariant(prefixed, targetSize));
-    addFile(prefixed);
+    addName(axis::ui::densityVariant(file, targetSize));
+    addName(file);
 
-    // A failed CCSprite::create() is NOT null in GD: it returns the engine's 64 px
-    // magenta "missing texture" placeholder with a zero-sized content box. The old
-    // loop accepted it, so the mod-prefixed fallback never ran and every popup icon
-    // came out as a magenta square. Only a sprite with a real texture and a drawable
-    // size may stop the search.
     auto usableSprite = [](cocos2d::CCSprite* s) {
         if (!s || !s->getTexture()) return false;
         auto sz = s->getContentSize();
         return sz.width >= 1.0f && sz.height >= 1.0f;
     };
-    cocos2d::CCSprite* spr = nullptr;
-    for (auto const& path : files) {
-        auto* candidate = CCSprite::create(path.c_str());
-        if (usableSprite(candidate)) {
-            spr = candidate;
-            break;
+    auto finish = [targetSize, color](cocos2d::CCSprite* spr) -> cocos2d::CCSprite* {
+        auto sz = spr->getContentSize();
+        float maxDim = std::max(sz.width, sz.height);
+        if (maxDim > 0.01f) spr->setScale(targetSize / maxDim);
+        spr->setColor(color);
+        return spr;
+    };
+
+    // 1. The shipped files, at the density the caller is about to draw.
+    std::vector<std::string> paths;
+    if (auto* mod = Mod::get()) {
+        std::filesystem::path dir = mod->getResourcesDir().native();
+        dir /= "icons";
+        for (auto const& name : names) {
+            std::filesystem::path path = dir / name;
+            std::error_code ec;
+            if (std::filesystem::exists(path, ec)) paths.push_back(path.string());
         }
     }
-    if (!spr) {
-        if (auto* cache = cocos2d::CCSpriteFrameCache::sharedSpriteFrameCache()) {
-            for (auto const& path : files) {
-                if (auto* frame = cache->spriteFrameByName(path.c_str())) {
-                    auto* candidate = CCSprite::createWithSpriteFrame(frame);
-                    if (usableSprite(candidate)) {
-                        spr = candidate;
-                        break;
-                    }
+    for (auto const& path : paths) {
+        if (auto* spr = cocos2d::CCSprite::create(path.c_str()); usableSprite(spr)) {
+            return finish(spr);
+        }
+    }
+
+    // 2. Engine sprite frames, for art registered under a prefix instead of the
+    //    resources/icons folder.
+    std::vector<std::string> frameNames;
+    for (auto const& name : names) {
+        frameNames.push_back(name);
+        frameNames.push_back("icons/" + name);
+        frameNames.push_back(std::string(GEODE_MOD_ID) + "/" + name);
+        frameNames.push_back(std::string(GEODE_MOD_ID) + "/icons/" + name);
+    }
+    if (auto* cache = cocos2d::CCSpriteFrameCache::sharedSpriteFrameCache()) {
+        for (auto const& name : frameNames) {
+            if (auto* frame = cache->spriteFrameByName(name.c_str())) {
+                if (auto* spr = cocos2d::CCSprite::createWithSpriteFrame(frame); usableSprite(spr)) {
+                    return finish(spr);
                 }
             }
         }
     }
-    if (!spr) return nullptr;
-    auto sz = spr->getContentSize();
-    float maxDim = std::max(sz.width, sz.height);
-    if (maxDim > 0.01f) {
-        spr->setScale(targetSize / maxDim);
-    }
-    spr->setColor(color);
-    return spr;
+    return nullptr;
 }
 
 static char const* getFloatingLogoSpriteName() {
@@ -1849,10 +1856,13 @@ public:
         }
 
         int cur = std::clamp(Config::get().getInt(key, 0), 0, static_cast<int>(options.size()) - 1);
-        auto* valLbl = aurora::label(options[cur], 2, 11.6f, getAccentColor(), 84.0f);
+        auto* valLbl = aurora::label(options[cur], 2, 11.6f, getAccentColor(), 56.0f);
         if (valLbl) {
-            valLbl->setAnchorPoint({0.5f, 0.5f});
-            menu->addChildAtPosition(valLbl, Anchor::Right, {-78.0f, 0.0f});
+            // Right-aligned to the left of both chevrons: centring an 84-wide label at
+            // width - 78 let it run under the left arrow, which is why "Auto" came
+            // out as "Au" with the arrow drawn over the rest of the word.
+            valLbl->setAnchorPoint({1.0f, 0.5f});
+            valLbl->setPosition({m_width - 84.0f, kRowH * 0.5f});
         }
 
         geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
