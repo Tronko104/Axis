@@ -1528,7 +1528,7 @@ public:
             bool newVal = !Config::get().getBool(key, false);
             // Same mutator as the shell rows: Auto Safe Mode warns exactly once per
             // cheat streak no matter which surface enabled the hack.
-            applyBool(key, newVal);
+            applyHackToggle(key, newVal);
             if (toggler) toggler->setOn(newVal, true);
             setRowActive(menu, newVal);
             if (onChanged) onChanged(newVal);
@@ -1611,7 +1611,7 @@ public:
         swHit->setContentSize({kSwitchW + 10.0f, kSwitchH + 10.0f});
         auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(toggleKey, false);
-            applyBool(toggleKey, newVal);
+            applyHackToggle(toggleKey, newVal);
             if (toggler) toggler->setOn(newVal, true);
             setRowActive(menu, newVal);
             if (onChanged) onChanged();
@@ -2392,9 +2392,9 @@ public:
         Config::get().flushSave(true);
         refreshLabelsListBadges();
         // One refresh for the whole editing session: it covers toggles (through
-        // applyBool) as well as sliders and cycles that write config directly, and it
-        // avoids rebuilding the page behind the popup on every single toggle.
-        afterChange();
+        // applyHackToggle) as well as sliders and cycles that write config directly,
+        // and it avoids rebuilding the page behind the popup on every single toggle.
+        refreshAfterOptionsPopup();
         Popup::onClose(sender);
     }
 

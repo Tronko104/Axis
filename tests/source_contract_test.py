@@ -310,9 +310,9 @@ def main() -> int:
           "the HUD Labels menu must be its own popup with its own builder")
     check("applySpeedValue" in shell,
           "speed presets must go through applySpeedValue so the mode is enabled")
-    check(mobile_ui.count("applyBool(") >= 2,
-          "both option-popup toggle builders must go through the shell's applyBool")
-    check("afterChange();" in mobile_ui and "refreshLabelsListBadges();" in mobile_ui,
+    check(mobile_ui.count("applyHackToggle(") >= 2,
+          "both option-popup toggle builders must go through the shell's applyHackToggle")
+    check("refreshAfterOptionsPopup();" in mobile_ui,
           "closing an option popup must refresh the shell once for every kind of edit")
     check("showOptionsToast" in shell and "showOptionsToast" in mobile_ui,
           "toasts posted while an option popup is open must be drawn above that popup")

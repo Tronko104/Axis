@@ -5619,6 +5619,19 @@ void Switch::setOn(bool on, bool animated) {
 // ============================================================================
 // Public Lifecycle API
 // ============================================================================
+void applyHackToggle(std::string const& key, bool value) {
+    // The popup toggles use the shell's own mutator, so the Auto Safe warning follows
+    // the same one-per-streak rule as the shell rows. The page behind the popup is
+    // refreshed once on close, not on every toggle (see refreshAfterOptionsPopup).
+    applyBool(key, value);
+}
+
+void refreshAfterOptionsPopup() {
+    // One pass covers every kind of popup edit, including sliders and cycles that
+    // write config directly and never go through applyHackToggle.
+    afterChange();
+}
+
 void openMobileShell() {
     if (s_shell) return;
     if (auto* shell = MobileShell::create()) {

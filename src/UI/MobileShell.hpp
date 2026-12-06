@@ -102,6 +102,14 @@ protected:
 // key has no dedicated options panel).
 void openHackOptionsPopup(std::string const& key, std::string const& title);
 
+// Applies a hack toggle from an options popup through the shell's own mutator, so
+// the Auto Safe Mode warning follows the same one-per-streak rule as the shell rows.
+void applyHackToggle(std::string const& key, bool value);
+
+// Refreshes the shell once after an options popup closes: one pass covers toggles
+// (applyHackToggle) as well as sliders and cycles that write config directly.
+void refreshAfterOptionsPopup();
+
 // Shows a toast inside the open hack-options popup (returns false when none is
 // open), so a message posted while that popup covers the shell stays visible.
 bool showOptionsToast(std::string const& text, cocos2d::ccColor3B color);
