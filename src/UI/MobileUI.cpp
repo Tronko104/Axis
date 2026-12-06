@@ -271,9 +271,43 @@ static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSiz
     if (!spritePath || !spritePath[0]) return nullptr;
     // targetSize is in screen pixels here, so the density variant can be picked
     // directly. Variants ship only for the Axis art; GD frames fall back to the name.
-    std::string variant = axis::ui::densityVariant(spritePath, targetSize);
-    auto* spr = CCSprite::create(variant.c_str());
-    if (!spr && variant != spritePath) spr = CCSprite::create(spritePath);
+    //
+    // The Axis icons live under resources/<mod-id>/, which Cocos only resolves for a
+    // "name"_spr path. Half the call sites pass the bare name, and a missing texture
+    // used to come back as GD's 64 px magenta placeholder (never scaled, because a
+    // failed sprite has a zero content size) — that was every magenta square in the
+    // hack options popup. Try the mod-prefixed file too, then GD's sprite frames, and
+    // give up with nothing drawn instead of a placeholder.
+    std::string base{spritePath};
+    std::string prefixed = std::string(GEODE_MOD_ID "/") + base;
+    std::vector<std::string> files;
+    auto addFile = [&files](std::string const& name) {
+        if (name.empty()) return;
+        for (auto const& existing : files) {
+            if (existing == name) return;
+        }
+        files.push_back(name);
+    };
+    addFile(axis::ui::densityVariant(base, targetSize));
+    addFile(base);
+    addFile(axis::ui::densityVariant(prefixed, targetSize));
+    addFile(prefixed);
+
+    cocos2d::CCSprite* spr = nullptr;
+    for (auto const& path : files) {
+        spr = CCSprite::create(path.c_str());
+        if (spr) break;
+    }
+    if (!spr) {
+        if (auto* cache = cocos2d::CCSpriteFrameCache::sharedSpriteFrameCache()) {
+            for (auto const& path : files) {
+                if (auto* frame = cache->spriteFrameByName(path.c_str())) {
+                    spr = CCSprite::createWithSpriteFrame(frame);
+                    if (spr) break;
+                }
+            }
+        }
+    }
     if (!spr) return nullptr;
     auto sz = spr->getContentSize();
     float maxDim = std::max(sz.width, sz.height);
@@ -2186,6 +2220,45 @@ private:
 // The sheet now takes ~82% of the window and keeps a menu stack: a sub-menu
 // replaces the body in place and the header grows a back button.
 // ============================================================================
+
+// Full-window tap catcher: it only reacts to a touch that lands outside the sheet,
+// so the sheet's own controls keep their events. Templated so it can be declared
+// before the popup it points at.
+template <class Owner>
+class AxisDismissGate : public cocos2d::CCLayer {
+public:
+    static AxisDismissGate* create(Owner* owner) {
+        auto* ret = new AxisDismissGate();
+        if (ret && ret->initGate(owner)) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    Owner* m_owner = nullptr;
+
+    bool initGate(Owner* owner) {
+        if (!cocos2d::CCLayer::init()) return false;
+        m_owner = owner;
+        auto win = cocos2d::CCDirector::sharedDirector()->getWinSize();
+        this->setContentSize(win);
+        this->setTouchEnabled(true);
+        this->setTouchMode(kCCTouchesOneByOne);
+        this->setTouchPriority(-1000);
+        return true;
+    }
+
+    bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!m_owner || !touch) return false;
+        if (m_owner->sheetContains(touch)) return false;
+        m_owner->dismiss();
+        return true;
+    }
+};
+
 class AxisMobileOptionsPopup : public geode::Popup {
 public:
     bool isClosing() const { return m_closing; }
@@ -2243,7 +2316,35 @@ public:
         if (m_scroll) buildList(m_scroll);
     }
 
+    // Sheet-local point of a touch, in design units, so the dismiss gate and the
+    // scroll both work through the stage transform instead of guessing pixels.
+    cocos2d::CCPoint sheetPoint(cocos2d::CCTouch* touch) const {
+        if (!m_sheet || !touch) return {0.0f, 0.0f};
+        return m_sheet->convertToNodeSpace(touch->getLocation());
+    }
+
+    bool sheetContains(cocos2d::CCTouch* touch) const {
+        auto p = sheetPoint(touch);
+        return p.x >= 0.0f && p.y >= 0.0f && p.x <= kSheetW && p.y <= kSheetH;
+    }
+
+    void dismiss() {
+        if (!m_closing) safeClosePopupDeferred(this);
+    }
+
 protected:
+    // The whole sheet lives in the shell's design space (840 x 430) inside one scaled
+    // stage. The old popup mixed its screen-pixel size with the builder's design-unit
+    // rows: on a phone every label, switch and glyph came out 2-3x too big, ran over
+    // the next row and pushed the switches off the sheet.
+    static constexpr float kDesignW = 840.0f;
+    static constexpr float kDesignH = 430.0f;
+    static constexpr float kSheetW = 704.0f;
+    static constexpr float kSheetH = 396.0f;
+    static constexpr float kBodyH = 336.0f;
+    static constexpr float kBodyW = 680.0f;
+    static constexpr float kHeadH = 44.0f;
+
     static inline AxisMobileOptionsPopup* s_active = nullptr;
 
     bool m_closing = false;
@@ -2251,17 +2352,16 @@ protected:
     OptionsBuilderFn m_builder;
     std::string m_title;
     std::vector<std::pair<std::string, OptionsBuilderFn>> m_stack;
+    cocos2d::CCNode* m_stage = nullptr;
+    cocos2d::CCNode* m_sheet = nullptr;
     ScrollLayer* m_scroll = nullptr;
     CCLabelBMFont* m_titleLbl = nullptr;
-    CCNode* m_backHost = nullptr;
-    std::vector<std::string> m_keys;
-    CCSize m_listSize{};
+    cocos2d::CCNode* m_backHost = nullptr;
+    std::vector<std::string> m_keys{};
 
     bool initWithBuilder(std::string const& title, OptionsBuilderFn builder) {
         auto win = cocos2d::CCDirector::sharedDirector()->getWinSize();
-        float w = std::clamp(win.width * 0.82f, 400.0f, 640.0f);
-        float h = std::clamp(win.height * 0.88f, 320.0f, 580.0f);
-        if (!Popup::init(w, h)) return false;
+        if (!Popup::init(win.width, win.height)) return false;
         s_active = this;
         m_builder = std::move(builder);
         m_title = title;
@@ -2270,77 +2370,121 @@ protected:
         m_bgSprite->setVisible(false);
         if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        auroraPopupChrome(m_mainLayer, m_size, "", false,
-                          [this]() { safeClosePopupDeferred(this); });
+        if (auto* scrim = cocos2d::CCLayerColor::create({0, 0, 0, 150}, win.width, win.height)) {
+            scrim->setPosition({0.0f, 0.0f});
+            m_mainLayer->addChild(scrim, 0);
+        }
+
+        float ds = model::designScaleFor(win.width, win.height);
+        m_stage = cocos2d::CCNode::create();
+        if (!m_stage) return false;
+        m_stage->setContentSize({kDesignW, kDesignH});
+        m_stage->setAnchorPoint({0.5f, 0.5f});
+        m_stage->setScale(ds);
+        m_stage->setPosition({win.width * 0.5f, win.height * 0.5f});
+        m_mainLayer->addChild(m_stage, 1);
+
+        if (auto* panel = aurora::box(kSheetW, kSheetH, 14.0f, aurora::bg(), 252,
+                                      aurora::borderStrong(), 255, 1.0f)) {
+            panel->setPosition({(kDesignW - kSheetW) * 0.5f, (kDesignH - kSheetH) * 0.5f});
+            m_stage->addChild(panel, 1);
+        }
+
+        m_sheet = cocos2d::CCNode::create();
+        if (!m_sheet) return false;
+        m_sheet->setContentSize({kSheetW, kSheetH});
+        m_sheet->setAnchorPoint({0.0f, 0.0f});
+        m_sheet->setPosition({(kDesignW - kSheetW) * 0.5f, (kDesignH - kSheetH) * 0.5f});
+        m_stage->addChild(m_sheet, 2);
 
         // Back chip, shown only when a sub-menu is open.
         m_backHost = cocos2d::CCNode::create();
         if (m_backHost) {
             m_backHost->setContentSize({30.0f, 30.0f});
-            m_backHost->setAnchorPoint({0.0f, 0.5f});
+            m_backHost->setAnchorPoint({0.0f, 0.0f});
+            m_backHost->setPosition({14.0f, kSheetH - kHeadH + 7.0f});
             m_backHost->setVisible(false);
             auto* menu = CCMenu::create();
             menu->setAnchorPoint({0.0f, 0.0f});
             menu->setContentSize({30.0f, 30.0f});
-            auto* chip = aurora::box(30.0f, 30.0f, 10.0f, aurora::card(), 255,
-                                     aurora::border(), 255, 1.0f);
-            if (chip) {
+            if (auto* chip = aurora::box(30.0f, 30.0f, 10.0f, aurora::card(), 255,
+                                         aurora::border(), 255, 1.0f)) {
                 if (auto* c = makeIconSprite("axis_ic_chevron_right.png"_spr, 13.0f, aurora::text())) {
                     c->setFlipX(true);
                     c->setPosition({15.0f, 15.0f});
                     chip->addChild(c, 2);
                 }
-                auto* item = CCMenuItemExt::createSpriteExtra(chip, [this](CCObject*) {
-                    this->popMenu();
-                });
+                auto* item = CCMenuItemExt::createSpriteExtra(chip, [this](CCObject*) { this->popMenu(); });
                 item->m_scaleMultiplier = 0.92f;
                 item->setAnchorPoint({0.0f, 0.0f});
                 item->setPosition({0.0f, 0.0f});
                 menu->addChild(item);
             }
             m_backHost->addChild(menu, 1);
-            m_mainLayer->addChildAtPosition(m_backHost, Anchor::TopLeft, {18.0f, -18.0f});
+            m_sheet->addChild(m_backHost, 4);
         }
 
-        m_titleLbl = aurora::label(title, 3, 15.0f, aurora::text(), m_size.width - 130.0f);
+        m_titleLbl = aurora::label(title, 3, 15.0f, aurora::text(), kSheetW - 110.0f);
         if (m_titleLbl) {
             m_titleLbl->setAnchorPoint({0.0f, 0.5f});
-            m_mainLayer->addChildAtPosition(m_titleLbl, Anchor::TopLeft, {18.0f, -21.0f});
+            m_titleLbl->setPosition({16.0f, kSheetH - kHeadH * 0.5f - 2.0f});
+            m_sheet->addChild(m_titleLbl, 3);
         }
 
-        m_listSize = CCSize(m_size.width - 28.0f, m_size.height - 62.0f);
-        if (auto* listBg = aurora::box(m_listSize.width + 10.0f, m_listSize.height + 8.0f, 14.0f,
-                                       aurora::sheet(), 245, aurora::borderSubtle(), 230, 1.0f)) {
-            m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, m_listSize.height * 0.5f + 9.0f});
+        // Close chip.
+        if (auto* closeHost = cocos2d::CCNode::create()) {
+            closeHost->setContentSize({30.0f, 30.0f});
+            closeHost->setAnchorPoint({0.0f, 0.0f});
+            closeHost->setPosition({kSheetW - 44.0f, kSheetH - kHeadH + 7.0f});
+            auto* menu = CCMenu::create();
+            menu->setAnchorPoint({0.0f, 0.0f});
+            menu->setContentSize({30.0f, 30.0f});
+            if (auto* chip = aurora::box(30.0f, 30.0f, 10.0f, aurora::card(), 255,
+                                         aurora::border(), 255, 1.0f)) {
+                if (auto* x = makeIconSprite("axis_ic_x.png"_spr, 13.0f, aurora::textDim())) {
+                    x->setPosition({15.0f, 15.0f});
+                    chip->addChild(x, 2);
+                }
+                auto* item = CCMenuItemExt::createSpriteExtra(chip, [this](CCObject*) { this->dismiss(); });
+                item->m_scaleMultiplier = 0.92f;
+                item->setAnchorPoint({0.0f, 0.0f});
+                item->setPosition({0.0f, 0.0f});
+                menu->addChild(item);
+            }
+            closeHost->addChild(menu, 1);
+            m_sheet->addChild(closeHost, 4);
         }
 
-        auto* scroll = ScrollLayer::create(m_listSize);
+        auto* scroll = ScrollLayer::create({kBodyW, kBodyH});
         if (!scroll) return false;
         scroll->setAnchorPoint({0.0f, 0.0f});
+        scroll->setPosition({(kSheetW - kBodyW) * 0.5f, 10.0f});
         scroll->setStealingTouches(true);
         scroll->setCancelTouchLimit(8.0f);
-        scroll->setPosition({14.0f, 9.0f});
         if (auto* layer = scroll->m_contentLayer) {
             layer->setAnchorPoint({0.0f, 0.0f});
             layer->ignoreAnchorPointForPosition(false);
         }
-
         m_scroll = scroll;
         buildList(scroll);
-        m_mainLayer->addChild(scroll, 2);
+        m_sheet->addChild(scroll, 2);
 
         updateHeader();
+
+        // Tap outside the sheet closes it. Priority -1000 runs before any menu, and it
+        // returns false inside the panel so the sheet keeps every touch.
+        if (auto* gate = AxisDismissGate<AxisMobileOptionsPopup>::create(this)) {
+            m_mainLayer->addChild(gate, 5);
+        }
         return true;
     }
 
     void updateHeader() {
-        if (m_titleLbl) m_titleLbl->setString(m_title.c_str());
-        bool canBack = m_stack.size() > 1;
-        if (m_backHost) m_backHost->setVisible(canBack);
         if (m_titleLbl) {
-            m_titleLbl->setAnchorPoint({0.0f, 0.5f});
-            m_titleLbl->setPosition({canBack ? 54.0f : 18.0f, m_size.height - 21.0f});
+            m_titleLbl->setString(m_title.c_str());
+            m_titleLbl->setPosition({m_stack.size() > 1 ? 52.0f : 16.0f, kSheetH - kHeadH * 0.5f - 2.0f});
         }
+        if (m_backHost) m_backHost->setVisible(m_stack.size() > 1);
     }
 
     void buildList(ScrollLayer* scroll) {
@@ -2348,7 +2492,7 @@ protected:
         auto* content = scroll->m_contentLayer;
         if (!content) return;
         content->removeAllChildren();
-        MobileContentBuilder contentBuilder(content, scroll->getContentSize().width - 20.0f, scroll);
+        MobileContentBuilder contentBuilder(content, kBodyW - 16.0f, scroll);
         contentBuilder.setResetHandler([this]() { this->resetToDefaults(); });
         if (m_builder) m_builder(contentBuilder);
         contentBuilder.finalize();
@@ -2375,8 +2519,6 @@ protected:
     }
 };
 
-// Opens a sub-menu from a row gear. Declared before the builder (which needs it) and
-// defined here, after the popup type is complete.
 static void openOptionsSubMenu(std::string const& title, OptionsBuilderFn builder) {
     if (auto* pop = AxisMobileOptionsPopup::create(title, std::move(builder))) {
         if (!pop->getParent()) pop->show();

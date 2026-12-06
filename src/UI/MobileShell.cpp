@@ -51,6 +51,16 @@
 #include <utility>
 #include <vector>
 
+namespace {
+// Seconds from a monotonic clock, used by the swipe strips to turn the last few
+// frames of a drag into a release velocity. ccTime is not available outside a
+// scheduled selector, and a wall clock can jump.
+inline double axisNowSeconds() {
+    return std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+} // namespace
+
 using namespace geode::prelude;
 using axis::core::Config;
 using axis::core::KeybindManager;
@@ -1532,6 +1542,11 @@ protected:
     float m_startX = 0.0f;
     float m_startScroll = 0.0f;
     float m_scroll = 0.0f;
+    // Release velocity for the flick: sampled from the strip's own scroll offset, so
+    // it works whatever the touch scale is.
+    double m_lastSample = 0.0;
+    float m_prevScroll = 0.0f;
+    float m_vel = 0.0f;
 
     std::vector<float> m_presets;
     model::SpeedPresetLayout m_layout;
@@ -1644,7 +1659,9 @@ protected:
         cocos2d::ccColor3B fg = m_deleteMode ? kDanger : kTextDim;
         if (auto* box = roundBox(r.w, r.h, 9.0f, fill, 255, border, 255, 1.0f)) {
             box->setPosition({r.x - m_layout.viewW, r.y});
-            if (auto* ic = icon(m_deleteMode ? "axis_ic_check.png" : "axis_ic_trash.png", 14.0f, fg)) {
+            // "axis_ic_trash.png" does not exist in resources/ (the family is
+            // axis_ic_trash_2), so the button used to draw as an empty accent box.
+            if (auto* ic = icon(m_deleteMode ? "axis_ic_check.png" : "axis_ic_trash_2.png", 14.0f, fg)) {
                 ic->setPosition({r.w * 0.5f, r.h * 0.5f});
                 box->addChild(ic, 2);
             }
@@ -1669,13 +1686,24 @@ protected:
             m_deleteMode = !m_deleteMode;
             rebuild();
             refreshEditButton();
+            postToast(m_deleteMode ? "Tap a preset to delete it" : "Preset edit mode off",
+                      m_deleteMode ? kDanger : kTextDim);
             return true;
         }
 
         m_tracking = true;
         m_dragging = false;
         m_startX = local.x;
+        // A running flick is caught, not fought: read the live offset so the drag
+        // starts from where the strip actually is.
+        if (m_strip) {
+            m_strip->stopAllActions();
+            m_scroll = m_strip->getPositionX();
+        }
         m_startScroll = m_scroll;
+        m_prevScroll = m_scroll;
+        m_vel = 0.0f;
+        m_lastSample = axisNowSeconds();
         // The swipe owns the gesture: no vertical page scrolling under it.
         setAncestorScrollsEnabled(this, false);
         return true;
@@ -1686,7 +1714,32 @@ protected:
         auto local = this->convertToNodeSpace(touch->getLocation());
         float dx = local.x - m_startX;
         if (std::abs(dx) > 6.0f) m_dragging = true;
-        if (m_dragging) commitScroll(dx);
+        if (!m_dragging) return;
+        commitScroll(dx);
+        double now = axisNowSeconds();
+        double dt = now - m_lastSample;
+        if (dt > 0.004) {
+            float inst = (m_scroll - m_prevScroll) / static_cast<float>(dt);
+            m_vel = m_vel * 0.4f + inst * 0.6f;
+            m_prevScroll = m_scroll;
+            m_lastSample = now;
+        }
+    }
+
+    // Ease-out glide from the release velocity, clamped to the strip's own bounds.
+    // This is the flick the pages and the sheets get from their ScrollLayer; the
+    // strips are hand-rolled layers, so they need it spelled out.
+    void startFling() {
+        if (!m_strip) return;
+        float v = m_vel;
+        if (std::abs(v) < 260.0f) return;
+        float target = std::clamp(m_scroll + v * 0.24f, m_layout.maxScroll(), 0.0f);
+        if (std::abs(target - m_scroll) < 1.5f) return;
+        float dist = std::abs(target - m_scroll);
+        float dur = std::clamp(dist / std::max(700.0f, std::abs(v)) * 1.8f, 0.18f, 0.55f);
+        m_strip->runAction(cocos2d::CCEaseOut::create(
+            cocos2d::CCMoveTo::create(dur, {target, 0.0f}), 2.0f));
+        m_scroll = target;
     }
 
     void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
@@ -1695,7 +1748,11 @@ protected:
         m_tracking = false;
         m_dragging = false;
         setAncestorScrollsEnabled(this, true);
-        if (wasDrag || !touch) return;
+        if (wasDrag) {
+            startFling();
+            return;
+        }
+        if (!touch) return;
 
         auto local = this->convertToNodeSpace(touch->getLocation());
         int idx = model::speedPresetIndexAt(m_layout, {local.x, local.y}, m_scroll);
@@ -1804,69 +1861,135 @@ CCNode* segmentedBar(float w, std::vector<SegOpt> const& opts, int selected,
 }
 
 // ============================================================================
-// Prototype Accent Swatch Row (.swatch-row: 24x24 rounded 7px swatches)
+// Quick theme accent row (Quick Theme sheet): six swatches on one line.
+// The row hit-tests the finger itself. An invisible menu item sitting on top of a
+// drawn circle is the arrangement that made this row look dead on device, and the
+// art/inset drift is impossible when the same coordinates draw and hit-test.
 // ============================================================================
+class AccentSwatchStrip : public cocos2d::CCLayer {
+public:
+    static AccentSwatchStrip* create(float w, std::string const& labelText) {
+        auto* ret = new AccentSwatchStrip();
+        if (ret && ret->initStrip(w, labelText)) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    static constexpr float kRowH = 36.0f;
+    static constexpr float kSw = 27.0f;
+    static constexpr float kGap = 8.0f;
+    static constexpr int kCount = 6;
+
+    float m_w = 300.0f;
+    std::string m_label;
+    cocos2d::CCNode* m_art = nullptr;
+    int m_pressed = -1;
+
+    float stripStartX() const {
+        float total = static_cast<float>(kCount) * kSw + static_cast<float>(kCount - 1) * kGap;
+        return m_w - total - 2.0f;
+    }
+    float swatchX(int i) const { return stripStartX() + static_cast<float>(i) * (kSw + kGap); }
+    int indexAt(float x) const {
+        for (int i = 0; i < kCount; ++i) {
+            float x0 = swatchX(i) - kGap * 0.5f;
+            if (x >= x0 && x <= x0 + kSw + kGap) return i;
+        }
+        return -1;
+    }
+
+    bool initStrip(float w, std::string const& labelText) {
+        if (!cocos2d::CCLayer::init()) return false;
+        m_w = std::max(160.0f, w);
+        m_label = labelText;
+        this->ignoreAnchorPointForPosition(false);
+        this->setAnchorPoint({0.0f, 0.0f});
+        this->setContentSize({m_w, kRowH});
+        this->setTouchMode(kCCTouchesOneByOne);
+        this->setTouchEnabled(true);
+        // Above the sheet's ScrollLayer (-128) so a tap can never be read as a scroll.
+        this->setTouchPriority(-131);
+        redraw();
+        return true;
+    }
+
+    void redraw() {
+        if (m_art) {
+            m_art->removeFromParent();
+            m_art = nullptr;
+        }
+        m_art = cocos2d::CCNode::create();
+        if (!m_art) return;
+        m_art->setAnchorPoint({0.0f, 0.0f});
+        m_art->setContentSize({m_w, kRowH});
+        this->addChild(m_art, 1);
+
+        if (auto* l = lbl(m_label, FMed, 11.8f, kTextDim, m_w - 216.0f)) {
+            l->setAnchorPoint({0.0f, 0.5f});
+            l->setPosition({2.0f, kRowH * 0.5f});
+            m_art->addChild(l, 2);
+        }
+
+        auto cur = accentCol();
+        auto const& list = accentOptions();
+        int count = std::min<int>(kCount, static_cast<int>(list.size()));
+        for (int i = 0; i < count; ++i) {
+            auto col = toC3B(list[static_cast<size_t>(i)].rgb);
+            bool active = std::abs(int(col.r) - int(cur.r)) <= 3 &&
+                          std::abs(int(col.g) - int(cur.g)) <= 3 &&
+                          std::abs(int(col.b) - int(cur.b)) <= 3;
+            float x = swatchX(i);
+            float y = (kRowH - kSw) * 0.5f;
+            auto* art = active
+                ? roundBoxSmooth(kSw, kSw, 8.0f, col, 255, {255, 255, 255}, 255, 2.0f)
+                : roundBoxSmooth(kSw, kSw, 8.0f, col, 255);
+            if (!art) continue;
+            art->setPosition({x, y});
+            m_art->addChild(art, 2);
+            if (active) {
+                if (auto* chk = icon("axis_ic_check.png", 12.5f, {16, 16, 20})) {
+                    chk->setPosition({x + kSw * 0.5f, y + kSw * 0.5f});
+                    m_art->addChild(chk, 3);
+                }
+            }
+        }
+    }
+
+    void pick(int idx) {
+        auto const& list = accentOptions();
+        if (idx < 0 || idx >= static_cast<int>(list.size())) return;
+        setAccent(list[static_cast<size_t>(idx)].rgb);
+        postToast(fmt::format("Accent: {}", list[static_cast<size_t>(idx)].name),
+                  toC3B(list[static_cast<size_t>(idx)].rgb));
+        redraw();       // immediate ring, before the deferred rebuild
+        afterTheme();   // rebuilds the chrome and the open sheet (deferred)
+    }
+
+    bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!touch || !this->isVisible() || !this->isTouchEnabled()) return false;
+        auto local = this->convertToNodeSpace(touch->getLocation());
+        if (local.y < 0.0f || local.y > kRowH) return false;
+        m_pressed = indexAt(local.x);
+        return m_pressed >= 0;
+    }
+
+    void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        int pressed = m_pressed;
+        m_pressed = -1;
+        if (pressed < 0 || !touch) return;
+        auto local = this->convertToNodeSpace(touch->getLocation());
+        if (indexAt(local.x) == pressed) pick(pressed);
+    }
+
+    void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override { m_pressed = -1; }
+};
+
 CCNode* accentSwatchRow(float w, std::string const& labelText = "Accent Color") {
-    constexpr float h = 36.0f;
-    auto* host = cocos2d::CCNode::create();
-    host->setAnchorPoint({0.0f, 0.0f});
-    host->setContentSize({w, h});
-
-    if (auto* l = lbl(labelText, FMed, 11.8f, kTextDim, w - 186.0f)) {
-        l->setAnchorPoint({0.0f, 0.5f});
-        l->setPosition({2.0f, h * 0.5f});
-        host->addChild(l, 2);
-    }
-
-    auto* menu = CCMenu::create();
-    if (!menu) return host;
-    menu->setAnchorPoint({0.0f, 0.0f});
-    menu->setContentSize({w, h});
-
-    auto cur = accentCol();
-    auto const& list = accentOptions();
-    constexpr float swSize = 23.0f;
-    constexpr float swGap = 7.0f;
-    float totalW = static_cast<float>(list.size()) * swSize + static_cast<float>(list.size() - 1) * swGap;
-    float startX = w - totalW - 2.0f;
-
-    for (size_t i = 0; i < list.size(); ++i) {
-        auto rgb = list[i].rgb;
-        auto col = toC3B(rgb);
-        bool active = (std::abs(int(col.r) - int(cur.r)) <= 3 &&
-                       std::abs(int(col.g) - int(cur.g)) <= 3 &&
-                       std::abs(int(col.b) - int(cur.b)) <= 3);
-        float x = startX + static_cast<float>(i) * (swSize + swGap);
-
-        // The swatch itself is the menu item's content, not a picture drawn next to
-        // an invisible hit box. That is the one arrangement where the drawn circle and
-        // the tappable circle cannot drift apart (the old hit node sat at the menu's
-        // origin with a 0.5 anchor while the art was hand-placed).
-        auto* sw = cocos2d::CCNode::create();
-        if (!sw) continue;
-        sw->setContentSize({swSize, swSize});
-        auto* art = active
-            ? roundBoxSmooth(swSize, swSize, 7.0f, col, 255, {255, 255, 255}, 255, 2.0f)
-            : roundBoxSmooth(swSize, swSize, 7.0f, col, 255);
-        if (art) {
-            art->setPosition({0.0f, 0.0f});
-            sw->addChild(art, 1);
-        }
-
-        std::string name = list[i].name;
-        if (auto* item = CCMenuItemExt::createSpriteExtra(sw, [rgb, name](CCObject*) {
-            setAccent(rgb);
-            postToast(fmt::format("Accent: {}", name), toC3B(rgb));
-            afterTheme();
-        })) {
-            item->m_scaleMultiplier = 0.92f;
-            item->setAnchorPoint({0.5f, 0.5f});
-            item->setPosition({x + swSize * 0.5f, h * 0.5f});
-            menu->addChild(item);
-        }
-    }
-    host->addChild(menu, 3);
-    return host;
+    return AccentSwatchStrip::create(w, labelText);
 }
 
 // ============================================================================
@@ -1900,6 +2023,9 @@ protected:
     bool m_dragging = false;
     float m_startX = 0.0f;
     float m_startStripX = 0.0f;
+    double m_lastSample = 0.0;
+    float m_prevStripX = 0.0f;
+    float m_vel = 0.0f;
 
     struct ChipHit {
         float x0 = 0.0f;
@@ -2015,7 +2141,11 @@ protected:
         m_tracking = true;
         m_dragging = false;
         m_startX = local.x;
+        if (m_strip) m_strip->stopAllActions();
         m_startStripX = m_strip ? m_strip->getPositionX() : 0.0f;
+        m_prevStripX = m_startStripX;
+        m_vel = 0.0f;
+        m_lastSample = axisNowSeconds();
         // The horizontal swipe owns the gesture: the page's vertical ScrollLayer is
         // switched off for its duration, exactly like a slider drag. Without this the
         // 8 px steal limit could start a vertical page scroll under the same finger.
@@ -2028,10 +2158,33 @@ protected:
         auto local = this->convertToNodeSpace(touch->getLocation());
         float dx = local.x - m_startX;
         if (std::abs(dx) > 6.0f) m_dragging = true;
-        if (m_dragging) {
-            float minX = std::min(0.0f, m_viewW - m_contentW);
-            m_strip->setPositionX(std::clamp(m_startStripX + dx, minX, 0.0f));
+        if (!m_dragging) return;
+        float minX = std::min(0.0f, m_viewW - m_contentW);
+        m_strip->setPositionX(std::clamp(m_startStripX + dx, minX, 0.0f));
+        double now = axisNowSeconds();
+        double dt = now - m_lastSample;
+        if (dt > 0.004) {
+            float x = m_strip->getPositionX();
+            float inst = (x - m_prevStripX) / static_cast<float>(dt);
+            m_vel = m_vel * 0.4f + inst * 0.6f;
+            m_prevStripX = x;
+            m_lastSample = now;
         }
+    }
+
+    // Same flick as the speed strip: the Quick Access bar is a hand-rolled layer, so
+    // it has to glide to its own clamped target instead of stopping dead.
+    void startFling() {
+        if (!m_strip) return;
+        float v = m_vel;
+        if (std::abs(v) < 260.0f) return;
+        float minX = std::min(0.0f, m_viewW - m_contentW);
+        float target = std::clamp(m_strip->getPositionX() + v * 0.24f, minX, 0.0f);
+        if (std::abs(target - m_strip->getPositionX()) < 1.5f) return;
+        float dist = std::abs(target - m_strip->getPositionX());
+        float dur = std::clamp(dist / std::max(700.0f, std::abs(v)) * 1.8f, 0.18f, 0.55f);
+        m_strip->runAction(cocos2d::CCEaseOut::create(
+            cocos2d::CCMoveTo::create(dur, {target, m_strip->getPositionY()}), 2.0f));
     }
 
     void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
@@ -2040,7 +2193,11 @@ protected:
         m_tracking = false;
         m_dragging = false;
         setAncestorScrollsEnabled(this, true);
-        if (!wasDrag && touch && m_strip) {
+        if (wasDrag) {
+            startFling();
+            return;
+        }
+        if (touch && m_strip) {
             auto local = this->convertToNodeSpace(touch->getLocation());
             float stripLocalX = local.x - m_strip->getPositionX();
             for (auto const& h : m_hits) {
@@ -4919,9 +5076,16 @@ void MobileShell::applyBuiltInProfile(int idx) {
     std::string pName = (idx >= 0 && idx < 4) ? kNames[idx] : "Legit / Safe";
     Config::get().setString("home.active_profile", pName);
     Config::get().markDirty();
+    // Persist before the rebuild reads the profile back.
+    Config::get().flushSave(true);
+    this->m_contentDirty = true;
     MobileUI::get().refreshFloatingButton();
-    refreshChrome();
     showToast(fmt::format("Profile \"{}\" applied", pName), kSuccess);
+    // Never rebuild from inside the row's own CCMenu callback: refreshChrome() frees
+    // the menu item that is still dispatching, which is why picking a profile looked
+    // inert. afterChange() defers the page and the open sheet rebuild by one frame,
+    // so the new check mark and highlight appear instead of freezing the sheet.
+    afterChange();
 }
 
 void MobileShell::fillProfiles(CCNode* body, float w) {
@@ -4967,22 +5131,24 @@ void MobileShell::fillProfiles(CCNode* body, float w) {
                 card->addChild(chk, 2);
             }
         }
-        if (auto* m = CCMenu::create()) {
-            m->setAnchorPoint({0.0f, 0.0f});
-            m->setContentSize({w, cH});
-            auto* hit = cocos2d::CCNode::create();
-            hit->setContentSize({w, cH});
-            if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this, i](CCObject*) {
+        // The card itself is the menu item, so the drawn row and the tappable row are
+        // one rectangle. The old row put an empty hit node inside the card's menu.
+        auto* menu = CCMenu::create();
+        if (menu) {
+            menu->setAnchorPoint({0.0f, 0.0f});
+            menu->setContentSize({w, cH});
+            if (auto* it = CCMenuItemExt::createSpriteExtra(card, [this, i](CCObject*) {
                 this->applyBuiltInProfile(i);
             })) {
-                it->m_scaleMultiplier = 0.94f;
+                it->m_scaleMultiplier = 0.96f;
                 it->setAnchorPoint({0.0f, 0.0f});
                 it->setPosition({0.0f, 0.0f});
-                m->addChild(it);
+                menu->addChild(it);
             }
-            card->addChild(m, 3);
+            col->add(menu, cH, 8.0f);
+        } else {
+            col->add(card, cH, 8.0f);
         }
-        col->add(card, cH, 8.0f);
     }
 
     col->finalize();
@@ -5118,13 +5284,17 @@ void MobileShell::fillActive(CCNode* body, float w) {
 }
 
 void MobileShell::scheduleActiveSheetRebuild() {
-    if (m_sheetKind != 4 || m_sheetRebuildQueued) return;
+    // Every sheet rebuilds, not just Active Modules: a theme or profile change has to
+    // move the ring/check marks inside the open sheet, otherwise the tap looks dead
+    // even though the config changed.
+    if ((m_sheetKind != 2 && m_sheetKind != 3 && m_sheetKind != 4) || m_sheetRebuildQueued) return;
     m_sheetRebuildQueued = true;
     geode::WeakRef<MobileShell> self(this);
     geode::Loader::get()->queueInMainThread([self]() {
         if (auto shell = self.lock()) {
             shell->m_sheetRebuildQueued = false;
-            if (shell->m_sheetKind == 4) shell->openSheet(4);
+            int kind = shell->m_sheetKind;
+            if (kind >= 2 && kind <= 4) shell->openSheet(kind);
         }
     });
 }

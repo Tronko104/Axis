@@ -166,8 +166,8 @@ def main() -> int:
     check("void MobileShell::scheduleActiveSheetRebuild()" in shell,
           "scheduleActiveSheetRebuild() must exist")
     rebuild = body_of(shell, "void MobileShell::scheduleActiveSheetRebuild()")
-    check(rebuild is not None and "openSheet(4)" in rebuild,
-          "the deferred rebuild must reopen the Active Modules sheet")
+    check(rebuild is not None and "shell->openSheet(kind)" in rebuild,
+          "the deferred rebuild must reopen the open sheet (Theme, Profiles or Active Modules)")
     check(rebuild is not None and "m_sheetRebuildQueued" in rebuild,
           "the deferred rebuild must coalesce, not queue one rebuild per tap")
     check("m_bools[key] = false;" in config,
