@@ -270,8 +270,8 @@ static std::string toLowerAscii(std::string_view sv) {
 static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSize, cocos2d::ccColor3B color = {255, 255, 255}) {
     if (!spritePath || !spritePath[0]) return nullptr;
     // targetSize is in screen pixels here, so the density variant can be picked
-    // directly. The shipped file is loaded by absolute path from resources/icons:
-    // CCSprite::create() on a name the engine cannot resolve returns GD's magenta
+    // directly. The shipped file is loaded by absolute path from the mod's resource
+    // directory: CCSprite::create() on a name the engine cannot resolve returns GD's magenta
     // "missing texture" placeholder, which has a real texture and a non-zero size,
     // so no check after the fact can reject it. That placeholder was every magenta
     // square in the hack options popup.
@@ -303,15 +303,19 @@ static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSiz
         return spr;
     };
 
-    // 1. The shipped files, at the density the caller is about to draw.
+    // 1. The shipped files, at the density the caller is about to draw. A packaged
+    //    mod flattens its sprite resources into the mod's resource directory (the
+    //    same folder the font atlases are read from), while a working tree keeps
+    //    them under icons/; try both.
     std::vector<std::string> paths;
     if (auto* mod = Mod::get()) {
-        std::filesystem::path dir = mod->getResourcesDir().native();
-        dir /= "icons";
+        std::filesystem::path root = mod->getResourcesDir().native();
         for (auto const& name : names) {
-            std::filesystem::path path = dir / name;
+            std::filesystem::path flat = root / name;
+            std::filesystem::path nested = root / "icons" / name;
             std::error_code ec;
-            if (std::filesystem::exists(path, ec)) paths.push_back(path.string());
+            if (std::filesystem::exists(flat, ec)) paths.push_back(flat.string());
+            else if (std::filesystem::exists(nested, ec)) paths.push_back(nested.string());
         }
     }
     for (auto const& path : paths) {
