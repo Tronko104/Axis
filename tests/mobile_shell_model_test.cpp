@@ -115,6 +115,19 @@ void testActiveStatus() {
 }
 
 // ---------------------------------------------------------------------------
+// Auto Safe Mode: one warning per cheat streak, re-armed by a clean slate.
+// ---------------------------------------------------------------------------
+void testAutoSafeWarning() {
+    // The first flagged hack of a streak always warns, even if a previous streak
+    // already spent its warning.
+    CHECK(shouldWarnAutoSafe(true, false));
+    CHECK(shouldWarnAutoSafe(true, true));
+    // Later hacks in the same streak stay silent.
+    CHECK(shouldWarnAutoSafe(false, false));
+    CHECK(!shouldWarnAutoSafe(false, true));
+}
+
+// ---------------------------------------------------------------------------
 // Sheet rows: every active key gets a row, catalogue labels win, order is kept.
 // ---------------------------------------------------------------------------
 void testResolveActiveModules() {
@@ -504,6 +517,7 @@ int main(int argc, char** argv) {
     }
 
     testActiveStatus();
+    testAutoSafeWarning();
     testResolveActiveModules();
     testSheetLayout();
     testRailLayout();

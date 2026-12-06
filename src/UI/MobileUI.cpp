@@ -1526,8 +1526,9 @@ public:
         swHit->setContentSize({kSwitchW + 10.0f, kSwitchH + 10.0f});
         auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [key, menu, toggler, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(key, false);
-            Config::get().setBool(key, newVal);
-            Config::get().markDirty();
+            // Same mutator as the shell rows: Auto Safe Mode warns exactly once per
+            // cheat streak no matter which surface enabled the hack.
+            applyHackToggle(key, newVal);
             if (toggler) toggler->setOn(newVal, true);
             setRowActive(menu, newVal);
             if (onChanged) onChanged(newVal);
@@ -1610,8 +1611,7 @@ public:
         swHit->setContentSize({kSwitchW + 10.0f, kSwitchH + 10.0f});
         auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(toggleKey, false);
-            Config::get().setBool(toggleKey, newVal);
-            Config::get().markDirty();
+            applyHackToggle(toggleKey, newVal);
             if (toggler) toggler->setOn(newVal, true);
             setRowActive(menu, newVal);
             if (onChanged) onChanged();
@@ -2402,6 +2402,62 @@ public:
         if (m_scroll) buildList(m_scroll);
     }
 
+    // Same top-centre pill as the shell's toast, drawn inside this popup because a
+    // popup sits above the shell and would otherwise cover the shell's own toast.
+    void showToast(std::string const& text, cocos2d::ccColor3B col) {
+        if (!m_stage) return;
+        if (m_toast) {
+            m_toast->removeFromParent();
+            m_toast = nullptr;
+        }
+        auto* toast = cocos2d::CCNode::create();
+        if (!toast) return;
+        toast->setAnchorPoint({0.5f, 0.5f});
+
+        auto* label = aurora::label(text, 2, 11.5f, aurora::text(), 440.0f);
+        float tw = label ? label->getContentSize().width * label->getScaleX() : 100.0f;
+        float boxW = std::max(160.0f, tw + 42.0f);
+        float boxH = 30.0f;
+        toast->setContentSize({boxW, boxH});
+        if (auto* bg = aurora::box(boxW, boxH, boxH * 0.5f, aurora::bgElevated(), 248,
+                                   aurora::borderStrong(), 255, 1.0f)) {
+            bg->setPosition({0.0f, 0.0f});
+            toast->addChild(bg, 0);
+        }
+        if (auto* dot = aurora::circle(7.0f, col)) {
+            dot->setPosition({14.0f, (boxH - 7.0f) * 0.5f});
+            toast->addChild(dot, 2);
+        }
+        if (label) {
+            label->setAnchorPoint({0.0f, 0.5f});
+            label->setPosition({27.0f, boxH * 0.5f});
+            toast->addChild(label, 2);
+        }
+
+        float targetY = kDesignH - 27.0f;
+        toast->setPosition({kDesignW * 0.5f, targetY + 14.0f});
+        toast->setScale(0.92f);
+        m_stage->addChild(toast, 60);
+        m_toast = toast;
+
+        float m = aurora::animMult();
+        toast->runAction(cocos2d::CCSpawn::create(
+            cocos2d::CCEaseBackOut::create(cocos2d::CCMoveTo::create(0.24f * m, {kDesignW * 0.5f, targetY})),
+            cocos2d::CCEaseBackOut::create(cocos2d::CCScaleTo::create(0.24f * m, 1.0f)),
+            nullptr));
+        toast->runAction(cocos2d::CCSequence::create(
+            cocos2d::CCDelayTime::create(2.1f * m),
+            cocos2d::CCEaseIn::create(cocos2d::CCMoveBy::create(0.18f * m, {0.0f, 12.0f}), 1.6f),
+            cocos2d::CCCallFuncN::create(this, callfuncN_selector(AxisMobileOptionsPopup::toastFinished)),
+            nullptr));
+    }
+
+    void toastFinished(cocos2d::CCNode* sender) {
+        if (!sender) return;
+        if (m_toast == sender) m_toast = nullptr;
+        sender->removeFromParent();
+    }
+
     void pushMenu(std::string const& title, OptionsBuilderFn builder) {
         m_title = title;
         m_builder = std::move(builder);
@@ -2460,6 +2516,7 @@ protected:
     ScrollLayer* m_scroll = nullptr;
     CCLabelBMFont* m_titleLbl = nullptr;
     cocos2d::CCNode* m_backHost = nullptr;
+    cocos2d::CCNode* m_toast = nullptr;
     std::vector<std::string> m_keys{};
 
     bool initWithBuilder(std::string const& title, OptionsBuilderFn builder) {
@@ -5429,6 +5486,13 @@ void openTpsValueEditor(std::function<void(int)> onApply) {
 
 void openHackOptionsPopup(std::string const& key, std::string const& title) {
     openHackOptionsPopupImpl(key, title);
+}
+
+bool showOptionsToast(std::string const& text, cocos2d::ccColor3B color) {
+    auto* popup = AxisMobileOptionsPopup::getActive();
+    if (!popup || popup->isClosing()) return false;
+    popup->showToast(text, color);
+    return true;
 }
 
 // ============================================================================

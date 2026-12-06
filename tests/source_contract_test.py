@@ -310,6 +310,10 @@ def main() -> int:
           "the HUD Labels menu must be its own popup with its own builder")
     check("applySpeedValue" in shell,
           "speed presets must go through applySpeedValue so the mode is enabled")
+    check(mobile_ui.count("applyHackToggle(") >= 2,
+          "both option-popup toggle builders must go through the shell's applyHackToggle")
+    check("showOptionsToast" in shell and "showOptionsToast" in mobile_ui,
+          "toasts posted while an option popup is open must be drawn above that popup")
     check("sliderDragActive()" in shell,
           "the Quick Access strip must stand down while a slider is being dragged")
     check("ScrollLayer::create({kRailW, viewH})" in shell,

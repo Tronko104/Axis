@@ -134,6 +134,13 @@ inline ActiveStatus computeActiveStatus(std::size_t cheatCount, bool botActive, 
     return s;
 }
 
+// Auto Safe Mode warns once per cheat streak: the first flagged hack of a streak
+// (one that started with no flagged hacks active) always warns, later toggles in the
+// same streak stay silent, and disabling every cheat re-arms it.
+inline bool shouldWarnAutoSafe(bool startedClean, bool alreadyWarned) {
+    return startedClean || !alreadyWarned;
+}
+
 // Rail badge: the active count, or the protection state when nothing is active.
 inline std::string railBadgeText(ActiveStatus const& s) {
     if (s.viewCount > 0) return std::to_string(std::min<std::size_t>(99, s.viewCount));

@@ -603,6 +603,9 @@ void afterTheme() {
     geode::Loader::get()->queueInMainThread([fn]() { if (fn) fn(); });
 }
 void postToast(std::string const& msg, cocos2d::ccColor3B col) {
+    // An options popup sits above the shell, so the shell's own toast would be
+    // covered by its panel; let the popup draw it instead.
+    if (showOptionsToast(msg, col)) return;
     if (s_toastFn) s_toastFn(msg, col);
 }
 
@@ -626,7 +629,7 @@ void applyBool(std::string const& key, bool val) {
         s_autoSafeWarned = false;
     }
     if (val && cfg.getBool("cheat_safety.auto_safe_mode", false) && cfg.isKeyFlaggedByRuleset(key)) {
-        if (startedClean || !s_autoSafeWarned) {
+        if (model::shouldWarnAutoSafe(startedClean, s_autoSafeWarned)) {
             postToast("Auto Safe Mode protecting progress", kWarning);
             s_autoSafeWarned = true;
         }
@@ -5610,6 +5613,12 @@ void Switch::setOn(bool on, bool animated) {
 // ============================================================================
 // Public Lifecycle API
 // ============================================================================
+void applyHackToggle(std::string const& key, bool value) {
+    applyBool(key, value);
+    // Feed the rail badge, the telemetry strip and the page behind the popup.
+    afterChange();
+}
+
 void openMobileShell() {
     if (s_shell) return;
     if (auto* shell = MobileShell::create()) {
