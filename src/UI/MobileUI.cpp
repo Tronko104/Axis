@@ -834,7 +834,7 @@ protected:
         int decimals,
         std::function<void(float)> onApply
     ) {
-        if (!Popup::init(240.0f, 130.0f)) return false;
+        if (!Popup::init(300.0f, 178.0f)) return false;
         m_min = minVal;
         m_max = maxVal;
         m_isInt = isInt;
@@ -843,26 +843,64 @@ protected:
         m_bgSprite->setVisible(false);
         if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        auroraPopupChrome(m_mainLayer, m_size, title, false,
-                          [this]() { safeClosePopupDeferred(this); });
+        // Draw the whole sheet ourselves at (0,0) instead of using the relative
+        // Anchor::Center helper: the old popup positioned its panel from the layer
+        // centre, so the title and the value ended up outside their own background.
+        if (auto* panel = aurora::box(m_size.width, m_size.height, 16.0f, aurora::bg(), 255,
+                                      aurora::borderStrong(), 255, 1.0f)) {
+            panel->setAnchorPoint({0.0f, 0.0f});
+            panel->setPosition({0.0f, 0.0f});
+            m_mainLayer->addChild(panel, 0);
+        }
 
-        m_input = TextInput::create(160.0f, "Value");
+        if (auto* titleLbl = aurora::label(title, 3, 14.5f, aurora::text(), m_size.width - 36.0f)) {
+            titleLbl->setAnchorPoint({0.0f, 0.5f});
+            titleLbl->setPosition({18.0f, m_size.height - 24.0f});
+            m_mainLayer->addChild(titleLbl, 2);
+        }
+        if (auto* hint = aurora::label(isInt ? "Whole number" : "Decimal value", 0, 10.0f,
+                                       aurora::textDim(), m_size.width - 36.0f)) {
+            hint->setAnchorPoint({0.0f, 0.5f});
+            hint->setPosition({18.0f, m_size.height - 44.0f});
+            m_mainLayer->addChild(hint, 2);
+        }
+
+        m_input = TextInput::create(220.0f, "Value");
         m_input->setCommonFilter(isInt ? CommonFilter::Int : CommonFilter::Float);
         m_input->setNumericMode(true);
         m_input->setString(isInt
             ? fmt::format("{}", static_cast<int>(std::lround(currentVal)))
             : fmt::format("{:.{}f}", currentVal, decimals));
-        m_mainLayer->addChildAtPosition(m_input, Anchor::Center, {0.0f, 4.0f});
+        m_input->setAnchorPoint({0.5f, 0.5f});
+        m_input->setPosition({m_size.width * 0.5f, 92.0f});
+        m_mainLayer->addChild(m_input, 2);
+
+        auto* closeMenu = CCMenu::create();
+        closeMenu->setContentSize({34.0f, 34.0f});
+        if (auto* closeChip = aurora::box(30.0f, 30.0f, 10.0f, aurora::card(), 255,
+                                          aurora::border(), 255, 1.0f)) {
+            closeChip->setAnchorPoint({0.5f, 0.5f});
+            if (auto* x = makeIconSprite("axis_ic_x.png"_spr, 13.0f, aurora::textDim())) {
+                x->setPosition({15.0f, 15.0f});
+                closeChip->addChild(x, 2);
+            }
+            auto* closeBtn = CCMenuItemExt::createSpriteExtra(closeChip, [this](CCObject*) {
+                safeClosePopupDeferred(this);
+            });
+            closeMenu->addChildAtPosition(closeBtn, Anchor::Center);
+        }
+        closeMenu->setPosition({m_size.width - 36.0f, m_size.height - 36.0f});
+        m_mainLayer->addChild(closeMenu, 3);
 
         auto* okMenu = CCMenu::create();
-        okMenu->setContentSize({180.0f, 30.0f});
+        okMenu->setContentSize({160.0f, 34.0f});
         auto acc = getAccentColor();
-        if (auto* okSpr = aurora::box(100.0f, 28.0f, 14.0f,
+        if (auto* okSpr = aurora::box(160.0f, 34.0f, 17.0f,
                                       aurora::blend(aurora::card(), acc, 0.28f), 255,
                                       aurora::blend(aurora::card(), acc, 0.62f), 255, 1.0f)) {
-            if (auto* okLbl = aurora::label("Apply", 2, 12.0f, acc)) {
+            if (auto* okLbl = aurora::label("Apply", 3, 12.5f, acc)) {
                 okLbl->setAnchorPoint({0.5f, 0.5f});
-                okLbl->setPosition({50.0f, 14.0f});
+                okLbl->setPosition({80.0f, 17.0f});
                 okSpr->addChild(okLbl, 2);
             }
             geode::WeakRef<AxisValueEditPopup> self(this);
@@ -871,7 +909,8 @@ protected:
             });
             okMenu->addChildAtPosition(okBtn, Anchor::Center);
         }
-        m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 20.0f});
+        okMenu->setPosition({m_size.width * 0.5f, 32.0f});
+        m_mainLayer->addChild(okMenu, 3);
         return true;
     }
 
@@ -5333,165 +5372,6 @@ private:
     bool m_pausedState = true;
 };
 
-// ============================================================================
-// Mobile Floating Quick Bot Pill (.touch-widget prototype match)
-// ============================================================================
-class AxisMobileBotPillUI : public cocos2d::CCNode {
-public:
-    static AxisMobileBotPillUI* create() {
-        auto* ret = new AxisMobileBotPillUI();
-        if (ret && ret->init()) {
-            ret->autorelease();
-            return ret;
-        }
-        CC_SAFE_DELETE(ret);
-        return nullptr;
-    }
-
-    bool init() override {
-        if (!CCNode::init()) return false;
-        this->setID("axis-mobile-bot-pill"_spr);
-        this->setAnchorPoint({0.0f, 0.0f});
-        this->setPosition({0.0f, 0.0f});
-        rebuild();
-        this->scheduleUpdate();
-        return true;
-    }
-
-    void update(float dt) override {
-        auto* pl = PlayLayer::get();
-        auto& cfg = Config::get();
-        bool vis = cfg.getBool("replay.floating_pill", false) &&
-                   pl && !pl->m_isPaused && !pl->m_hasCompletedLevel &&
-                   !MobileUI::get().isOpen();
-        this->setVisible(vis);
-        if (!vis) return;
-
-        int mode = cfg.getInt("replay.state", 0);
-        auto acc = protoAccentCol();
-        float wOp = std::clamp(cfg.getFloat("home.widgets.opacity", 0.88f), 0.30f, 1.0f);
-        if (mode != m_mode || acc.r != m_accent.r || acc.g != m_accent.g || acc.b != m_accent.b ||
-            std::abs(wOp - m_opacity) > 0.02f) {
-            rebuild();
-        }
-
-        m_poll += dt;
-        if (m_poll >= 0.10f) {
-            m_poll = 0.0f;
-            if (m_frameLbl) {
-                int f = std::max(0, hacks::getRuntimeState().totalFrames);
-                m_frameLbl->setString(fmt::format("{}f", f).c_str());
-            }
-        }
-    }
-
-private:
-    void rebuild() {
-        this->removeAllChildren();
-        m_frameLbl = nullptr;
-
-        auto& cfg = Config::get();
-        float ds = protoDesignScale();
-        m_mode = cfg.getInt("replay.state", 0);
-        m_accent = protoAccentCol();
-        m_opacity = std::clamp(cfg.getFloat("home.widgets.opacity", 0.88f), 0.30f, 1.0f);
-
-        bool isRec = (m_mode == 1);
-        bool isPlay = (m_mode == 2);
-
-        float pad = 6.0f * ds;
-        float btnH = 36.0f * ds;
-        float stW = 38.0f * ds;
-        float frW = 48.0f * ds;
-        float btnW = 70.0f * ds;
-        float gap = 5.0f * ds;
-        float totalW = pad * 2.0f + stW + gap + frW + gap + btnW;
-        float totalH = pad * 2.0f + btnH;
-
-        float px = 14.0f * ds;
-        float py = 18.0f * ds;
-
-        GLubyte bgA = static_cast<GLubyte>(0.92f * m_opacity * 255.0f);
-        GLubyte bdA = static_cast<GLubyte>(0.16f * m_opacity * 255.0f);
-        auto* pill = protoRoundBox(totalW, totalH, 12.0f * ds, {18, 18, 22}, bgA, {255, 255, 255}, bdA, std::max(1.0f, ds));
-        if (!pill) return;
-        pill->setPosition({px, py});
-        this->addChild(pill, 1);
-
-        cocos2d::ccColor3B stCol = isRec ? cocos2d::ccColor3B{255, 59, 92}
-                                         : (isPlay ? m_accent : cocos2d::ccColor3B{139, 139, 150});
-        if (auto* stLbl = protoMonoLabel(isRec ? "REC" : (isPlay ? "PLAY" : "IDLE"), 11.0f * ds, stCol)) {
-            stLbl->setAnchorPoint({0.5f, 0.5f});
-            stLbl->setPosition({pad + stW * 0.5f, totalH * 0.5f});
-            stLbl->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
-            pill->addChild(stLbl, 2);
-        }
-
-        int curF = std::max(0, hacks::getRuntimeState().totalFrames);
-        m_frameLbl = protoMonoLabel(fmt::format("{}f", curF), 11.0f * ds, {139, 139, 150});
-        if (m_frameLbl) {
-            m_frameLbl->setAnchorPoint({0.5f, 0.5f});
-            m_frameLbl->setPosition({pad + stW + gap + frW * 0.5f, totalH * 0.5f});
-            m_frameLbl->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
-            pill->addChild(m_frameLbl, 2);
-        }
-
-        cocos2d::ccColor3B btnBg = {24, 24, 28};
-        cocos2d::ccColor3B btnBd = {42, 42, 48};
-        cocos2d::ccColor3B btnFg = {232, 232, 237};
-        if (isRec) {
-            btnBg = protoBlend({24, 24, 28}, {255, 59, 92}, 0.16f);
-            btnBd = protoBlend({24, 24, 28}, {255, 59, 92}, 0.46f);
-            btnFg = {255, 59, 92};
-        } else if (isPlay) {
-            btnBg = protoBlend({24, 24, 28}, m_accent, 0.16f);
-            btnBd = protoBlend({24, 24, 28}, m_accent, 0.46f);
-            btnFg = m_accent;
-        }
-
-        auto* actBox = protoRoundBox(btnW, btnH, 9.0f * ds, btnBg, static_cast<GLubyte>(m_opacity * 255.0f),
-                                     btnBd, static_cast<GLubyte>(m_opacity * 255.0f), std::max(1.0f, ds));
-        if (actBox) {
-            bool active = isPlay || isRec;
-            if (auto* ic = makeIconSprite(active ? "axis_ic_stop.png"_spr : "axis_ic_play.png"_spr, 12.0f * ds, btnFg)) {
-                ic->setPosition({17.0f * ds, btnH * 0.5f});
-                ic->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
-                actBox->addChild(ic, 2);
-            }
-            if (auto* l = protoMonoLabel(active ? "Stop" : "Play", 11.5f * ds, btnFg)) {
-                l->setAnchorPoint({0.0f, 0.5f});
-                l->setPosition({28.0f * ds, btnH * 0.5f});
-                l->setOpacity(static_cast<GLubyte>(m_opacity * 255.0f));
-                actBox->addChild(l, 2);
-            }
-            auto* menu = CCMenu::create();
-            menu->setAnchorPoint({0.0f, 0.0f});
-            menu->setPosition({0.0f, 0.0f});
-            menu->setContentSize({totalW, totalH});
-            pill->addChild(menu, 2);
-
-            if (auto* btn = CCMenuItemExt::createSpriteExtra(actBox, [this, active](CCObject*) {
-                auto& c = Config::get();
-                c.setInt("replay.state", active ? 0 : 2);
-                c.syncFastCache();
-                c.markDirty();
-                hacks::showQuickToast(active ? "Bot stopped" : "Bot Playback active",
-                                      hacks::ToastIcon::Info, 0.70f);
-                this->rebuild();
-            })) {
-                btn->m_scaleMultiplier = 0.93f;
-                btn->setPosition({pad + stW + gap + frW + gap + btnW * 0.5f, pad + btnH * 0.5f});
-                menu->addChild(btn);
-            }
-        }
-    }
-
-    CCLabelBMFont* m_frameLbl = nullptr;
-    cocos2d::ccColor3B m_accent{0, 229, 255};
-    float m_opacity = 0.88f;
-    float m_poll = 0.0f;
-    int m_mode = 0;
-};
 #endif
 
 } // namespace
@@ -5519,6 +5399,16 @@ void openSpeedValueEditor(std::function<void(float)> onApply) {
             Config::get().syncFastCache();
             Config::get().markDirty();
             if (onApply) onApply(v);
+        });
+    if (pop) pop->show();
+}
+
+void openTpsValueEditor(std::function<void(int)> onApply) {
+    int cur = Config::get().getInt("display.tps", 240);
+    auto* pop = AxisValueEditPopup::create("Target TPS", static_cast<float>(cur), 60.0f, 100000.0f,
+        true, 0, [onApply = std::move(onApply)](float v) {
+            int iv = static_cast<int>(std::lround(v));
+            if (onApply) onApply(iv);
         });
     if (pop) pop->show();
 }
@@ -5570,40 +5460,12 @@ class $modify(AxisOverlayTouchHook, cocos2d::CCTouchDispatcher) {
 };
 
 // ============================================================================
-// PauseLayer Right-Side Dedicated Macro Button (All Platforms) + Mobile Fallback
+// PauseLayer: mobile fallback menu shortcut when the floating ball is disabled.
+// The old dedicated Bot button is gone: the Bot tab lives in the shell.
 // ============================================================================
 class $modify(AxisMacroPauseHook, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
-
-        // Dedicated PauseLayer dock menu for compact Bot button
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
-        bool hasRightMenu = this->getChildByID("right-button-menu") != nullptr;
-        auto* dockMenu = CCMenu::create();
-        dockMenu->setID("axis-pause-dock-menu"_spr);
-        dockMenu->setPosition({hasRightMenu ? winSize.width - 74.0f : winSize.width - 34.0f, winSize.height * 0.5f});
-        this->addChild(dockMenu, 10);
-
-        CCSprite* btnSpr = nullptr;
-        if (auto* botIcon = makeIconSprite("axis_ic_bot.png"_spr, 18.0f, {255, 255, 255})) {
-            btnSpr = CircleButtonSprite::create(botIcon, CircleBaseColor::DarkPurple, CircleBaseSize::Small);
-        }
-        if (!btnSpr) {
-            btnSpr = CCSprite::createWithSpriteFrameName("GJ_playBtn2_001.png");
-            if (btnSpr) btnSpr->setScale(0.28f);
-        } else {
-            btnSpr->setScale(0.76f);
-        }
-        if (btnSpr) {
-            auto* macroBtn = CCMenuItemExt::createSpriteExtra(btnSpr, [](auto) {
-                geode::Loader::get()->queueInMainThread([] {
-                    MobileUI::get().openXdBotPopup();
-                });
-            });
-            macroBtn->setID("axis-macro-pause-button"_spr);
-            macroBtn->setPosition({0.0f, 0.0f});
-            dockMenu->addChild(macroBtn);
-        }
 
 #ifdef GEODE_IS_MOBILE
         // Only show left-side fallback menu shortcut if the user disabled the floating ball
@@ -5637,9 +5499,6 @@ class $modify(AxisMobileUILayerHook, UILayer) {
         if (!UILayer::init(bgl)) return false;
         if (auto* fs = AxisMobileFrameStepperUI::create()) {
             this->addChild(fs, 950);
-        }
-        if (auto* botPill = AxisMobileBotPillUI::create()) {
-            this->addChild(botPill, 950);
         }
         return true;
     }

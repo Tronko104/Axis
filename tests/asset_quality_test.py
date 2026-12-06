@@ -73,6 +73,8 @@ UNREFERENCED = {
     # Shipped for catalog entries not wired to a screen yet: the form checks below
     # still apply, there is just no draw size to compare the density against.
     "axis_ic_chevron_right",
+    # Kept for the prototype icon renderer after the floating Bot pill was removed.
+    "axis_ic_stop",
 }
 
 

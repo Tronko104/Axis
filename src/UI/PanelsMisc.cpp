@@ -114,7 +114,7 @@ void Menu::drawDisplayWindow() {
         "Unlock FPS", "display.unlock_fps", "DISPLAY/FPS/HACK_FPS"
     );
     Theme::spinnerToggleInt(
-        "", " Hz", "display.tps", 10, 60, 3600,
+        "", " Hz", "display.tps", 10, 60, 100000,
         "Physics TPS", "display.physics_tps", "DISPLAY/PHYSICS_BYPASS/HACK_PHYSICS_BYPASS"
     );
     Theme::toggle("Vertical Sync", "display.vsync", "DISPLAY/HACK_VSYNC");

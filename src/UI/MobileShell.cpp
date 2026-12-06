@@ -589,6 +589,10 @@ std::function<void()> s_afterChange;
 std::function<void()> s_afterTheme;
 std::function<void(std::string const&, cocos2d::ccColor3B)> s_toastFn;
 
+// Auto Safe Mode has one warning per session: the first flagged hack explains why
+// progress is protected, every later toggle must not repeat the same sheet.
+bool s_autoSafeWarned = false;
+
 void afterChange() { if (s_afterChange) s_afterChange(); }
 void afterTheme() {
     if (!s_afterTheme) return;
@@ -609,11 +613,20 @@ void applyBool(std::string const& key, bool val) {
     if (key == "level.cbf" || key == "level.cbf.click_on_steps") {
         axis::hacks::syncCBFSettings();
     }
-    // Sync Auto Safe Mode behavior cleanly (if turning on a flagged cheat while Auto Safe Mode is on)
-    if (val && cfg.getBool("cheat_safety.auto_safe_mode", false) && cfg.isKeyFlaggedByRuleset(key)) {
-        postToast("Auto Safe Mode protecting progress", kWarning);
-    }
+    // Refresh the fast cache before asking whether the key is a flagged cheat: the
+    // speedhack/TPS predicates read the cache, not the raw bool that was just set.
     cfg.syncFastCache();
+    // Sync Auto Safe Mode behavior cleanly. Only the first flagged hack explains why
+    // progress is protected; the popup used to reappear on every single cheat toggle.
+    if (key == "cheat_safety.auto_safe_mode" && !val) {
+        s_autoSafeWarned = false;
+    }
+    if (val && cfg.getBool("cheat_safety.auto_safe_mode", false) && cfg.isKeyFlaggedByRuleset(key)) {
+        if (!s_autoSafeWarned) {
+            postToast("Auto Safe Mode protecting progress", kWarning);
+            s_autoSafeWarned = true;
+        }
+    }
     cfg.markDirty();
     if (key.rfind("home.floating_button", 0) == 0) {
         MobileUI::get().refreshFloatingButton();
@@ -1342,7 +1355,8 @@ CCNode* floatSliderRow(float w, std::string const& label, std::string const& key
 CCNode* intSliderRow(float w, std::string const& label, std::string const& key,
                      int minV, int maxV, int step, std::string const& suffix,
                      int defaultVal, std::function<void(int)> extraCb = nullptr,
-                     char const* zeroLabel = nullptr) {
+                     char const* zeroLabel = nullptr,
+                     std::function<void()> onValueTap = nullptr) {
     int cur = std::clamp(Config::get().getInt(key, defaultVal), minV, maxV);
     auto fmtFn = [suffix, zeroLabel](float v) {
         int iv = static_cast<int>(std::lround(v));
@@ -1355,7 +1369,7 @@ CCNode* intSliderRow(float w, std::string const& label, std::string const& key,
             int iv = static_cast<int>(std::lround(v));
             applyInt(key, iv);
             if (extraCb) extraCb(iv);
-        }).node;
+        }, std::move(onValueTap)).node;
 }
 
 // ============================================================================
@@ -2372,7 +2386,6 @@ std::vector<CatalogEntry> const& catalog() {
         {"Allow Randomness", "replay.allow_randomness", 3, "Allow physics RNG variance"},
         {"Auto-Save Macro", "replay.auto_save", 3, "Save automatically when recording stops"},
         {"Macro Status Label", "status.replay_state", 3, "Show Bot state in HUD"},
-        {"Floating Quick Bot Pill", "replay.floating_pill", 8, "On-screen Play/Stop Bot pill"},
 
         // Cosmetic
         {"Layout Mode", "level.show_layout", 4, "Hide decorations and background"},
@@ -3931,7 +3944,16 @@ void MobileShell::buildSpeed(Column* col, float w) {
     // Card 3 (span-2): Tickrate & Frame Stepper
     if (auto* c3 = Card::create(grid.fullW(), "Tickrate & Frame Stepper", "axis_ic_cpu.png", "Physics")) {
         addToggle(c3, "TPS Bypass", "display.physics_tps", "Unlock physics engine tickrate");
-        c3->add(intSliderRow(c3->bodyW(), "Target TPS", "display.tps", 60, 480, 10, " TPS", 240), 52.0f, 2.0f);
+        auto openTpsEditor = [this]() {
+            openTpsValueEditor([this](int v) {
+                applyInt("display.tps", v);
+                afterChange();
+            });
+        };
+        c3->add(intSliderRow(c3->bodyW(), "Target TPS", "display.tps", 60, 100000, 10, " TPS", 240,
+            nullptr, nullptr, openTpsEditor), 52.0f, 2.0f);
+        c3->add(protoButton("Type exact TPS", c3->bodyW(), 30.0f, BtnStyle::Default,
+            "axis_ic_pencil.png", openTpsEditor), 30.0f, 4.0f);
         addToggle(c3, "Lock Physics Delta", "display.lock_delta", "Stable physics step delta");
         addToggle(c3, "Frame Stepper", "level.frame_stepper", "Advance one frame at a time", true);
         if (isDrawerOpen("level.frame_stepper")) {
@@ -4315,8 +4337,6 @@ void MobileShell::buildInterface(Column* col, float w) {
                   "Cycle StartPos with a tap on screen");
         addToggle(c3, "Floating Frame Stepper Button", "level.frame_stepper.floating_btn",
                   "Step +1 frame from floating button");
-        addToggle(c3, "Floating Quick Bot Pill", "replay.floating_pill",
-                  "Start/stop Bot directly in gameplay");
         auto wOp = makeSliderBlock(c3->bodyW(), "Widget Opacity", 0.30f, 1.00f, 0.05f,
             Config::get().getFloat("home.widgets.opacity", 0.88f), 0.88f,
             [](float v) { return fmt::format("{:.0f}%", v * 100.0f); },
@@ -5106,7 +5126,6 @@ void MobileShell::applyBuiltInProfile(int idx) {
             applyBool("interface.hide_attempt", true);
             applyBool("cosmetic.solid_wave_trail", true);
             applyBool("replay.block_inputs", true);
-            applyBool("replay.floating_pill", true);
             applyInt("replay.state", 2);
             break;
         case 3: // Creator

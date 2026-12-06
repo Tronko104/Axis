@@ -343,7 +343,7 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
         if (!fast.physicsTpsEnabled || fast.physicsTps == 240 || m_isEditor) {
             return GJBaseGameLayer::getModifiedDelta(dt);
         }
-        return calcModifiedDeltaForTps(dt, static_cast<double>(std::clamp(fast.physicsTps, 60, 3600)), true);
+        return calcModifiedDeltaForTps(dt, static_cast<double>(std::clamp(fast.physicsTps, 60, 100000)), true);
     }
 
     void update(float dt) {
@@ -358,7 +358,7 @@ class $modify(AxisPhysicsTPSHook, GJBaseGameLayer) {
         auto* fields = m_fields.self();
         fields->m_tpsExtraDelta += static_cast<double>(dt);
         s_tpsRealDelta = static_cast<float>(calcModifiedDeltaForTps(dt, 240.0, false));
-        double stepDt = 1.0 / static_cast<double>(std::clamp(fast.physicsTps, 60, 3600));
+        double stepDt = 1.0 / static_cast<double>(std::clamp(fast.physicsTps, 60, 100000));
 
         if (fields->m_tpsExtraDelta >= stepDt) {
             size_t steps = static_cast<size_t>(fields->m_tpsExtraDelta / stepDt);

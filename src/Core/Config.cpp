@@ -306,7 +306,6 @@ void Config::applyDefaults() {
     m_bools["replay.allow_randomness"] = true;
     m_bools["replay.block_inputs"] = true;
     m_ints["replay.convert_format"] = 0; // 0 = .json, 1 = .gdr
-    m_bools["replay.floating_pill"] = false;
 
     // Register flagged cheat keys (demonListOnly = flagged strictly on DemonList/Axis, allowed on Leaderboards)
     // Audit of the whole mobile catalogue: only hacks that change physics, input,
@@ -433,7 +432,9 @@ void Config::syncFastCache() {
     f.unlockFps = getBool("display.unlock_fps", true);
     f.targetFps = std::clamp(getInt("display.fps", 120), 10, 3600);
     f.physicsTpsEnabled = getBool("display.physics_tps", false);
-    f.physicsTps = std::clamp(getInt("display.tps", 240), 60, 3600);
+    // The shell's exact-value editor accepts any tick rate in this range; the
+    // practical slider covers the common band, but typing 5 000 or 10 000 works.
+    f.physicsTps = std::clamp(getInt("display.tps", 240), 60, 100000);
     f.vsync = getBool("display.vsync", false);
 
     f.noclip = getBool("level.noclip", false);

@@ -131,8 +131,10 @@ void drawPolyBox(
     if (!node || !pts || count < 3) {
         return;
     }
+    // Eclipse's fill reads through the outline at 25% instead of dyeing the object:
+    // the border stays the readable part, the translucent face only adds depth.
     ccColor4F fillCol = fill
-        ? ccColor4F{border.r, border.g, border.b, border.a * 0.28f}
+        ? ccColor4F{border.r, border.g, border.b, border.a * 0.25f}
         : ccColor4F{0.0f, 0.0f, 0.0f, 0.0f};
     node->drawPolygon(const_cast<CCPoint*>(pts), count, fillCol, strokeHalfWidth, border);
 }
@@ -226,7 +228,12 @@ void drawObjectHitbox(
         return;
     }
 
-    float circleRad = obj->getObjectRadius();
+    // Only hazards use the object radius (saws, spikes, circular dangers). Solids
+    // such as round blocks still need their real rect/oriented box, otherwise the
+    // hitbox looked nothing like the object it was supposed to describe.
+    bool const isHazard = obj->m_objectType == GameObjectType::Hazard ||
+                          obj->m_objectType == GameObjectType::AnimatedHazard;
+    float circleRad = isHazard ? obj->getObjectRadius() : 0.0f;
     if (!axisAlignedOnly && circleRad > 0.0f) {
         drawCircleApprox(node, obj->getPosition(), circleRad, border, strokeHalfWidth, fill);
         return;
@@ -238,19 +245,30 @@ void drawObjectHitbox(
     }
 
     if (!axisAlignedOnly && obj->m_objectType == GameObjectType::Slope) {
-        int d = obj->m_slopeDirection;
-        bool floorTop = (d == 1 || d == 3 || d == 5 || d == 6);
-        bool wallLeft = (d == 2 || d == 3 || d == 4 || d == 6);
-        float wallX = wallLeft ? rect.getMinX() : rect.getMaxX();
-        float farX = wallLeft ? rect.getMaxX() : rect.getMinX();
-        float floorY = floorTop ? rect.getMaxY() : rect.getMinY();
-        float farY = floorTop ? rect.getMinY() : rect.getMaxY();
-
+        // Same corner mapping as Eclipse: slopeDirection selects which corner is
+        // the missing one, so the triangle sits on the real 45-degree face.
         std::array<CCPoint, 3> tri = {{
-            {wallX, floorY},
-            {farX, floorY},
-            {wallX, farY}
+            {rect.getMinX(), rect.getMinY()},
+            {rect.getMinX(), rect.getMaxY()},
+            {rect.getMaxX(), rect.getMinY()}
         }};
+        CCPoint const topRight{rect.getMaxX(), rect.getMaxY()};
+        switch (obj->m_slopeDirection) {
+            case 0:
+            case 7:
+                tri[1] = topRight;
+                break;
+            case 1:
+            case 5:
+                tri[0] = topRight;
+                break;
+            case 3:
+            case 6:
+                tri[2] = topRight;
+                break;
+            default:
+                break;
+        }
         drawPolyBox(node, tri.data(), 3, border, strokeHalfWidth, fill);
         return;
     }
@@ -287,11 +305,20 @@ void drawPlayerHitboxes(
 
     if (fast.showHitboxesPlayerRot) {
         ccColor4F rotCol{1.0f, 0.65f, 0.1f, alpha};
-        drawRotatedRect(node, outer, player->getRotation(), rotCol, strokeHalfWidth, false);
+        // The real OBB follows the ship/ball rotation; the old rotated AABB was a
+        // rectangle around the sprite and read as a second, wrong hitbox.
+        if (player->m_isOrientedBoxDirty) {
+            player->updateOrientedBox();
+        }
+        if (auto* obb = player->getOrientedBox()) {
+            drawPolyBox(node, obb->m_corners.data(), 4, rotCol, strokeHalfWidth, false);
+        } else {
+            drawRotatedRect(node, outer, player->getRotation(), rotCol, strokeHalfWidth, false);
+        }
     }
 
     if (fast.showHitboxesPlayerCol) {
-        float innerScale = (player->m_vehicleSize < 1.0f) ? 0.4f : 0.25f;
+        float const innerScale = 0.3f;
         CCRect inner = player->getObjectRect(innerScale, innerScale);
         ccColor4F innerCol{0.15f, 0.95f, 0.35f, alpha};
         drawAxisRect(node, inner, innerCol, strokeHalfWidth, fast.showHitboxesFill);
@@ -345,7 +372,7 @@ void appendTrailSample(std::deque<TrailSnapshot>& deque, PlayerObject* player, b
     if (!player) {
         return;
     }
-    float innerScale = (player->m_vehicleSize < 1.0f) ? 0.4f : 0.25f;
+    float innerScale = 0.3f;
     deque.push_back({
         player->getObjectRect(),
         player->getObjectRect(innerScale, innerScale),
@@ -560,6 +587,11 @@ void updateHitboxesAndTrail(GJBaseGameLayer* layer, bool isPlaying) {
             if (fast.showHitboxesHideUsed && obj->m_isActivated) {
                 return;
             }
+            // The death object gets its own outline pass below. Skipping it here
+            // keeps the global Fill Hitboxes option from filling the corpse too.
+            if (deathHitboxesActive && data.deathObject == obj) {
+                return;
+            }
 
             HitboxKind kind = classifyGameObject(obj);
             if (kind == HitboxKind::Ignore) {
@@ -625,7 +657,8 @@ void updateHitboxesAndTrail(GJBaseGameLayer* layer, bool isPlaying) {
         if (deathHitboxesActive && data.deathObject &&
             cfg.getBool("level.show_hitboxes_on_death.death_obj", true)) {
             ccColor4F deathHighlight{1.0f, 0.95f, 0.25f, std::min(1.0f, alpha + 0.15f)};
-            drawObjectHitbox(node, data.deathObject, deathHighlight, strokeHalfWidth * 1.4f, true, fast.showHitboxesAxisAligned);
+            // Always outline only, even when Fill Hitboxes is enabled everywhere else.
+            drawObjectHitbox(node, data.deathObject, deathHighlight, strokeHalfWidth * 1.4f, false, fast.showHitboxesAxisAligned);
         }
 
         drawPlayerHitboxes(node, layer->m_player1, fast, alpha, strokeHalfWidth);

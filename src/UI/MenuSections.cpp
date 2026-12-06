@@ -308,7 +308,7 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
                             0.05f, 0.01f, 100.0f, "%.2f",
                             "Speedhack", "speedhack.enabled", "SPEEDHACK/LAYOUT/HACK_SPEEDHACK");
                         Theme::spinnerToggleInt(
-                            "", " TPS", "display.tps", 10, 60, 3600,
+                            "", " TPS", "display.tps", 10, 60, 100000,
                             "Physics TPS", "display.physics_tps", "DISPLAY/PHYSICS_BYPASS/HACK_PHYSICS_BYPASS");
                         Theme::toggleWithPopup("Frame Stepper", "level.frame_stepper", "LEVEL/FRAME_STEPPER/HACK_FRAME_STEPPER", [] {
                             Theme::keybindBox("Step", "level.frame_stepper.step_key");
@@ -490,7 +490,7 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
                 row([&] {
                     drawPanelCard("##sp_tps", "Tickrate & Physics", dash::IconCpu, colW, [] {
                         Theme::spinnerToggleInt(
-                            "", " TPS", "display.tps", 10, 60, 3600,
+                            "", " TPS", "display.tps", 10, 60, 100000,
                             "Physics TPS Bypass", "display.physics_tps", "DISPLAY/PHYSICS_BYPASS/HACK_PHYSICS_BYPASS");
                         Theme::splitToggles(
                             "Lock Delta", "display.lock_delta", "DISPLAY/DELTA/HACK_LOCK_DELTA",

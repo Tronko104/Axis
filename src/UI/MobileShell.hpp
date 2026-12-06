@@ -109,6 +109,11 @@ std::vector<std::pair<std::string, std::string>> hudLabelEntries();
 // speedhack cache accepts), applied through the callback the shell passes in.
 void openSpeedValueEditor(std::function<void(float)> onApply);
 
+// Numeric keyboard entry for the Physics TPS target. Unlike the slider it accepts
+// any tick rate in 60..100000, matching the widened physics cache instead of
+// snapping the user to the old 60..3600 presets.
+void openTpsValueEditor(std::function<void(int)> onApply);
+
 // Lifecycle of the new mobile shell popup.
 void openMobileShell();
 void closeMobileShell();
