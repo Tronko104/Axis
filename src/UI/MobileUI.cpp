@@ -153,20 +153,49 @@ static constexpr int kRowOffTag = 9102;
 
 static void addRowBackgrounds(cocos2d::CCNode* host, float w, float h, bool active) {
     if (!host) return;
-    auto size = host->getContentSize();
-    cocos2d::CCPoint at{std::max(0.0f, (size.width - w) * 0.5f),
-                         std::max(0.0f, (size.height - h) * 0.5f)};
+    // A row is exactly w wide, so its surfaces belong at the row's origin. The old
+    // code centred them in host->getContentSize(); a CCMenu does not report the width
+    // it lays its children out in (on device it returns the window width), so every
+    // highlight was drawn one row-width to the right and only its last few units
+    // survived the scroll clip: the accent crescents at the sheet's right edge.
+    w = std::max(1.0f, w);
+    h = std::max(1.0f, h);
     if (auto* on = auroraRowSurface(w, h, true)) {
-        on->setPosition(at);
+        on->setPosition({0.0f, 0.0f});
         on->setVisible(active);
         on->setTag(kRowOnTag);
         host->addChild(on, 0);
+        on->setPosition({0.0f, 0.0f});
     }
     if (auto* off = auroraRowSurface(w, h, false)) {
-        off->setPosition(at);
+        off->setPosition({0.0f, 0.0f});
         off->setVisible(!active);
         off->setTag(kRowOffTag);
         host->addChild(off, 0);
+        off->setPosition({0.0f, 0.0f});
+    }
+}
+
+// Every row is built from a CCMenu whose children live in row space. A control can
+// still end up past the row's right edge (a stale host size, a label wider than the
+// space it was given); pull it back inside the row so the scroll view never clips a
+// control behind the sheet's border again.
+static void clampRowContent(cocos2d::CCNode* row, float width) {
+    if (!row || width <= 1.0f) return;
+    if (auto* kids = row->getChildren()) {
+        for (unsigned int i = 0; i < kids->count(); ++i) {
+            auto* child = static_cast<cocos2d::CCNode*>(kids->objectAtIndex(i));
+            if (!child) continue;
+            float w = child->getContentSize().width * std::abs(child->getScaleX());
+            if (w <= 0.05f) continue;
+            float anchorX = child->getAnchorPoint().x;
+            float left = child->getPositionX() - anchorX * w;
+            float maxLeft = std::max(0.0f, width - w);
+            float clamped = std::clamp(left, 0.0f, maxLeft);
+            if (std::abs(clamped - left) > 0.01f) {
+                child->setPositionX(clamped + anchorX * w);
+            }
+        }
     }
 }
 
@@ -1409,6 +1438,10 @@ public:
             }, false, "axis_ic_restart.png");
         }
         layoutRows();
+        // Nothing may sit outside its row: the sheet clips its list, so a control that
+        // drifts right of the row width disappears behind the border (that is how the
+        // switches vanished from the option popups on device).
+        for (auto const& [node, h] : m_rows) clampRowContent(node, m_width);
         // One press feel for the whole menu. CCMenuItemSpriteExtra defaults to a 1.1
         // multiplier (the button grows on press) while the shell's own buttons shrink,
         // so the same control read differently in the popup and in the shell. Every
@@ -1498,9 +1531,11 @@ public:
         auto* toggler = aurora::Switch::create();
         if (toggler) {
             toggler->setScale(0.92f);
-            toggler->setPosition({swX + 2.0f, (kToggleRowH - kSwitchH * 0.92f) * 0.5f});
             toggler->setOn(curVal, false);
             menu->addChild(toggler, 3);
+            // Position after parenting: the switch is the only place a row shows its
+            // state, so it must land on the row, not past its right edge.
+            toggler->setPosition({swX + 2.0f, (kToggleRowH - kSwitchH * 0.92f) * 0.5f});
         }
 
         // Registered cheats get the red pill in every state; the name itself stays
@@ -1575,9 +1610,9 @@ public:
         auto* toggler = aurora::Switch::create();
         if (toggler) {
             toggler->setScale(0.92f);
-            toggler->setPosition({swX + 2.0f, (kToggleRowH - kSwitchH * 0.92f) * 0.5f});
             toggler->setOn(curVal, false);
             menu->addChild(toggler, 3);
+            toggler->setPosition({swX + 2.0f, (kToggleRowH - kSwitchH * 0.92f) * 0.5f});
         }
 
         auto* swatch = makeColorChip(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
@@ -2577,28 +2612,24 @@ protected:
             m_sheet->addChild(m_titleLbl, 3);
         }
 
-        // Close chip.
-        if (auto* closeHost = cocos2d::CCNode::create()) {
-            closeHost->setContentSize({30.0f, 30.0f});
-            closeHost->setAnchorPoint({0.0f, 0.0f});
-            closeHost->setPosition({kSheetW - 44.0f, kSheetH - kHeadH + 7.0f});
-            auto* menu = CCMenu::create();
-            menu->setAnchorPoint({0.0f, 0.0f});
-            menu->setContentSize({30.0f, 30.0f});
-            if (auto* chip = aurora::box(30.0f, 30.0f, 10.0f, aurora::card(), 255,
-                                         aurora::border(), 255, 1.0f)) {
-                if (auto* x = makeIconSprite("axis_ic_x.png"_spr, 13.0f, aurora::textDim())) {
-                    x->setPosition({15.0f, 15.0f});
-                    chip->addChild(x, 2);
-                }
-                auto* item = CCMenuItemExt::createSpriteExtra(chip, [this](CCObject*) { this->dismiss(); });
-                item->m_scaleMultiplier = 0.92f;
-                item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({0.0f, 0.0f});
-                menu->addChild(item);
+        // Close chip, pinned to the sheet's top-right corner through the same
+        // addChildAtPosition path as every other chip. The old version positioned a
+        // hand-built host node, and when that host landed off the sheet the popup had
+        // no visible way to close it at all.
+        if (auto* chip = aurora::box(30.0f, 30.0f, 10.0f, aurora::card(), 255,
+                                     aurora::border(), 255, 1.0f)) {
+            if (auto* x = makeIconSprite("axis_ic_x.png"_spr, 13.0f, aurora::textDim())) {
+                x->setPosition({15.0f, 15.0f});
+                chip->addChild(x, 2);
             }
-            closeHost->addChild(menu, 1);
-            m_sheet->addChild(closeHost, 4);
+            auto* item = CCMenuItemExt::createSpriteExtra(chip, [this](CCObject*) { this->dismiss(); });
+            item->m_scaleMultiplier = 0.92f;
+            auto* closeMenu = CCMenu::create();
+            closeMenu->setAnchorPoint({0.0f, 0.0f});
+            closeMenu->setPosition({0.0f, 0.0f});
+            closeMenu->setContentSize({30.0f, 30.0f});
+            closeMenu->addChildAtPosition(item, Anchor::Center);
+            m_sheet->addChildAtPosition(closeMenu, Anchor::TopRight, {-29.0f, -22.0f});
         }
 
         auto* scroll = ScrollLayer::create({kBodyW, kBodyH});
