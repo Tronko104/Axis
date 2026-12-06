@@ -2,6 +2,8 @@
 
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 // ============================================================================
 // Axis Mobile — Android landscape shell
@@ -67,6 +69,11 @@ cocos2d::CCNode* box(float w, float h, float radius,
                      float borderW = 1.0f);
 cocos2d::CCDrawNode* circle(float diameter, cocos2d::ccColor3B col, GLubyte alpha = 255);
 
+// Small red "CHEAT" pill. Shown on every hack registered as a cheat, always —
+// including while the hack is off — so it is recognisable before it trips Auto Safe
+// Mode. Replaces the old red naming convention.
+cocos2d::CCNode* cheatBadge();
+
 // The shell's 44 x 25 tactile switch, reused by the option popups so they do not
 // fall back to the stock GD toggler artwork.
 class Switch : public cocos2d::CCNode {
@@ -92,6 +99,11 @@ void openHackOptionsPopup(std::string const& key, std::string const& title);
 // True when that popup exists for the key, so the shell's gear can open it instead
 // of expanding the inline drawer.
 bool hasHackOptionsPopup(std::string const& key);
+
+// The HUD labels the shell exposes in its dedicated Labels section, in display
+// order, as {label, config key} pairs. Implemented in MobileUI.cpp next to the
+// label popup registry so both surfaces can never disagree.
+std::vector<std::pair<std::string, std::string>> hudLabelEntries();
 
 // Numeric keyboard entry for the Speed Multiplier (0.01x .. 100x, the range the
 // speedhack cache accepts), applied through the callback the shell passes in.

@@ -309,13 +309,19 @@ void Config::applyDefaults() {
     m_bools["replay.floating_pill"] = false;
 
     // Register flagged cheat keys (demonListOnly = flagged strictly on DemonList/Axis, allowed on Leaderboards)
+    // Audit of the whole mobile catalogue: only hacks that change physics, input,
+    // progress, unlocks or reveal hidden information are cheats. Pure visual/audio
+    // preferences (No Camera, No Mirror, No Shaders, Player on Top, ...) no longer
+    // trip Safe Mode. Unlock All Icons is a client-progress unlock and stays a cheat,
+    // like every other unlock/bypass.
     registerCheatKey("bypass.anti_kick", "Anti-Kick");
+    registerCheatKey("creator.copy_hack", "Copy Hack");
+    registerCheatKey("creator.custom_object_bypass", "Custom Object Bypass");
+    registerCheatKey("creator.default_song_bypass", "Default Song Bypass");
     registerCheatKey("creator.level_edit", "Level Edit");
-    registerCheatKey("cosmetic.no_camera", "No Camera");
-    registerCheatKey("cosmetic.no_camera_zoom", "No Camera Zoom");
-    registerCheatKey("cosmetic.no_mirror", "No Mirror");
-    registerCheatKey("cosmetic.no_shaders", "No Shaders", true);
-    registerCheatKey("cosmetic.player_on_top", "Player on Top", true);
+    registerCheatKey("creator.no_c_mark", "No Copy Mark");
+    registerCheatKey("creator.toolbox_button_bypass", "Toolbox Bypass");
+    registerCheatKey("creator.verify_hack", "Verify Hack");
     registerCheatKey("level.0_practice_complete", "0% Practice Complete");
     registerCheatKey("level.allow_pause_buffering", "Allow Pause Buffering", true);
     registerCheatKey("level.all_modes_platformer", "All Modes Platformer");
@@ -335,6 +341,8 @@ void Config::applyDefaults() {
     registerCheatKey("bypass.unlock_icons", "Unlock Icons");
     registerCheatKey("bypass.unlock_shops", "Unlock Shops");
     registerCheatKey("bypass.unlock_vaults", "Unlock Vaults");
+    registerCheatKey("level.cbf", "Click Between Frames");
+    registerCheatKey("level.checkpoint_limit_bypass", "No Checkpoint Limit");
     registerCheatKey("level.collect_coins_practice", "Collect Coins In Practice");
     registerCheatKey("level.force_ice", "Force Ice");
     registerCheatKey("level.force_platformer", "Force Platformer");
@@ -896,6 +904,10 @@ std::array<float, 4>& Config::refColor(const std::string& key, std::array<float,
 
 void Config::registerCheatKey(const std::string& key, const std::string& displayName, bool demonListOnly) {
     m_cheatKeys[key] = CheatEntry{displayName, demonListOnly};
+}
+
+bool Config::isRegisteredCheatKey(std::string_view key) const {
+    return m_cheatKeys.find(std::string(key)) != m_cheatKeys.end();
 }
 
 bool Config::isKeyFlaggedByRuleset(std::string_view key) const {

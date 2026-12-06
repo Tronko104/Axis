@@ -293,17 +293,33 @@ static cocos2d::CCSprite* makeIconSprite(char const* spritePath, float targetSiz
     addFile(axis::ui::densityVariant(prefixed, targetSize));
     addFile(prefixed);
 
+    // A failed CCSprite::create() is NOT null in GD: it returns the engine's 64 px
+    // magenta "missing texture" placeholder with a zero-sized content box. The old
+    // loop accepted it, so the mod-prefixed fallback never ran and every popup icon
+    // came out as a magenta square. Only a sprite with a real texture and a drawable
+    // size may stop the search.
+    auto usableSprite = [](cocos2d::CCSprite* s) {
+        if (!s || !s->getTexture()) return false;
+        auto sz = s->getContentSize();
+        return sz.width >= 1.0f && sz.height >= 1.0f;
+    };
     cocos2d::CCSprite* spr = nullptr;
     for (auto const& path : files) {
-        spr = CCSprite::create(path.c_str());
-        if (spr) break;
+        auto* candidate = CCSprite::create(path.c_str());
+        if (usableSprite(candidate)) {
+            spr = candidate;
+            break;
+        }
     }
     if (!spr) {
         if (auto* cache = cocos2d::CCSpriteFrameCache::sharedSpriteFrameCache()) {
             for (auto const& path : files) {
                 if (auto* frame = cache->spriteFrameByName(path.c_str())) {
-                    spr = CCSprite::createWithSpriteFrame(frame);
-                    if (spr) break;
+                    auto* candidate = CCSprite::createWithSpriteFrame(frame);
+                    if (usableSprite(candidate)) {
+                        spr = candidate;
+                        break;
+                    }
                 }
             }
         }
@@ -1263,6 +1279,14 @@ protected:
         if (local.x < -8.0f || local.x > m_width + 8.0f || local.y < -6.0f || local.y > 28.0f) {
             return false;
         }
+        // Only the drawn 18 unit knob starts a drag. The track is inert, so tapping
+        // the line scrolls the page instead of jumping the value.
+        float usable = std::max(1.0f, m_width - 12.0f);
+        float thumbX = 6.0f + usable * m_t;
+        constexpr float kThumbHitR = 16.0f;
+        float tdx = local.x - thumbX;
+        float tdy = local.y - 11.0f;
+        if (tdx * tdx + tdy * tdy > kThumbHitR * kThumbHitR) return false;
         m_dragging = true;
         if (m_scrollLock.begin()) setAncestorScrollsEnabled(this, false);
         if (m_thumb) {
@@ -1399,7 +1423,7 @@ public:
     // One control per row, full width. The old 2-column cards put the label,
     // the info glyph, the star, the gear and the switch inside ~190 units,
     // which is why the menus read as crowded and taps landed on the wrong
-    // control. A toggle row is now 42 tall and its whole left side toggles.
+    // control. A toggle row is now 42 tall and only its switch toggles.
     // ------------------------------------------------------------------
     void addToggle(
         std::string const& label,
@@ -1414,8 +1438,8 @@ public:
         bool curVal = Config::get().getBool(key, false);
         addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
 
-        // Right side, from the edge inwards: switch, settings gear, favourite,
-        // info. Everything to the left of the info glyph is the tap-to-toggle zone.
+        // Right side, from the edge inwards: switch, settings gear, favourite, info.
+        // The name is not a toggle target: only the switch flips the hack.
         float swX = m_width - kSwitchW - 12.0f;
         float gearX = swX - (optionsFn ? 34.0f : 0.0f);
         float starX = gearX - 30.0f;
@@ -1429,17 +1453,28 @@ public:
             menu->addChild(toggler, 3);
         }
 
-        bool isCheat = Config::get().isKeyFlaggedByRuleset(key);
-        float labelW = std::max(60.0f, infoX - 16.0f);
-        if (auto* nameLbl = aurora::label(label, 2, 12.8f,
-                isCheat ? aurora::danger() : aurora::text(), labelW)) {
+        // Registered cheats get the red pill in every state; the name itself stays
+        // in the normal text colour (the old red-name rule only fired when the hack
+        // was already on).
+        bool isCheat = Config::get().isRegisteredCheatKey(key);
+        float labelX = isCheat ? 58.0f : 14.0f;
+        float labelW = std::max(40.0f, infoX - labelX - 8.0f);
+        if (auto* nameLbl = aurora::label(label, 2, 12.8f, aurora::text(), labelW)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 0.0f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {labelX, 0.0f});
+        }
+        if (isCheat) {
+            if (auto* tag = aurora::cheatBadge()) {
+                tag->setAnchorPoint({0.0f, 0.5f});
+                tag->setPosition({14.0f, kToggleRowH * 0.5f});
+                menu->addChild(tag, 3);
+            }
         }
 
-        auto* tapZone = CCNode::create();
-        tapZone->setContentSize({std::max(40.0f, infoX - 4.0f), kToggleRowH});
-        auto* rowTapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [key, menu, toggler, onChanged](CCObject*) {
+        // Only the switch toggles: the label/info/star/gear are not a toggle target.
+        auto* swHit = CCNode::create();
+        swHit->setContentSize({kSwitchW + 10.0f, kSwitchH + 10.0f});
+        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [key, menu, toggler, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(key, false);
             Config::get().setBool(key, newVal);
             Config::get().markDirty();
@@ -1447,8 +1482,10 @@ public:
             setRowActive(menu, newVal);
             if (onChanged) onChanged(newVal);
         });
-        rowTapBtn->m_scaleMultiplier = 1.0f;
-        menu->addChildAtPosition(rowTapBtn, Anchor::Left, {(infoX - 4.0f) * 0.5f, 0.0f});
+        swBtn->m_scaleMultiplier = 1.0f;
+        swBtn->setAnchorPoint({0.0f, 0.0f});
+        swBtn->setPosition({swX - 3.0f, (kToggleRowH - (kSwitchH + 10.0f)) * 0.5f});
+        menu->addChild(swBtn, 6);
 
         addGlyphButton(menu, "axis_ic_info.png", 12.0f, aurora::textDim(), infoX - 4.0f,
             [label, key](CCObject*) {
@@ -1518,9 +1555,10 @@ public:
             menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 0.0f});
         }
 
-        auto* tapHit = CCNode::create();
-        tapHit->setContentSize({std::max(40.0f, colX - 20.0f), kToggleRowH});
-        auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
+        // Switch-only hit area, same rule as the plain toggle rows.
+        auto* swHit = CCNode::create();
+        swHit->setContentSize({kSwitchW + 10.0f, kSwitchH + 10.0f});
+        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(toggleKey, false);
             Config::get().setBool(toggleKey, newVal);
             Config::get().markDirty();
@@ -1528,8 +1566,10 @@ public:
             setRowActive(menu, newVal);
             if (onChanged) onChanged();
         });
-        tapBtn->m_scaleMultiplier = 1.0f;
-        menu->addChildAtPosition(tapBtn, Anchor::Left, {(colX - 20.0f) * 0.5f, 0.0f});
+        swBtn->m_scaleMultiplier = 1.0f;
+        swBtn->setAnchorPoint({0.0f, 0.0f});
+        swBtn->setPosition({swX - 3.0f, (kToggleRowH - (kSwitchH + 10.0f)) * 0.5f});
+        menu->addChild(swBtn, 6);
 
         attachRow(menu, kToggleRowH);
     }
@@ -1589,7 +1629,11 @@ public:
 
         if (auto* nameLbl = aurora::label(label, 1, 12.2f, aurora::textDim(), m_width - 130.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            container->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, kSliderRowH * 0.5f + 9.0f});
+            // Absolute top-line placement. addChildAtPosition(Anchor::Left, y) adds
+            // the offset to the row centre, so the old (rowH/2 + 9) pushed the label
+            // above the row and onto the section header.
+            nameLbl->setPosition({14.0f, kSliderRowH - 12.0f});
+            container->addChild(nameLbl, 2);
         }
 
         float initVal = std::clamp(Config::get().getFloat(key, minVal), minVal, maxVal);
@@ -1624,7 +1668,7 @@ public:
             }
         );
         if (slider) {
-            slider->setPosition({14.0f, 9.0f});
+            slider->setPosition({14.0f, 6.0f});
             container->addChild(slider, 3);
         }
 
@@ -1651,7 +1695,8 @@ public:
             valBtn->setPosition({0.0f, 0.0f});
             badgeMenu->addChild(valBtn);
         }
-        container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-14.0f, -9.0f});
+        badgeMenu->setPosition({m_width - 14.0f - 74.0f, kSliderRowH - 24.0f});
+        container->addChild(badgeMenu, 2);
 
         attachRow(container, kSliderRowH);
     }
@@ -1671,7 +1716,11 @@ public:
 
         if (auto* nameLbl = aurora::label(label, 1, 12.2f, aurora::textDim(), m_width - 130.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            container->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, kSliderRowH * 0.5f + 9.0f});
+            // Absolute top-line placement. addChildAtPosition(Anchor::Left, y) adds
+            // the offset to the row centre, so the old (rowH/2 + 9) pushed the label
+            // above the row and onto the section header.
+            nameLbl->setPosition({14.0f, kSliderRowH - 12.0f});
+            container->addChild(nameLbl, 2);
         }
 
         int initVal = std::clamp(Config::get().getInt(key, minVal), minVal, maxVal);
@@ -1708,7 +1757,7 @@ public:
             }
         );
         if (slider) {
-            slider->setPosition({14.0f, 9.0f});
+            slider->setPosition({14.0f, 6.0f});
             container->addChild(slider, 3);
         }
 
@@ -1737,7 +1786,8 @@ public:
             valBtn->setPosition({0.0f, 0.0f});
             badgeMenu->addChild(valBtn);
         }
-        container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-14.0f, -9.0f});
+        badgeMenu->setPosition({m_width - 14.0f - 74.0f, kSliderRowH - 24.0f});
+        container->addChild(badgeMenu, 2);
 
         attachRow(container, kSliderRowH);
     }
@@ -2370,7 +2420,7 @@ protected:
         m_bgSprite->setVisible(false);
         if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        if (auto* scrim = cocos2d::CCLayerColor::create({0, 0, 0, 150}, win.width, win.height)) {
+        if (auto* scrim = cocos2d::CCLayerColor::create({0, 0, 0, 205}, win.width, win.height)) {
             scrim->setPosition({0.0f, 0.0f});
             m_mainLayer->addChild(scrim, 0);
         }
@@ -2384,7 +2434,10 @@ protected:
         m_stage->setPosition({win.width * 0.5f, win.height * 0.5f});
         m_mainLayer->addChild(m_stage, 1);
 
-        if (auto* panel = aurora::box(kSheetW, kSheetH, 14.0f, aurora::bg(), 252,
+        // The options sheet is its own opaque surface: the shell behind is already
+        // dimmed, and letting the page text bleed through the panel made the two
+        // layers read as one broken screen on a phone.
+        if (auto* panel = aurora::box(kSheetW, kSheetH, 14.0f, aurora::bg(), 255,
                                       aurora::borderStrong(), 255, 1.0f)) {
             panel->setPosition({(kDesignW - kSheetW) * 0.5f, (kDesignH - kSheetH) * 0.5f});
             m_stage->addChild(panel, 1);
@@ -2592,6 +2645,9 @@ struct StatusLabelSpec {
     bool hasUnits = false;
     StatusQuickKind quick = StatusQuickKind::None;
     OptionsBuilderFn extraOptions;
+    // True when the label has real per-label options (units, clock format, text...).
+    // Rows without any do not get a gear that would open an empty popup.
+    bool hasOptions = false;
 };
 
 static std::vector<StatusLabelSpec> getAllStatusLabelSpecs() {
@@ -2599,7 +2655,8 @@ static std::vector<StatusLabelSpec> getAllStatusLabelSpecs() {
         OptionsBuilderFn fn = [key, hasUnits, extra](MobileContentBuilder& b) {
             addStatusItemOptions(b, key, hasUnits, extra);
         };
-        return {std::move(label), std::move(key), hasUnits, quick, std::move(fn)};
+        return {std::move(label), std::move(key), hasUnits, quick, std::move(fn),
+                hasUnits || static_cast<bool>(extra)};
     };
 
     return {
@@ -3562,6 +3619,16 @@ static OptionsBuilderFn hackOptionsBuilder(std::string const& key) {
         };
     }
     else if (key == "status.labels") builder = labelsOptionsBuilder;
+    else {
+        // Every HUD label with real per-label options opens its own sheet from the
+        // shell's Labels section through the same registry.
+        for (auto const& sp : getAllStatusLabelSpecs()) {
+            if (sp.key == key && sp.hasOptions) {
+                builder = sp.extraOptions;
+                break;
+            }
+        }
+    }
 
     return builder;
 }
@@ -5431,6 +5498,14 @@ private:
 
 bool hasHackOptionsPopup(std::string const& key) {
     return hackOptionsBuilder(key) != nullptr;
+}
+
+std::vector<std::pair<std::string, std::string>> hudLabelEntries() {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (auto const& sp : getAllStatusLabelSpecs()) {
+        out.emplace_back(sp.label, sp.key);
+    }
+    return out;
 }
 
 void openSpeedValueEditor(std::function<void(float)> onApply) {

@@ -176,6 +176,11 @@ public:
 
     // Cheat Safety & Rulesets
     void registerCheatKey(const std::string& key, const std::string& displayName, bool demonListOnly = false);
+    // True when the key is registered as a cheat at all, regardless of the current
+    // ruleset and of whether the hack is on. The UI uses this for the always-visible
+    // red CHEAT tag: a hack that can trip Auto Safe Mode must be recognisable also
+    // while it is off.
+    bool isRegisteredCheatKey(std::string_view key) const;
     bool isKeyFlaggedByRuleset(std::string_view key) const;
     bool isFlaggedCheatActive() const;
     bool isCheating() const { return isFlaggedCheatActive(); }

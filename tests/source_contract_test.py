@@ -128,10 +128,13 @@ def main() -> int:
             check(banned not in fill_active,
                   f"fillActive must not filter the list with '{banned}'; the active set comes "
                   "from Config::getActiveCheatKeys() only")
-        # ...but the row colour may use the ruleset, so the sheet and the page agree
-        # on which hacks are cheats.
-        check("flagged ? kDanger : kText" in fill_active,
-              "active rows must be tinted from isKeyFlaggedByRuleset, without filtering")
+        # The sheet must not use the old red-name convention: a registered cheat
+        # carries the always-visible CHEAT tag, in every state.
+        check("isRegisteredCheatKey(mod.key)" in fill_active and
+              "aurora::cheatBadge()" in fill_active,
+              "active rows must carry the CHEAT tag from the registered cheat list")
+        check("flagged ? kDanger : kText" not in fill_active,
+              "active rows must not use the removed red-name convention")
 
     refresh_rail = body_of(shell, "void MobileShell::refreshRail(")
     check(refresh_rail is not None, "MobileShell::refreshRail not found")

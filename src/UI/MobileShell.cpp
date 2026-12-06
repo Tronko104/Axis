@@ -870,6 +870,13 @@ protected:
         if (local.x < -12.0f || local.x > m_w + 12.0f || local.y < -4.0f || local.y > 36.0f) {
             return false;
         }
+        // Only the 18 unit knob starts a drag (and the double-tap reset). A tap on
+        // the track is left to the page scroll instead of moving the value.
+        float thumbX = m_w * m_t;
+        constexpr float kThumbHitR = 17.0f;
+        float tdx = local.x - thumbX;
+        float tdy = local.y - 16.0f;
+        if (tdx * tdx + tdy * tdy > kThumbHitR * kThumbHitR) return false;
         double now = std::chrono::duration<double>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         if (now - m_lastTap < 0.28) {
@@ -1134,17 +1141,25 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
 
     bool rawOn = Config::get().getBool(spec.key, false);
     bool on = spec.inverted ? !rawOn : rawOn;
-    bool alters = spec.isMod || (!spec.key.empty() && Config::get().isKeyFlaggedByRuleset(spec.key));
+    // Registered cheats carry a red CHEAT pill in every state. The old convention
+    // coloured the name only while the hack was active, so an off hack that would
+    // trip Auto Safe Mode looked completely innocent.
+    bool cheat = !spec.key.empty() && Config::get().isRegisteredCheatKey(spec.key);
+    float nameY = spec.desc.empty() ? h * 0.5f : h - 15.0f;
 
-    float nameMaxW = textW;
-    // Hacks that will trip Safe Mode are named in red instead of carrying a "MOD"
-    // badge. The badge was a second label squeezed next to the name and it truncated
-    // every long hack; the colour says the same thing without taking room.
-    auto* nameLbl = lbl(spec.label, FSemi, 12.2f, alters ? kDanger : kText, nameMaxW);
+    float nameX = cheat ? 50.0f : 2.0f;
+    float nameMaxW = std::max(40.0f, textW - (cheat ? 48.0f : 0.0f));
+    auto* nameLbl = lbl(spec.label, FSemi, 12.2f, kText, nameMaxW);
     if (nameLbl) {
         nameLbl->setAnchorPoint({0.0f, 0.5f});
-        nameLbl->setPosition({2.0f, spec.desc.empty() ? h * 0.5f : h - 15.0f});
+        nameLbl->setPosition({nameX, nameY});
         row->addChild(nameLbl, 2);
+    }
+    if (cheat) {
+        if (auto* tag = aurora::cheatBadge()) {
+            tag->setPosition({2.0f, nameY - 7.0f});
+            row->addChild(tag, 2);
+        }
     }
 
     if (!spec.desc.empty()) {
@@ -1168,9 +1183,9 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
     menu->setPosition({0.0f, 0.0f});
     menu->setContentSize({w, h});
 
-    // Switch + label hit area (excluding gear button if present)
+    // Only the switch is a toggle target: the name and the rest of the row are
+    // inert, so a tap on a label can never flip a hack by accident.
     float gearX = w - kSwW - 42.0f;
-    float leftHitW = spec.hasDrawer ? std::max(20.0f, gearX - 2.0f) : w;
 
     auto makeToggleHandler = [spec, sw](CCObject*) {
         bool curRaw = Config::get().getBool(spec.key, false);
@@ -1183,25 +1198,15 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
     };
 
     auto* swHit = cocos2d::CCNode::create();
-    swHit->setContentSize({spec.hasDrawer ? (kSwW + 6.0f) : leftHitW, h});
+    swHit->setContentSize({kSwW + 10.0f, kSwH + 10.0f});
     if (auto* swItem = CCMenuItemExt::createSpriteExtra(swHit, makeToggleHandler)) {
         swItem->m_scaleMultiplier = 1.0f;
         swItem->setAnchorPoint({0.0f, 0.0f});
-        swItem->setPosition({spec.hasDrawer ? (w - kSwW - 6.0f) : 0.0f, 0.0f});
+        swItem->setPosition({w - kSwW - 7.0f, (h - (kSwH + 10.0f)) * 0.5f});
         menu->addChild(swItem, 4);
     }
 
     if (spec.hasDrawer) {
-        // Label tap also toggles switch cleanly
-        auto* lblHit = cocos2d::CCNode::create();
-        lblHit->setContentSize({leftHitW, h});
-        if (auto* lblItem = CCMenuItemExt::createSpriteExtra(lblHit, makeToggleHandler)) {
-            lblItem->m_scaleMultiplier = 1.0f;
-            lblItem->setAnchorPoint({0.0f, 0.0f});
-            lblItem->setPosition({0.0f, 0.0f});
-            menu->addChild(lblItem, 4);
-        }
-
         // Settings affordance, redrawn: a round 30 x 30 chip with a 1-unit border and
         // the gear glyph centred in it. The old bare glyph between the text and the
         // switch had no visible hit area and was easy to miss on a phone.
@@ -2304,8 +2309,8 @@ std::vector<SectionDef> const& sections() {
         {"cosmetic",  "Cosmetic", "Cosmetic",         "Visual clarity and player style",      "axis_ic_sparkles.png"},
         {"creator",   "Creator",  "Creator",          "Editor tools and bypasses",            "axis_ic_wrench.png"},
         {"bypass",    "Bypass",   "Bypass",           "Client unlocks and limits",            "axis_ic_shield_check.png"},
-        {"interface", "UI",       "Interface",        "Theme, animations and FAB button",     "axis_ic_sliders_horizontal.png"},
-        {"touch",     "Controls", "Touch & Controls", "Touch widgets and keyboard binds",     "axis_ic_gamepad_2.png"}
+        {"interface", "UI",       "Interface",        "Theme, animations, widgets and keybinds", "axis_ic_sliders_horizontal.png"},
+        {"labels",    "Labels",   "HUD Labels",       "Show, hide and style every HUD label",  "axis_ic_list.png"}
     };
     return defs;
 }
@@ -2580,7 +2585,7 @@ protected:
     void buildCreator(Column* col, float w);
     void buildBypass(Column* col, float w);
     void buildInterface(Column* col, float w);
-    void buildControls(Column* col, float w);
+    void buildLabels(Column* col, float w);
 
     void openSheet(int kind);
     void closeSheet();
@@ -3570,7 +3575,7 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
         case 5: buildCreator(col, cw); break;
         case 6: buildBypass(col, cw); break;
         case 7: buildInterface(col, cw); break;
-        case 8: buildControls(col, cw); break;
+        case 8: buildLabels(col, cw); break;
         default: buildHome(col, cw); break;
     }
     col->finalize();
@@ -4303,52 +4308,27 @@ void MobileShell::buildInterface(Column* col, float w) {
         grid.addHalf(c2);
     }
 
-    // Card 3 (span-2): Reset — the global counterpart of the Reset row every hack
-    // menu carries. Deferred to the next frame because it rebuilds the page it is
-    // called from.
-    if (auto* c3 = Card::create(grid.fullW(), "Reset", "axis_ic_eraser.png", "Defaults")) {
-        c3->add(protoButton("Reset all settings to default", c3->bodyW(), 36.0f, BtnStyle::Danger, nullptr,
-            [this]() {
-                geode::Loader::get()->queueInMainThread([this]() {
-                    Config::get().resetAllToDefaults();
-                    Config::get().flushSave(true);
-                    this->rebuildWindowBg();
-                    this->buildRail();
-                    this->buildTelemetry();
-                    this->rebuildContent(false, false);
-                    this->showToast("All settings reset to default", kWarning);
-                });
-            }), 36.0f, 0.0f);
-        grid.addSpan2(c3);
-    }
-
-    grid.flush();
-}
-
-// --- 9. TOUCH & CONTROLS ---
-void MobileShell::buildControls(Column* col, float w) {
-    CardGrid grid(col, w);
-
-    // Card 1: On-Screen Touch Widgets
-    if (auto* c1 = Card::create(grid.halfW(), "On-Screen Touch Widgets", "axis_ic_gamepad_2.png", "Overlay")) {
-        addToggle(c1, "Floating StartPos Arrows (< >)", "level.startpos_switcher.classic_ui",
+    // Card 3: On-Screen Touch Widgets — moved here from the retired Controls tab:
+    // these are settings, not a day-to-day screen.
+    if (auto* c3 = Card::create(grid.halfW(), "On-Screen Touch Widgets", "axis_ic_gamepad_2.png", "Overlay")) {
+        addToggle(c3, "Floating StartPos Arrows (< >)", "level.startpos_switcher.classic_ui",
                   "Cycle StartPos with a tap on screen");
-        addToggle(c1, "Floating Frame Stepper Button", "level.frame_stepper.floating_btn",
+        addToggle(c3, "Floating Frame Stepper Button", "level.frame_stepper.floating_btn",
                   "Step +1 frame from floating button");
-        addToggle(c1, "Floating Quick Bot Pill", "replay.floating_pill",
+        addToggle(c3, "Floating Quick Bot Pill", "replay.floating_pill",
                   "Start/stop Bot directly in gameplay");
-        auto wOp = makeSliderBlock(c1->bodyW(), "Widget Opacity", 0.30f, 1.00f, 0.05f,
+        auto wOp = makeSliderBlock(c3->bodyW(), "Widget Opacity", 0.30f, 1.00f, 0.05f,
             Config::get().getFloat("home.widgets.opacity", 0.88f), 0.88f,
             [](float v) { return fmt::format("{:.0f}%", v * 100.0f); },
             [](float v) { applyFloat("home.widgets.opacity", v); });
-        c1->add(wOp.node, 52.0f, 6.0f);
-        c1->add(protoButton("Close Menu & Test Widgets", c1->bodyW(), 34.0f, BtnStyle::Primary, "axis_ic_eye.png",
+        c3->add(wOp.node, 52.0f, 6.0f);
+        c3->add(protoButton("Close Menu & Test Widgets", c3->bodyW(), 34.0f, BtnStyle::Primary, "axis_ic_eye.png",
             [this]() { this->closeNow(); }), 34.0f, 0.0f);
-        grid.addHalf(c1);
+        grid.addHalf(c3);
     }
 
-    // Card 2: External Keyboard / Controller
-    if (auto* c2 = Card::create(grid.halfW(), "External Keyboard / Controller", "axis_ic_cpu.png", "BT / USB")) {
+    // Card 4: External Keyboard / Controller — same move: bindings belong in Settings.
+    if (auto* c4 = Card::create(grid.halfW(), "External Keyboard / Controller", "axis_ic_cpu.png", "BT / USB")) {
         struct QuickBind { char const* id; char const* label; };
         static QuickBind const kDefaults[] = {
             {"level.noclip", "Noclip"},
@@ -4359,7 +4339,7 @@ void MobileShell::buildControls(Column* col, float w) {
         };
 
         auto& kb = KeybindManager::get();
-        float bw = c2->bodyW();
+        float bw = c4->bodyW();
         for (size_t i = 0; i < std::size(kDefaults); ++i) {
             auto const& b = kDefaults[i];
             auto code = kb.getKeybindForHack(b.id);
@@ -4413,22 +4393,79 @@ void MobileShell::buildControls(Column* col, float w) {
                 }
             }
             if (i + 1 < std::size(kDefaults)) hairline(row, 2.0f, 0.0f, bw - 4.0f, 12);
-            c2->add(row, 42.0f, 0.0f);
+            c4->add(row, 42.0f, 0.0f);
         }
-        grid.addHalf(c2);
+        grid.addHalf(c4);
     }
 
-    // Card 3 (span-2): Status HUD Labels
-    if (auto* c3 = Card::create(grid.fullW(), "Status HUD Labels", "axis_ic_monitor.png", "HUD")) {
-        addToggle(c3, "Hide All Labels", "status.hide", "Hide every HUD element");
-        addToggle(c3, "FPS Counter", "status.fps", "Live frames per second");
-        addToggle(c3, "CPS Counter", "status.cps", "Clicks per second");
-        addToggle(c3, "Best Run", "status.best_run", "Session best percentage");
-        addToggle(c3, "Noclip Accuracy", "status.noclip_accuracy", "Noclip survival percentage");
-        addToggle(c3, "Noclip Deaths", "status.noclip_deaths", "Noclip hit count", false, false, false);
-        c3->add(protoButton("Manage Labels", c3->bodyW(), 32.0f, BtnStyle::Primary, "axis_ic_list.png",
-            []() { openHackOptionsPopup("status.labels", "HUD Labels"); }), 32.0f, 4.0f);
+    // Card 5 (span-2): Reset — the global counterpart of the Reset row every hack
+    // menu carries. Deferred to the next frame because it rebuilds the page it is
+    // called from.
+    if (auto* c3 = Card::create(grid.fullW(), "Reset", "axis_ic_eraser.png", "Defaults")) {
+        c3->add(protoButton("Reset all settings to default", c3->bodyW(), 36.0f, BtnStyle::Danger, nullptr,
+            [this]() {
+                geode::Loader::get()->queueInMainThread([this]() {
+                    Config::get().resetAllToDefaults();
+                    Config::get().flushSave(true);
+                    this->rebuildWindowBg();
+                    this->buildRail();
+                    this->buildTelemetry();
+                    this->rebuildContent(false, false);
+                    this->showToast("All settings reset to default", kWarning);
+                });
+            }), 36.0f, 0.0f);
         grid.addSpan2(c3);
+    }
+
+    grid.flush();
+}
+
+// --- 9. HUD LABELS ---
+void MobileShell::buildLabels(Column* col, float w) {
+    CardGrid grid(col, w);
+    auto& cfg = Config::get();
+    auto entries = hudLabelEntries();
+
+    int shown = 0;
+    for (auto const& e : entries) {
+        if (cfg.getBool(e.second, false)) ++shown;
+    }
+
+    // Appearance first: the two global knobs in one place, then the full list.
+    if (auto* c1 = Card::create(grid.fullW(), "Appearance", "axis_ic_sliders_horizontal.png",
+                                fmt::format("{} of {} shown", shown, entries.size()))) {
+        addToggle(c1, "Hide All Labels", "status.hide", "Hide every HUD label at once");
+        addToggle(c1, "Hide Recording Label", "status.hide_recording_label", "Hide the corner Recording tag");
+        auto scale = makeSliderBlock(c1->bodyW(), "Label Scale", 0.20f, 3.00f, 0.01f,
+            cfg.getFloat("status.scale", 0.85f), 0.85f,
+            [](float v) { return fmt::format("{:.2f}x", v); },
+            [](float v) { applyFloat("status.scale", v); });
+        c1->add(scale.node, 52.0f, 2.0f);
+        auto opacity = makeSliderBlock(c1->bodyW(), "Label Opacity", 0.05f, 1.00f, 0.01f,
+            cfg.getFloat("status.opacity", 0.65f), 0.65f,
+            [](float v) { return fmt::format("{:.0f}%", v * 100.0f); },
+            [](float v) { applyFloat("status.opacity", v); });
+        c1->add(opacity.node, 52.0f, 2.0f);
+        c1->add(protoButton("Reset Appearance", c1->bodyW(), 32.0f, BtnStyle::Default, "axis_ic_restart.png",
+            [this]() {
+                applyFloat("status.scale", 0.85f);
+                applyFloat("status.opacity", 0.65f);
+                this->rebuildContent(false, true);
+                this->showToast("Label appearance reset", kSuccess);
+            }), 32.0f, 0.0f);
+        grid.addSpan2(c1);
+    }
+
+    // One row per label, with the gear opening that label's own options. The old
+    // Controls tab buried these behind a second "Manage Labels" popup; here they are
+    // the page itself, so showing or hiding a label is one tap.
+    if (auto* c2 = Card::create(grid.fullW(), "Visible Labels", "axis_ic_list.png",
+                                fmt::format("{} labels", entries.size()))) {
+        for (auto const& e : entries) {
+            bool hasOptions = hasHackOptionsPopup(e.second);
+            addToggle(c2, e.first.c_str(), e.second.c_str(), "", hasOptions, false, true);
+        }
+        grid.addSpan2(c2);
     }
 
     grid.flush();
@@ -4887,19 +4924,28 @@ void MobileShell::fillSearch(CCNode* body, float w) {
         row->setAnchorPoint({0.0f, 0.0f});
         row->setContentSize({w, rH});
 
-        auto* nameLbl = lbl(entry.label, FSemi, 12.2f, kText, w - 150.0f);
+        bool cheat = Config::get().isRegisteredCheatKey(entry.key);
+        float nameX = cheat ? 46.0f : 10.0f;
+        auto* nameLbl = lbl(entry.label, FSemi, 12.2f, kText,
+                            w - 150.0f - (cheat ? 36.0f : 0.0f));
         float nw = 0.0f;
         if (nameLbl) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            nameLbl->setPosition({10.0f, 30.0f});
+            nameLbl->setPosition({nameX, 30.0f});
             row->addChild(nameLbl, 2);
             nw = nameLbl->getContentSize().width * nameLbl->getScaleX();
+        }
+        if (cheat) {
+            if (auto* tag = aurora::cheatBadge()) {
+                tag->setPosition({10.0f, 23.0f});
+                row->addChild(tag, 2);
+            }
         }
         // Cyan tab pill badge (.search-tab-pill)
         auto* tabLbl = lbl(secName, FMonoBold, 9.0f, acc);
         float tw = tabLbl ? (tabLbl->getContentSize().width * tabLbl->getScaleX() + 10.0f) : 34.0f;
         if (auto* pill = roundBox(tw, 15.0f, 4.0f, {32, 32, 40}, 255)) {
-            pill->setPosition({16.0f + nw, 22.5f});
+            pill->setPosition({nameX + nw + 6.0f, 22.5f});
             row->addChild(pill, 2);
             if (tabLbl) {
                 tabLbl->setAnchorPoint({0.5f, 0.5f});
@@ -5178,7 +5224,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
     // items did not receive the tap on device, which is why only the pinned
     // "Disable All" button (whose art is the item) worked.
     auto addRow = [&](std::string const& label, ccColor3B labelCol, bool on,
-                      float rh, std::function<void()> onTap) {
+                      float rh, std::function<void()> onTap, bool cheat = false) {
         auto* wrap = cocos2d::CCNode::create();
         if (!wrap) return;
         wrap->setAnchorPoint({0.0f, 0.0f});
@@ -5189,10 +5235,19 @@ void MobileShell::fillActive(CCNode* body, float w) {
         surface->setAnchorPoint({0.0f, 0.0f});
         surface->setContentSize({w, rh});
 
-        if (auto* l = lbl(label, FSemi, 12.0f, labelCol, w - kSwW - 30.0f)) {
+        float labelX = cheat ? model::layout::kSheetRowLabelInset + 46.0f
+                             : model::layout::kSheetRowLabelInset;
+        if (auto* l = lbl(label, FSemi, 12.0f, labelCol,
+                          w - kSwW - 30.0f - (cheat ? 46.0f : 0.0f))) {
             l->setAnchorPoint({0.0f, 0.5f});
-            l->setPosition({model::layout::kSheetRowLabelInset, rh * 0.5f});
+            l->setPosition({labelX, rh * 0.5f});
             surface->addChild(l, 2);
+        }
+        if (cheat) {
+            if (auto* tag = aurora::cheatBadge()) {
+                tag->setPosition({model::layout::kSheetRowLabelInset, rh * 0.5f - 7.0f});
+                surface->addChild(tag, 2);
+            }
         }
         if (auto* sw = ToggleSwitch::create()) {
             sw->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight,
@@ -5216,14 +5271,20 @@ void MobileShell::fillActive(CCNode* body, float w) {
         menu->setAnchorPoint({0.0f, 0.0f});
         menu->setPosition({0.0f, 0.0f});
         menu->setContentSize({w, rh});
+        // Only the switch flips the hack; tapping the row or its name does nothing.
         auto cb = std::move(onTap);
-        if (auto* item = CCMenuItemExt::createSpriteExtra(surface, [cb](CCObject*) {
-                if (cb) cb();
-            })) {
-            item->m_scaleMultiplier = 1.0f;
-            item->setAnchorPoint({0.0f, 0.0f});
-            item->setPosition({0.0f, 0.0f});
-            menu->addChild(item);
+        auto* swHit = cocos2d::CCNode::create();
+        if (swHit) swHit->setContentSize({kSwW + 10.0f, kSwH + 10.0f});
+        if (swHit) {
+            if (auto* item = CCMenuItemExt::createSpriteExtra(swHit, [cb](CCObject*) {
+                    if (cb) cb();
+                })) {
+                item->m_scaleMultiplier = 1.0f;
+                item->setAnchorPoint({0.0f, 0.0f});
+                item->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight - 5.0f,
+                                   (rh - (kSwH + 10.0f)) * 0.5f});
+                menu->addChild(item);
+            }
         }
         wrap->addChild(menu);
         col->add(wrap, rh, rowGap);
@@ -5257,17 +5318,17 @@ void MobileShell::fillActive(CCNode* body, float w) {
         }
     } else {
         for (auto const& mod : activeList) {
-            // A flagged hack reads in the danger colour here too, so the sheet and the
-            // page agree on what is a cheat.
-            bool flagged = Config::get().isKeyFlaggedByRuleset(mod.key);
+            // Same red CHEAT pill as the page, and a plain-coloured name: the tag
+            // carries the warning so it survives every state.
+            bool flagged = Config::get().isRegisteredCheatKey(mod.key);
             std::string k = mod.key;
             std::string nm = mod.label;
-            addRow(mod.label, flagged ? kDanger : kText, true, rowH, [this, k, nm]() {
+            addRow(mod.label, kText, true, rowH, [this, k, nm]() {
                 applyBool(k, false);
                 this->m_contentDirty = true;
                 this->showToast(fmt::format("{} disabled", nm), accentCol());
                 afterChange();
-            });
+            }, flagged);
         }
 
         if (botMode != 0) {
@@ -5404,6 +5465,24 @@ float animMult() {
 }
 
 float designScale() { return currentDesignScale(); }
+
+cocos2d::CCNode* cheatBadge() {
+    auto* host = cocos2d::CCNode::create();
+    if (!host) return nullptr;
+    host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({42.0f, 14.0f});
+    if (auto* bg = roundBox(42.0f, 14.0f, 7.0f, blend(kBgCard, danger(), 0.24f), 255,
+                            blend(kBgCard, danger(), 0.68f), 255, 1.0f)) {
+        bg->setPosition({0.0f, 0.0f});
+        host->addChild(bg, 0);
+    }
+    if (auto* txt = label("CHEAT", 5, 8.0f, danger(), 38.0f)) {
+        txt->setAnchorPoint({0.5f, 0.5f});
+        txt->setPosition({21.0f, 7.0f});
+        host->addChild(txt, 1);
+    }
+    return host;
+}
 
 static FontId fontIdForWeight(int weight) {
     switch (weight) {
