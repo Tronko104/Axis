@@ -93,8 +93,8 @@ void openHackOptionsPopup(std::string const& key, std::string const& title);
 // of expanding the inline drawer.
 bool hasHackOptionsPopup(std::string const& key);
 
-// Numeric keyboard entry for the Speed Multiplier (0.05x .. 5.00x), applied through
-// the callback the shell passes in.
+// Numeric keyboard entry for the Speed Multiplier (0.01x .. 100x, the range the
+// speedhack cache accepts), applied through the callback the shell passes in.
 void openSpeedValueEditor(std::function<void(float)> onApply);
 
 // Lifecycle of the new mobile shell popup.

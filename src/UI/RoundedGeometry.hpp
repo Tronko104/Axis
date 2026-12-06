@@ -79,19 +79,21 @@ inline void dropClosingDuplicate(std::vector<Pt>& pts) {
     }
 }
 
-// Counter-clockwise rounded rectangle spanning (0,0)-(w,h), starting at the
-// bottom-right corner. Corners below one vertex pitch are drawn sharp.
-inline std::vector<Pt> roundedRect(float w, float h, float radius) {
+// Same rounded rectangle with an explicit vertex pitch. The 8-segment cap is right
+// for a 20 unit card corner but visibly faceted on the 44 x 25 switch, whose 12.5
+// unit capsule corners are drawn at the phone's 2-4x design scale.
+inline std::vector<Pt> roundedRectWithPitch(float w, float h, float radius,
+                                            float pitch, int maxSeg) {
     w = std::max(1.0f, w);
     h = std::max(1.0f, h);
 
     float r = std::clamp(radius, 0.0f, std::min(w, h) * 0.5f);
-    if (r < kVertexPitch) r = 0.0f;
+    if (r < pitch) r = 0.0f;
     if (r <= 0.0f) {
         return {{0.0f, 0.0f}, {w, 0.0f}, {w, h}, {0.0f, h}};
     }
 
-    int seg = segmentsForCorner(r);
+    int seg = std::clamp(static_cast<int>(std::lround(r * 1.57079633f / pitch)), 2, maxSeg);
     constexpr float kHalfPi = 1.57079633f;
 
     float cx[4] = {w - r, w - r, r, r};
@@ -108,6 +110,22 @@ inline std::vector<Pt> roundedRect(float w, float h, float radius) {
     }
     dropClosingDuplicate(pts);
     return pts;
+}
+
+// Counter-clockwise rounded rectangle spanning (0,0)-(w,h), starting at the
+// bottom-right corner. Corners below one vertex pitch are drawn sharp.
+inline std::vector<Pt> roundedRect(float w, float h, float radius) {
+    return roundedRectWithPitch(w, h, radius, kVertexPitch, kMaxCornerSegments);
+}
+
+// High-resolution variant used by the small, always-visible controls (the switch
+// track, the slider thumb rings, the sheet-row pills). One vertex every 0.7 units
+// means a 12.5 radius corner is 28 segments instead of 8, so the outline stays a
+// smooth capsule at every device scale.
+inline constexpr float kSmoothVertexPitch = 0.7f;
+inline constexpr int kSmoothMaxCornerSegments = 40;
+inline std::vector<Pt> roundedRectSmooth(float w, float h, float radius) {
+    return roundedRectWithPitch(w, h, radius, kSmoothVertexPitch, kSmoothMaxCornerSegments);
 }
 
 // Counter-clockwise circle inscribed in a diameter x diameter box, first vertex

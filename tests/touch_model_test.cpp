@@ -359,6 +359,42 @@ void testScrollLock(std::string const& label, std::size_t scrollCount, int other
     check(chain.others == otherParents, label + ": non-scroll parents are never toggled");
 }
 
+// --- Speed preset strip ------------------------------------------------------
+
+void testSpeedPresetStrip() {
+    auto layout = speedPresetLayout(8, 330.0f);
+    check(layout.chips.size() == 8, "strip: one rect per saved preset");
+    for (size_t i = 1; i < layout.chips.size(); ++i) {
+        auto const& a = layout.chips[i - 1];
+        auto const& b = layout.chips[i];
+        check(a.x + a.w <= b.x + 0.01f, "strip: chips never overlap");
+    }
+    check(layout.add.x >= layout.chips.back().x + layout.chips.back().w,
+          "strip: the + chip follows the last value");
+    check(layout.deleteBtn.x >= layout.viewW,
+          "strip: the edit button sits outside the scrolling viewport");
+    check(layout.contentW > layout.viewW, "strip: content overflows so the row scrolls");
+    check(layout.maxScroll() < 0.0f, "strip: maxScroll is negative when content overflows");
+    check(speedPresetLayout(2, 330.0f).maxScroll() == 0.0f,
+          "strip: a short row does not scroll");
+
+    auto first = speedPresetIndexAt(layout, {layout.chips[0].x + 1.0f, 4.0f}, 0.0f);
+    check(first == 0, "strip: a point inside the first chip selects preset 0");
+    // A short row keeps the + inside the viewport; with eight saved values it has
+    // scrolled out of view, which is the point of the scroll.
+    auto shortLayout = speedPresetLayout(2, 330.0f);
+    check(shortLayout.add.x < shortLayout.viewW, "strip: a short row shows the + chip");
+    auto add = speedPresetIndexAt(shortLayout, {shortLayout.add.x + 1.0f, 4.0f}, 0.0f);
+    check(add == -1, "strip: a point inside the + chip is the add target");
+    auto gap = speedPresetIndexAt(layout,
+        {layout.chips[0].x + layout.chips[0].w + 1.0f, 4.0f}, 0.0f);
+    check(gap == -2, "strip: the gap between chips selects nothing");
+    auto scrolled = speedPresetIndexAt(layout, {1.0f, 4.0f}, -60.0f);
+    check(scrolled == 1, "strip: the hit test follows the scroll offset");
+    auto edit = speedPresetIndexAt(layout, {layout.viewW + 2.0f, 4.0f}, 0.0f);
+    check(edit == -2, "strip: the edit button is not a chip");
+}
+
 } // namespace
 
 int main() {
@@ -370,6 +406,7 @@ int main() {
 
     testSpeedPresets({0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f});
     testSpeedPresets({0.25f, 0.75f, 1.0f});
+    testSpeedPresetStrip();
 
     testSliderFillGeometry();
 

@@ -320,7 +320,21 @@ void Config::applyDefaults() {
     registerCheatKey("level.allow_pause_buffering", "Allow Pause Buffering", true);
     registerCheatKey("level.all_modes_platformer", "All Modes Platformer");
     registerCheatKey("level.auto_clicker", "Auto Clicker");
+    registerCheatKey("level.auto_kill", "Auto Kill");
     registerCheatKey("level.auto_pickup_coins", "Auto Pickup Coins");
+    registerCheatKey("creator.free_scroll", "Free Scroll");
+    // Bypasses change game state (unlocks, limits, protection), so they trip the
+    // same ruleset as the gameplay hacks instead of being invisible to Safe Mode.
+    registerCheatKey("bypass.challenge", "Challenge Bypass");
+    registerCheatKey("bypass.keymaster", "Keymaster Bypass");
+    registerCheatKey("bypass.main_levels", "Main Levels Bypass");
+    registerCheatKey("bypass.music_unlocker", "Music Unlocker");
+    registerCheatKey("bypass.slider_limit", "Slider Limit Bypass");
+    registerCheatKey("bypass.text_length", "Text Length Bypass");
+    registerCheatKey("bypass.treasure_room", "Treasure Room Bypass");
+    registerCheatKey("bypass.unlock_icons", "Unlock Icons");
+    registerCheatKey("bypass.unlock_shops", "Unlock Shops");
+    registerCheatKey("bypass.unlock_vaults", "Unlock Vaults");
     registerCheatKey("level.collect_coins_practice", "Collect Coins In Practice");
     registerCheatKey("level.force_ice", "Force Ice");
     registerCheatKey("level.force_platformer", "Force Platformer");
@@ -899,11 +913,13 @@ bool Config::isKeyFlaggedByRuleset(std::string_view key) const {
         return false;
     }
     if (key == "level.noclip") {
-        if (!m_fast.noclip) return false;
-        if (m_fast.noclipCompleteOn0Deaths && !axis::hacks::getRuntimeState().hasNoclipDied) {
-            return false;
-        }
-        return true;
+        // Noclip is a cheat whenever it is on. The old "completed with 0 noclip
+        // deaths" exception removed it from the Active Modules sheet, the rail badge
+        // and the cheat indicator, so the mod could run Noclip while every surface
+        // said the session was clean (and the user could not find it to turn it off).
+        // The 0-deaths completion option still governs that completion; it no longer
+        // reclassifies the hack.
+        return m_fast.noclip;
     }
     if (key == "speedhack.enabled") {
         return m_fast.speedhackEnabled && std::abs(m_fast.speedhackSpeed - 1.0f) > 0.001f;

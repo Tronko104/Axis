@@ -408,6 +408,24 @@ void setAncestorScrollsEnabled(cocos2d::CCNode* node, bool enabled) {
     model::setAncestorScrollsEnabled(chain, enabled);
 }
 
+cocos2d::CCDrawNode* roundPolySmooth(float w, float h, float radius, cocos2d::ccColor3B col,
+                                     GLubyte alpha = 255) {
+    auto* node = cocos2d::CCDrawNode::create();
+    if (!node) return nullptr;
+    w = std::max(1.0f, w);
+    h = std::max(1.0f, h);
+    node->setAnchorPoint({0.0f, 0.0f});
+    node->setContentSize({w, h});
+
+    auto outline = axis::ui::geom::roundedRectSmooth(w, h, radius);
+    std::vector<cocos2d::CCPoint> pts;
+    pts.reserve(outline.size());
+    for (auto const& p : outline) pts.push_back({p.x, p.y});
+    node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+        c4f(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+    return node;
+}
+
 cocos2d::CCNode* roundBox(float w, float h, float radius, cocos2d::ccColor3B fillCol,
                           GLubyte fillAlpha = 255,
                           cocos2d::ccColor3B borderCol = kBorder,
@@ -431,6 +449,38 @@ cocos2d::CCNode* roundBox(float w, float h, float radius, cocos2d::ccColor3B fil
     float ih = std::max(1.0f, h - borderW * 2.0f);
     float ir = std::max(0.0f, radius - borderW);
     if (auto* inner = roundPoly(iw, ih, ir, fillCol, fillAlpha)) {
+        inner->setPosition({borderW, borderW});
+        host->addChild(inner, 1);
+    }
+    return host;
+}
+
+// Same shape as roundBox, built from the high-resolution outline. Used by the 44 x 25
+// switch, whose radius-12.5 capsule was the one control where the default 8-segment
+// corners read as a slightly pixelated edge on a phone.
+cocos2d::CCNode* roundBoxSmooth(float w, float h, float radius, cocos2d::ccColor3B fillCol,
+                                GLubyte fillAlpha = 255,
+                                cocos2d::ccColor3B borderCol = kBorder,
+                                GLubyte borderAlpha = 0,
+                                float borderW = 1.0f) {
+    w = std::max(1.0f, w);
+    h = std::max(1.0f, h);
+    if (borderAlpha == 0 || borderW <= 0.05f) {
+        return roundPolySmooth(w, h, radius, fillCol, fillAlpha);
+    }
+    auto* host = cocos2d::CCNode::create();
+    if (!host) return nullptr;
+    host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({w, h});
+
+    if (auto* outer = roundPolySmooth(w, h, radius, borderCol, borderAlpha)) {
+        outer->setPosition({0.0f, 0.0f});
+        host->addChild(outer, 0);
+    }
+    float iw = std::max(1.0f, w - borderW * 2.0f);
+    float ih = std::max(1.0f, h - borderW * 2.0f);
+    float ir = std::max(0.0f, radius - borderW);
+    if (auto* inner = roundPolySmooth(iw, ih, ir, fillCol, fillAlpha)) {
         inner->setPosition({borderW, borderW});
         host->addChild(inner, 1);
     }
@@ -530,7 +580,14 @@ std::function<void()> s_afterTheme;
 std::function<void(std::string const&, cocos2d::ccColor3B)> s_toastFn;
 
 void afterChange() { if (s_afterChange) s_afterChange(); }
-void afterTheme() { if (s_afterTheme) s_afterTheme(); }
+void afterTheme() {
+    if (!s_afterTheme) return;
+    // Deferred: every caller is a menu item that is still dispatching, and the theme
+    // rebuild replaces the sheet that owns that item. Running it inline freed the item
+    // under CCMenu's own event handler, which is why tapping a swatch looked inert.
+    auto fn = s_afterTheme;
+    geode::Loader::get()->queueInMainThread([fn]() { if (fn) fn(); });
+}
 void postToast(std::string const& msg, cocos2d::ccColor3B col) {
     if (s_toastFn) s_toastFn(msg, col);
 }
@@ -1069,28 +1126,15 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
     bool on = spec.inverted ? !rawOn : rawOn;
     bool alters = spec.isMod || (!spec.key.empty() && Config::get().isKeyFlaggedByRuleset(spec.key));
 
-    float nameMaxW = alters ? std::max(40.0f, textW - 34.0f) : textW;
-    auto* nameLbl = lbl(spec.label, FSemi, 12.2f, kText, nameMaxW);
+    float nameMaxW = textW;
+    // Hacks that will trip Safe Mode are named in red instead of carrying a "MOD"
+    // badge. The badge was a second label squeezed next to the name and it truncated
+    // every long hack; the colour says the same thing without taking room.
+    auto* nameLbl = lbl(spec.label, FSemi, 12.2f, alters ? kDanger : kText, nameMaxW);
     if (nameLbl) {
         nameLbl->setAnchorPoint({0.0f, 0.5f});
         nameLbl->setPosition({2.0f, spec.desc.empty() ? h * 0.5f : h - 15.0f});
         row->addChild(nameLbl, 2);
-    }
-
-    if (alters) {
-        float nameW = nameLbl ? nameLbl->getContentSize().width * nameLbl->getScaleX() : 0.0f;
-        float tagX = 2.0f + std::min(nameMaxW, nameW) + 6.0f;
-        float tagY = (spec.desc.empty() ? h * 0.5f : h - 15.0f) - 7.0f;
-        if (auto* tag = roundBox(26.0f, 14.0f, 4.0f, blend(kBgCard, kDanger, 0.16f), 255,
-                                 blend(kBgCard, kDanger, 0.42f), 255, 1.0f)) {
-            tag->setPosition({tagX, tagY});
-            row->addChild(tag, 2);
-            if (auto* tl = lbl("MOD", FMonoBold, 8.2f, kDanger)) {
-                tl->setAnchorPoint({0.5f, 0.5f});
-                tl->setPosition({13.0f, 7.0f});
-                tag->addChild(tl, 2);
-            }
-        }
     }
 
     if (!spec.desc.empty()) {
@@ -1148,15 +1192,21 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
             menu->addChild(lblItem, 4);
         }
 
-        // Settings affordance: the gear is just a glyph now (no box, no border), the
-        // same way the labels list draws its own gear. Tapping it opens the hack's
-        // settings popup over the whole shell when the row registered one; modules
-        // without a dedicated popup still expand their inline drawer.
+        // Settings affordance, redrawn: a round 30 x 30 chip with a 1-unit border and
+        // the gear glyph centred in it. The old bare glyph between the text and the
+        // switch had no visible hit area and was easy to miss on a phone.
         auto acc = accentCol();
+        auto* gearHost = roundBox(30.0f, 30.0f, 15.0f,
+            blend(kBgCard, acc, spec.drawerOpen ? 0.22f : 0.10f), 255,
+            blend(kBgCard, acc, spec.drawerOpen ? 0.55f : 0.34f), 255, 1.0f);
         auto* gearHit = cocos2d::CCNode::create();
         gearHit->setContentSize({34.0f, 34.0f});
-        if (auto* gIc = icon("axis_ic_settings.png", 16.0f, spec.drawerOpen ? acc : kTextDim,
-                             spec.drawerOpen ? 255 : 225)) {
+        if (gearHost) {
+            gearHost->setPosition({2.0f, 2.0f});
+            gearHit->addChild(gearHost, 0);
+        }
+        if (auto* gIc = icon("axis_ic_settings.png", 15.0f, spec.drawerOpen ? acc : kTextDim,
+                             spec.drawerOpen ? 255 : 235)) {
             gIc->setPosition({17.0f, 17.0f});
             gIc->setRotation(spec.drawerOpen ? 90.0f : 0.0f);
             gearHit->addChild(gIc, 1);
@@ -1194,7 +1244,8 @@ SliderRowHandle makeSliderBlock(float w, std::string const& label,
                                 float minV, float maxV, float step,
                                 float curVal, float defaultVal,
                                 std::function<std::string(float)> fmtFn,
-                                std::function<void(float)> onChange) {
+                                std::function<void(float)> onChange,
+                                std::function<void()> onValueTap = nullptr) {
     constexpr float h = 52.0f;
     SliderRowHandle out;
 
@@ -1212,14 +1263,35 @@ SliderRowHandle makeSliderBlock(float w, std::string const& label,
 
     std::string initStr = fmtFn ? fmtFn(curVal) : fmt::format("{:.2f}", curVal);
     auto* valLbl = lbl(initStr, FMonoBold, 10.6f, acc);
-    float pillW = std::max(44.0f, (valLbl ? valLbl->getContentSize().width * valLbl->getScaleX() : 28.0f) + 14.0f);
-    if (auto* pill = roundBox(pillW, 18.0f, 5.0f, blend(kBgCard, acc, 0.14f), 255)) {
-        pill->setPosition({w - pillW - 2.0f, h - 20.0f});
-        host->addChild(pill, 2);
+    float pillW = std::max(52.0f, (valLbl ? valLbl->getContentSize().width * valLbl->getScaleX() : 28.0f) + 18.0f);
+    auto* pill = roundBox(pillW, 22.0f, 11.0f, blend(kBgCard, acc, 0.16f), 255,
+                          blend(kBgCard, acc, 0.34f), 255, 1.0f);
+    if (pill) {
         if (valLbl) {
             valLbl->setAnchorPoint({0.5f, 0.5f});
-            valLbl->setPosition({pillW * 0.5f, 9.0f});
+            valLbl->setPosition({pillW * 0.5f, 11.0f});
             pill->addChild(valLbl, 1);
+        }
+        // The value pill is the entry point for typing an exact multiplier: the
+        // keyboard opens instead of the pill being a read-only badge.
+        if (onValueTap) {
+            auto* pillMenu = CCMenu::create();
+            if (pillMenu) {
+                pillMenu->setAnchorPoint({0.0f, 0.0f});
+                pillMenu->setContentSize({pillW, 22.0f});
+                auto* item = CCMenuItemExt::createSpriteExtra(pill, [onValueTap](CCObject*) {
+                    if (onValueTap) onValueTap();
+                });
+                item->m_scaleMultiplier = 0.94f;
+                item->setAnchorPoint({0.0f, 0.0f});
+                item->setPosition({0.0f, 0.0f});
+                pillMenu->addChild(item);
+                pillMenu->setPosition({w - pillW - 2.0f, h - 22.0f});
+                host->addChild(pillMenu, 2);
+            }
+        } else {
+            pill->setPosition({w - pillW - 2.0f, h - 22.0f});
+            host->addChild(pill, 2);
         }
     }
     out.valLbl = valLbl;
@@ -1339,7 +1411,7 @@ CCNode* protoButton(std::string const& text, float w, float h, BtnStyle style,
 // ============================================================================
 constexpr char const* kSpeedPresetKey = "speedhack.speed.presets";
 constexpr char const* kSpeedPresetDefault = "0.25,0.5,0.75,1,1.5,2";
-constexpr size_t kSpeedPresetMax = 9;
+constexpr size_t kSpeedPresetMax = 12;
 
 std::string speedChipText(float v) {
     return model::speedChipLabel(v);
@@ -1407,90 +1479,255 @@ void saveSpeedPreset(float value) {
     postToast(fmt::format("Preset {} saved", speedChipText(v)), kSuccess);
 }
 
-// One menu over the whole row (the per-chip menus this used to build never took a
-// tap on device): the chips, then a "+" that stores the live multiplier.
+// Removes one saved value. The strip keeps at least one chip, so the row can never
+// become an empty menu with no way to get back.
+void removeSpeedPreset(float value) {
+    auto list = loadSpeedPresets();
+    if (list.size() <= 1) {
+        postToast("Keep at least one preset", kWarning);
+        return;
+    }
+    auto it = std::find_if(list.begin(), list.end(), [value](float v) {
+        return std::abs(v - value) < 0.005f;
+    });
+    if (it == list.end()) return;
+    list.erase(it);
+    Config::get().setString(kSpeedPresetKey, speedPresetStore(list));
+    Config::get().markDirty();
+    postToast(fmt::format("Preset {} removed", speedChipText(value)), kTextDim);
+}
+
+// ============================================================================
+// Speed Multiplier presets: a horizontally scrollable strip
+// ----------------------------------------------------------------------------
+// 12 saved values do not fit next to each other on a 330 unit card, so the chips
+// live in a horizontally scrollable strip, the "+" always sits at the end of the
+// strip, and a fixed edit button turns every chip into a delete target (tap one
+// to remove it). The strip handles its own touches, so the drawn chip and its hit
+// rect are the same rectangle by construction, and a horizontal swipe switches
+// off the page's vertical scroll exactly like a slider drag.
+// ============================================================================
+class SpeedPresetStrip : public cocos2d::CCLayer {
+public:
+    static SpeedPresetStrip* create(float width, float current,
+                                    std::function<void(float)> onPick,
+                                    std::function<void(float)> onAdd,
+                                    std::function<void(float)> onRemove) {
+        auto* ret = new SpeedPresetStrip();
+        if (ret && ret->initStrip(width, current, std::move(onPick),
+                                  std::move(onAdd), std::move(onRemove))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+protected:
+    float m_w = 300.0f;
+    float m_cur = 1.0f;
+    bool m_deleteMode = false;
+    bool m_tracking = false;
+    bool m_dragging = false;
+    float m_startX = 0.0f;
+    float m_startScroll = 0.0f;
+    float m_scroll = 0.0f;
+
+    std::vector<float> m_presets;
+    model::SpeedPresetLayout m_layout;
+    cocos2d::CCNode* m_strip = nullptr;
+    cocos2d::CCNode* m_editHost = nullptr;
+    std::function<void(float)> m_onPick;
+    std::function<void(float)> m_onAdd;
+    std::function<void(float)> m_onRemove;
+
+    bool initStrip(float width, float current,
+                   std::function<void(float)> onPick,
+                   std::function<void(float)> onAdd,
+                   std::function<void(float)> onRemove) {
+        if (!cocos2d::CCLayer::init()) return false;
+        m_w = std::max(160.0f, width);
+        m_cur = current;
+        m_onPick = std::move(onPick);
+        m_onAdd = std::move(onAdd);
+        m_onRemove = std::move(onRemove);
+
+        this->ignoreAnchorPointForPosition(false);
+        this->setAnchorPoint({0.0f, 0.0f});
+        this->setContentSize({m_w, model::kSpeedStripH});
+        this->setTouchMode(kCCTouchesOneByOne);
+        this->setTouchEnabled(true);
+        // Same priority as SliderBar and the Quick Access strip: above the page's
+        // ScrollLayer so the horizontal gesture reaches this layer first.
+        this->setTouchPriority(-130);
+
+        m_presets = loadSpeedPresets();
+        m_layout = model::speedPresetLayout(m_presets.size(), m_w);
+
+        auto* stencil = roundPoly(m_layout.viewW, model::kSpeedStripH, 6.0f, {255, 255, 255});
+        if (!stencil) return false;
+        auto* clip = CCClippingNode::create(stencil);
+        if (!clip) return false;
+        clip->setAnchorPoint({0.0f, 0.0f});
+        clip->setContentSize({m_layout.viewW, model::kSpeedStripH});
+        clip->setPosition({0.0f, 0.0f});
+        clip->setAlphaThreshold(0.03f);
+        this->addChild(clip, 1);
+
+        m_strip = cocos2d::CCNode::create();
+        if (!m_strip) return false;
+        m_strip->setAnchorPoint({0.0f, 0.0f});
+        m_strip->setPosition({0.0f, 0.0f});
+        clip->addChild(m_strip, 1);
+
+        m_editHost = cocos2d::CCNode::create();
+        if (m_editHost) {
+            m_editHost->setAnchorPoint({0.0f, 0.0f});
+            m_editHost->setContentSize({model::kSpeedStripTailW, model::kSpeedStripH});
+            m_editHost->setPosition({m_layout.viewW, 0.0f});
+            this->addChild(m_editHost, 3);
+        }
+
+        rebuild();
+        refreshEditButton();
+        return true;
+    }
+
+    void rebuild() {
+        if (!m_strip) return;
+        m_strip->removeAllChildren();
+        m_layout = model::speedPresetLayout(m_presets.size(), m_w);
+        m_strip->setContentSize({m_layout.contentW, model::kSpeedStripH});
+
+        auto acc = accentCol();
+        for (size_t i = 0; i < m_presets.size(); ++i) {
+            float v = m_presets[i];
+            bool active = std::abs(v - m_cur) < 0.005f;
+            auto const& r = m_layout.chips[i];
+            cocos2d::ccColor3B border = m_deleteMode ? kDanger
+                : (active ? blend(kBgCard, acc, 0.52f) : kBorder);
+            cocos2d::ccColor3B fill = m_deleteMode ? blend(kBgCard, kDanger, 0.14f)
+                : (active ? blend(kBgCard, acc, 0.16f) : kBgDrawer);
+            cocos2d::ccColor3B fg = m_deleteMode ? kDanger : (active ? acc : kTextDim);
+            auto* box = roundBox(r.w, r.h, 9.0f, fill, 255, border, 255, 1.0f);
+            if (!box) continue;
+            box->setPosition({r.x, r.y});
+            if (auto* l = lbl(model::speedChipLabel(v), FMonoBold, 10.2f, fg, r.w - 8.0f)) {
+                l->setAnchorPoint({0.5f, 0.5f});
+                l->setPosition({r.w * 0.5f, r.h * 0.5f});
+                box->addChild(l, 2);
+            }
+            m_strip->addChild(box, 1);
+        }
+
+        if (auto* addBox = roundBox(m_layout.add.w, m_layout.add.h, 9.0f,
+                                    blend(kBgDrawer, acc, 0.10f), 255,
+                                    blend(kBgDrawer, acc, 0.42f), 255, 1.0f)) {
+            addBox->setPosition({m_layout.add.x, m_layout.add.y});
+            if (auto* pIc = icon("axis_ic_plus.png", 13.0f, acc)) {
+                pIc->setPosition({m_layout.add.w * 0.5f, m_layout.add.h * 0.5f});
+                addBox->addChild(pIc, 2);
+            }
+            m_strip->addChild(addBox, 1);
+        }
+
+        m_scroll = std::clamp(m_scroll, m_layout.maxScroll(), 0.0f);
+        m_strip->setPositionX(m_scroll);
+    }
+
+    void refreshEditButton() {
+        if (!m_editHost) return;
+        m_editHost->removeAllChildren();
+        auto const& r = m_layout.deleteBtn;
+        auto acc = accentCol();
+        cocos2d::ccColor3B border = m_deleteMode ? kDanger : kBorder;
+        cocos2d::ccColor3B fill = m_deleteMode ? blend(kBgCard, kDanger, 0.22f) : kBgCard;
+        cocos2d::ccColor3B fg = m_deleteMode ? kDanger : kTextDim;
+        if (auto* box = roundBox(r.w, r.h, 9.0f, fill, 255, border, 255, 1.0f)) {
+            box->setPosition({r.x - m_layout.viewW, r.y});
+            if (auto* ic = icon(m_deleteMode ? "axis_ic_check.png" : "axis_ic_trash.png", 14.0f, fg)) {
+                ic->setPosition({r.w * 0.5f, r.h * 0.5f});
+                box->addChild(ic, 2);
+            }
+            m_editHost->addChild(box, 1);
+        }
+    }
+
+    void commitScroll(float dx) {
+        m_scroll = std::clamp(m_startScroll + dx, m_layout.maxScroll(), 0.0f);
+        if (m_strip) m_strip->setPositionX(m_scroll);
+    }
+
+    bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!touch || !this->isVisible() || !this->isTouchEnabled()) return false;
+        if (model::sliderDragActive()) return false;
+        auto local = this->convertToNodeSpace(touch->getLocation());
+        if (local.y < 0.0f || local.y > model::kSpeedStripH) return false;
+        if (local.x < 0.0f || local.x > m_w) return false;
+
+        if (local.x >= m_layout.viewW) {
+            // Fixed edit button: switches every chip into a delete target.
+            m_deleteMode = !m_deleteMode;
+            rebuild();
+            refreshEditButton();
+            return true;
+        }
+
+        m_tracking = true;
+        m_dragging = false;
+        m_startX = local.x;
+        m_startScroll = m_scroll;
+        // The swipe owns the gesture: no vertical page scrolling under it.
+        setAncestorScrollsEnabled(this, false);
+        return true;
+    }
+
+    void ccTouchMoved(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!m_tracking || !touch) return;
+        auto local = this->convertToNodeSpace(touch->getLocation());
+        float dx = local.x - m_startX;
+        if (std::abs(dx) > 6.0f) m_dragging = true;
+        if (m_dragging) commitScroll(dx);
+    }
+
+    void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (!m_tracking) return;
+        bool wasDrag = m_dragging;
+        m_tracking = false;
+        m_dragging = false;
+        setAncestorScrollsEnabled(this, true);
+        if (wasDrag || !touch) return;
+
+        auto local = this->convertToNodeSpace(touch->getLocation());
+        int idx = model::speedPresetIndexAt(m_layout, {local.x, local.y}, m_scroll);
+        if (idx >= 0 && static_cast<size_t>(idx) < m_presets.size()) {
+            float v = m_presets[static_cast<size_t>(idx)];
+            if (m_deleteMode) {
+                if (m_onRemove) m_onRemove(v);
+            } else if (m_onPick) {
+                m_onPick(v);
+            }
+            return;
+        }
+        if (idx == -1 && m_onAdd) {
+            // Read the live multiplier: the slider writes it while dragging.
+            m_onAdd(Config::get().getFloat("speedhack.speed", 1.0f));
+        }
+    }
+
+    void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override {
+        bool wasTracking = m_tracking;
+        m_tracking = false;
+        m_dragging = false;
+        if (wasTracking) setAncestorScrollsEnabled(this, true);
+    }
+};
+
 CCNode* speedPresetRow(float w, float curSpeed, std::function<void(float)> onPick,
-                       std::function<void(float)> onAdd) {
-    constexpr float h = 30.0f;
-    constexpr float gap = 5.0f;
-    constexpr float addW = 30.0f;
-    auto* host = cocos2d::CCNode::create();
-    host->setAnchorPoint({0.0f, 0.0f});
-    host->setContentSize({w, h});
-
-    auto presets = loadSpeedPresets();
-    auto acc = accentCol();
-    size_t count = presets.size();
-    // Same layout the headless test drives: every chip rect is the full useful height
-    // and is used both to draw the chip and to place its menu item.
-    auto row = model::speedChipRow(count, w, h, gap, addW);
-    float bw = row.chipW;
-
-    auto* menu = CCMenu::create();
-    if (menu) {
-        menu->setAnchorPoint({0.0f, 0.0f});
-        menu->setContentSize({w, h});
-        host->addChild(menu, 3);
-    }
-
-    for (size_t i = 0; i < count; ++i) {
-        float v = presets[i];
-        bool active = std::abs(v - curSpeed) < 0.005f;
-        float bx = row.chips[i].x;
-        auto* box = roundBox(bw, h, 8.0f,
-            active ? blend(kBgCard, acc, 0.16f) : kBgDrawer, 255,
-            active ? blend(kBgCard, acc, 0.52f) : kBorder, 255, 1.0f);
-        if (!box) continue;
-        if (auto* l = lbl(speedChipText(v), FMonoBold, 9.8f, active ? acc : kTextDim, bw - 4.0f)) {
-            l->setAnchorPoint({0.5f, 0.5f});
-            l->setPosition({bw * 0.5f, h * 0.5f});
-            box->addChild(l, 2);
-        }
-        box->setPosition({bx, 0.0f});
-        host->addChild(box, 1);
-        if (menu) {
-            auto* hit = cocos2d::CCNode::create();
-            hit->setContentSize({bw, h});
-            auto cb = onPick;
-            if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb, v](CCObject*) {
-                if (cb) cb(v);
-            })) {
-                item->m_scaleMultiplier = 0.94f;
-                // The item's origin is the chip's rect origin, the same rect the test
-                // checks: the tappable box cannot sit half a chip away from the art.
-                item->setAnchorPoint({0.0f, 0.0f});
-                menu->addChild(item, 2);
-                item->setPosition({row.chips[i].x, row.chips[i].y});
-            }
-        }
-    }
-
-    if (auto* addBox = roundBox(addW, h, 8.0f, blend(kBgDrawer, acc, 0.10f), 255,
-                                blend(kBgDrawer, acc, 0.42f), 255, 1.0f)) {
-        addBox->setPosition({row.chips.back().x, row.chips.back().y});
-        if (auto* pIc = icon("axis_ic_plus.png", 13.0f, acc)) {
-            pIc->setPosition({addW * 0.5f, h * 0.5f});
-            addBox->addChild(pIc, 2);
-        }
-        host->addChild(addBox, 1);
-        if (menu) {
-            auto* hit = cocos2d::CCNode::create();
-            hit->setContentSize({addW, h});
-            auto cb = onAdd;
-            if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [cb](CCObject*) {
-                if (!cb) return;
-                // Read the live multiplier: the slider writes it while dragging and
-                // this row is not rebuilt on every step.
-                cb(Config::get().getFloat("speedhack.speed", 1.0f));
-            })) {
-                item->m_scaleMultiplier = 0.94f;
-                item->setAnchorPoint({0.0f, 0.0f});
-                menu->addChild(item, 2);
-                item->setPosition({row.chips.back().x, row.chips.back().y});
-            }
-        }
-    }
-    return host;
+                       std::function<void(float)> onAdd,
+                       std::function<void(float)> onRemove) {
+    return SpeedPresetStrip::create(w, curSpeed, std::move(onPick),
+                                    std::move(onAdd), std::move(onRemove));
 }
 
 // ============================================================================
@@ -1601,25 +1838,29 @@ CCNode* accentSwatchRow(float w, std::string const& labelText = "Accent Color") 
                        std::abs(int(col.g) - int(cur.g)) <= 3 &&
                        std::abs(int(col.b) - int(cur.b)) <= 3);
         float x = startX + static_cast<float>(i) * (swSize + swGap);
-        auto* sw = active
-            ? roundBox(swSize, swSize, 7.0f, col, 255, {255, 255, 255}, 255, 2.0f)
-            : roundBox(swSize, swSize, 7.0f, col, 255);
+
+        // The swatch itself is the menu item's content, not a picture drawn next to
+        // an invisible hit box. That is the one arrangement where the drawn circle and
+        // the tappable circle cannot drift apart (the old hit node sat at the menu's
+        // origin with a 0.5 anchor while the art was hand-placed).
+        auto* sw = cocos2d::CCNode::create();
         if (!sw) continue;
-        // The colour is drawn by the row itself and the tap is taken by an
-        // invisible item on top: routing the swatch through CCMenuItemSpriteExtra
-        // meant the menu owned the art, and the row came up empty on device.
-        sw->setPosition({x, (h - swSize) * 0.5f});
-        host->addChild(sw, 2);
+        sw->setContentSize({swSize, swSize});
+        auto* art = active
+            ? roundBoxSmooth(swSize, swSize, 7.0f, col, 255, {255, 255, 255}, 255, 2.0f)
+            : roundBoxSmooth(swSize, swSize, 7.0f, col, 255);
+        if (art) {
+            art->setPosition({0.0f, 0.0f});
+            sw->addChild(art, 1);
+        }
 
         std::string name = list[i].name;
-        auto* hit = cocos2d::CCNode::create();
-        hit->setContentSize({swSize, swSize});
-        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [rgb, name](CCObject*) {
+        if (auto* item = CCMenuItemExt::createSpriteExtra(sw, [rgb, name](CCObject*) {
             setAccent(rgb);
             postToast(fmt::format("Accent: {}", name), toC3B(rgb));
             afterTheme();
         })) {
-            item->m_scaleMultiplier = 1.0f;
+            item->m_scaleMultiplier = 0.92f;
             item->setAnchorPoint({0.5f, 0.5f});
             item->setPosition({x + swSize * 0.5f, h * 0.5f});
             menu->addChild(item);
@@ -1776,6 +2017,10 @@ protected:
         m_dragging = false;
         m_startX = local.x;
         m_startStripX = m_strip ? m_strip->getPositionX() : 0.0f;
+        // The horizontal swipe owns the gesture: the page's vertical ScrollLayer is
+        // switched off for its duration, exactly like a slider drag. Without this the
+        // 8 px steal limit could start a vertical page scroll under the same finger.
+        setAncestorScrollsEnabled(this, false);
         return true;
     }
 
@@ -1795,6 +2040,7 @@ protected:
         bool wasDrag = m_dragging;
         m_tracking = false;
         m_dragging = false;
+        setAncestorScrollsEnabled(this, true);
         if (!wasDrag && touch && m_strip) {
             auto local = this->convertToNodeSpace(touch->getLocation());
             float stripLocalX = local.x - m_strip->getPositionX();
@@ -1808,8 +2054,10 @@ protected:
     }
 
     void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override {
+        bool wasTracking = m_tracking;
         m_tracking = false;
         m_dragging = false;
+        if (wasTracking) setAncestorScrollsEnabled(this, true);
     }
 };
 
@@ -2378,7 +2626,14 @@ bool MobileShell::initShell() {
         // this callback, and the rebuild must keep the panel in place.
         this->scheduleActiveSheetRebuild();
         if (this->m_section == 0 || this->m_section == 2 || this->m_section == 3) {
-            this->rebuildContent(false, true);
+            // Never rebuild the page from inside a CCMenu callback: the row, the switch
+            // and the menu item that fired are all freed while cocos is still walking
+            // them, which made preset chips and quick-access taps look dead. One frame
+            // later is enough for the rebuild to be invisible.
+            geode::WeakRef<MobileShell> self(this);
+            geode::Loader::get()->queueInMainThread([self]() {
+                if (auto shell = self.lock()) shell->rebuildContent(false, true);
+            });
         }
     };
     s_afterTheme = [this]() {
@@ -3258,7 +3513,13 @@ void MobileShell::buildHome(Column* col, float w) {
         float curSpd = Config::get().getFloat("speedhack.speed", 1.0f);
         auto spdSlider = makeSliderBlock(c2->bodyW(), "Speed Multiplier", 0.10f, 5.00f, 0.05f, curSpd, 1.00f,
             [](float v) { return fmt::format("{:.2f}x", v); },
-            [](float v) { applySpeedValue(v); });
+            [](float v) { applySpeedValue(v); },
+            [this]() {
+                openSpeedValueEditor([this](float v) {
+                    applySpeedValue(v);
+                    afterChange();
+                });
+            });
         c2->add(spdSlider.node, 52.0f, 4.0f);
         c2->add(speedPresetRow(c2->bodyW(), curSpd, [this](float v) {
             applySpeedValue(v);
@@ -3266,7 +3527,10 @@ void MobileShell::buildHome(Column* col, float w) {
         }, [this](float v) {
             saveSpeedPreset(v);
             afterChange();
-        }), 30.0f, 4.0f);
+        }, [this](float v) {
+            removeSpeedPreset(v);
+            afterChange();
+        }), 38.0f, 4.0f);
         addToggle(c2, "TPS Bypass", "display.physics_tps", "Unlock physics tickrate");
         addToggle(c2, "Click Between Frames", "level.cbf", "Sub-tick input precision", false, false, false);
         grid.addHalf(c2);
@@ -3411,7 +3675,13 @@ void MobileShell::buildSpeed(Column* col, float w) {
         addToggle(c1, "Speedhack", "speedhack.enabled", "Enable speed multiplier");
         auto spd = makeSliderBlock(c1->bodyW(), "Speed Multiplier", 0.10f, 5.00f, 0.05f, curSpd, 1.00f,
             [](float v) { return fmt::format("{:.2f}x", v); },
-            [](float v) { applySpeedValue(v); });
+            [](float v) { applySpeedValue(v); },
+            [this]() {
+                openSpeedValueEditor([this](float v) {
+                    applySpeedValue(v);
+                    afterChange();
+                });
+            });
         c1->add(spd.node, 52.0f, 4.0f);
         c1->add(speedPresetRow(c1->bodyW(), curSpd, [this](float v) {
             applySpeedValue(v);
@@ -3419,7 +3689,10 @@ void MobileShell::buildSpeed(Column* col, float w) {
         }, [this](float v) {
             saveSpeedPreset(v);
             afterChange();
-        }), 30.0f, 4.0f);
+        }, [this](float v) {
+            removeSpeedPreset(v);
+            afterChange();
+        }), 38.0f, 4.0f);
         // Typing the exact multiplier: the value pill is not a keypad, so the card
         // gets an explicit entry point that opens a numeric editor above the shell.
         c1->add(protoButton("Type exact value", c1->bodyW(), 30.0f, BtnStyle::Default,
@@ -4732,40 +5005,72 @@ void MobileShell::fillActive(CCNode* body, float w) {
         col->add(pad, model::kSheetBodyPadTop, 0.0f);
     }
 
+    constexpr float rowH = model::layout::kSheetRowH;
+    constexpr float rowGap = model::layout::kSheetRowGap;
+
+    // One row = one menu item whose content *is* the drawn surface. The old rows drew
+    // the surface in the column and put an invisible hit node in a menu on top; those
+    // items did not receive the tap on device, which is why only the pinned
+    // "Disable All" button (whose art is the item) worked.
+    auto addRow = [&](std::string const& label, ccColor3B labelCol, bool on,
+                      float rh, std::function<void()> onTap) {
+        auto* wrap = cocos2d::CCNode::create();
+        if (!wrap) return;
+        wrap->setAnchorPoint({0.0f, 0.0f});
+        wrap->setContentSize({w, rh});
+
+        auto* surface = roundBox(w, rh, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f);
+        if (!surface) return;
+        surface->setAnchorPoint({0.0f, 0.0f});
+        surface->setContentSize({w, rh});
+
+        if (auto* l = lbl(label, FSemi, 12.0f, labelCol, w - kSwW - 30.0f)) {
+            l->setAnchorPoint({0.0f, 0.5f});
+            l->setPosition({model::layout::kSheetRowLabelInset, rh * 0.5f});
+            surface->addChild(l, 2);
+        }
+        if (auto* sw = ToggleSwitch::create()) {
+            sw->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight,
+                             (rh - kSwH) * 0.5f});
+            sw->setOn(on, false);
+            surface->addChild(sw, 3);
+        }
+
+        if (!onTap) {
+            wrap->addChild(surface);
+            col->add(wrap, rh, rowGap);
+            return;
+        }
+
+        auto* menu = CCMenu::create();
+        if (!menu) {
+            wrap->addChild(surface);
+            col->add(wrap, rh, rowGap);
+            return;
+        }
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setPosition({0.0f, 0.0f});
+        menu->setContentSize({w, rh});
+        auto cb = std::move(onTap);
+        if (auto* item = CCMenuItemExt::createSpriteExtra(surface, [cb](CCObject*) {
+                if (cb) cb();
+            })) {
+            item->m_scaleMultiplier = 1.0f;
+            item->setAnchorPoint({0.0f, 0.0f});
+            item->setPosition({0.0f, 0.0f});
+            menu->addChild(item);
+        }
+        wrap->addChild(menu);
+        col->add(wrap, rh, rowGap);
+    };
+
     // Pinned Safe Mode row (.active-row)
     bool safeOn = Config::get().getBool("cheat_safety.safe_mode", false);
-    if (auto* safeRow = roundBox(w, model::layout::kSheetRowH, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
-        if (auto* l = lbl("Safe Mode", FSemi, 12.5f, safeOn ? kWarning : kTextDim)) {
-            l->setAnchorPoint({0.0f, 0.5f});
-            l->setPosition({model::layout::kSheetRowLabelInset, model::layout::kSheetRowH * 0.5f});
-            safeRow->addChild(l, 2);
-        }
-        auto* sw = ToggleSwitch::create();
-        if (sw) {
-            sw->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight,
-                             (model::layout::kSheetRowH - kSwH) * 0.5f});
-            sw->setOn(safeOn, false);
-            safeRow->addChild(sw, 3);
-        }
-        if (auto* m = CCMenu::create()) {
-            m->setAnchorPoint({0.0f, 0.0f});
-            m->setContentSize({w, model::layout::kSheetRowH});
-            auto* hit = cocos2d::CCNode::create();
-            hit->setContentSize({w, model::layout::kSheetRowH});
-            if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
-                applyBool("cheat_safety.safe_mode", !Config::get().getBool("cheat_safety.safe_mode", false));
-                this->m_contentDirty = true;
-                afterChange();
-            })) {
-                it->m_scaleMultiplier = 1.0f;
-                it->setAnchorPoint({0.0f, 0.0f});
-                it->setPosition({0.0f, 0.0f});
-                m->addChild(it);
-            }
-            safeRow->addChild(m, 4);
-        }
-        col->add(safeRow, model::layout::kSheetRowH, model::layout::kSheetRowGap);
-    }
+    addRow("Safe Mode", safeOn ? kWarning : kTextDim, safeOn, rowH, [this]() {
+        applyBool("cheat_safety.safe_mode", !Config::get().getBool("cheat_safety.safe_mode", false));
+        this->m_contentDirty = true;
+        afterChange();
+    });
 
     // Active modules list: same source as the rail badge and the telemetry strip,
     // resolved by the model so the three can never disagree. The catalogue only
@@ -4787,75 +5092,26 @@ void MobileShell::fillActive(CCNode* body, float w) {
         }
     } else {
         for (auto const& mod : activeList) {
-            if (auto* row = roundBox(w, model::layout::kSheetRowH, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
-                if (auto* l = lbl(mod.label, FSemi, 12.0f, kText, w - kSwW - 28.0f)) {
-                    l->setAnchorPoint({0.0f, 0.5f});
-                    l->setPosition({model::layout::kSheetRowLabelInset, model::layout::kSheetRowH * 0.5f});
-                    row->addChild(l, 2);
-                }
-                if (auto* sw = ToggleSwitch::create()) {
-                    sw->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight,
-                                     (model::layout::kSheetRowH - kSwH) * 0.5f});
-                    sw->setOn(true, false);
-                    row->addChild(sw, 3);
-                }
-                if (auto* m = CCMenu::create()) {
-                    m->setAnchorPoint({0.0f, 0.0f});
-                    m->setContentSize({w, model::layout::kSheetRowH});
-                    auto* hit = cocos2d::CCNode::create();
-                    hit->setContentSize({w, model::layout::kSheetRowH});
-                    std::string k = mod.key;
-                    std::string nm = mod.label;
-                    if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this, k, nm](CCObject*) {
-                        applyBool(k, false);
-                        this->m_contentDirty = true;
-                        this->showToast(fmt::format("{} disabled", nm), accentCol());
-                        afterChange();
-                    })) {
-                        it->m_scaleMultiplier = 1.0f;
-                        it->setAnchorPoint({0.0f, 0.0f});
-                        it->setPosition({0.0f, 0.0f});
-                        m->addChild(it);
-                    }
-                    row->addChild(m, 4);
-                }
-                col->add(row, model::layout::kSheetRowH, model::layout::kSheetRowGap);
-            }
+            // A flagged hack reads in the danger colour here too, so the sheet and the
+            // page agree on what is a cheat.
+            bool flagged = Config::get().isKeyFlaggedByRuleset(mod.key);
+            std::string k = mod.key;
+            std::string nm = mod.label;
+            addRow(mod.label, flagged ? kDanger : kText, true, rowH, [this, k, nm]() {
+                applyBool(k, false);
+                this->m_contentDirty = true;
+                this->showToast(fmt::format("{} disabled", nm), accentCol());
+                afterChange();
+            });
         }
 
         if (botMode != 0) {
-            if (auto* row = roundBox(w, 42.0f, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f)) {
-                if (auto* l = lbl(botMode == 1 ? "Bot Recording" : "Bot Playback", FSemi, 12.0f,
-                                  botMode == 1 ? kDanger : accentCol(), w - kSwW - 28.0f)) {
-                    l->setAnchorPoint({0.0f, 0.5f});
-                    l->setPosition({12.0f, 21.0f});
-                    row->addChild(l, 2);
-                }
-                if (auto* sw = ToggleSwitch::create()) {
-                    sw->setPosition({w - kSwW - 10.0f, (42.0f - kSwH) * 0.5f});
-                    sw->setOn(true, false);
-                    row->addChild(sw, 3);
-                }
-                if (auto* m = CCMenu::create()) {
-                    m->setAnchorPoint({0.0f, 0.0f});
-                    m->setContentSize({w, model::layout::kSheetRowH});
-                    auto* hit = cocos2d::CCNode::create();
-                    hit->setContentSize({w, model::layout::kSheetRowH});
-                    if (auto* it = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
-                        setReplayMode(0);
-                        this->m_contentDirty = true;
-                    })) {
-                        it->m_scaleMultiplier = 1.0f;
-                        it->setAnchorPoint({0.0f, 0.0f});
-                        it->setPosition({0.0f, 0.0f});
-                        m->addChild(it);
-                    }
-                    row->addChild(m, 4);
-                }
-                col->add(row, model::layout::kSheetRowH, model::layout::kSheetRowGap);
-            }
+            std::string botLabel = botMode == 1 ? "Bot Recording" : "Bot Playback";
+            addRow(botLabel, botMode == 1 ? kDanger : accentCol(), true, rowH, [this]() {
+                setReplayMode(0);
+                this->m_contentDirty = true;
+            });
         }
-
     }
 
     col->finalize();
@@ -5053,10 +5309,12 @@ void Switch::setOn(bool on, bool animated) {
         m_track = nullptr;
     }
     auto acc = accentCol();
+    // Smooth capsule: the switch is the smallest always-visible control and its
+    // radius-12.5 corners showed the 8-segment chord on device.
     if (on) {
-        m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, blend(kBgCard, acc, 0.80f), 255, acc, 255, 1.0f);
+        m_track = roundBoxSmooth(kSwW, kSwH, kSwH * 0.5f, blend(kBgCard, acc, 0.80f), 255, acc, 255, 1.0f);
     } else {
-        m_track = roundBox(kSwW, kSwH, kSwH * 0.5f, kTrackOff, 255, {255, 255, 255}, 18, 1.0f);
+        m_track = roundBoxSmooth(kSwW, kSwH, kSwH * 0.5f, kTrackOff, 255, {255, 255, 255}, 30, 1.0f);
     }
     if (m_track) {
         m_track->setPosition({0.0f, 0.0f});

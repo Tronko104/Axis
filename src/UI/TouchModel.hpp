@@ -29,8 +29,9 @@ namespace axis::ui::model {
 // ---------------------------------------------------------------------------
 
 // A drag starts once the finger has travelled this far. Below it the gesture is a tap
-// and must open the menu instead of nudging the ball.
-inline constexpr float kFabTouchSlop = 8.0f;
+// and must open the menu instead of nudging the ball. 8 px was inside the jitter of a
+// real thumb press, so taps kept being taken as tiny drags and the menu did not open.
+inline constexpr float kFabTouchSlop = 14.0f;
 
 struct FabHit {
     Point center;            // the drawn circle's centre, screen pixels
@@ -296,6 +297,67 @@ inline int speedChipIndexAt(SpeedChipRow const& row, Point p) {
 
 inline Point rectCentre(Rect const& r) {
     return {r.x + r.w * 0.5f, r.y + r.h * 0.5f};
+}
+
+// ---------------------------------------------------------------------------
+// Speed Multiplier: the scrollable preset strip
+// ---------------------------------------------------------------------------
+// 12 saved values no longer fit next to each other on a 330 unit card, so the
+// chips live in a horizontally scrollable strip with a fixed add chip at the end
+// and a fixed edit button outside the scrolling area. Both rects are produced
+// here so the draw code and the hit test cannot drift apart.
+inline constexpr float kSpeedStripH = 38.0f;
+inline constexpr float kSpeedStripChipW = 54.0f;
+inline constexpr float kSpeedStripGap = 6.0f;
+inline constexpr float kSpeedStripAddW = 34.0f;
+inline constexpr float kSpeedStripTailW = 40.0f;
+
+struct SpeedPresetLayout {
+    std::vector<Rect> chips;      // saved values, left to right
+    Rect add;                     // the "+" chip, last inside the scroll area
+    Rect deleteBtn;               // fixed edit button, outside the scroll area
+    float contentW = 0.0f;        // width of the scrollable content
+    float viewW = 0.0f;           // width of the scroll viewport
+    float height = kSpeedStripH;
+
+    float maxScroll() const { return std::min(0.0f, viewW - contentW); }
+};
+
+inline SpeedPresetLayout speedPresetLayout(std::size_t count, float width,
+                                           float height = kSpeedStripH,
+                                           float chipW = kSpeedStripChipW,
+                                           float gap = kSpeedStripGap,
+                                           float addW = kSpeedStripAddW,
+                                           float tailW = kSpeedStripTailW) {
+    SpeedPresetLayout out;
+    out.height = height;
+    out.viewW = std::max(40.0f, width - tailW);
+
+    float x = 1.0f;
+    for (std::size_t i = 0; i < count; ++i) {
+        out.chips.push_back({x, 2.0f, chipW, height - 4.0f});
+        x += chipW + gap;
+    }
+    out.add = {x, 2.0f, addW, height - 4.0f};
+    x += addW;
+    out.contentW = std::max(out.viewW, x + 1.0f);
+    out.deleteBtn = {width - tailW + 3.0f, 2.0f, tailW - 6.0f, height - 4.0f};
+    return out;
+}
+
+// Index into the saved values, -1 for the add chip and -2 for a gap / the fixed
+// edit button. `p` is in the strip's own coordinates (not scrolled).
+inline int speedPresetIndexAt(SpeedPresetLayout const& layout, Point p, float scrollX) {
+    if (p.y < 0.0f || p.y > layout.height) return -2;
+    if (p.x >= layout.viewW) return -2;
+    float x = p.x - scrollX;
+    for (std::size_t i = 0; i < layout.chips.size(); ++i) {
+        auto const& c = layout.chips[i];
+        if (x >= c.x && x <= c.x + c.w) return static_cast<int>(i);
+    }
+    auto const& a = layout.add;
+    if (x >= a.x && x <= a.x + a.w) return -1;
+    return -2;
 }
 
 inline std::string speedChipLabel(float value) {

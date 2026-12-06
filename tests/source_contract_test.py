@@ -122,10 +122,16 @@ def main() -> int:
               "fillActive must resolve rows through resolveActiveModules()")
         # The row list must not re-derive the active set: that is what made the old
         # sheet list two modules while the badge counted four.
-        for banned in ("getBool(e.key", "getBool(key", "isKeyFlaggedByRuleset("):
+        for banned in ("getBool(e.key", "getBool(key",
+                       "if (!Config::get().isKeyFlaggedByRuleset",
+                       "if (Config::get().isKeyFlaggedByRuleset"):
             check(banned not in fill_active,
                   f"fillActive must not filter the list with '{banned}'; the active set comes "
                   "from Config::getActiveCheatKeys() only")
+        # ...but the row colour may use the ruleset, so the sheet and the page agree
+        # on which hacks are cheats.
+        check("flagged ? kDanger : kText" in fill_active,
+              "active rows must be tinted from isKeyFlaggedByRuleset, without filtering")
 
     refresh_rail = body_of(shell, "void MobileShell::refreshRail(")
     check(refresh_rail is not None, "MobileShell::refreshRail not found")
@@ -236,19 +242,23 @@ def main() -> int:
     check("float reach = m_pxSize" not in mobile_ui,
           "the FAB must not re-inline the hit radius; it comes from model::fabHitTest")
 
-    # Preset chips: one shared layout, used for the art and for the hit item.
+    # Preset strip: the layout, the hit test and the delete target all come from the
+    # model, and the drawn chip is the same rect the touch is resolved against.
     preset_row = body_of(shell, "CCNode* speedPresetRow(")
     check(preset_row is not None, "speedPresetRow not found")
-    if preset_row:
-        check("model::speedChipRow(" in preset_row,
-              "the preset chips must use model::speedChipRow()")
-        check("row.chips[i].x" in preset_row and "row.chips[i].y" in preset_row,
-              "each chip item must be placed at the layout rect the test checks")
-        check("row.chips.back()" in preset_row,
-              "the + chip must be placed at the layout rect too")
-        check("addChildAtPosition" not in preset_row,
-              "the chip items must not go back through the anchor helper that shifted them")
-        check("speedChipLabel" in shell, "the chip label must come from the model")
+    check("model::speedPresetLayout(" in shell,
+          "the preset strip must lay out through model::speedPresetLayout()")
+    check("model::speedPresetIndexAt(" in shell,
+          "the preset strip must hit-test through model::speedPresetIndexAt()")
+    check("setAncestorScrollsEnabled(this, false);" in shell,
+          "a horizontal preset swipe must switch off the page scroll")
+    check("box->setPosition({r.x, r.y});" in shell,
+          "each chip must be drawn at the rect the hit test uses")
+    check("addBox->setPosition({m_layout.add.x, m_layout.add.y});" in shell,
+          "the + chip must be drawn at its layout rect")
+    check("m_onRemove" in shell and "removeSpeedPreset(" in shell,
+          "the strip must support deleting a saved preset")
+    check("speedChipLabel" in shell, "the chip label must come from the model")
 
     # Sliders: both classes own the gesture through the same lock, and the fill is a
     # redrawn pill (never a scaled one).

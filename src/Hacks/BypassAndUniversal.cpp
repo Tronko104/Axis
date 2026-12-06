@@ -67,6 +67,12 @@ bool isSpeedhackEffectiveNow(axis::core::FastConfig const& fast) {
 
     if (fast.speedhackGameplayOnly) {
         if (auto* pl = PlayLayer::get()) {
+            // m_started is false while the level is still entering (the camera drop and
+            // the first spawn frame). Multiplying those frames by 0.25 made the player
+            // take seconds to start the first time a level was opened; gameplay only
+            // means gameplay, so the entry runs at 1x and the multiplier starts with
+            // the first real attempt frame.
+            if (!pl->m_started) return false;
             if (pl->m_isPaused || pl->m_hasCompletedLevel || pl->m_levelEndAnimationStarted) {
                 return false;
             }

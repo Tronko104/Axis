@@ -1279,24 +1279,26 @@ protected:
 class AxisMobileOptionsPopup;
 static void refreshLabelsListBadges();
 using OptionsBuilderFn = std::function<void(class MobileContentBuilder&)>;
+static void openOptionsSubMenu(std::string const& title, OptionsBuilderFn builder);
 
 class MobileContentBuilder {
 public:
     MobileContentBuilder(CCNode* contentLayer, float width, ScrollLayer* scroll = nullptr)
-        : m_parent(contentLayer), m_width(width), m_scroll(scroll) {}
+        : m_parent(contentLayer), m_width(std::max(160.0f, width)), m_scroll(scroll) {}
 
     ~MobileContentBuilder() {
-        flushPendingGrid();
+        // Rows added by a builder that never called finalize() (an early return in a
+        // hack builder) still get a real position instead of piling up at y = 0.
+        layoutRows();
     }
 
     void finalize() {
-        flushPendingGrid();
         // The reset row is part of the same stack, so it scrolls with the rest and can
         // never land on top of the last control.
         if (m_resetHandler && !m_keys.empty()) {
             addButton("Reset to Default", [handler = m_resetHandler]() {
                 if (handler) handler();
-            });
+            }, false, "axis_ic_restart.png");
         }
         layoutRows();
         // One press feel for the whole menu. CCMenuItemSpriteExtra defaults to a 1.1
@@ -1311,9 +1313,7 @@ public:
         m_onFavToggled = std::move(cb);
     }
 
-    // The row that restores every key this menu touched. Called by
-    // AxisMobileOptionsPopup after the builder ran; the row itself is only added when
-    // at least one key was registered, so a pure text/info menu has no dead button.
+    // The row that restores every key this menu touched.
     void setResetHandler(std::function<void()> handler) {
         m_resetHandler = std::move(handler);
     }
@@ -1333,11 +1333,10 @@ public:
     }
 
     void addHeader(std::string const& title) {
-        flushPendingGrid();
-        auto* row = CCNode::create();
-        row->setContentSize({m_width, 19.0f});
+        auto* row = cocos2d::CCNode::create();
+        row->setContentSize({m_width, kHeaderH});
 
-        if (auto* cap = aurora::label(title, 3, 10.5f, aurora::textMuted(), m_width - 12.0f)) {
+        if (auto* cap = aurora::label(title, 3, 11.0f, aurora::textMuted(), m_width - 16.0f)) {
             cap->setAnchorPoint({0.0f, 0.5f});
             row->addChildAtPosition(cap, Anchor::Left, {4.0f, 0.0f});
         }
@@ -1348,77 +1347,145 @@ public:
             row->addChild(line);
         }
 
-        attachRow(row);
+        attachRow(row, kHeaderH);
     }
 
     void addNote(std::string const& text) {
-        flushPendingGrid();
-        auto* row = CCNode::create();
-        row->setContentSize({m_width, 18.0f});
-        if (auto* note = aurora::label(text, 0, 10.2f, aurora::textDim(), m_width - 16.0f)) {
+        auto* row = cocos2d::CCNode::create();
+        row->setContentSize({m_width, 30.0f});
+        if (auto* note = aurora::labelWrapped(text, 0, 10.8f, aurora::textDim(), m_width - 16.0f)) {
             note->setAnchorPoint({0.0f, 0.5f});
-            row->addChildAtPosition(note, Anchor::Left, {6.0f, 0.0f});
+            note->setPosition({6.0f, 15.0f});
+            row->addChild(note, 2);
         }
-        attachRow(row);
+        attachRow(row, 30.0f);
     }
 
-    // 2-column grid item: the whole row card and the switch are tappable.
+    // ------------------------------------------------------------------
+    // One control per row, full width. The old 2-column cards put the label,
+    // the info glyph, the star, the gear and the switch inside ~190 units,
+    // which is why the menus read as crowded and taps landed on the wrong
+    // control. A toggle row is now 42 tall and its whole left side toggles.
+    // ------------------------------------------------------------------
     void addToggle(
         std::string const& label,
         std::string const& key,
         OptionsBuilderFn optionsFn = nullptr,
         std::function<void(bool)> onChanged = nullptr
     ) {
-        float colW = (m_width - 4.0f) * 0.5f;
         trackKey(key);
-        auto* card = makeToggleCard(colW, label, key, std::move(optionsFn), std::move(onChanged));
-        pushGridItem(card);
+        auto* menu = makeRowMenu(kToggleRowH);
+        if (!menu) return;
+
+        bool curVal = Config::get().getBool(key, false);
+        addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
+
+        // Right side, from the edge inwards: switch, settings gear, favourite,
+        // info. Everything to the left of the info glyph is the tap-to-toggle zone.
+        float swX = m_width - kSwitchW - 12.0f;
+        float gearX = swX - (optionsFn ? 34.0f : 0.0f);
+        float starX = gearX - 30.0f;
+        float infoX = starX - 28.0f;
+
+        auto* toggler = aurora::Switch::create();
+        if (toggler) {
+            toggler->setScale(0.92f);
+            toggler->setPosition({swX + 2.0f, (kToggleRowH - kSwitchH * 0.92f) * 0.5f});
+            toggler->setOn(curVal, false);
+            menu->addChild(toggler, 3);
+        }
+
+        bool isCheat = Config::get().isKeyFlaggedByRuleset(key);
+        float labelW = std::max(60.0f, infoX - 16.0f);
+        if (auto* nameLbl = aurora::label(label, 2, 12.8f,
+                isCheat ? aurora::danger() : aurora::text(), labelW)) {
+            nameLbl->setAnchorPoint({0.0f, 0.5f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 0.0f});
+        }
+
+        auto* tapZone = CCNode::create();
+        tapZone->setContentSize({std::max(40.0f, infoX - 4.0f), kToggleRowH});
+        auto* rowTapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [key, menu, toggler, onChanged](CCObject*) {
+            bool newVal = !Config::get().getBool(key, false);
+            Config::get().setBool(key, newVal);
+            Config::get().markDirty();
+            if (toggler) toggler->setOn(newVal, true);
+            setRowActive(menu, newVal);
+            if (onChanged) onChanged(newVal);
+        });
+        rowTapBtn->m_scaleMultiplier = 1.0f;
+        menu->addChildAtPosition(rowTapBtn, Anchor::Left, {(infoX - 4.0f) * 0.5f, 0.0f});
+
+        addGlyphButton(menu, "axis_ic_info.png", 12.0f, aurora::textDim(), infoX - 4.0f,
+            [label, key](CCObject*) {
+                if (auto* pop = AxisInfoPopup::create(label, getHackDescription(key, label))) {
+                    pop->show();
+                }
+            });
+
+        addFavouriteButton(menu, key, label, starX - 4.0f);
+
+        if (optionsFn) {
+            addGearButton(menu, gearX, [label, optionsFn](CCObject*) {
+                openOptionsSubMenu(label, optionsFn);
+            });
+        }
+
+        attachRow(menu, kToggleRowH);
     }
 
-    // Full-width row toggle + color swatch (cleanly spaced in popups / Universal)
+    // Full-width row toggle + colour swatch.
     void addToggleWithColor(
         std::string const& label,
         std::string const& toggleKey,
         std::string const& colorKey,
         std::function<void()> onChanged = nullptr
     ) {
-        flushPendingGrid();
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 32.0f});
+        trackKey(toggleKey);
+        trackKey(colorKey);
+        auto* menu = makeRowMenu(kToggleRowH);
+        if (!menu) return;
 
         bool curVal = Config::get().getBool(toggleKey, false);
-        addRowBackgrounds(menu, m_width - 2.0f, 30.0f, curVal);
+        addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
 
+        float swX = m_width - kSwitchW - 12.0f;
         auto* toggler = aurora::Switch::create();
         if (toggler) {
-            toggler->setScale(0.80f);
-            toggler->setPosition({9.0f, 4.0f});
+            toggler->setScale(0.92f);
+            toggler->setPosition({swX + 2.0f, (kToggleRowH - kSwitchH * 0.92f) * 0.5f});
             toggler->setOn(curVal, false);
             menu->addChild(toggler, 3);
         }
-        auto* swHit = cocos2d::CCNode::create();
-        // 44 x 25 is the switch's own design box (axis::ui::aurora::Switch), scaled
-        // down to 0.80 here, so the hit zone is a little wider than the drawn pill.
-        swHit->setContentSize({44.0f * 0.80f + 10.0f, 32.0f});
-        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
-            bool newVal = !Config::get().getBool(toggleKey, false);
-            Config::get().setBool(toggleKey, newVal);
-            Config::get().markDirty();
-            if (toggler) toggler->setOn(newVal, true);
-            setRowActive(menu, newVal);
-            if (onChanged) onChanged();
-        });
-        swBtn->m_scaleMultiplier = 1.0f;
-        menu->addChildAtPosition(swBtn, Anchor::Left, {26.0f, 0.0f});
 
-        if (auto* nameLbl = aurora::label(label, 2, 11.8f, aurora::text(), m_width - 110.0f)) {
-            nameLbl->setAnchorPoint({0.0f, 0.5f});
-            menu->addChildAtPosition(nameLbl, Anchor::Left, {55.0f, 0.0f});
+        auto* swatch = makeColorChip(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
+        geode::WeakRef<cocos2d::CCNode> weakSwatch(swatch);
+        float colX = swX - 34.0f;
+        if (swatch) {
+            auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
+                auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
+                auto* picker = ColorPickPopup::create(to4B(c));
+                picker->setCallback([colorKey, weakSwatch, onChanged](cocos2d::ccColor4B const& chosen) {
+                    Config::get().setColor(colorKey, {
+                        chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
+                    });
+                    Config::get().markDirty();
+                    if (auto sw = weakSwatch.lock()) paintColorChip(sw.data(), {chosen.r, chosen.g, chosen.b});
+                    if (onChanged) onChanged();
+                });
+                picker->show();
+            });
+            colBtn->setAnchorPoint({0.5f, 0.5f});
+            menu->addChildAtPosition(colBtn, Anchor::Left, {colX, 0.0f});
         }
 
-        // Wide invisible hit area over the label so tapping the text toggles too.
+        if (auto* nameLbl = aurora::label(label, 2, 12.8f, aurora::text(), colX - 44.0f)) {
+            nameLbl->setAnchorPoint({0.0f, 0.5f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 0.0f});
+        }
+
         auto* tapHit = CCNode::create();
-        tapHit->setContentSize({m_width - 110.0f, 30.0f});
+        tapHit->setContentSize({std::max(40.0f, colX - 20.0f), kToggleRowH});
         auto* tapBtn = CCMenuItemExt::createSpriteExtra(tapHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(toggleKey, false);
             Config::get().setBool(toggleKey, newVal);
@@ -1428,38 +1495,9 @@ public:
             if (onChanged) onChanged();
         });
         tapBtn->m_scaleMultiplier = 1.0f;
-        menu->addChildAtPosition(tapBtn, Anchor::Left, {(m_width - 110.0f) * 0.5f + 60.0f, 0.0f});
+        menu->addChildAtPosition(tapBtn, Anchor::Left, {(colX - 20.0f) * 0.5f, 0.0f});
 
-        if (auto* infoSpr = makeIconSprite("axis_ic_info.png"_spr, 11.0f, {175, 182, 212})) {
-            infoSpr->setOpacity(195);
-            auto* infoBtn = CCMenuItemExt::createSpriteExtra(infoSpr, [label, toggleKey](auto) {
-                if (auto* pop = AxisInfoPopup::create(label, getHackDescription(toggleKey, label))) {
-                    pop->show();
-                }
-            });
-            menu->addChildAtPosition(infoBtn, Anchor::Right, {-38.0f, 0.0f});
-        }
-
-        auto* swatch = makeColorChip(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
-        geode::WeakRef<cocos2d::CCNode> weakSwatch(swatch);
-        auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
-            auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
-            auto* picker = ColorPickPopup::create(to4B(c));
-            picker->setCallback([colorKey, weakSwatch, onChanged](cocos2d::ccColor4B const& chosen) {
-                Config::get().setColor(colorKey, {
-                    chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
-                });
-                Config::get().markDirty();
-                if (auto sw = weakSwatch.lock()) paintColorChip(sw.data(), {chosen.r, chosen.g, chosen.b});
-                if (onChanged) onChanged();
-            });
-            picker->show();
-        });
-        menu->addChildAtPosition(colBtn, Anchor::Right, {-17.0f, 0.0f});
-
-        trackKey(toggleKey);
-        trackKey(colorKey);
-        attachRow(menu);
+        attachRow(menu, kToggleRowH);
     }
 
     void addColor(
@@ -1467,39 +1505,40 @@ public:
         std::string const& colorKey,
         std::function<void()> onChanged = nullptr
     ) {
-        flushPendingGrid();
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 30.0f});
+        trackKey(colorKey);
+        auto* menu = makeRowMenu(kRowH);
+        if (!menu) return;
+        addRowBackgrounds(menu, m_width, kRowH, false);
 
-        addRowBackgrounds(menu, m_width - 2.0f, 28.0f, false);
-
-        if (auto* nameLbl = aurora::label(label, 1, 11.8f, aurora::text(), m_width - 60.0f)) {
+        if (auto* nameLbl = aurora::label(label, 1, 12.2f, aurora::text(), m_width - 90.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            menu->addChildAtPosition(nameLbl, Anchor::Left, {12.0f, 0.0f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 0.0f});
         }
 
         auto* swatch = makeColorChip(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
         geode::WeakRef<cocos2d::CCNode> weakSwatch(swatch);
-        auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
-            auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
-            auto* picker = ColorPickPopup::create(to4B(c));
-            picker->setCallback([colorKey, weakSwatch, onChanged](cocos2d::ccColor4B const& chosen) {
-                Config::get().setColor(colorKey, {
-                    chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
+        if (swatch) {
+            auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
+                auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
+                auto* picker = ColorPickPopup::create(to4B(c));
+                picker->setCallback([colorKey, weakSwatch, onChanged](cocos2d::ccColor4B const& chosen) {
+                    Config::get().setColor(colorKey, {
+                        chosen.r / 255.0f, chosen.g / 255.0f, chosen.b / 255.0f, chosen.a / 255.0f
+                    });
+                    Config::get().markDirty();
+                    if (auto sw = weakSwatch.lock()) paintColorChip(sw.data(), {chosen.r, chosen.g, chosen.b});
+                    if (onChanged) onChanged();
                 });
-                Config::get().markDirty();
-                if (auto sw = weakSwatch.lock()) paintColorChip(sw.data(), {chosen.r, chosen.g, chosen.b});
-                if (onChanged) onChanged();
+                picker->show();
             });
-            picker->show();
-        });
-        menu->addChildAtPosition(colBtn, Anchor::Right, {-18.0f, 0.0f});
+            colBtn->setAnchorPoint({0.5f, 0.5f});
+            menu->addChildAtPosition(colBtn, Anchor::Left, {m_width - 26.0f, 0.0f});
+        }
 
-        trackKey(colorKey);
-        attachRow(menu);
+        attachRow(menu, kRowH);
     }
 
-    // Smooth draggable touch slider + clickable value badge to enter exact values
+    // Draggable slider + value pill. Tapping the pill opens the numeric keyboard.
     void addFloatSlider(
         std::string const& label,
         std::string const& key,
@@ -1509,15 +1548,14 @@ public:
         std::string const& suffix = "",
         std::function<void(float)> onChanged = nullptr
     ) {
-        flushPendingGrid();
+        trackKey(key);
         auto* container = CCNode::create();
-        container->setContentSize({m_width, 40.0f});
+        container->setContentSize({m_width, kSliderRowH});
+        addRowBackgrounds(container, m_width, kSliderRowH, false);
 
-        addRowBackgrounds(container, m_width - 2.0f, 38.0f, false);
-
-        if (auto* nameLbl = aurora::label(label, 1, 11.5f, aurora::textDim(), m_width - 84.0f)) {
+        if (auto* nameLbl = aurora::label(label, 1, 12.2f, aurora::textDim(), m_width - 130.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            container->addChildAtPosition(nameLbl, Anchor::TopLeft, {10.0f, -11.0f});
+            container->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, kSliderRowH * 0.5f + 9.0f});
         }
 
         float initVal = std::clamp(Config::get().getFloat(key, minVal), minVal, maxVal);
@@ -1525,19 +1563,19 @@ public:
             return fmt::format("{:.{}f}{}", v, decimals, suffix);
         };
 
-        auto* valBadgeBg = aurora::box(64.0f, 18.0f, 9.0f,
+        auto* valBadgeBg = aurora::box(74.0f, 22.0f, 11.0f,
             aurora::blend(aurora::card(), getAccentColor(), 0.22f), 255,
             aurora::blend(aurora::card(), getAccentColor(), 0.50f), 255, 1.0f);
-        auto* valLbl = aurora::label(fmtVal(initVal), 5, 10.0f, getAccentColor(), 56.0f);
+        auto* valLbl = aurora::label(fmtVal(initVal), 5, 10.6f, getAccentColor(), 68.0f);
         if (valBadgeBg && valLbl) {
             valLbl->setAnchorPoint({0.5f, 0.5f});
-            valLbl->setPosition({32.0f, 9.0f});
+            valLbl->setPosition({37.0f, 11.0f});
             valBadgeBg->addChild(valLbl, 2);
         }
 
         geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
         AxisTouchSlider* slider = AxisTouchSlider::create(
-            m_width - 14.0f, minVal, maxVal, initVal,
+            m_width - 28.0f, minVal, maxVal, initVal,
             [key, decimals, suffix, weakLbl, onChanged, fmtVal](float val) {
                 Config::get().setFloat(key, val);
                 Config::get().syncFastCache();
@@ -1551,30 +1589,37 @@ public:
                 Config::get().markDirty();
             }
         );
-        container->addChildAtPosition(slider, Anchor::Bottom, {0.0f, 12.0f});
+        if (slider) {
+            slider->setPosition({14.0f, 9.0f});
+            container->addChild(slider, 3);
+        }
 
         auto* badgeMenu = CCMenu::create();
-        badgeMenu->setContentSize({68.0f, 17.0f});
+        badgeMenu->setAnchorPoint({0.0f, 0.0f});
+        badgeMenu->setContentSize({74.0f, 22.0f});
         geode::WeakRef<AxisTouchSlider> weakSlider(slider);
-        auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, decimals, fmtVal, weakLbl, weakSlider, onChanged](auto) {
-            float cur = Config::get().getFloat(key, minVal);
-            auto* pop = AxisValueEditPopup::create(label, cur, minVal, maxVal, false, decimals,
-                [key, fmtVal, weakLbl, weakSlider, onChanged](float v) {
-                    Config::get().setFloat(key, v);
-                    Config::get().markDirty();
-                    if (auto l = weakLbl.lock()) {
-                        l->setString(fmtVal(v).c_str());
-                    }
-                    if (auto s = weakSlider.lock()) s->setRangedValue(v);
-                    if (onChanged) onChanged(v);
-                });
-            if (pop) pop->show();
-        });
-        badgeMenu->addChildAtPosition(valBtn, Anchor::Center);
-        container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-38.0f, -10.0f});
+        if (valBadgeBg) {
+            auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, decimals, fmtVal, weakLbl, weakSlider, onChanged](auto) {
+                float cur = Config::get().getFloat(key, minVal);
+                auto* pop = AxisValueEditPopup::create(label, cur, minVal, maxVal, false, decimals,
+                    [key, fmtVal, weakLbl, weakSlider, onChanged](float v) {
+                        Config::get().setFloat(key, v);
+                        Config::get().markDirty();
+                        if (auto l = weakLbl.lock()) {
+                            l->setString(fmtVal(v).c_str());
+                        }
+                        if (auto s = weakSlider.lock()) s->setRangedValue(v);
+                        if (onChanged) onChanged(v);
+                    });
+                if (pop) pop->show();
+            });
+            valBtn->setAnchorPoint({0.0f, 0.0f});
+            valBtn->setPosition({0.0f, 0.0f});
+            badgeMenu->addChild(valBtn);
+        }
+        container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-14.0f, -9.0f});
 
-        trackKey(key);
-        attachRow(container);
+        attachRow(container, kSliderRowH);
     }
 
     void addIntSlider(
@@ -1585,15 +1630,14 @@ public:
         std::string const& suffix = "",
         std::function<void(int)> onChanged = nullptr
     ) {
-        flushPendingGrid();
+        trackKey(key);
         auto* container = CCNode::create();
-        container->setContentSize({m_width, 40.0f});
+        container->setContentSize({m_width, kSliderRowH});
+        addRowBackgrounds(container, m_width, kSliderRowH, false);
 
-        addRowBackgrounds(container, m_width - 2.0f, 38.0f, false);
-
-        if (auto* nameLbl = aurora::label(label, 1, 11.5f, aurora::textDim(), m_width - 84.0f)) {
+        if (auto* nameLbl = aurora::label(label, 1, 12.2f, aurora::textDim(), m_width - 130.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            container->addChildAtPosition(nameLbl, Anchor::TopLeft, {10.0f, -11.0f});
+            container->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, kSliderRowH * 0.5f + 9.0f});
         }
 
         int initVal = std::clamp(Config::get().getInt(key, minVal), minVal, maxVal);
@@ -1601,19 +1645,19 @@ public:
             return fmt::format("{}{}", v, suffix);
         };
 
-        auto* valBadgeBg = aurora::box(64.0f, 18.0f, 9.0f,
+        auto* valBadgeBg = aurora::box(74.0f, 22.0f, 11.0f,
             aurora::blend(aurora::card(), getAccentColor(), 0.22f), 255,
             aurora::blend(aurora::card(), getAccentColor(), 0.50f), 255, 1.0f);
-        auto* valLbl = aurora::label(fmtVal(initVal), 5, 10.0f, getAccentColor(), 56.0f);
+        auto* valLbl = aurora::label(fmtVal(initVal), 5, 10.6f, getAccentColor(), 68.0f);
         if (valBadgeBg && valLbl) {
             valLbl->setAnchorPoint({0.5f, 0.5f});
-            valLbl->setPosition({32.0f, 9.0f});
+            valLbl->setPosition({37.0f, 11.0f});
             valBadgeBg->addChild(valLbl, 2);
         }
 
         geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
         AxisTouchSlider* slider = AxisTouchSlider::create(
-            m_width - 14.0f, static_cast<float>(minVal), static_cast<float>(maxVal), static_cast<float>(initVal),
+            m_width - 28.0f, static_cast<float>(minVal), static_cast<float>(maxVal), static_cast<float>(initVal),
             [key, minVal, maxVal, weakLbl, onChanged, fmtVal](float val) {
                 int iv = std::clamp(static_cast<int>(std::lround(val)), minVal, maxVal);
                 Config::get().setInt(key, iv);
@@ -1629,32 +1673,39 @@ public:
                 Config::get().markDirty();
             }
         );
-        container->addChildAtPosition(slider, Anchor::Bottom, {0.0f, 12.0f});
+        if (slider) {
+            slider->setPosition({14.0f, 9.0f});
+            container->addChild(slider, 3);
+        }
 
         auto* badgeMenu = CCMenu::create();
-        badgeMenu->setContentSize({68.0f, 17.0f});
+        badgeMenu->setAnchorPoint({0.0f, 0.0f});
+        badgeMenu->setContentSize({74.0f, 22.0f});
         geode::WeakRef<AxisTouchSlider> weakSlider(slider);
-        auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, fmtVal, weakLbl, weakSlider, onChanged](auto) {
-            int cur = Config::get().getInt(key, minVal);
-            auto* pop = AxisValueEditPopup::create(label, static_cast<float>(cur),
-                static_cast<float>(minVal), static_cast<float>(maxVal), true, 0,
-                [key, minVal, maxVal, fmtVal, weakLbl, weakSlider, onChanged](float v) {
-                    int iv = std::clamp(static_cast<int>(std::lround(v)), minVal, maxVal);
-                    Config::get().setInt(key, iv);
-                    Config::get().markDirty();
-                    if (auto l = weakLbl.lock()) {
-                        l->setString(fmtVal(iv).c_str());
-                    }
-                    if (auto s = weakSlider.lock()) s->setRangedValue(static_cast<float>(iv));
-                    if (onChanged) onChanged(iv);
-                });
-            if (pop) pop->show();
-        });
-        badgeMenu->addChildAtPosition(valBtn, Anchor::Center);
-        container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-38.0f, -10.0f});
+        if (valBadgeBg) {
+            auto* valBtn = CCMenuItemExt::createSpriteExtra(valBadgeBg, [label, key, minVal, maxVal, fmtVal, weakLbl, weakSlider, onChanged](auto) {
+                int cur = Config::get().getInt(key, minVal);
+                auto* pop = AxisValueEditPopup::create(label, static_cast<float>(cur),
+                    static_cast<float>(minVal), static_cast<float>(maxVal), true, 0,
+                    [key, minVal, maxVal, fmtVal, weakLbl, weakSlider, onChanged](float v) {
+                        int iv = std::clamp(static_cast<int>(std::lround(v)), minVal, maxVal);
+                        Config::get().setInt(key, iv);
+                        Config::get().markDirty();
+                        if (auto l = weakLbl.lock()) {
+                            l->setString(fmtVal(iv).c_str());
+                        }
+                        if (auto s = weakSlider.lock()) s->setRangedValue(static_cast<float>(iv));
+                        if (onChanged) onChanged(iv);
+                    });
+                if (pop) pop->show();
+            });
+            valBtn->setAnchorPoint({0.0f, 0.0f});
+            valBtn->setPosition({0.0f, 0.0f});
+            badgeMenu->addChild(valBtn);
+        }
+        container->addChildAtPosition(badgeMenu, Anchor::TopRight, {-14.0f, -9.0f});
 
-        trackKey(key);
-        attachRow(container);
+        attachRow(container, kSliderRowH);
     }
 
     void addCycle(
@@ -1664,54 +1715,41 @@ public:
         std::function<void(int)> onChanged = nullptr
     ) {
         if (options.empty()) return;
-        flushPendingGrid();
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 30.0f});
+        trackKey(key);
+        auto* menu = makeRowMenu(kRowH);
+        if (!menu) return;
+        addRowBackgrounds(menu, m_width, kRowH, false);
 
-        addRowBackgrounds(menu, m_width - 2.0f, 28.0f, false);
-
-        if (auto* nameLbl = aurora::label(label, 1, 11.5f, aurora::text(), m_width - 154.0f)) {
+        if (auto* nameLbl = aurora::label(label, 1, 12.2f, aurora::text(), m_width - 170.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            menu->addChildAtPosition(nameLbl, Anchor::Left, {12.0f, 0.0f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 0.0f});
         }
 
         int cur = std::clamp(Config::get().getInt(key, 0), 0, static_cast<int>(options.size()) - 1);
-        auto* valLbl = aurora::label(options[cur], 2, 11.2f, getAccentColor(), 90.0f);
+        auto* valLbl = aurora::label(options[cur], 2, 11.6f, getAccentColor(), 84.0f);
         if (valLbl) {
             valLbl->setAnchorPoint({0.5f, 0.5f});
-            menu->addChildAtPosition(valLbl, Anchor::Right, {-68.0f, 0.0f});
+            menu->addChildAtPosition(valLbl, Anchor::Right, {-78.0f, 0.0f});
         }
 
         geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);
-        auto* leftSpr = makeIconSprite("axis_ic_chevron_right.png"_spr, 12.0f, aurora::textDim());
-        if (leftSpr) leftSpr->setFlipX(true);
-        auto* leftBtn = CCMenuItemExt::createSpriteExtra(leftSpr, [key, options, weakLbl, onChanged](auto) {
-            int count = static_cast<int>(options.size());
-            int idx = (Config::get().getInt(key, 0) - 1 + count) % count;
-            Config::get().setInt(key, idx);
-            Config::get().markDirty();
-            if (auto l = weakLbl.lock()) {
-                l->setString(options[idx].c_str());
-            }
-            if (onChanged) onChanged(idx);
-        });
-        menu->addChildAtPosition(leftBtn, Anchor::Right, {-124.0f, 0.0f});
+        auto makeStep = [key, options, weakLbl, onChanged](int dir) {
+            return [key, options, weakLbl, onChanged, dir](CCObject*) {
+                int count = static_cast<int>(options.size());
+                int idx = (Config::get().getInt(key, 0) + dir + count) % count;
+                Config::get().setInt(key, idx);
+                Config::get().markDirty();
+                if (auto l = weakLbl.lock()) l->setString(options[idx].c_str());
+                if (onChanged) onChanged(idx);
+            };
+        };
 
-        auto* rightSpr = makeIconSprite("axis_ic_chevron_right.png"_spr, 12.0f, aurora::textDim());
-        auto* rightBtn = CCMenuItemExt::createSpriteExtra(rightSpr, [key, options, weakLbl, onChanged](auto) {
-            int count = static_cast<int>(options.size());
-            int idx = (Config::get().getInt(key, 0) + 1) % count;
-            Config::get().setInt(key, idx);
-            Config::get().markDirty();
-            if (auto l = weakLbl.lock()) {
-                l->setString(options[idx].c_str());
-            }
-            if (onChanged) onChanged(idx);
-        });
-        menu->addChildAtPosition(rightBtn, Anchor::Right, {-14.0f, 0.0f});
+        addRoundGlyphButton(menu, "axis_ic_chevron_right.png", 12.0f, aurora::textDim(),
+                            m_width - 28.0f, true, makeStep(-1));
+        addRoundGlyphButton(menu, "axis_ic_chevron_right.png", 12.0f, aurora::textDim(),
+                            m_width - 62.0f, false, makeStep(1));
 
-        trackKey(key);
-        attachRow(menu);
+        attachRow(menu, kRowH);
     }
 
     void addTextInput(
@@ -1720,29 +1758,30 @@ public:
         std::string const& placeholder,
         std::function<void(std::string const&)> onChanged = nullptr
     ) {
-        flushPendingGrid();
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 32.0f});
+        trackKey(key);
+        auto* menu = makeRowMenu(48.0f);
+        if (!menu) return;
+        addRowBackgrounds(menu, m_width, 48.0f, false);
 
-        addRowBackgrounds(menu, m_width - 2.0f, 30.0f, false);
-
-        if (auto* nameLbl = aurora::label(label, 1, 11.5f, aurora::text(), m_width * 0.36f)) {
+        if (auto* nameLbl = aurora::label(label, 1, 12.0f, aurora::text(), m_width - 26.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            menu->addChildAtPosition(nameLbl, Anchor::Left, {12.0f, 0.0f});
+            menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 13.0f});
         }
 
-        auto* input = TextInput::create(m_width * 0.54f, placeholder);
-        input->setScale(0.76f);
-        input->setString(Config::get().getString(key, ""));
-        input->setCallback([key, onChanged](std::string const& s) {
-            Config::get().setString(key, s);
-            Config::get().markDirty();
-            if (onChanged) onChanged(s);
-        });
-        menu->addChildAtPosition(input, Anchor::Right, {-m_width * 0.25f - 8.0f, 0.0f});
+        auto* input = TextInput::create(m_width - 28.0f, placeholder);
+        if (input) {
+            input->setScale(0.82f);
+            input->setString(Config::get().getString(key, ""));
+            input->setCallback([key, onChanged](std::string const& s) {
+                Config::get().setString(key, s);
+                Config::get().markDirty();
+                if (onChanged) onChanged(s);
+            });
+            input->setPosition({m_width * 0.5f, 12.0f});
+            menu->addChild(input, 3);
+        }
 
-        trackKey(key);
-        attachRow(menu);
+        attachRow(menu, 48.0f);
     }
 
     void addButton(
@@ -1751,12 +1790,11 @@ public:
         bool accent = false,
         char const* iconPath = nullptr
     ) {
-        flushPendingGrid();
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 30.0f});
+        auto* menu = makeRowMenu(kButtonRowH);
+        if (!menu) return;
 
         auto accC = getAccentColor();
-        auto* spr = aurora::box(m_width - 4.0f, 28.0f, 14.0f,
+        auto* spr = aurora::box(m_width, 32.0f, 16.0f,
             accent ? aurora::blend(aurora::card(), accC, 0.24f) : aurora::card(), 255,
             accent ? aurora::blend(aurora::card(), accC, 0.55f) : aurora::border(), 255, 1.0f);
         if (!spr) return;
@@ -1764,14 +1802,14 @@ public:
         ccColor3B fg = accent ? accC : aurora::text();
         bool hasIcon = false;
         if (auto* ic = makeIconSprite(iconPath, 13.0f, accent ? accC : aurora::textDim())) {
-            ic->setPosition({16.0f, 14.0f});
+            ic->setPosition({20.0f, 16.0f});
             spr->addChild(ic, 2);
             hasIcon = true;
         }
 
-        if (auto* lbl = aurora::label(label, 2, 11.8f, fg, m_width - (hasIcon ? 48.0f : 24.0f))) {
-            lbl->setAnchorPoint({hasIcon ? 0.0f : 0.5f, 0.5f});
-            lbl->setPosition({hasIcon ? 30.0f : (m_width - 4.0f) * 0.5f, 14.0f});
+        if (auto* lbl = aurora::label(label, 2, 12.2f, fg, m_width - (hasIcon ? 60.0f : 24.0f))) {
+            lbl->setAnchorPoint({0.5f, 0.5f});
+            lbl->setPosition({m_width * 0.5f + (hasIcon ? 8.0f : 0.0f), 16.0f});
             spr->addChild(lbl, 2);
         }
 
@@ -1780,8 +1818,10 @@ public:
                 geode::Loader::get()->queueInMainThread([onClick]() { onClick(); });
             }
         });
-        menu->addChildAtPosition(btn, Anchor::Center);
-        attachRow(menu);
+        btn->setAnchorPoint({0.5f, 0.5f});
+        btn->setPosition({m_width * 0.5f, 16.0f});
+        menu->addChild(btn);
+        attachRow(menu, kButtonRowH);
     }
 
     void addSplitButtons(
@@ -1794,83 +1834,79 @@ public:
         char const* icon1 = nullptr,
         char const* icon2 = nullptr
     ) {
-        flushPendingGrid();
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 29.0f});
-        float btnW = (m_width - 8.0f) * 0.5f;
+        auto* menu = makeRowMenu(kButtonRowH);
+        if (!menu) return;
+        float btnW = (m_width - 10.0f) * 0.5f;
 
-        auto makeBtn = [&](std::string const& label, std::function<void()> cb, bool accent, char const* iconPath, Anchor anchor, float xOff) {
+        auto makeBtn = [&](std::string const& label, std::function<void()> cb, bool accent,
+                           char const* iconPath, float cx) {
             auto accC = getAccentColor();
-            auto* spr = aurora::box(btnW, 27.0f, 13.5f,
+            auto* spr = aurora::box(btnW, 32.0f, 16.0f,
                 accent ? aurora::blend(aurora::card(), accC, 0.24f) : aurora::card(), 255,
                 accent ? aurora::blend(aurora::card(), accC, 0.55f) : aurora::border(), 255, 1.0f);
             if (!spr) return;
             ccColor3B fg = accent ? accC : aurora::text();
             bool hasIcon = false;
             if (auto* ic = makeIconSprite(iconPath, 12.0f, accent ? accC : aurora::textDim())) {
-                ic->setPosition({14.0f, 13.5f});
+                ic->setPosition({18.0f, 16.0f});
                 spr->addChild(ic, 2);
                 hasIcon = true;
             }
-            if (auto* lbl = aurora::label(label, 2, 11.4f, fg, btnW - (hasIcon ? 34.0f : 14.0f))) {
-                lbl->setAnchorPoint({hasIcon ? 0.0f : 0.5f, 0.5f});
-                lbl->setPosition({hasIcon ? 26.0f : btnW * 0.5f, 13.5f});
+            if (auto* lbl = aurora::label(label, 2, 11.8f, fg, btnW - (hasIcon ? 44.0f : 16.0f))) {
+                lbl->setAnchorPoint({0.5f, 0.5f});
+                lbl->setPosition({btnW * 0.5f + (hasIcon ? 7.0f : 0.0f), 16.0f});
                 spr->addChild(lbl, 2);
             }
-
             auto* btn = CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
-                if (cb) {
-                    geode::Loader::get()->queueInMainThread([cb]() { cb(); });
-                }
+                if (cb) geode::Loader::get()->queueInMainThread([cb]() { cb(); });
             });
-            menu->addChildAtPosition(btn, anchor, {xOff, 0.0f});
+            btn->setAnchorPoint({0.5f, 0.5f});
+            btn->setPosition({cx, 16.0f});
+            menu->addChild(btn);
         };
 
-        makeBtn(label1, std::move(cb1), accent1, icon1, Anchor::Left, btnW * 0.5f + 2.0f);
-        makeBtn(label2, std::move(cb2), accent2, icon2, Anchor::Right, -(btnW * 0.5f + 2.0f));
-        attachRow(menu);
+        makeBtn(label1, std::move(cb1), accent1, icon1, 2.0f + btnW * 0.5f);
+        makeBtn(label2, std::move(cb2), accent2, icon2, m_width - 2.0f - btnW * 0.5f);
+        attachRow(menu, kButtonRowH);
     }
 
     void addButtonRow(std::vector<std::pair<std::string, std::function<void()>>> items) {
         if (items.empty()) return;
-        flushPendingGrid();
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, 28.0f});
+        auto* menu = makeRowMenu(kButtonRowH);
+        if (!menu) return;
         int n = static_cast<int>(items.size());
-        float gap = 4.0f;
-        float btnW = (m_width - gap * static_cast<float>(n - 1) - 2.0f) / static_cast<float>(n);
+        float gap = 6.0f;
+        float btnW = (m_width - gap * static_cast<float>(n - 1)) / static_cast<float>(n);
         for (int i = 0; i < n; ++i) {
-            auto* spr = aurora::box(btnW, 26.0f, 13.0f, aurora::card(), 255,
+            auto* spr = aurora::box(btnW, 30.0f, 15.0f, aurora::card(), 255,
                                     aurora::border(), 255, 1.0f);
             if (!spr) continue;
-            if (auto* lbl = aurora::label(items[i].first, 2, 11.0f, getAccentColor(), btnW - 10.0f)) {
+            if (auto* lbl = aurora::label(items[i].first, 2, 11.4f, getAccentColor(), btnW - 12.0f)) {
                 lbl->setAnchorPoint({0.5f, 0.5f});
-                lbl->setPosition({btnW * 0.5f, 13.0f});
+                lbl->setPosition({btnW * 0.5f, 15.0f});
                 spr->addChild(lbl, 2);
             }
-
             auto cb = items[i].second;
             auto* btn = CCMenuItemExt::createSpriteExtra(spr, [cb](auto) {
-                if (cb) {
-                    geode::Loader::get()->queueInMainThread([cb]() { cb(); });
-                }
+                if (cb) geode::Loader::get()->queueInMainThread([cb]() { cb(); });
             });
-            float cx = 1.0f + btnW * 0.5f + static_cast<float>(i) * (btnW + gap);
-            btn->setPosition({cx, 14.0f});
+            btn->setAnchorPoint({0.5f, 0.5f});
+            btn->setPosition({btnW * 0.5f + static_cast<float>(i) * (btnW + gap), 16.0f});
             menu->addChild(btn);
         }
-        attachRow(menu);
+        attachRow(menu, kButtonRowH);
     }
 
     void addAlignmentGrid(std::string const& label, std::string const& key) {
-        flushPendingGrid();
-        constexpr float kRowH = 74.0f;
-        auto* menu = CCMenu::create();
-        menu->setContentSize({m_width, kRowH});
+        trackKey(key);
+        constexpr float gridRowH = 96.0f;
+        auto* menu = makeRowMenu(gridRowH);
+        if (!menu) return;
 
-        if (auto* card = aurora::box(m_width - 2.0f, kRowH - 4.0f, aurora::cornerRadiusSm(),
+        if (auto* card = aurora::box(m_width, gridRowH, aurora::cornerRadiusSm(),
                                      aurora::drawer(), 240, aurora::border(), 220, 1.0f)) {
-            menu->addChildAtPosition(card, Anchor::Center);
+            card->setPosition({0.0f, 0.0f});
+            menu->addChild(card, 0);
         }
 
         static constexpr std::array<char const*, 9> kNames = {
@@ -1889,15 +1925,15 @@ public:
         };
 
         int curPos = std::clamp(Config::get().getInt(key, 0), 0, 8);
-        if (auto* titleLbl = aurora::label(label, 2, 11.4f, aurora::text(), 130.0f)) {
+        if (auto* titleLbl = aurora::label(label, 2, 12.0f, aurora::text(), 140.0f)) {
             titleLbl->setAnchorPoint({0.0f, 0.5f});
-            menu->addChildAtPosition(titleLbl, Anchor::Left, {14.0f, 10.0f});
+            menu->addChildAtPosition(titleLbl, Anchor::Left, {14.0f, gridRowH * 0.5f + 12.0f});
         }
 
-        auto* subLbl = aurora::label(kNames[curPos], 1, 10.0f, getAccentColor(), 130.0f);
+        auto* subLbl = aurora::label(kNames[curPos], 1, 10.6f, getAccentColor(), 140.0f);
         if (subLbl) {
             subLbl->setAnchorPoint({0.0f, 0.5f});
-            menu->addChildAtPosition(subLbl, Anchor::Left, {14.0f, -10.0f});
+            menu->addChildAtPosition(subLbl, Anchor::Left, {14.0f, gridRowH * 0.5f - 12.0f});
         }
 
         struct GridRefs {
@@ -1909,7 +1945,7 @@ public:
         auto refs = std::make_shared<GridRefs>();
         refs->sub = subLbl;
 
-        auto refreshGrid = [refs, key](int selPos) {
+        auto refreshGrid = [refs](int selPos) {
             for (int cell = 0; cell < 9; ++cell) {
                 bool on = (kGridPos[cell] == selPos);
                 if (auto b = refs->onBg[cell].lock()) b->setVisible(on);
@@ -1923,11 +1959,12 @@ public:
             }
         };
 
-        constexpr float cellW = 32.0f;
-        constexpr float cellH = 18.0f;
-        constexpr float gapX = 3.0f;
-        constexpr float gapY = 3.0f;
+        constexpr float cellW = 38.0f;
+        constexpr float cellH = 22.0f;
+        constexpr float gapX = 4.0f;
+        constexpr float gapY = 4.0f;
         float rightEdge = m_width - 12.0f;
+        float gridCenterY = gridRowH * 0.5f;
 
         for (int r = 0; r < 3; ++r) {
             for (int c = 0; c < 3; ++c) {
@@ -1935,20 +1972,20 @@ public:
                 int targetPos = kGridPos[cell];
                 auto* spr = cocos2d::CCNode::create();
                 spr->setContentSize({cellW, cellH});
-                if (auto* on = aurora::box(cellW, cellH, std::min(cellW, cellH) * 0.5f, getAccentColor(), 255)) {
+                if (auto* on = aurora::box(cellW, cellH, cellH * 0.5f, getAccentColor(), 255)) {
                     on->setPosition({0.0f, 0.0f});
                     on->setVisible(kGridPos[cell] == curPos);
                     spr->addChild(on, 0);
                     refs->onBg[cell] = on;
                 }
-                if (auto* off = aurora::box(cellW, cellH, std::min(cellW, cellH) * 0.5f, aurora::card(), 255,
+                if (auto* off = aurora::box(cellW, cellH, cellH * 0.5f, aurora::card(), 255,
                                             aurora::borderSubtle(), 220, 1.0f)) {
                     off->setPosition({0.0f, 0.0f});
                     off->setVisible(kGridPos[cell] != curPos);
                     spr->addChild(off, 0);
                     refs->offBg[cell] = off;
                 }
-                if (auto* cLbl = aurora::label(kShort[cell], 2, 8.5f,
+                if (auto* cLbl = aurora::label(kShort[cell], 2, 9.4f,
                         (kGridPos[cell] == curPos) ? aurora::bg() : aurora::textDim())) {
                     cLbl->setAnchorPoint({0.5f, 0.5f});
                     cLbl->setPosition({cellW * 0.5f, cellH * 0.5f});
@@ -1961,19 +1998,18 @@ public:
                     Config::get().markDirty();
                     refreshGrid(targetPos);
                 });
+                btn->setAnchorPoint({0.5f, 0.5f});
                 float cx = rightEdge - (2 - c) * (cellW + gapX) - cellW * 0.5f;
-                float cy = kRowH * 0.5f + (1 - r) * (cellH + gapY);
+                float cy = gridCenterY + (1 - r) * (cellH + gapY);
                 btn->setPosition({cx, cy});
                 menu->addChild(btn);
             }
         }
         refreshGrid(curPos);
-        trackKey(key);
-        attachRow(menu);
+        attachRow(menu, gridRowH);
     }
 
     void addCustomNode(CCNode* node) {
-        flushPendingGrid();
         if (node && m_parent) {
             attachRow(node);
         }
@@ -1983,19 +2019,125 @@ public:
     float contentWidth() const { return m_width; }
 
 private:
+    static constexpr float kToggleRowH = 42.0f;
+    static constexpr float kSliderRowH = 58.0f;
+    static constexpr float kRowH = 38.0f;
+    static constexpr float kButtonRowH = 38.0f;
+    static constexpr float kHeaderH = 24.0f;
+    static constexpr float kSwitchW = 44.0f;
+    static constexpr float kSwitchH = 25.0f;
+
     CCNode* m_parent = nullptr;
     float m_width = 320.0f;
     ScrollLayer* m_scroll = nullptr;
-    CCNode* m_pendingLeftCard = nullptr;
     std::function<void()> m_onFavToggled;
     std::function<void()> m_resetHandler;
-    // Rows in the order they were added, top to bottom. The positions are assigned in
-    // layoutRows() from the real heights, which is what stops two rows overlapping:
-    // the old path let the ScrollLayer layout place each CCMenu by its centre anchor,
-    // so every menu row sat half a row lower than the one above it.
+    // Rows in the order they were added, top to bottom. Positions come from the real
+    // heights in layoutRows(), so two rows can never be laid out one below the other
+    // from a half-height anchor.
     std::vector<std::pair<cocos2d::CCNode*, float>> m_rows;
     std::vector<std::string> m_keys;
-    float m_rowGap = 3.0f;
+    float m_rowGap = 5.0f;
+
+    CCMenu* makeRowMenu(float h) {
+        auto* menu = CCMenu::create();
+        if (!menu) return nullptr;
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setPosition({0.0f, 0.0f});
+        menu->setContentSize({m_width, h});
+        return menu;
+    }
+
+    // Small glyph target inside a row (info / star). The glyph is centred in a
+    // 28 x 28 box, and the box is the menu item, so the tap area is the visible one.
+    void addGlyphButton(CCMenu* menu, char const* icon, float size, ccColor3B col,
+                        float centreX, std::function<void(CCObject*)> onClick) {
+        if (!menu || !icon || !icon[0]) return;
+        auto* host = cocos2d::CCNode::create();
+        host->setContentSize({28.0f, 28.0f});
+        if (auto* spr = makeIconSprite(icon, size, col)) {
+            spr->setPosition({14.0f, 14.0f});
+            host->addChild(spr, 1);
+        }
+        if (auto* item = CCMenuItemExt::createSpriteExtra(host, std::move(onClick))) {
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({centreX, kToggleRowH * 0.5f});
+            menu->addChild(item, 5);
+        }
+    }
+
+    // Favourite star. The glyph is swapped in place, so tapping it never rebuilds the
+    // menu that is currently dispatching the tap.
+    void addFavouriteButton(CCMenu* menu, std::string const& key, std::string const& label,
+                            float centreX) {
+        if (!menu) return;
+        bool fav = Config::get().isFavorite(key);
+        auto* host = cocos2d::CCNode::create();
+        host->setContentSize({28.0f, 28.0f});
+        auto* star = makeIconSprite(fav ? "axis_ic_star_fill.png"_spr : "axis_ic_star.png"_spr,
+                                    12.5f, fav ? ccColor3B{255, 212, 68} : ccColor3B{135, 140, 165});
+        if (star) {
+            star->setPosition({14.0f, 14.0f});
+            host->addChild(star, 1);
+        }
+        if (auto* item = CCMenuItemExt::createSpriteExtra(host, [key, label, host](CCObject*) {
+            Config::get().toggleFavorite(key, label);
+            bool nowFav = Config::get().isFavorite(key);
+            host->removeAllChildren();
+            if (auto* next = makeIconSprite(nowFav ? "axis_ic_star_fill.png"_spr : "axis_ic_star.png"_spr,
+                                            12.5f, nowFav ? ccColor3B{255, 212, 68} : ccColor3B{135, 140, 165})) {
+                next->setPosition({14.0f, 14.0f});
+                host->addChild(next, 1);
+            }
+        })) {
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({centreX, kToggleRowH * 0.5f});
+            menu->addChild(item, 5);
+        }
+    }
+
+    // The redrawn settings affordance: a round 30 x 30 accent-bordered chip with a
+    // crisp gear glyph, not a bare icon floating between the text and the switch.
+    void addGearButton(CCMenu* menu, float centreX, std::function<void(CCObject*)> onClick) {
+        if (!menu) return;
+        auto acc = getAccentColor();
+        auto* host = aurora::box(30.0f, 30.0f, 15.0f,
+            aurora::blend(aurora::card(), acc, 0.20f), 255,
+            aurora::blend(aurora::card(), acc, 0.52f), 255, 1.0f);
+        if (!host) return;
+        if (auto* g = makeIconSprite("axis_ic_settings.png", 15.0f, acc)) {
+            g->setPosition({15.0f, 15.0f});
+            host->addChild(g, 2);
+        }
+        if (auto* item = CCMenuItemExt::createSpriteExtra(host, std::move(onClick))) {
+            item->m_scaleMultiplier = 0.94f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({centreX, kToggleRowH * 0.5f});
+            menu->addChild(item, 5);
+        }
+    }
+
+    // 30 x 30 round step button used by the cycle rows.
+    void addRoundGlyphButton(CCMenu* menu, char const* icon, float size, ccColor3B col,
+                             float centreX, bool flip, std::function<void(CCObject*)> onClick) {
+        if (!menu) return;
+        auto* host = aurora::box(30.0f, 30.0f, 15.0f, aurora::card(), 255,
+                                 aurora::border(), 255, 1.0f);
+        if (!host) return;
+        if (auto* spr = makeIconSprite(icon, size, col)) {
+            if (flip) spr->setFlipX(true);
+            spr->setPosition({15.0f, 15.0f});
+            host->addChild(spr, 2);
+        }
+        if (auto* item = CCMenuItemExt::createSpriteExtra(host, std::move(onClick))) {
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({centreX, kRowH * 0.5f});
+            menu->addChild(item, 5);
+        }
+    }
 
     void trackKey(std::string const& key) {
         if (key.empty()) return;
@@ -2007,10 +2149,10 @@ private:
     void attachRow(cocos2d::CCNode* node, float height = 0.0f) {
         if (!node) return;
         float h = height > 0.0f ? height : node->getContentHeight();
-        if (h < 1.0f) h = 30.0f;
+        if (h < 1.0f) h = 34.0f;
         node->setAnchorPoint({0.0f, 0.0f});
         node->setContentSize({m_width, h});
-        m_parent->addChild(node);
+        if (m_parent) m_parent->addChild(node);
         m_rows.emplace_back(node, h);
     }
 
@@ -2025,54 +2167,37 @@ private:
             node->setPosition({0.0f, y});
             y -= m_rowGap;
         }
-        m_parent->setContentSize({m_width, total});
-    }
-
-    CCNode* makeToggleCard(
-        float colW,
-        std::string const& label,
-        std::string const& key,
-        OptionsBuilderFn optionsFn,
-        std::function<void(bool)> onChanged
-    );
-
-    void pushGridItem(CCNode* card) {
-        if (!m_pendingLeftCard) {
-            m_pendingLeftCard = card;
-        } else {
-            auto* row = CCNode::create();
-            row->setContentSize({m_width, 30.0f});
-            m_pendingLeftCard->setPosition({0.0f, 0.0f});
-            card->setPosition({m_width - card->getContentWidth(), 0.0f});
-            row->addChild(m_pendingLeftCard);
-            row->addChild(card);
-            attachRow(row, 30.0f);
-            m_pendingLeftCard = nullptr;
-        }
-    }
-
-    void flushPendingGrid() {
-        if (m_pendingLeftCard) {
-            auto* row = CCNode::create();
-            row->setContentSize({m_width, 30.0f});
-            m_pendingLeftCard->setPosition({0.0f, 0.0f});
-            row->addChild(m_pendingLeftCard);
-            attachRow(row, 30.0f);
-            m_pendingLeftCard = nullptr;
+        if (m_parent) {
+            m_parent->setAnchorPoint({0.0f, 0.0f});
+            m_parent->ignoreAnchorPointForPosition(false);
+            m_parent->setContentSize({m_width, total});
         }
     }
 };
 
 // ============================================================================
-// AxisMobileOptionsPopup: Modal Options Popup (with 2-column grid + Sliders)
+// AxisMobileOptionsPopup — one large scrollable sheet for every hack's settings.
+// ----------------------------------------------------------------------------
+// Two behaviours used to make these menus unusable:
+//   * it was a 430 x 320 box, which on a 1280 x 720 phone is a third of the
+//     surface with 11 px text;
+//   * opening a sub-menu (the gear on a row) created a *second* popup, which the
+//     single-popup guard refused, so the gear did nothing at all.
+// The sheet now takes ~82% of the window and keeps a menu stack: a sub-menu
+// replaces the body in place and the header grows a back button.
 // ============================================================================
 class AxisMobileOptionsPopup : public geode::Popup {
 public:
     bool isClosing() const { return m_closing; }
     void markClosing() { m_closing = true; }
 
+    static AxisMobileOptionsPopup* getActive() { return s_active; }
+
     static AxisMobileOptionsPopup* create(std::string const& title, OptionsBuilderFn builder) {
-        if (isPopupTypeOpen<AxisMobileOptionsPopup>()) return nullptr;
+        if (auto* active = getActive(); active && !active->m_closing) {
+            active->pushMenu(title, std::move(builder));
+            return active;
+        }
         auto* ret = new AxisMobileOptionsPopup();
         if (ret && ret->initWithBuilder(title, std::move(builder))) {
             ret->autorelease();
@@ -2086,58 +2211,144 @@ public:
         if (m_closed) return;
         m_closed = true;
         m_closing = true;
+        if (s_active == this) s_active = nullptr;
         disableInteractiveSubtree(this);
         Config::get().flushSave(true);
         refreshLabelsListBadges();
         Popup::onClose(sender);
     }
 
+    ~AxisMobileOptionsPopup() override {
+        if (s_active == this) s_active = nullptr;
+    }
+
+    void refreshFavourites() {
+        if (m_scroll) buildList(m_scroll);
+    }
+
+    void pushMenu(std::string const& title, OptionsBuilderFn builder) {
+        m_title = title;
+        m_builder = std::move(builder);
+        m_stack.push_back({title, m_builder});
+        updateHeader();
+        if (m_scroll) buildList(m_scroll);
+    }
+
+    void popMenu() {
+        if (m_stack.size() <= 1) return;
+        m_stack.pop_back();
+        m_title = m_stack.back().first;
+        m_builder = m_stack.back().second;
+        updateHeader();
+        if (m_scroll) buildList(m_scroll);
+    }
+
 protected:
+    static inline AxisMobileOptionsPopup* s_active = nullptr;
+
     bool m_closing = false;
     bool m_closed = false;
     OptionsBuilderFn m_builder;
+    std::string m_title;
+    std::vector<std::pair<std::string, OptionsBuilderFn>> m_stack;
     ScrollLayer* m_scroll = nullptr;
+    CCLabelBMFont* m_titleLbl = nullptr;
+    CCNode* m_backHost = nullptr;
     std::vector<std::string> m_keys;
+    CCSize m_listSize{};
 
     bool initWithBuilder(std::string const& title, OptionsBuilderFn builder) {
-        // Taller and wider than the old 370 x 236 sheet: every hack menu now has room
-        // for a real list of rows plus the Reset row.
-        if (!Popup::init(430.0f, 320.0f)) return false;
+        auto win = cocos2d::CCDirector::sharedDirector()->getWinSize();
+        float w = std::clamp(win.width * 0.82f, 400.0f, 640.0f);
+        float h = std::clamp(win.height * 0.88f, 320.0f, 580.0f);
+        if (!Popup::init(w, h)) return false;
+        s_active = this;
         m_builder = std::move(builder);
+        m_title = title;
+        m_stack.push_back({m_title, m_builder});
 
         m_bgSprite->setVisible(false);
         if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        auroraPopupChrome(m_mainLayer, m_size, title, false,
+        auroraPopupChrome(m_mainLayer, m_size, "", false,
                           [this]() { safeClosePopupDeferred(this); });
 
-        CCSize listSize{402.0f, 268.0f};
-        if (auto* listBg = aurora::box(listSize.width + 12.0f, listSize.height + 10.0f, 12.0f,
-                                       aurora::sheet(), 245, aurora::borderSubtle(), 230, 1.0f)) {
-            m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, listSize.height * 0.5f + 10.0f});
+        // Back chip, shown only when a sub-menu is open.
+        m_backHost = cocos2d::CCNode::create();
+        if (m_backHost) {
+            m_backHost->setContentSize({30.0f, 30.0f});
+            m_backHost->setAnchorPoint({0.0f, 0.5f});
+            m_backHost->setVisible(false);
+            auto* menu = CCMenu::create();
+            menu->setAnchorPoint({0.0f, 0.0f});
+            menu->setContentSize({30.0f, 30.0f});
+            auto* chip = aurora::box(30.0f, 30.0f, 10.0f, aurora::card(), 255,
+                                     aurora::border(), 255, 1.0f);
+            if (chip) {
+                if (auto* c = makeIconSprite("axis_ic_chevron_right.png"_spr, 13.0f, aurora::text())) {
+                    c->setFlipX(true);
+                    c->setPosition({15.0f, 15.0f});
+                    chip->addChild(c, 2);
+                }
+                auto* item = CCMenuItemExt::createSpriteExtra(chip, [this](CCObject*) {
+                    this->popMenu();
+                });
+                item->m_scaleMultiplier = 0.92f;
+                item->setAnchorPoint({0.0f, 0.0f});
+                item->setPosition({0.0f, 0.0f});
+                menu->addChild(item);
+            }
+            m_backHost->addChild(menu, 1);
+            m_mainLayer->addChildAtPosition(m_backHost, Anchor::TopLeft, {18.0f, -18.0f});
         }
 
-        auto* scroll = ScrollLayer::create(listSize);
+        m_titleLbl = aurora::label(title, 3, 15.0f, aurora::text(), m_size.width - 130.0f);
+        if (m_titleLbl) {
+            m_titleLbl->setAnchorPoint({0.0f, 0.5f});
+            m_mainLayer->addChildAtPosition(m_titleLbl, Anchor::TopLeft, {18.0f, -21.0f});
+        }
+
+        m_listSize = {m_size.width - 28.0f, m_size.height - 62.0f};
+        if (auto* listBg = aurora::box(m_listSize.width + 10.0f, m_listSize.height + 8.0f, 14.0f,
+                                       aurora::sheet(), 245, aurora::borderSubtle(), 230, 1.0f)) {
+            m_mainLayer->addChildAtPosition(listBg, Anchor::Bottom, {0.0f, m_listSize.height * 0.5f + 9.0f});
+        }
+
+        auto* scroll = ScrollLayer::create(m_listSize);
+        if (!scroll) return false;
         scroll->setAnchorPoint({0.0f, 0.0f});
         scroll->setStealingTouches(true);
         scroll->setCancelTouchLimit(8.0f);
-        scroll->setPosition({(m_size.width - listSize.width) * 0.5f - 4.0f, 10.0f});
+        scroll->setPosition({14.0f, 9.0f});
+        if (auto* layer = scroll->m_contentLayer) {
+            layer->setAnchorPoint({0.0f, 0.0f});
+            layer->ignoreAnchorPointForPosition(false);
+        }
 
         m_scroll = scroll;
         buildList(scroll);
         m_mainLayer->addChild(scroll, 2);
 
-        auto* scrollbar = Scrollbar::create(scroll);
-        scrollbar->setPosition({m_size.width - 10.0f, 10.0f + listSize.height * 0.5f});
-        m_mainLayer->addChild(scrollbar, 3);
-
+        updateHeader();
         return true;
     }
 
+    void updateHeader() {
+        if (m_titleLbl) m_titleLbl->setString(m_title.c_str());
+        bool canBack = m_stack.size() > 1;
+        if (m_backHost) m_backHost->setVisible(canBack);
+        if (m_titleLbl) {
+            m_titleLbl->setAnchorPoint({0.0f, 0.5f});
+            m_titleLbl->setPosition({canBack ? 54.0f : 18.0f, m_size.height - 21.0f});
+        }
+    }
+
     void buildList(ScrollLayer* scroll) {
+        if (!scroll) return;
         auto* content = scroll->m_contentLayer;
+        if (!content) return;
         content->removeAllChildren();
-        MobileContentBuilder contentBuilder(content, scroll->getContentSize().width - 8.0f, scroll);
+        MobileContentBuilder contentBuilder(content, scroll->getContentSize().width - 20.0f, scroll);
         contentBuilder.setResetHandler([this]() { this->resetToDefaults(); });
         if (m_builder) m_builder(contentBuilder);
         contentBuilder.finalize();
@@ -2145,16 +2356,16 @@ protected:
         scroll->scrollToTop();
     }
 
-    // Restores every key the current menu touched. The rebuild is deferred twice: the
-    // Reset button already runs on the next main-thread tick, and swapping the rows under
-    // a dispatching CCMenu would otherwise free the item that is still on the stack.
+    // Restores every key the current menu touched. The rebuild is deferred: the Reset
+    // button already runs on the next main-thread tick, and swapping the rows under a
+    // dispatching CCMenu would otherwise free the item that is still on the stack.
     void resetToDefaults() {
         std::size_t changed = 0;
         for (auto const& key : m_keys) {
             if (Config::get().resetKeyToDefault(key)) ++changed;
         }
-        if (changed == 0) return;
         Config::get().flushSave(true);
+        if (changed == 0) return;
         geode::WeakRef<AxisMobileOptionsPopup> self(this);
         geode::Loader::get()->queueInMainThread([self]() {
             if (auto pop = self.lock()) {
@@ -2164,99 +2375,12 @@ protected:
     }
 };
 
-CCNode* MobileContentBuilder::makeToggleCard(
-    float colW,
-    std::string const& label,
-    std::string const& key,
-    OptionsBuilderFn optionsFn,
-    std::function<void(bool)> onChanged
-) {
-    auto* menu = CCMenu::create();
-    menu->setContentSize({colW, 30.0f});
-    menu->setAnchorPoint({0.0f, 0.0f});
-
-    bool curVal = Config::get().getBool(key, false);
-    addRowBackgrounds(menu, colW - 2.0f, 30.0f, curVal);
-
-    bool isCheating = Config::get().isKeyFlaggedByRuleset(key);
-    float rightReserve = optionsFn ? 50.0f : 34.5f;
-    float textMaxW = std::max(40.0f, colW - 40.0f - rightReserve);
-    if (auto* nameLbl = aurora::label(label, 2, 11.2f,
-            isCheating ? ccColor3B{243, 165, 188} : aurora::text(), textMaxW)) {
-        nameLbl->setAnchorPoint({0.0f, 0.5f});
-        menu->addChildAtPosition(nameLbl, Anchor::Left, {38.0f, 0.0f});
+// Opens a sub-menu from a row gear. Declared before the builder (which needs it) and
+// defined here, after the popup type is complete.
+static void openOptionsSubMenu(std::string const& title, OptionsBuilderFn builder) {
+    if (auto* pop = AxisMobileOptionsPopup::create(title, std::move(builder))) {
+        if (!pop->getParent()) pop->show();
     }
-
-    auto* toggler = aurora::Switch::create();
-    if (toggler) {
-        toggler->setScale(0.66f);
-        toggler->setPosition({4.0f, 6.75f});
-        toggler->setOn(curVal, false);
-        menu->addChild(toggler, 3);
-    }
-
-    // Whole row (minus the ! / star / gear glyphs) toggles, like the shell's rows.
-    float tapW = std::max(40.0f, colW - rightReserve - 4.0f);
-    auto* tapZone = CCNode::create();
-    tapZone->setContentSize({tapW, 30.0f});
-    auto* rowTapBtn = CCMenuItemExt::createSpriteExtra(tapZone, [key, menu, toggler, onChanged](CCObject*) {
-        bool newVal = !Config::get().getBool(key, false);
-        Config::get().setBool(key, newVal);
-        Config::get().markDirty();
-        if (toggler) toggler->setOn(newVal, true);
-        setRowActive(menu, newVal);
-        if (onChanged) onChanged(newVal);
-    });
-    rowTapBtn->m_scaleMultiplier = 1.0f;
-    menu->addChildAtPosition(rowTapBtn, Anchor::Left, {tapW * 0.5f + 2.0f, 0.0f});
-
-    // Info "!" button showing what the hack does
-    if (auto* infoSpr = makeIconSprite("axis_ic_info.png"_spr, 10.5f, {175, 182, 212})) {
-        infoSpr->setOpacity(195);
-        auto* infoBtn = CCMenuItemExt::createSpriteExtra(infoSpr, [label, key](auto) {
-            if (auto* pop = AxisInfoPopup::create(label, getHackDescription(key, label))) {
-                pop->show();
-            }
-        });
-        float infoX = optionsFn ? -42.0f : -26.5f;
-        menu->addChildAtPosition(infoBtn, Anchor::Right, {infoX, 0.0f});
-    }
-
-    // Crisp Lucide Star favorite button: gray outline by default, yellow filled when saved
-    bool isFav = Config::get().isFavorite(key);
-    auto* starOff = makeIconSprite("axis_ic_star.png"_spr, 11.0f, {135, 140, 165});
-    auto* starOn = makeIconSprite("axis_ic_star_fill.png"_spr, 11.0f, {255, 212, 68});
-    if (starOff && starOn) {
-        starOff->setOpacity(115);
-        auto onFavCb = m_onFavToggled;
-        auto* favToggler = CCMenuItemExt::createToggler(starOn, starOff, [key, label, onFavCb](CCMenuItemToggler*) {
-            Config::get().toggleFavorite(key, label);
-            if (onFavCb) {
-                Loader::get()->queueInMainThread([onFavCb] { onFavCb(); });
-            }
-        });
-        favToggler->toggle(isFav);
-        float starX = optionsFn ? -26.5f : -11.0f;
-        menu->addChildAtPosition(favToggler, Anchor::Right, {starX, 0.0f});
-    }
-
-    if (optionsFn) {
-        CCSprite* gearSpr = makeIconSprite("axis_ic_settings.png"_spr, 12.0f, getAccentColor());
-        if (!gearSpr) {
-            gearSpr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn02_001.png");
-            if (gearSpr) gearSpr->setScale(0.46f);
-        }
-        if (gearSpr) {
-            auto* gearBtn = CCMenuItemExt::createSpriteExtra(gearSpr, [label, optionsFn](auto) {
-                if (auto* pop = AxisMobileOptionsPopup::create(label, optionsFn)) {
-                    pop->show();
-                }
-            });
-            menu->addChildAtPosition(gearBtn, Anchor::Right, {-11.0f, 0.0f});
-        }
-    }
-
-    return menu;
 }
 
 // ============================================================================
@@ -2804,9 +2928,7 @@ protected:
             if (gearSpr) {
                 auto optsFn = row.spec.extraOptions;
                 auto* gearBtn = CCMenuItemExt::createSpriteExtra(gearSpr, [label, optsFn](auto) {
-                    if (auto* pop = AxisMobileOptionsPopup::create(label, optsFn)) {
-                        pop->show();
-                    }
+                    openOptionsSubMenu(label, optsFn);
                 });
                 gearBtn->setPosition({width - 12.0f, kRowH * 0.5f});
                 menu->addChild(gearBtn, 2);
@@ -3308,9 +3430,7 @@ void openHackOptionsPopupImpl(std::string const& key, std::string const& title) 
         hacks::showQuickToast("No extra options for this module", hacks::ToastIcon::Info, 0.8f);
         return;
     }
-    if (auto* pop = AxisMobileOptionsPopup::create(title, builder)) {
-        pop->show();
-    }
+    openOptionsSubMenu(title, builder);
 }
 
 // ============================================================================
@@ -4618,7 +4738,13 @@ public:
                 }
                 if (!snapped) savePosition(m_world);
             } else if (end.tap) {
-                triggerMenuToggle();
+                // Deferred: opening the shell registers a new modal popup and its touch
+                // delegates while the dispatcher is still walking this touch set, which
+                // is why a tap on the ball sometimes did nothing at all. One main-thread
+                // tick later the dispatcher is idle and the popup opens every time.
+                geode::Loader::get()->queueInMainThread([]() {
+                    triggerMenuToggle();
+                });
             }
             return true;
         }
@@ -5167,7 +5293,10 @@ bool hasHackOptionsPopup(std::string const& key) {
 
 void openSpeedValueEditor(std::function<void(float)> onApply) {
     float cur = Config::get().getFloat("speedhack.speed", 1.0f);
-    auto* pop = AxisValueEditPopup::create("Speed Multiplier", cur, 0.05f, 5.0f, false, 2,
+    // The slider covers the common 0.10x-5.00x band; typing the exact number is
+    // deliberately wider, matching the range the speedhack cache accepts, so a very
+    // low or very high multiplier can be entered here and not only nudged to 5x.
+    auto* pop = AxisValueEditPopup::create("Speed Multiplier", cur, 0.01f, 100.0f, false, 2,
         [onApply = std::move(onApply)](float v) {
             Config::get().setFloat("speedhack.speed", v);
             Config::get().syncFastCache();
