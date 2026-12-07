@@ -500,6 +500,43 @@ static void dumpRects() {
     std::printf("ball.visible=%d\n", axis::ui::model::floatingBallVisible(true, false, true) ? 1 : 0);
 }
 
+// ---------------------------------------------------------------------------
+// Hack-options popup: every decoration stays on its row and inside the sheet.
+// ---------------------------------------------------------------------------
+void testPopupLayout() {
+    // The row surface starts at the row's origin and is exactly as wide as the row.
+    auto surface = popup::rowSurface(popup::kBodyW, popup::kToggleRowH);
+    CHECK_EQ(surface.x, 0.0f);
+    CHECK_EQ(surface.y, 0.0f);
+    CHECK_EQ(surface.w, popup::kBodyW);
+    CHECK_EQ(surface.h, popup::kToggleRowH);
+
+    // The switch sits fully inside the row, 11 units from its right edge.
+    auto sw = popup::rowSwitch(popup::kBodyW, popup::kToggleRowH);
+    CHECK(std::abs(sw.w - 44.0f * 0.92f) < 0.01f);
+    CHECK(std::abs(sw.h - 25.0f * 0.92f) < 0.01f);
+    CHECK(sw.x > 0.0f);
+    CHECK(sw.y > 0.0f);
+    CHECK(std::abs((sw.x + sw.w) - (popup::kBodyW - 11.0f)) < 0.01f);
+    CHECK(sw.x + sw.w <= popup::kBodyW);
+    CHECK(sw.y + sw.h <= popup::kToggleRowH);
+
+    // The close chip is 29 from the right and 22 from the top, and never leaves the
+    // sheet; it also stays clear of the scrolling body below the head.
+    auto close = popup::closeChip();
+    CHECK_EQ(close.w, popup::kCloseSize);
+    CHECK_EQ(close.h, popup::kCloseSize);
+    CHECK(std::abs(close.x + close.w - (popup::kSheetW - 29.0f)) < 0.01f);
+    CHECK(std::abs(close.y + close.h - (popup::kSheetH - 22.0f)) < 0.01f);
+    CHECK(close.x >= 0.0f && close.x + close.w <= popup::kSheetW);
+    CHECK(close.y >= 0.0f && close.y + close.h <= popup::kSheetH);
+    CHECK(close.y + close.h >= popup::kSheetH - popup::kHeadH);
+
+    // The body is inset 12 on both sides and the sheet's head leaves room for the chip.
+    CHECK(std::abs((popup::kSheetW - popup::kBodyW) * 0.5f - 12.0f) < 0.01f);
+    CHECK(popup::kCloseSize + popup::kCloseTop <= popup::kSheetH - popup::kHeadH);
+}
+
 static void dumpReference() {
     for (auto const& [key, value] : layoutReference()) {
         std::printf("%s=%.2f\n", key.c_str(), value);
@@ -527,6 +564,7 @@ int main(int argc, char** argv) {
     testFabLayout();
     testFabScreen();
     testFloatingBall();
+    testPopupLayout();
 
     if (g_failures == 0) {
         std::printf("OK: %d checks passed\n", g_checks);

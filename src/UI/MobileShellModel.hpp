@@ -281,6 +281,57 @@ inline float stackedBottomFromTop(float containerH, float topOffset, float itemH
     return containerH - topOffset - itemH;
 }
 
+// --- Hack-options popup (MobileUI.cpp) -------------------------------------
+// The per-hack settings sheet is authored in the same 840 x 430 design space as the
+// shell: a 704 x 396 panel whose scroll body is 680 x 336 at 12 units of inset. The
+// geometry below is the only place its row surfaces, its switch and its close chip are
+// computed. It used to be derived from the row host's content size and anchor point,
+// and neither is trustworthy in Cocos: a CCMenu reports the window size as its content
+// size, and CCMenu::initWithArray calls ignoreAnchorPointForPosition(true), so a menu
+// is placed by its bottom-left corner whatever its anchor says. That is how the row
+// highlights drifted a whole row-width to the right (leaving only the accent crescents
+// at the sheet's clip edge) and why the close chip left the panel. Keep those nodes on
+// these rects, added to a plain CCNode host.
+namespace popup {
+
+inline constexpr float kSheetW = 704.0f;
+inline constexpr float kSheetH = 396.0f;
+inline constexpr float kBodyW = 680.0f;
+inline constexpr float kBodyH = 336.0f;
+inline constexpr float kHeadH = 44.0f;
+
+inline constexpr float kToggleRowH = 42.0f;
+inline constexpr float kSwitchScale = 0.92f;
+// The switch's drawn right edge sits 11 units inside the row, like the shell's rows.
+inline constexpr float kSwitchRight = layout::kSheetRowSwitchRight;
+
+inline constexpr float kCloseSize = 30.0f;
+inline constexpr float kCloseRight = 29.0f;
+inline constexpr float kCloseTop = 22.0f;
+
+// The row surface starts at the row's origin and is exactly as wide as the row.
+inline Rect rowSurface(float width, float height) {
+    return {0.0f, 0.0f, std::max(1.0f, width), std::max(1.0f, height)};
+}
+
+// The 44 x 25 switch, scaled like the shell's, inset from the row's right edge and
+// vertically centred. `width`/`height` are the row's own size.
+inline Rect rowSwitch(float width, float height) {
+    float w = layout::kSwitchW * kSwitchScale;
+    float h = layout::kSwitchH * kSwitchScale;
+    return {std::max(0.0f, width - kSwitchRight - w),
+            std::max(0.0f, (height - h) * 0.5f), w, h};
+}
+
+// The sheet's X chip, 29 units from the right edge and 22 below the top edge.
+inline Rect closeChip(float sheetW = kSheetW, float sheetH = kSheetH) {
+    return {std::max(0.0f, sheetW - kCloseRight - kCloseSize),
+            std::max(0.0f, sheetH - kCloseTop - kCloseSize),
+            kCloseSize, kCloseSize};
+}
+
+} // namespace popup
+
 // Stage / window geometry: the 840 x 430 stage carries a centred 808 x 410 window
 // root at (16, 10); the rail and telemetry live in window coordinates.
 inline constexpr float kWindowW = 808.0f;
