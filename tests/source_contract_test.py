@@ -475,6 +475,21 @@ def main() -> int:
     check('registerCheatKey("level.show_triggers"' in config,
           "Show Triggers has to be registered as a cheat")
 
+    # Inertial scrolling: opt-in, on both scroll surfaces, with tested numbers.
+    check("armFling(scroll)" in shell and "armFling(railScroll)" in shell,
+          "the page and the rail must coast after a flick")
+    check(ui.count("armFling(") >= 2,
+          "the sheet and the options popup must coast too")
+    check('model::flingWorthIt' in (ROOT / "src/UI/ScrollFling.cpp").read_text(encoding="utf-8")
+              and 'model::flingTarget' in (ROOT / "src/UI/ScrollFling.cpp").read_text(encoding="utf-8"),
+          "the fling must use the tested model helpers")
+    check((ROOT / "src/UI/ScrollFling.cpp").read_text(encoding="utf-8").count("$modify(") == 1,
+          "the ScrollLayer hook is defined in exactly one translation unit")
+
+    # The info dialog keeps its card clear of the close chip.
+    check("aurora::box(292.0f, 74.0f, 12.0f" in ui,
+          "the info card must not run under the close chip")
+
     # Slider tracks use the same pill outline as their fill.
     check("drawPillInto(track, m_w, 7.0f, kSliderTrk" in shell,
           "the shell slider track must be the same pill as its fill")

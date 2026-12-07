@@ -579,6 +579,28 @@ static void testSearchHistory() {
     CHECK(items[0] == "labels" && items[1] == "bot");
 }
 
+static void testScrollFling() {
+    using namespace axis::ui::model;
+    // A tap or a nudge never coasts.
+    CHECK(!flingWorthIt(0.0f));
+    CHECK(!flingWorthIt(119.0f));
+    CHECK(flingWorthIt(120.0f));
+    CHECK(flingWorthIt(-900.0f));
+
+    // Distance grows with the throw, and the bounds always win.
+    // Mid-list a fast throw moves 0.18 points per point/s, from -800 to -980.
+    CHECK(std::abs(flingTarget(-800.0f, 1000.0f, -1200.0f, 0.0f) - (-620.0f)) < 0.01f);
+    // Already at the top: an upward throw cannot overshoot.
+    CHECK(flingTarget(0.0f, 1000.0f, -500.0f, 0.0f) == 0.0f);
+    CHECK(flingTarget(0.0f, -4000.0f, -500.0f, 0.0f) == -500.0f);
+    CHECK(flingTarget(-400.0f, 9000.0f, -500.0f, 0.0f) == 0.0f);
+
+    // Faster throws coast a little longer, clamped at both ends.
+    CHECK(std::abs(flingDuration(0.0f) - 0.18f) < 0.001f);
+    CHECK(flingDuration(9000.0f) <= 0.55f);
+    CHECK(flingDuration(1000.0f) > flingDuration(200.0f));
+}
+
 static void dumpReference() {
     for (auto const& [key, value] : layoutReference()) {
         std::printf("%s=%.2f\n", key.c_str(), value);
@@ -608,6 +630,7 @@ int main(int argc, char** argv) {
     testFloatingBall();
     testPopupLayout();
     testSearchHistory();
+    testScrollFling();
 
     if (g_failures == 0) {
         std::printf("OK: %d checks passed\n", g_checks);

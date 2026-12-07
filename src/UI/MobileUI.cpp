@@ -6,6 +6,7 @@
 
 #include "MobileUI.hpp"
 #include "MobileShell.hpp"
+#include "ScrollFling.hpp"
 #include "MobileShellModel.hpp"
 #include "AssetDensity.hpp"
 #include "RoundedGeometry.hpp"
@@ -660,14 +661,16 @@ protected:
         auroraPopupChrome(m_mainLayer, m_size, title, false,
                           [this]() { safeClosePopupDeferred(this); });
 
-        if (auto* boxBg = aurora::box(292.0f, 86.0f, 12.0f, aurora::drawer(), 245,
+        // 74 tall instead of 86: the old card reached y = 130 in a 166 tall panel and
+        // the close chip (y 118..148) sat on its top-right corner.
+        if (auto* boxBg = aurora::box(292.0f, 74.0f, 12.0f, aurora::drawer(), 245,
                                       aurora::borderSubtle(), 225, 1.0f)) {
             boxBg->setAnchorPoint({0.0f, 0.0f});
-            boxBg->setPosition({14.0f, 44.0f});
+            boxBg->setPosition({14.0f, 40.0f});
             m_mainLayer->addChild(boxBg, 2);
             if (auto* descLbl = aurora::labelWrapped(description, 0, 10.8f, aurora::text(), 264.0f)) {
                 descLbl->setAnchorPoint({0.5f, 0.5f});
-                descLbl->setPosition({146.0f, 43.0f});
+                descLbl->setPosition({146.0f, 37.0f});
                 boxBg->addChild(descLbl, 2);
             }
         }
@@ -2698,6 +2701,7 @@ protected:
         buildHeaderChips();
 
         auto* scroll = ScrollLayer::create({kBodyW, kBodyH});
+        armFling(scroll);
         if (!scroll) return false;
         scroll->setAnchorPoint({0.0f, 0.0f});
         scroll->setPosition({(kSheetW - kBodyW) * 0.5f, kBodyBottom});
@@ -4782,6 +4786,7 @@ protected:
 
         CCSize listSz{kRightW - 16.0f, kBodyH - 32.0f};
         m_libScroll = ScrollLayer::create(listSz);
+        armFling(m_libScroll);
         m_libScroll->setAnchorPoint({0.0f, 0.0f});
         m_libScroll->setStealingTouches(true);
         m_libScroll->setCancelTouchLimit(8.0f);

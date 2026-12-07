@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -619,6 +620,26 @@ inline FabScreenLayout layoutFabScreen(float winW, float winH, float size = kFab
     r.snapLeftCenterX = d.snapLeftCenterX * ds;
     r.snapRightCenterX = d.snapRightCenterX * ds;
     return r;
+}
+
+// ---- inertial scrolling ---------------------------------------------------
+// The numbers behind the fling in ScrollFling.cpp: how fast a drag has to be to coast
+// at all, how far it travels, and how long the ease-out runs. Kept here (standard
+// library only) so the behaviour is covered by the headless tests.
+inline bool flingWorthIt(float velocity) {
+    return std::abs(velocity) >= 120.0f;
+}
+
+inline float flingTarget(float y, float velocity, float minY, float maxY) {
+    // 0.18 is the coast distance per unit of velocity: a 2400 pt/s flick travels about
+    // 430 points, a slow 300 pt/s drag about 54.
+    float const lo = std::min(minY, maxY);
+    float const hi = std::max(minY, maxY);
+    return std::clamp(y + velocity * 0.18f, lo, hi);
+}
+
+inline float flingDuration(float velocity) {
+    return std::clamp(0.18f + std::fabs(velocity) * 0.00025f, 0.18f, 0.55f);
 }
 
 } // namespace axis::ui::model

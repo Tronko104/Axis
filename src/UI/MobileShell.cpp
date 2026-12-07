@@ -22,6 +22,7 @@
 // ============================================================================
 
 #include "MobileShell.hpp"
+#include "ScrollFling.hpp"
 #include "MobileUI.hpp"
 #include "MobileShellModel.hpp"
 #include "AssetDensity.hpp"
@@ -2974,6 +2975,7 @@ void MobileShell::buildRail() {
     float contentH = static_cast<float>(defs.size()) * kRailPitch + 6.0f;
 
     auto* railScroll = ScrollLayer::create({kRailW, viewH});
+    armFling(railScroll);
     if (!railScroll) return;
     railScroll->setAnchorPoint({0.0f, 0.0f});
     railScroll->setPosition({0.0f, railLayout.regionBot});
@@ -3746,6 +3748,7 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
     float ch = m_content->getContentSize().height;
 
     auto* scroll = ScrollLayer::create({cw, ch});
+    armFling(scroll);
     if (!scroll) return;
     scroll->setAnchorPoint({0.0f, 0.0f});
     scroll->setStealingTouches(true);
@@ -4964,6 +4967,7 @@ void MobileShell::openSheet(int kind) {
         float bodyW = panelW - 16.0f;
         float bodyH = panelH - 102.0f;
         auto* scroll = ScrollLayer::create({bodyW, bodyH});
+        armFling(scroll);
         if (scroll) {
             scroll->setAnchorPoint({0.0f, 0.0f});
             scroll->setStealingTouches(true);
@@ -5012,6 +5016,7 @@ void MobileShell::openSheet(int kind) {
     float bodyW = sheetRects.content.w;
     float bodyH = sheetRects.content.h;
     auto* scroll = ScrollLayer::create({bodyW, bodyH});
+    armFling(scroll);
     if (!scroll) return;
     scroll->setAnchorPoint({0.0f, 0.0f});
     scroll->setStealingTouches(true);
