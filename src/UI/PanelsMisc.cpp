@@ -79,14 +79,13 @@ void Menu::drawUniversalWindow() {
 
 // 12. Cheat Safety
 void Menu::drawCheatSafetyWindow() {
-    static const char* rules[] = {"Axis", "Demon List", "Leaderboards", "None"};
-    int rIdx = std::clamp(Config::get().getInt("cheat_safety.ruleset", 0), 0, 3);
-    std::string ruleLabel = fmt::format("Ruleset: {}", rules[rIdx]);
-    Theme::submenuPopup(ruleLabel.c_str(), "cs_ruleset", [] {
-        int& r = Config::get().refInt("cheat_safety.ruleset", 0);
-        for (int i = 0; i < 4; ++i) {
-            if (ImGui::RadioButton(rules[i], r == i)) { r = i; Config::get().markDirty(); }
-        }
+    // Per-ruleset cheat filtering is not wired up yet, so the selector is a "coming
+    // soon" placeholder instead of four radios that change how Safe Mode reads the
+    // registry. Axis keeps flagging every registered cheat until it ships.
+    Theme::submenuPopup("Ruleset: Coming Soon", "cs_ruleset", [] {
+        ImGui::TextDisabled("Coming soon");
+        ImGui::TextWrapped("Choosing which hacks each ruleset counts as cheats is not available yet. "
+                           "Axis currently flags every registered cheat.");
     });
 
     if (Theme::actionButton("Disable Cheats", "CHEAT_SAFETY/DISABLE_CHEATS")) {

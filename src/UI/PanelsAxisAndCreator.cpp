@@ -115,16 +115,10 @@ void Menu::drawAxisWindow() {
         Theme::toggle("Dark Text", "home.theme.dark_text");
     });
 
-    // Row 6: Rulesets
-    Theme::submenuPopup("Rulesets", "home_rulesets", [] {
-        static const char* rules[] = {"Axis", "Demon List", "Leaderboards", "None"};
-        int& r = Config::get().refInt("cheat_safety.ruleset", 0);
-        for (int i = 0; i < 4; ++i) {
-            if (ImGui::RadioButton(rules[i], r == i)) {
-                r = i;
-                Config::get().markDirty();
-            }
-        }
+    // Row 6: Rulesets (coming soon — the popup keeps Safe Mode one tap away)
+    Theme::submenuPopup("Rulesets (Coming Soon)", "home_rulesets", [] {
+        ImGui::TextDisabled("Coming soon");
+        ImGui::TextWrapped("Letting each ruleset decide which hacks count as cheats is not wired up yet.");
         ImGui::Separator();
         Theme::toggle("Safe Mode", "cheat_safety.safe_mode", "CHEAT_SAFETY/HACK_SAFE_MODE");
     });
