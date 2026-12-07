@@ -5770,6 +5770,15 @@ class $modify(AxisOverlayTouchHook, cocos2d::CCTouchDispatcher) {
     }
 
     void touches(cocos2d::CCSet* pTouches, cocos2d::CCEvent* pEvent, unsigned int uIndex) {
+        // Inertial scrolling sees every touch first: the list coasts after the finger
+        // lifts even though the touch itself was consumed by the ScrollLayer.
+        if (pTouches) {
+            for (CCSetIterator it = pTouches->begin(); it != pTouches->end(); ++it) {
+                if (auto* t = static_cast<CCTouch*>(*it)) {
+                    noteTouch(static_cast<int>(uIndex), t);
+                }
+            }
+        }
         if (pTouches) {
             auto* list = AxisLabelsReorderList::getActive();
             auto* overlayBtn = AxisOverlayButton::active();

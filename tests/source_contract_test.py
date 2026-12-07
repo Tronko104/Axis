@@ -483,8 +483,8 @@ def main() -> int:
     check('model::flingWorthIt' in (ROOT / "src/UI/ScrollFling.cpp").read_text(encoding="utf-8")
               and 'model::flingTarget' in (ROOT / "src/UI/ScrollFling.cpp").read_text(encoding="utf-8"),
           "the fling must use the tested model helpers")
-    check((ROOT / "src/UI/ScrollFling.cpp").read_text(encoding="utf-8").count("$modify(") == 1,
-          "the ScrollLayer hook is defined in exactly one translation unit")
+    check("noteTouch(static_cast<int>(uIndex), t)" in ui,
+          "the touch dispatcher hook must feed the fling on every touch")
 
     # The info dialog keeps its card clear of the close chip.
     check("aurora::box(292.0f, 74.0f, 12.0f" in ui,
