@@ -420,6 +420,41 @@ def main() -> int:
     check("ScrollLayer::create({kRailW, viewH})" in shell,
           "the navigation rail must scroll like the prototype instead of compressing")
 
+    # --- undo, navigation memory, grouping, search history -------------
+    check("void toggleLogged(" in shell and "s_undoFn(" in shell,
+          "every row toggle must go through toggleLogged so the previous value is captured")
+    check(shell.count("toggleLogged(") >= 6,
+          "all row toggle surfaces (page, search, favourites, active sheet, Safe Mode) must use toggleLogged")
+    check("void MobileShell::showUndoToast" in shell and "void MobileShell::applyUndo" in shell
+              and "m_undoLeft -= dt" in shell,
+          "the undo chip must be drawn, expiring on a dt timer and re-applying the captured value")
+    check(shell.count("s_undoFn = nullptr;") == 2,
+          "both teardown paths must clear the undo hook, or a closed shell keeps receiving toggles")
+
+    check('setInt("home.last_section", clamped)' in shell
+              and 'setFloat("home.last_scroll", layer->getPositionY())' in shell
+              and 'getInt("home.last_section", 0)' in shell,
+          "the shell must remember the page and offset and reopen on them")
+    check("m_pendingSection == m_section" in shell,
+          "the remembered offset may only be applied to the page it belongs to")
+
+    check("sectionOf" in shell and "tracked(defs[sec].label" in shell,
+          "the Active Modules sheet must group its rows by rail section")
+
+    check("model::pushSearchHistory" in shell and "model::parseSearchHistory" in shell,
+          "search history must be parsed/formatted by the tested model helpers")
+    check("setEnterCallback" in shell and "rememberSearch(" in shell,
+          "a query must be remembered on Enter and after a toggle from the results")
+    check("input->focus()" in shell,
+          "the search field must take focus when its sheet opens")
+
+    check("openHackInfoPopup(infoKey, infoLabel)" in shell,
+          "rows with a settings popup must carry an inline info chip")
+    check(shell.count('toggleLogged("cheat_safety.safe_mode", next, "Safe Mode")') >= 1,
+          "the top-bar shield must toggle Safe Mode through toggleLogged")
+    check("m_safeBtnHost" in shell and "safeX" in shell,
+          "the top bar needs the quick Safe/Unsafe switch next to the search pill")
+
     # --- report ----------------------------------------------------------
     if failures:
         print(f"FAILED: {len(failures)} of {checks} contract checks")

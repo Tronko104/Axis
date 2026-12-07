@@ -15,9 +15,11 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <string>
 #include <utility>
+#include <vector>
 #include <vector>
 
 namespace axis::ui::model {
@@ -533,6 +535,48 @@ inline constexpr float kDesignW = 840.0f;
 inline constexpr float kDesignH = 430.0f;
 inline constexpr float kScaleMin = 0.30f;
 inline constexpr float kScaleMax = 4.0f;
+
+// Parse/format helpers for the shell's search history, kept here (standard library only)
+// so the list is testable without a renderer. History is newest-first, '|' separated.
+inline std::vector<std::string> parseSearchHistory(std::string const& raw) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= raw.size()) {
+        size_t sep = raw.find('|', start);
+        std::string item = raw.substr(start, sep == std::string::npos ? std::string::npos : sep - start);
+        if (!item.empty()) out.push_back(item);
+        if (sep == std::string::npos) break;
+        start = sep + 1;
+    }
+    return out;
+}
+
+// Adds a query to a history string, newest first, de-duplicated (case-insensitive),
+// capped at `limit` entries. Anything shorter than two characters is ignored.
+inline std::string pushSearchHistory(std::string const& raw, std::string const& query, size_t limit = 4) {
+    std::string q = query;
+    while (!q.empty() && q.front() == ' ') q.erase(q.begin());
+    while (!q.empty() && q.back() == ' ') q.pop_back();
+    if (q.size() < 2) return raw;
+
+    std::vector<std::string> items;
+    std::string lowerQ = q;
+    for (auto& c : lowerQ) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (auto const& item : parseSearchHistory(raw)) {
+        std::string lower = item;
+        for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lower == lowerQ) continue;
+        items.push_back(item);
+        if (items.size() + 1 >= limit) break;
+    }
+    items.insert(items.begin(), q);
+    std::string out;
+    for (size_t i = 0; i < items.size() && i < limit; ++i) {
+        if (i) out += '|';
+        out += items[i];
+    }
+    return out;
+}
 
 inline float designScaleFor(float winW, float winH) {
     float s = std::min(winW / kDesignW, winH / kDesignH);

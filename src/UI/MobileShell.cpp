@@ -642,6 +642,31 @@ void applyBool(std::string const& key, bool val) {
     }
 }
 
+// ---- Undo for row toggles -------------------------------------------------
+// The desktop shell has a change journal behind Ctrl+Z; the phone had nothing, so a
+// stray tap on Noclip mid-run was final. Every UI toggle goes through toggleLogged()
+// instead of applyBool(): it captures the previous value and hands it to the shell,
+// which shows a 4 s "Undo" chip under the toast. Bulk paths (profiles, reset) keep
+// calling applyBool directly, so they never spawn a chip per key.
+using UndoFn = std::function<void(std::string const& key, bool previous, std::string const& label)>;
+UndoFn s_undoFn;
+
+void toggleLogged(std::string const& key, bool val, std::string const& label) {
+    bool previous = Config::get().getBool(key, false);
+    applyBool(key, val);
+    if (previous != val && s_undoFn) s_undoFn(key, previous, label);
+}
+
+// Search history is a '|' separated, newest-first list in home.search.recent; the
+// parsing/formatting lives in the model so it is covered by the headless tests.
+void rememberSearch(std::string const& query) {
+    auto& cfg = Config::get();
+    std::string next = model::pushSearchHistory(cfg.getString("home.search.recent", ""), query);
+    if (next == cfg.getString("home.search.recent", "")) return;
+    cfg.setString("home.search.recent", next);
+    cfg.markDirty();
+}
+
 void applyFloat(std::string const& key, float val) {
     auto& cfg = Config::get();
     cfg.setFloat(key, val);
@@ -1154,7 +1179,9 @@ struct RowSpec {
 
 CCNode* moduleRow(float w, RowSpec const& spec) {
     float h = spec.desc.empty() ? kRowMinH : 48.0f;
-    float rightReserve = kSwW + (spec.hasDrawer ? 40.0f : 8.0f);
+    // The info chip only exists for rows that have a settings popup to explain.
+    bool const showInfo = static_cast<bool>(spec.openOptions);
+    float rightReserve = kSwW + (spec.hasDrawer ? 40.0f : 8.0f) + (showInfo ? 26.0f : 0.0f);
     float textW = std::max(60.0f, w - rightReserve - 6.0f);
 
     auto* row = cocos2d::CCNode::create();
@@ -1219,7 +1246,9 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
     auto makeToggleHandler = [spec, sw](CCObject*) {
         bool curRaw = Config::get().getBool(spec.key, false);
         bool nextRaw = !curRaw;
-        applyBool(spec.key, nextRaw);
+        // Every row toggle is undoable (see toggleLogged): a stray tap mid-run is one
+        // tap on the Undo chip away from being reverted.
+        toggleLogged(spec.key, nextRaw, spec.label);
         bool nextDisplay = spec.inverted ? !nextRaw : nextRaw;
         if (sw) sw->setOn(nextDisplay, true);
         if (spec.onAfterToggle) spec.onAfterToggle(nextDisplay);
@@ -1265,6 +1294,31 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
                 gItem->setPosition({gearX + 16.0f, h * 0.5f});
                 menu->addChild(gItem, 5);
             }
+        }
+    }
+
+    if (showInfo && !spec.key.empty()) {
+        // Info chip, left of the gear: the hack's description without opening (and
+        // scrolling) the whole settings sheet. Same wording as the sheet's header chip.
+        std::string infoKey = spec.key;
+        std::string infoLabel = spec.label;
+        auto* infoHit = cocos2d::CCNode::create();
+        infoHit->setContentSize({26.0f, 26.0f});
+        if (auto* chip = roundBox(24.0f, 24.0f, 12.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
+            chip->setPosition({1.0f, 1.0f});
+            infoHit->addChild(chip, 0);
+        }
+        if (auto* ic = icon("axis_ic_info.png", 12.5f, kTextDim)) {
+            ic->setPosition({13.0f, 13.0f});
+            infoHit->addChild(ic, 1);
+        }
+        if (auto* it = CCMenuItemExt::createSpriteExtra(infoHit, [infoKey, infoLabel](CCObject*) {
+                openHackInfoPopup(infoKey, infoLabel);
+            })) {
+            it->m_scaleMultiplier = 0.92f;
+            it->setAnchorPoint({0.0f, 0.0f});
+            it->setPosition({w - kSwW - 78.0f, (h - 26.0f) * 0.5f});
+            menu->addChild(it, 5);
         }
     }
 
@@ -2538,6 +2592,7 @@ protected:
     CCLabelBMFont* m_subtitle = nullptr;
     CCNode* m_themeBtnHost = nullptr;
     CCNode* m_profilesBtnHost = nullptr;
+    CCNode* m_safeBtnHost = nullptr;
     CCNode* m_favBtnHost = nullptr;
 
     // Content
@@ -2581,6 +2636,17 @@ protected:
 
     // Top-center Toast
     CCNode* m_toast = nullptr;
+
+    // Undo chip for the last row toggle (4.5 s), drawn under the toast.
+    CCNode* m_undoChip = nullptr;
+    std::string m_undoKey;
+    std::string m_undoLabel;
+    bool m_undoPrev = false;
+    float m_undoLeft = 0.0f;
+
+    // Page offset restored once when the shell reopens on the remembered page.
+    float m_pendingScroll = 0.0f;
+    int m_pendingSection = -1;
 
     // Open Drawers
     std::set<std::string> m_openDrawers;
@@ -2636,6 +2702,11 @@ protected:
     void applyBuiltInProfile(int idx);
     void showToast(std::string const& text, cocos2d::ccColor3B col);
     void toastFinished(cocos2d::CCNode* sender);
+
+    // Undo chip: shown by every row toggle, tap reverts the last bool.
+    void showUndoToast(std::string const& label, std::string const& key, bool previous);
+    void clearUndo();
+    void applyUndo();
 };
 
 namespace {
@@ -2838,8 +2909,16 @@ bool MobileShell::initShell() {
     s_toastFn = [this](std::string const& msg, cocos2d::ccColor3B col) {
         this->showToast(msg, col);
     };
+    s_undoFn = [this](std::string const& key, bool previous, std::string const& label) {
+        this->showUndoToast(label, key, previous);
+    };
 
-    selectSection(0, false);
+    // Reopen on the page (and offset) the user left, not on Home/top.
+    int savedSection = std::clamp(Config::get().getInt("home.last_section", 0), 0,
+                                  static_cast<int>(sections().size()) - 1);
+    m_pendingSection = savedSection;
+    m_pendingScroll = std::min(0.0f, Config::get().getFloat("home.last_scroll", 0.0f));
+    selectSection(savedSection, false);
 
     // Spring open animation (prototype: scale 0.86 -> 1.00 with spring ease)
     m_windowRoot->setScale(0.86f);
@@ -3175,6 +3254,38 @@ void MobileShell::buildTopbar() {
         }
     }
 
+    // Quick Safe / Unsafe switch (.topbar icon-btn): one tap toggles Safe Mode, so
+    // protection is reachable from every page without opening the Active Modules
+    // sheet. It sits in the gap between the title and the search pill.
+    float safeX = favX - 8.0f - 196.0f - 8.0f - 34.0f;
+    m_safeBtnHost = cocos2d::CCNode::create();
+    m_safeBtnHost->setAnchorPoint({0.0f, 0.0f});
+    m_safeBtnHost->setContentSize({34.0f, 34.0f});
+    m_safeBtnHost->setPosition({safeX, midY - 17.0f});
+    m_topbarRoot->addChild(m_safeBtnHost, 3);
+    {
+        auto* hit = cocos2d::CCNode::create();
+        hit->setContentSize({34.0f, 34.0f});
+        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+            bool next = !Config::get().getBool("cheat_safety.safe_mode", false);
+            toggleLogged("cheat_safety.safe_mode", next, "Safe Mode");
+            this->showToast(next ? "Safe Mode on" : "Safe Mode off",
+                            next ? kSuccess : kTextDim);
+            this->m_contentDirty = true;
+            this->refreshRail(false);
+            this->refreshTelemetry();
+            geode::WeakRef<MobileShell> self(this);
+            geode::Loader::get()->queueInMainThread([self]() {
+                if (auto s = self.lock()) s->rebuildContent(false, true);
+            });
+        })) {
+            item->m_scaleMultiplier = 0.94f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({safeX + 17.0f, midY});
+            menu->addChild(item);
+        }
+    }
+
     // Search Pill (.search-pill: 196 x 32, full pill r=16)
     constexpr float pillW = 196.0f;
     constexpr float pillH = 32.0f;
@@ -3191,6 +3302,9 @@ void MobileShell::buildTopbar() {
         }
         if (auto* item = CCMenuItemExt::createSpriteExtra(pill, [this](CCObject*) {
             this->openSheet(1);
+            // The field takes focus on open so the keyboard comes up without a second
+            // tap (the first tap used to be spent on the pill itself).
+            if (auto input = m_searchInput.lock()) input->focus();
         })) {
             item->m_scaleMultiplier = 0.94f;
             item->setAnchorPoint({0.5f, 0.5f});
@@ -3221,6 +3335,25 @@ void MobileShell::refreshTopbarStates() {
     };
     paintBtn(m_themeBtnHost, "axis_ic_sun.png", m_sheetKind == 2);
     paintBtn(m_profilesBtnHost, "axis_ic_user.png", m_sheetKind == 3);
+
+    // Safe Mode chip: green when protection is on, neutral otherwise. Painted here so
+    // it follows the live value instead of only the state at build time.
+    if (m_safeBtnHost) {
+        m_safeBtnHost->removeAllChildren();
+        bool const safeOn = Config::get().getBool("cheat_safety.safe_mode", false);
+        auto* bg = safeOn
+            ? roundBox(34.0f, 34.0f, 17.0f, blend(kBgCard, kSuccess, 0.18f), 255,
+                       blend(kBgCard, kSuccess, 0.55f), 255, 1.0f)
+            : roundBox(34.0f, 34.0f, 17.0f, kBgCard, 255, kBorder, 255, 1.0f);
+        if (bg) {
+            bg->setPosition({0.0f, 0.0f});
+            m_safeBtnHost->addChild(bg, 0);
+        }
+        if (auto* ic = icon("axis_ic_shield_check.png", 15.5f, safeOn ? kSuccess : kTextDim)) {
+            ic->setPosition({17.0f, 17.0f});
+            m_safeBtnHost->addChild(ic, 2);
+        }
+    }
 
     // The star turns gold as soon as a hack is pinned, so the entry point itself says
     // whether the sheet has anything in it without opening it.
@@ -3287,6 +3420,8 @@ void MobileShell::buildTelemetry() {
     addTeleItem(&m_teleCpsLbl, "CPS 0", FMono, kTextDim);
     addTeleItem(&m_teleBestLbl, "Best 0.0%", FMono, kTextDim);
     layoutTelemetry();
+
+
 
     if (auto* rightLbl = lbl("Axis Mobile v1.3  -  Android", FMono, 10.0f, kTextMuted)) {
         rightLbl->setAnchorPoint({1.0f, 0.5f});
@@ -3440,6 +3575,10 @@ void MobileShell::refreshChrome() {
 }
 
 void MobileShell::update(float dt) {
+    if (m_undoLeft > 0.0f) {
+        m_undoLeft -= dt;
+        if (m_undoLeft <= 0.0f) this->clearUndo();
+    }
     if (m_scroll && m_scroll->m_contentLayer) {
         m_pageScroll = m_scroll->m_contentLayer->getPositionY();
     }
@@ -3506,6 +3645,9 @@ void MobileShell::selectSection(int idx, bool animate) {
     int clamped = std::clamp(idx, 0, count - 1);
     m_tabDir = (clamped >= m_section) ? 1 : -1;
     m_section = clamped;
+    // Remembered so the next open lands on this page instead of Home.
+    Config::get().setInt("home.last_section", clamped);
+    Config::get().markDirty();
 
     if (m_title) {
         m_title->setString(defs[m_section].title);
@@ -3623,6 +3765,11 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
         // Never let an overscroll frame (position > 0) count as "at the top": that is
         // what made toggling a hack at the bottom of a section jump the page back.
         offset = std::min(0.0f, m_pageScroll);
+    } else if (m_pendingSection == m_section && m_pendingScroll < 0.0f) {
+        // Reopening the shell: land on the offset the user left, once.
+        offset = m_pendingScroll;
+        m_pendingScroll = 0.0f;
+        m_pendingSection = -1;
     }
 
     disableSubtree(m_content);
@@ -3672,13 +3819,18 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
     col->setPosition({cw * 0.5f, pageH - kPadTop});
     layer->addChild(col);
 
-    if (keepScroll) {
+    if (keepScroll || offset < 0.0f) {
         float clamped = std::clamp(offset, std::min(0.0f, ch - pageH), 0.0f);
         layer->setPositionY(clamped);
         m_pageScroll = clamped;
     } else {
         scroll->scrollToTop();
         m_pageScroll = 0.0f;
+    }
+    // Remember where this page was left, so reopening the shell resumes here.
+    if (m_section >= 0) {
+        Config::get().setFloat("home.last_scroll", layer->getPositionY());
+        Config::get().markDirty();
     }
 
     if (animate) {
@@ -4598,6 +4750,93 @@ void MobileShell::toastFinished(cocos2d::CCNode* sender) {
     sender->removeFromParent();
 }
 
+// The undo chip sits right under the toast for 4.5 s. It is a menu item whose sprite
+// is the drawn pill, so the tap target is exactly what the user sees.
+void MobileShell::showUndoToast(std::string const& label, std::string const& key, bool previous) {
+    if (!m_stageRoot) return;
+    m_undoKey = key;
+    m_undoLabel = label;
+    m_undoPrev = previous;
+    m_undoLeft = 4.5f;
+    if (m_undoChip) {
+        m_undoChip->removeFromParent();
+        m_undoChip = nullptr;
+    }
+
+    auto acc = accentCol();
+    constexpr float kW = 186.0f;
+    constexpr float kH = 30.0f;
+    auto* chip = roundBox(kW, kH, kH * 0.5f, kBgElevated, 252,
+                          blend(kBgElevated, acc, 0.55f), 255, 1.0f);
+    if (!chip) return;
+    chip->setAnchorPoint({0.0f, 0.0f});
+    chip->setContentSize({kW, kH});
+    if (auto* ic = icon("axis_ic_restart.png", 12.0f, acc)) {
+        ic->setPosition({16.0f, kH * 0.5f});
+        chip->addChild(ic, 2);
+    }
+    if (auto* l = lbl(fmt::format("Undo  {}", label), FSemi, 10.8f, kText, kW - 40.0f)) {
+        l->setAnchorPoint({0.0f, 0.5f});
+        l->setPosition({28.0f, kH * 0.5f});
+        chip->addChild(l, 2);
+    }
+
+    geode::WeakRef<MobileShell> self(this);
+    auto* menu = CCMenu::create();
+    if (!menu) return;
+    menu->setAnchorPoint({0.0f, 0.0f});
+    menu->setContentSize({kW, kH});
+    menu->setPosition({0.0f, 0.0f});
+    if (auto* item = CCMenuItemExt::createSpriteExtra(chip, [self](CCObject*) {
+            if (auto s = self.lock()) s->applyUndo();
+        })) {
+        item->m_scaleMultiplier = 0.96f;
+        item->setAnchorPoint({0.0f, 0.0f});
+        item->setPosition({0.0f, 0.0f});
+        menu->addChild(item);
+    }
+
+    auto* host = cocos2d::CCNode::create();
+    if (!host) return;
+    host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({kW, kH});
+    host->addChild(menu);
+    host->setPosition({kDesignW * 0.5f - kW * 0.5f, kDesignH - 64.0f});
+    host->setScale(0.92f);
+    m_stageRoot->addChild(host, 91);
+    m_undoChip = host;
+    host->runAction(cocos2d::CCEaseBackOut::create(
+        cocos2d::CCScaleTo::create(0.18f * animMult(), 1.0f)));
+}
+
+void MobileShell::clearUndo() {
+    m_undoKey.clear();
+    m_undoLeft = 0.0f;
+    if (m_undoChip) {
+        m_undoChip->removeFromParent();
+        m_undoChip = nullptr;
+    }
+}
+
+void MobileShell::applyUndo() {
+    if (m_undoKey.empty()) return;
+    std::string const key = m_undoKey;
+    std::string const label = m_undoLabel;
+    bool const value = m_undoPrev;
+    clearUndo();
+    applyBool(key, value);
+    m_contentDirty = true;
+    showToast(fmt::format("{} restored", label), kSuccess);
+    refreshRail(false);
+    refreshTelemetry();
+    // Same rule as every other in-place toggle: never rebuild from inside the menu
+    // callback that is still dispatching.
+    geode::WeakRef<MobileShell> self(this);
+    geode::Loader::get()->queueInMainThread([self]() {
+        if (auto s = self.lock()) s->rebuildContent(false, true);
+    });
+}
+
 // ============================================================================
 // Directional Slide-Over Sheets (1=Search Top, 2=Theme Right, 3=Profiles Right,
 // 4=Active Modules Left)
@@ -4805,6 +5044,11 @@ void MobileShell::openSheet(int kind) {
                 m_query = text;
                 this->refreshSearchResults();
             });
+            // Enter commits the query to the recent list even when nothing was toggled.
+            input->setEnterCallback([this](std::string const& text) {
+                rememberSearch(text);
+                this->refreshSearchResults();
+            });
         }
         if (auto* cm = CCMenu::create()) {
             cm->setAnchorPoint({0.0f, 0.0f});
@@ -4977,6 +5221,57 @@ void MobileShell::fillSearch(CCNode* body, float w) {
     auto acc = accentCol();
     auto const& secs = sections();
 
+    // Recent searches: only while the field is empty and no tab filter is on, so they
+    // never push real results down. A query is remembered once it actually flips a hack.
+    std::string const recentRaw = Config::get().getString("home.search.recent", "");
+    if (m_query.empty() && m_searchFilter == 0 && !recentRaw.empty()) {
+        auto recent = model::parseSearchHistory(recentRaw);
+        if (!recent.empty()) {
+            auto* headHost = cocos2d::CCNode::create();
+            if (headHost) {
+                headHost->setAnchorPoint({0.0f, 0.0f});
+                headHost->setContentSize({w, 16.0f});
+                if (auto* head = tracked("RECENT", 9.5f, kTextDim, 0.9f)) {
+                    head->setPosition({10.0f, 8.0f});
+                    headHost->addChild(head, 1);
+                }
+                col->add(headHost, 16.0f, 2.0f);
+            }
+            for (auto const& q : recent) {
+                float const pillW = std::min(w - 20.0f, 48.0f + 6.6f * static_cast<float>(q.size()));
+                auto* pill = roundBox(pillW, 22.0f, 11.0f, kBgCard, 255, kBorder, 255, 1.0f);
+                if (!pill) continue;
+                if (auto* l = lbl(q, FMed, 10.5f, kText, pillW - 16.0f)) {
+                    l->setAnchorPoint({0.0f, 0.5f});
+                    l->setPosition({8.0f, 11.0f});
+                    pill->addChild(l, 2);
+                }
+                auto* menu = CCMenu::create();
+                if (!menu) continue;
+                menu->setAnchorPoint({0.0f, 0.0f});
+                menu->setContentSize({w, 26.0f});
+                menu->setPosition({0.0f, 0.0f});
+                std::string query = q;
+                if (auto* item = CCMenuItemExt::createSpriteExtra(pill, [this, query](CCObject*) {
+                        this->m_query = query;
+                        if (auto input = this->m_searchInput.lock()) input->setString(query);
+                        this->refreshSearchResults();
+                    })) {
+                    item->m_scaleMultiplier = 0.96f;
+                    item->setAnchorPoint({0.0f, 0.0f});
+                    item->setPosition({10.0f, 2.0f});
+                    menu->addChild(item);
+                }
+                auto* host = cocos2d::CCNode::create();
+                if (!host) continue;
+                host->setAnchorPoint({0.0f, 0.0f});
+                host->setContentSize({w, 26.0f});
+                host->addChild(menu);
+                col->add(host, 26.0f, 0.0f);
+            }
+        }
+    }
+
     int shown = 0;
     for (auto const& entry : catalog()) {
         if (shown >= 22) break;
@@ -5069,10 +5364,13 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             // Tap switch -> toggle in-place
             auto* swHit = cocos2d::CCNode::create();
             swHit->setContentSize({kSwW + 16.0f, rH});
-            if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, sw](CCObject*) {
+            std::string entryLabel = entry.label;
+            if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, sw, entryLabel](CCObject*) {
                 bool nv = !Config::get().getBool(key, false);
-                applyBool(key, nv);
+                toggleLogged(key, nv, entryLabel);
                 if (sw) sw->setOn(nv, true);
+                // A query that produced a real toggle is worth remembering.
+                if (!this->m_query.empty()) rememberSearch(this->m_query);
                 this->m_contentDirty = true;
                 afterChange();
             })) {
@@ -5374,7 +5672,8 @@ void MobileShell::fillActive(CCNode* body, float w) {
     // Pinned Safe Mode row (.active-row)
     bool safeOn = Config::get().getBool("cheat_safety.safe_mode", false);
     addRow("Safe Mode", safeOn ? kSuccess : kTextDim, safeOn, rowH, [this]() {
-        applyBool("cheat_safety.safe_mode", !Config::get().getBool("cheat_safety.safe_mode", false));
+        toggleLogged("cheat_safety.safe_mode",
+                     !Config::get().getBool("cheat_safety.safe_mode", false), "Safe Mode");
         this->m_contentDirty = true;
         afterChange();
     });
@@ -5398,18 +5697,51 @@ void MobileShell::fillActive(CCNode* body, float w) {
             col->add(clean, 46.0f);
         }
     } else {
-        for (auto const& mod : activeList) {
-            // Same red CHEAT pill as the page, and a plain-coloured name: the tag
-            // carries the warning so it survives every state.
-            bool flagged = Config::get().isRegisteredCheatKey(mod.key);
-            std::string k = mod.key;
-            std::string nm = mod.label;
-            addRow(mod.label, kText, true, rowH, [this, k, nm]() {
-                applyBool(k, false);
-                this->m_contentDirty = true;
-                this->showToast(fmt::format("{} disabled", nm), accentCol());
-                afterChange();
-            }, flagged);
+        // Group the active hacks under their rail section, in rail order: a flat list
+        // made "what is on right now" unreadable once more than a handful were active,
+        // and it is the same order the user built them in.
+        std::vector<int> sectionOf(activeList.size(), static_cast<int>(sections().size()) - 1);
+        for (size_t i = 0; i < activeList.size(); ++i) {
+            for (auto const& entry : catalog()) {
+                if (activeList[i].key == entry.key) {
+                    sectionOf[i] = entry.section;
+                    break;
+                }
+            }
+        }
+        auto const& defs = sections();
+        for (int sec = 0; sec < static_cast<int>(defs.size()); ++sec) {
+            bool any = false;
+            for (int s : sectionOf) {
+                if (s == sec) { any = true; break; }
+            }
+            if (!any) continue;
+
+            if (auto* head = tracked(defs[sec].label, 9.5f, kTextDim, 0.9f)) {
+                auto* host = cocos2d::CCNode::create();
+                if (!host) continue;
+                host->setAnchorPoint({0.0f, 0.0f});
+                host->setContentSize({w, 18.0f});
+                head->setPosition({model::layout::kSheetRowLabelInset, 9.0f});
+                host->addChild(head, 1);
+                col->add(host, 18.0f, 2.0f);
+            }
+
+            for (size_t i = 0; i < activeList.size(); ++i) {
+                if (sectionOf[i] != sec) continue;
+                auto const& mod = activeList[i];
+                // Same red CHEAT pill as the page, and a plain-coloured name: the tag
+                // carries the warning so it survives every state.
+                bool flagged = Config::get().isRegisteredCheatKey(mod.key);
+                std::string k = mod.key;
+                std::string nm = mod.label;
+                addRow(mod.label, kText, true, rowH, [this, k, nm]() {
+                    toggleLogged(k, false, nm);
+                    this->m_contentDirty = true;
+                    this->showToast(fmt::format("{} disabled", nm), accentCol());
+                    afterChange();
+                }, flagged);
+            }
         }
 
         if (botMode != 0) {
@@ -5538,9 +5870,9 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                 if (rowHit) rowHit->setContentSize({w - kSwW - 44.0f, rowH});
                 geode::WeakRef<ToggleSwitch> weakSw(sw);
                 if (rowHit) {
-                    if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, weakSw](CCObject*) {
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, weakSw, shownLabel](CCObject*) {
                             bool nv = !Config::get().getBool(key, false);
-                            applyBool(key, nv);
+                            toggleLogged(key, nv, shownLabel);
                             if (auto s = weakSw.lock()) s->setOn(nv, true);
                             this->m_contentDirty = true;
                             afterChange();
@@ -5573,9 +5905,9 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                 if (swHit) swHit->setContentSize({kSwW + 10.0f, kSwH + 10.0f});
                 geode::WeakRef<ToggleSwitch> weakSw(sw);
                 if (swHit) {
-                    if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, weakSw](CCObject*) {
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, weakSw, shownLabel](CCObject*) {
                             bool nv = !Config::get().getBool(key, false);
-                            applyBool(key, nv);
+                            toggleLogged(key, nv, shownLabel);
                             if (auto s = weakSw.lock()) s->setOn(nv, true);
                             this->m_contentDirty = true;
                             afterChange();
@@ -5651,6 +5983,7 @@ void MobileShell::closeNow() {
     s_afterChange = nullptr;
     s_afterTheme = nullptr;
     s_toastFn = nullptr;
+    s_undoFn = nullptr;
     closeSheet();
     Config::get().flushSave(true);
     MobileUI::get().setFloatingButtonHidden(false);
@@ -5671,6 +6004,7 @@ void MobileShell::onClose(CCObject* sender) {
     s_afterChange = nullptr;
     s_afterTheme = nullptr;
     s_toastFn = nullptr;
+    s_undoFn = nullptr;
     closeSheet();
     disableSubtree(this);
     Config::get().flushSave(true);

@@ -38,6 +38,13 @@ void Config::applyDefaults() {
 
     // Home / Axis defaults
     m_strings["home.search"] = "";
+    // Remembered navigation state: the shell reopens on the last page and the last
+    // scroll offset instead of snapping back to Home/top. Both are consumed by
+    // MobileShell (selectSection / rebuildContent / initShell).
+    m_ints["home.last_section"] = 0;
+    m_floats["home.last_scroll"] = 0.0f;
+    // Last few search queries, '|' separated (newest first), shown above the results.
+    m_strings["home.search.recent"] = "";
     m_bools["home.auto_select"] = false;
     m_bools["home.auto_update"] = false;
     m_strings["home.language"] = "en-GB";

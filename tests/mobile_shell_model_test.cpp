@@ -552,6 +552,33 @@ void testPopupLayout() {
     CHECK(std::abs(cancel.h - popup::kFooterH) < 0.01f);
 }
 
+static void testSearchHistory() {
+    using namespace axis::ui::model;
+    CHECK(parseSearchHistory("").empty());
+    CHECK(parseSearchHistory("noclip").size() == 1);
+    auto two = parseSearchHistory("noclip|hitbox");
+    CHECK(two.size() == 2 && two[0] == "noclip" && two[1] == "hitbox");
+    // Empty fields (a trailing separator) never become a row.
+    CHECK(parseSearchHistory("noclip||").size() == 1);
+
+    // Newest first, trimmed, and one character is not worth remembering.
+    std::string h = pushSearchHistory("", "  noclip  ");
+    CHECK(h == "noclip");
+    CHECK(pushSearchHistory(h, "n") == h);
+    h = pushSearchHistory(h, "hitbox");
+    CHECK(h == "hitbox|noclip");
+    // Repeating an entry moves it to the front instead of duplicating it, case aside.
+    h = pushSearchHistory(h, "Noclip");
+    CHECK(h == "Noclip|hitbox");
+    // Capped at four entries.
+    h = pushSearchHistory(h, "speed");
+    h = pushSearchHistory(h, "bot");
+    h = pushSearchHistory(h, "labels");
+    auto items = parseSearchHistory(h);
+    CHECK(items.size() == 4);
+    CHECK(items[0] == "labels" && items[1] == "bot");
+}
+
 static void dumpReference() {
     for (auto const& [key, value] : layoutReference()) {
         std::printf("%s=%.2f\n", key.c_str(), value);
@@ -580,6 +607,7 @@ int main(int argc, char** argv) {
     testFabScreen();
     testFloatingBall();
     testPopupLayout();
+    testSearchHistory();
 
     if (g_failures == 0) {
         std::printf("OK: %d checks passed\n", g_checks);
