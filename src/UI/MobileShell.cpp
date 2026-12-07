@@ -3558,7 +3558,6 @@ void MobileShell::addNoclipDrawer(Card* card, std::string const& drawerId) {
         sp.desc = d;
         inner->add(moduleRow(dw, sp), 44.0f);
     };
-    addSub("Noclip Accuracy HUD", "status.noclip_accuracy", "Show survival % in HUD");
     addSub("Complete on 0 Deaths", "level.noclip.complete_on_0_deaths", "Legit completion with 0 hits");
     addSub("Red Tint on Death", "level.noclip.tint", "Red flash on hazard contact");
     inner->add(intSliderRow(dw, "Max Deaths Limit", "level.noclip_limits.deaths_limit",
@@ -3587,8 +3586,6 @@ void MobileShell::addHitboxDrawer(Card* card, std::string const& drawerId) {
         sp.desc = d;
         inner->add(moduleRow(dw, sp), 44.0f);
     };
-    addSub("Show on Death", "level.show_hitboxes_on_death", "Show hitboxes upon death");
-    addSub("Hitbox Trail", "level.show_hitboxes_trail", "Persistent collision trail");
     addSub("Fill Hitboxes", "level.show_hitboxes.fill", "Translucent hitbox fill");
     inner->add(floatSliderRow(dw, "Opacity", "level.show_hitboxes.opacity",
         10.0f, 100.0f, 5.0f, 0, "%", 100.0f), 52.0f);
@@ -3820,11 +3817,7 @@ void MobileShell::buildGameplay(Column* col, float w) {
             float dw = c2->bodyW() - 26.0f;
             auto* inner = Column::create(dw, 4.0f);
             RowSpec sp1{"Show Touch Arrows", "On-screen < > StartPos arrows", "level.startpos_switcher.classic_ui"};
-            RowSpec sp2{"Smart StartPos", "Restores gamemode & speed", "level.smart_startpos"};
-            RowSpec sp3{"Reset Camera", "Reset zoom and offset", "cosmetic.startpos_reset_camera"};
             inner->add(moduleRow(dw, sp1), 44.0f);
-            inner->add(moduleRow(dw, sp2), 44.0f);
-            inner->add(moduleRow(dw, sp3), 44.0f);
             inner->add(floatSliderRow(dw, "Widget Scale", "level.startpos_switcher.ui_scale",
                 0.5f, 1.5f, 0.05f, 2, "x", 1.0f), 52.0f);
             inner->add(protoButton("StartPos Options", dw, 32.0f, BtnStyle::Primary, "axis_ic_settings.png",

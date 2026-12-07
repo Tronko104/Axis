@@ -459,7 +459,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             desired[3].active = true;
             desired[3].anchor = std::clamp(cfg.getInt("status.noclip_accuracy.pos", 0), 0, 8);
             desired[3].text = fmt::format("{}{:.2f}{}", prefix ? "Accuracy: " : "", rt.noclipAccuracy, units ? "%" : "");
-            if (rt.noclipCollidingNow) desired[3].color = {255, 100, 100};
+            if (rt.noclipCollidingNow) desired[3].color = {255, 48, 48};
         }
 
         // 4: Noclip Deaths
@@ -473,7 +473,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             } else {
                 desired[4].text = fmt::format("{}", rt.noclipDeaths);
             }
-            if (rt.noclipCollidingNow) desired[4].color = {255, 100, 100};
+            if (rt.noclipCollidingNow) desired[4].color = {255, 48, 48};
         }
 
         // 5: Percentage

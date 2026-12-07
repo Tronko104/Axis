@@ -22,6 +22,8 @@ SHELL = ROOT / "src/UI/MobileShell.cpp"
 MOBILE_UI = ROOT / "src/UI/MobileUI.cpp"
 MODEL = ROOT / "src/UI/MobileShellModel.hpp"
 CONFIG = ROOT / "src/Core/Config.cpp"
+STATUS_HUD = ROOT / "src/Hacks/EPL/StatusHUD.cpp"
+LEVEL_HACKS = ROOT / "src/Hacks/LevelAndReplay.cpp"
 
 failures: list[str] = []
 checks = 0
@@ -63,6 +65,8 @@ def main() -> int:
     mobile_ui = read(MOBILE_UI)
     model = read(MODEL)
     config = read(CONFIG)
+    status_hud = read(STATUS_HUD)
+    level_hacks = read(LEVEL_HACKS)
 
     # --- model stays testable -------------------------------------------
     for banned in ("cocos2d", "Geode/"):
@@ -340,6 +344,34 @@ def main() -> int:
                    '"status.noclip_accuracy"'):
         check(master not in options_body,
               f"hack settings must not toggle another hack ({master})")
+
+    # The inline drawers must not be a back door either: a hack is switched on only
+    # by its own row in the menu, never by a shortcut inside another hack's drawer.
+    noclip_drawer = body_of(shell, "void MobileShell::addNoclipDrawer(") or ""
+    hitbox_drawer = body_of(shell, "void MobileShell::addHitboxDrawer(") or ""
+    sp_at = shell.find('isDrawerOpen("level.startpos_switcher")')
+    startpos_drawer = shell[sp_at:sp_at + 1200] if sp_at >= 0 else ""
+    check(bool(startpos_drawer), "the StartPos drawer block must exist")
+    check('"status.noclip_accuracy"' not in noclip_drawer,
+          "the Noclip drawer must not toggle the Noclip Accuracy hack")
+    for master in ('"level.show_hitboxes_on_death"', '"level.show_hitboxes_trail"'):
+        check(master not in hitbox_drawer,
+              f"the Hitboxes drawer must not toggle another hack ({master})")
+    for master in ('"level.smart_startpos"', '"cosmetic.startpos_reset_camera"'):
+        check(master not in startpos_drawer,
+              f"the StartPos drawer must not toggle another hack ({master})")
+
+    # Noclip tint feedback: bright red HUD flash, and one short death flash (Eclipse
+    # style) that is latched per death instead of staying lit through the pause.
+    check(status_hud.count("{255, 48, 48}") == 2 and "{255, 100, 100}" not in status_hud,
+          "the Noclip accuracy/deaths HUD labels must flash a bright red (#FF3030)")
+    tint_fade = body_of(level_hacks, "static void updateNoclipTintFade(")
+    check(tint_fade is not None and "bool& deadLatch" in level_hacks
+              and "hold = 0.14f" in tint_fade and "dt * 8.0f" in tint_fade
+              and "0.35f" not in tint_fade,
+          "the death tint must be one short flash (0.14 s + fast fade), not held through the death pause")
+    check(level_hacks.count("m_noclipTintDead") >= 4,
+          "both the PlayLayer and the editor tint paths must latch the death flash")
 
     check("m_favBtnHost" in shell and "fillFavourites" in shell and '"Favourites"' in shell,
           "the shell needs a top-bar entry point and a sheet for pinned favourite hacks")

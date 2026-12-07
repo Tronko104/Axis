@@ -113,27 +113,32 @@ static cocos2d::ccColor3B toCCColor3B(std::array<float, 4> const& col) {
 
 // A single-frame hazard touch is invisible at high TPS. Keep the noclip tint
 // fully lit for a short minimum window (like the CPS green click flash), then
-// fade it out so even the tiniest hit is clearly readable.
-static void updateNoclipTintFade(float& alpha, float& hold, bool colliding, bool dead, float dt) {
+// fade it out so even the tiniest hit is clearly readable. Death gets one short
+// flash as well, Eclipse style: it is latched per death so the tint cannot stay
+// lit for the whole death pause, and it clears in ~0.27 s.
+static void updateNoclipTintFade(float& alpha, float& hold, bool& deadLatch,
+                                 bool colliding, bool dead, float dt) {
     if (colliding) {
         alpha = 1.0f;
         hold = 0.12f;
+        if (dead) deadLatch = true;
         return;
     }
-    // Death gets its own, longer hold: a hit that kills the player is often a single
-    // frame, so without this the red tint was gone before it could be seen. The tint
-    // stays lit through the death pause, then fades over ~0.35 s after the respawn.
     if (dead) {
-        alpha = 1.0f;
-        hold = std::max(hold, 0.35f);
-        return;
+        if (!deadLatch) {
+            deadLatch = true;
+            alpha = 1.0f;
+            hold = 0.14f;
+        }
+    } else {
+        deadLatch = false;
     }
     if (hold > 0.0f) {
         hold = std::max(0.0f, hold - dt);
         alpha = std::max(alpha, 0.85f);
         return;
     }
-    alpha = std::max(0.0f, alpha - dt * 5.0f);
+    alpha = std::max(0.0f, alpha - dt * 8.0f);
 }
 
 LevelRuntimeState& getRuntimeState() {
@@ -3312,6 +3317,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         AxisStartPosSwitcherNode* m_startPosSwitcher = nullptr;
         float m_noclipTintAlpha = 0.0f;
         float m_noclipTintHold = 0.0f;
+        bool m_noclipTintDead = false;
         std::unordered_set<GameObject*> m_unhiddenLayoutObjects;
         std::unordered_set<GameObject*> m_invisibleLayoutObjects;
     };
@@ -4040,7 +4046,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 m_fields->m_noclipTintLayer = tint;
             }
             updateNoclipTintFade(
-                m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
+                m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold, m_fields->m_noclipTintDead,
                 s_runtime.noclipCollidingNow, s_runtime.isDead, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
@@ -4276,6 +4282,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
         float m_noclipTintAlpha = 0.0f;
         float m_noclipTintHold = 0.0f;
+        bool m_noclipTintDead = false;
         bool m_playtestWasDead = false;
     };
 
@@ -4385,7 +4392,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
                 m_fields->m_noclipTintLayer = tint;
             }
             updateNoclipTintFade(
-                m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
+                m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold, m_fields->m_noclipTintDead,
                 s_runtime.noclipCollidingNow, s_runtime.isDead, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
