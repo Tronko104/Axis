@@ -767,7 +767,12 @@ protected:
         auto* cancelBtn = CCMenuItemExt::createSpriteExtra(cancelSpr, [self](auto) {
             if (auto p = self.lock()) safeClosePopupDeferred(p.data());
         });
-        btnMenu->addChildAtPosition(cancelBtn, Anchor::Left, {52.0f, 0.0f});
+        // Explicit placement: a CCMenu ignores its anchor and addChildAtPosition
+        // measures from a rect the menu does not really have, which is what put
+        // "Cancel" half a panel to the left of the dialog.
+        cancelBtn->setAnchorPoint({0.0f, 0.0f});
+        cancelBtn->setPosition({12.0f, 2.0f});
+        btnMenu->addChild(cancelBtn);
 
         auto* okSpr = aurora::box(96.0f, 27.0f, 13.5f,
                                   aurora::blend(aurora::card(), aurora::danger(), 0.26f), 255,
@@ -797,7 +802,9 @@ protected:
                 }
             });
         });
-        btnMenu->addChildAtPosition(okBtn, Anchor::Right, {-52.0f, 0.0f});
+        okBtn->setAnchorPoint({0.0f, 0.0f});
+        okBtn->setPosition({230.0f - 12.0f - 96.0f, 2.0f});
+        btnMenu->addChild(okBtn);
 
         return true;
     }
@@ -1283,10 +1290,16 @@ protected:
         // accent ring. The GD thumb sprite and the square02b NineSlice track made the
         // popup sliders look like a different mod from the shell's own sliders.
         auto acc = getAccentColor();
-        m_track = aurora::box(m_width - 12.0f, 6.0f, 3.0f, aurora::borderSubtle(), 255);
+        // Drawn through the same pill path as the fill: the rounded-box helper put a
+        // slightly squarer cap on the left end than the accent bar it sits under, which
+        // read as "the start of the slider is cut".
+        m_track = cocos2d::CCDrawNode::create();
         if (m_track) {
+            m_track->setAnchorPoint({0.0f, 0.0f});
+            m_track->setContentSize({m_width - 12.0f, 6.0f});
             m_track->setPosition({6.0f, 8.0f});
             this->addChild(m_track, 1);
+            redrawPill(m_track, m_width - 12.0f, 6.0f, aurora::borderSubtle());
         }
         m_fill = cocos2d::CCDrawNode::create();
         if (m_fill) {
@@ -1503,10 +1516,12 @@ public:
 
         // Right side, from the edge inwards: switch, settings gear, favourite, info.
         // The name is not a toggle target: only the switch flips the hack.
+        // Right side, from the edge inwards: switch, settings gear, favourite. The
+        // per-row info glyph is gone: the sheet explains itself at the top now, and a
+        // second copy behind a 12 unit target only made the row look busy.
         auto sw = model::popup::rowSwitch(m_width, kToggleRowH);
         float gearX = sw.x - (optionsFn ? 34.0f : 0.0f);
         float starX = gearX - 30.0f;
-        float infoX = starX - 28.0f;
 
         auto* toggler = aurora::Switch::create();
         if (toggler) {
@@ -1523,7 +1538,7 @@ public:
         // "Noclip CHEAT", not a badge that eats the left margin of every row.
         bool isCheat = Config::get().isRegisteredCheatKey(key);
         float labelX = 14.0f;
-        float labelW = std::max(40.0f, infoX - labelX - 8.0f - (isCheat ? 50.0f : 0.0f));
+        float labelW = std::max(40.0f, starX - 6.0f - labelX - (isCheat ? 56.0f : 0.0f));
         float labelRendered = 0.0f;
         if (auto* nameLbl = aurora::label(label, 2, 12.8f, aurora::text(), labelW)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
@@ -1534,7 +1549,7 @@ public:
             if (auto* tag = aurora::cheatBadge()) {
                 float tagW = tag->getContentSize().width * tag->getScaleX();
                 tag->setAnchorPoint({0.0f, 0.5f});
-                tag->setPosition({std::min(labelX + labelRendered + 6.0f, infoX - 8.0f - tagW),
+                tag->setPosition({std::min(labelX + labelRendered + 6.0f, starX - 4.0f - tagW),
                                   kToggleRowH * 0.5f});
                 menu->addChild(tag, 3);
             }
@@ -1556,13 +1571,6 @@ public:
         swBtn->setAnchorPoint({0.0f, 0.0f});
         swBtn->setPosition({sw.x - 3.0f, (kToggleRowH - (kSwitchH + 10.0f)) * 0.5f});
         menu->addChild(swBtn, 6);
-
-        addGlyphButton(menu, "axis_ic_info.png", 12.0f, aurora::textDim(), infoX - 4.0f,
-            [label, key](CCObject*) {
-                if (auto* pop = AxisInfoPopup::create(label, getHackDescription(key, label))) {
-                    pop->show();
-                }
-            });
 
         addFavouriteButton(menu, key, label, starX - 4.0f);
 
@@ -2598,7 +2606,6 @@ protected:
     CCLabelBMFont* m_titleLbl = nullptr;
     cocos2d::CCNode* m_backHost = nullptr;
     cocos2d::CCNode* m_starHost = nullptr;
-    cocos2d::CCNode* m_infoHost = nullptr;
     cocos2d::CCNode* m_resetHost = nullptr;
     cocos2d::CCNode* m_toast = nullptr;
     std::vector<MobileContentBuilder::Snapshot> m_snapshots;
@@ -2790,15 +2797,6 @@ protected:
                     confirm->show();
                 }
             });
-        buildHeaderChip(&m_infoHost, "axis_ic_info.png", {0.0f, chipY},
-            [self](CCObject*) {
-                auto p = self.lock();
-                if (!p) return;
-                if (auto* pop = AxisInfoPopup::create(p->m_hackLabel,
-                        hackDescription(p->m_hackKey, p->m_hackLabel))) {
-                    pop->show();
-                }
-            });
         updateHeader();
     }
 
@@ -2895,16 +2893,6 @@ protected:
             m_titleLbl->setPosition({titleX, kSheetH - kHeadH * 0.5f - 2.0f});
         }
         if (m_backHost) m_backHost->setVisible(m_stack.size() > 1);
-        if (m_infoHost) {
-            auto star = model::popup::headerChip();
-            constexpr float kChip = 26.0f;
-            float titleW = m_titleLbl
-                ? m_titleLbl->getContentSize().width * m_titleLbl->getScaleX() : 0.0f;
-            // Right of the hack name, but never under the reset chip.
-            float maxX = star.x - 8.0f - kChip - 8.0f - kChip;
-            float chipX = std::min(titleX + titleW + 10.0f, maxX);
-            m_infoHost->setPositionX(std::max(titleX + 8.0f, chipX));
-        }
     }
 
     void buildList(ScrollLayer* scroll) {
@@ -2913,6 +2901,12 @@ protected:
         if (!content) return;
         content->removeAllChildren();
         MobileContentBuilder contentBuilder(content, kBodyW, scroll);
+        // Same reading order as the page: name, then what the hack does, then its
+        // settings. It replaces the header info chip that used to hide this text.
+        if (!m_hackKey.empty() && m_stack.size() <= 1) {
+            auto desc = getHackDescription(m_hackKey, m_hackLabel);
+            if (!desc.empty()) contentBuilder.addNote(desc);
+        }
         if (m_builder) m_builder(contentBuilder);
         contentBuilder.finalize();
         // The first snapshot of a key is the one Cancel must go back to, so a sub-menu
@@ -5323,10 +5317,12 @@ private:
 
     static int computeStatusState() {
         auto& cfg = Config::get();
-        bool anyCheat = cfg.isFlaggedCheatActive() || (cfg.getInt("replay.state", 0) != 0);
+        // A flagged hack turns the ball yellow from the moment it is on; red is kept
+        // for a live bot/replay, which is the only state worth an alarm.
+        if (cfg.getInt("replay.state", 0) != 0) return 2;
+        bool anyCheat = cfg.isFlaggedCheatActive();
         if (!anyCheat) return 0; // Legit
-        bool safe = cfg.getBool("cheat_safety.safe_mode", false) || cfg.getBool("cheat_safety.auto_safe_mode", false);
-        return safe ? 1 : 2; // 1 = Protected (amber), 2 = Unprotected (red)
+        return 1; // 1 = a cheat hack is active (amber)
     }
 
     static cocos2d::ccColor3B statusColor(int st) {
@@ -5735,6 +5731,15 @@ void openHackOptionsPopup(std::string const& key, std::string const& title) {
 
 std::string hackDescription(std::string const& key, std::string const& label) {
     return getHackDescription(key, label);
+}
+
+bool openConfirmPopup(std::string const& title, std::string const& message,
+                      std::string const& confirmText, std::function<void()> onConfirm) {
+    if (auto* pop = AxisConfirmPopup::create(title, message, confirmText, std::move(onConfirm))) {
+        pop->show();
+        return true;
+    }
+    return false;
 }
 
 void openHackInfoPopup(std::string const& key, std::string const& title) {

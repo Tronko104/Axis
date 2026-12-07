@@ -63,6 +63,7 @@ def body_of(src: str, marker: str) -> str | None:
 def main() -> int:
     shell = read(SHELL)
     mobile_ui = read(MOBILE_UI)
+    ui = mobile_ui
     model = read(MODEL)
     config = read(CONFIG)
     status_hud = read(STATUS_HUD)
@@ -379,7 +380,7 @@ def main() -> int:
     # bypasses, Auto Kill, Click Between Frames and everything around StartPos
     # Switcher are utility/QoL and must not trip Safe Mode. Show Hitboxes, Layout
     # Mode, Show Trajectory, 0% Practice Complete and Respawn Time are cheats again.
-    for key in ("level.cbf", "level.auto_kill", "level.show_triggers",
+    for key in ("level.cbf", "level.auto_kill",
                 "level.smart_startpos", "level.startpos_switcher",
                 "creator.copy_hack", "creator.custom_object_bypass",
                 "creator.default_song_bypass", "creator.verify_hack",
@@ -420,16 +421,11 @@ def main() -> int:
     check("ScrollLayer::create({kRailW, viewH})" in shell,
           "the navigation rail must scroll like the prototype instead of compressing")
 
-    # --- undo, navigation memory, grouping, search history -------------
-    check("void toggleLogged(" in shell and "s_undoFn(" in shell,
-          "every row toggle must go through toggleLogged so the previous value is captured")
-    check(shell.count("toggleLogged(") >= 6,
-          "all row toggle surfaces (page, search, favourites, active sheet, Safe Mode) must use toggleLogged")
-    check("void MobileShell::showUndoToast" in shell and "void MobileShell::applyUndo" in shell
-              and "m_undoLeft -= dt" in shell,
-          "the undo chip must be drawn, expiring on a dt timer and re-applying the captured value")
-    check(shell.count("s_undoFn = nullptr;") == 2,
-          "both teardown paths must clear the undo hook, or a closed shell keeps receiving toggles")
+    # --- navigation memory, grouping, search history --------------------
+    check("void toggleLogged(" in shell and "s_undoFn" not in shell,
+          "row toggles share one entry point and no undo chip is left behind")
+    check(shell.count("toggleLogged(") >= 4,
+          "all row toggle surfaces (page, search, favourites, active sheet) must use toggleLogged")
 
     check('setInt("home.last_section", clamped)' in shell
               and 'setFloat("home.last_scroll", layer->getPositionY())' in shell
@@ -448,12 +444,42 @@ def main() -> int:
     check("input->focus()" in shell,
           "the search field must take focus when its sheet opens")
 
-    check("openHackInfoPopup(infoKey, infoLabel)" in shell,
-          "rows with a settings popup must carry an inline info chip")
-    check(shell.count('toggleLogged("cheat_safety.safe_mode", next, "Safe Mode")') >= 1,
+    check('toggleLogged("cheat_safety.safe_mode", next, "Safe Mode")' in shell,
           "the top-bar shield must toggle Safe Mode through toggleLogged")
     check("m_safeBtnHost" in shell and "safeX" in shell,
           "the top bar needs the quick Safe/Unsafe switch next to the search pill")
+
+    # Descriptions are inline in the options sheet, and the per-setting and
+    # per-row info glyphs are gone.
+    check('addNote(desc)' in ui and "getHackDescription(m_hackKey" in ui,
+          "the options sheet must print the hack description under its title")
+    check("axis_ic_info" not in ui.split("class MobileContentBuilder")[1].split(
+          "// Full-width row toggle + colour swatch")[0],
+          "option rows must not carry an info glyph any more")
+    page_rows = body_of(shell, "CCNode* moduleRow(")
+    check(page_rows is not None and "axis_ic_info" not in page_rows,
+          "page rows must not carry an info glyph: the description is printed under the name")
+
+    # Destructive actions confirm first.
+    check('openConfirmPopup("Reset all settings"' in shell,
+          "Reset all settings must ask before wiping the config")
+    check("bool openConfirmPopup" in ui,
+          "the confirm dialog has to be reachable from the shell")
+    confirm_body = body_of(ui, "bool initConfirm(")
+    check(confirm_body is not None
+              and "addChildAtPosition(cancelBtn" not in confirm_body
+              and "addChildAtPosition(okBtn" not in confirm_body,
+          "the confirm dialog places its buttons explicitly (a CCMenu ignores its anchor)")
+
+    # Show Triggers is a cheat.
+    check('registerCheatKey("level.show_triggers"' in config,
+          "Show Triggers has to be registered as a cheat")
+
+    # Slider tracks use the same pill outline as their fill.
+    check("drawPillInto(track, m_w, 7.0f, kSliderTrk" in shell,
+          "the shell slider track must be the same pill as its fill")
+    check("redrawPill(m_track, m_width - 12.0f, 6.0f" in ui,
+          "the popup slider track must be the same pill as its fill")
 
     # --- report ----------------------------------------------------------
     if failures:

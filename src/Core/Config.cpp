@@ -361,6 +361,7 @@ void Config::applyDefaults() {
     registerCheatKey("level.show_hitboxes", "Show Hitboxes");
     registerCheatKey("level.show_layout", "Layout Mode");
     registerCheatKey("level.show_trajectory", "Show Trajectory");
+    registerCheatKey("level.show_triggers", "Show Triggers");
     registerCheatKey("level.shipcopter", "Shipcopter");
     registerCheatKey("speedhack.enabled", "Speedhack");
 

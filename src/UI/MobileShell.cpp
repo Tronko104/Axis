@@ -642,19 +642,14 @@ void applyBool(std::string const& key, bool val) {
     }
 }
 
-// ---- Undo for row toggles -------------------------------------------------
-// The desktop shell has a change journal behind Ctrl+Z; the phone had nothing, so a
-// stray tap on Noclip mid-run was final. Every UI toggle goes through toggleLogged()
-// instead of applyBool(): it captures the previous value and hands it to the shell,
-// which shows a 4 s "Undo" chip under the toast. Bulk paths (profiles, reset) keep
-// calling applyBool directly, so they never spawn a chip per key.
-using UndoFn = std::function<void(std::string const& key, bool previous, std::string const& label)>;
-UndoFn s_undoFn;
-
+// ---- Row toggles ----------------------------------------------------------
+// One entry point for every row switch in the menu (page rows, search results,
+// favourites, Active Modules, the top-bar Safe chip): it applies the value and
+// refreshes the chrome, so no surface can drift from the others. The label is kept
+// for the toast the caller shows.
 void toggleLogged(std::string const& key, bool val, std::string const& label) {
-    bool previous = Config::get().getBool(key, false);
+    (void)label;
     applyBool(key, val);
-    if (previous != val && s_undoFn) s_undoFn(key, previous, label);
 }
 
 // Search history is a '|' separated, newest-first list in home.search.recent; the
@@ -810,10 +805,14 @@ protected:
 
         auto acc = accentCol();
 
-        // 7px rounded track
-        if (auto* track = roundPoly(m_w, 7.0f, 3.5f, kSliderTrk)) {
+        // 7px track, drawn with the same pill outline as the fill below it: the two
+        // ends of the empty track then match the two ends of the accent bar exactly.
+        if (auto* track = cocos2d::CCDrawNode::create()) {
+            track->setAnchorPoint({0.0f, 0.0f});
+            track->setContentSize({m_w, 7.0f});
             track->setPosition({0.0f, 12.5f});
             this->addChild(track, 1);
+            drawPillInto(track, m_w, 7.0f, kSliderTrk, 255);
         }
 
         // Accent fill bar, redrawn at its real width so both caps stay round.
@@ -1180,8 +1179,9 @@ struct RowSpec {
 CCNode* moduleRow(float w, RowSpec const& spec) {
     float h = spec.desc.empty() ? kRowMinH : 48.0f;
     // The info chip only exists for rows that have a settings popup to explain.
-    bool const showInfo = static_cast<bool>(spec.openOptions);
-    float rightReserve = kSwW + (spec.hasDrawer ? 40.0f : 8.0f) + (showInfo ? 26.0f : 0.0f);
+    // No info chip any more: the description is printed under the name, so the label
+    // gets the whole width between the switch and the text.
+    float rightReserve = kSwW + (spec.hasDrawer ? 40.0f : 8.0f);
     float textW = std::max(60.0f, w - rightReserve - 6.0f);
 
     auto* row = cocos2d::CCNode::create();
@@ -1294,31 +1294,6 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
                 gItem->setPosition({gearX + 16.0f, h * 0.5f});
                 menu->addChild(gItem, 5);
             }
-        }
-    }
-
-    if (showInfo && !spec.key.empty()) {
-        // Info chip, left of the gear: the hack's description without opening (and
-        // scrolling) the whole settings sheet. Same wording as the sheet's header chip.
-        std::string infoKey = spec.key;
-        std::string infoLabel = spec.label;
-        auto* infoHit = cocos2d::CCNode::create();
-        infoHit->setContentSize({26.0f, 26.0f});
-        if (auto* chip = roundBox(24.0f, 24.0f, 12.0f, kBgCard, 255, kBorder, 255, 1.0f)) {
-            chip->setPosition({1.0f, 1.0f});
-            infoHit->addChild(chip, 0);
-        }
-        if (auto* ic = icon("axis_ic_info.png", 12.5f, kTextDim)) {
-            ic->setPosition({13.0f, 13.0f});
-            infoHit->addChild(ic, 1);
-        }
-        if (auto* it = CCMenuItemExt::createSpriteExtra(infoHit, [infoKey, infoLabel](CCObject*) {
-                openHackInfoPopup(infoKey, infoLabel);
-            })) {
-            it->m_scaleMultiplier = 0.92f;
-            it->setAnchorPoint({0.0f, 0.0f});
-            it->setPosition({w - kSwW - 78.0f, (h - 26.0f) * 0.5f});
-            menu->addChild(it, 5);
         }
     }
 
@@ -2638,11 +2613,6 @@ protected:
     CCNode* m_toast = nullptr;
 
     // Undo chip for the last row toggle (4.5 s), drawn under the toast.
-    CCNode* m_undoChip = nullptr;
-    std::string m_undoKey;
-    std::string m_undoLabel;
-    bool m_undoPrev = false;
-    float m_undoLeft = 0.0f;
 
     // Page offset restored once when the shell reopens on the remembered page.
     float m_pendingScroll = 0.0f;
@@ -2704,9 +2674,6 @@ protected:
     void toastFinished(cocos2d::CCNode* sender);
 
     // Undo chip: shown by every row toggle, tap reverts the last bool.
-    void showUndoToast(std::string const& label, std::string const& key, bool previous);
-    void clearUndo();
-    void applyUndo();
 };
 
 namespace {
@@ -2908,9 +2875,6 @@ bool MobileShell::initShell() {
     };
     s_toastFn = [this](std::string const& msg, cocos2d::ccColor3B col) {
         this->showToast(msg, col);
-    };
-    s_undoFn = [this](std::string const& key, bool previous, std::string const& label) {
-        this->showUndoToast(label, key, previous);
     };
 
     // Reopen on the page (and offset) the user left, not on Home/top.
@@ -3575,10 +3539,6 @@ void MobileShell::refreshChrome() {
 }
 
 void MobileShell::update(float dt) {
-    if (m_undoLeft > 0.0f) {
-        m_undoLeft -= dt;
-        if (m_undoLeft <= 0.0f) this->clearUndo();
-    }
     if (m_scroll && m_scroll->m_contentLayer) {
         m_pageScroll = m_scroll->m_contentLayer->getPositionY();
     }
@@ -4646,15 +4606,22 @@ void MobileShell::buildInterface(Column* col, float w) {
     if (auto* c3 = Card::create(grid.fullW(), "Reset", "axis_ic_eraser.png", "Defaults")) {
         c3->add(protoButton("Reset all settings to default", c3->bodyW(), 36.0f, BtnStyle::Danger, nullptr,
             [this]() {
-                geode::Loader::get()->queueInMainThread([this]() {
-                    Config::get().resetAllToDefaults();
-                    Config::get().flushSave(true);
-                    this->rebuildWindowBg();
-                    this->buildRail();
-                    this->buildTelemetry();
-                    this->rebuildContent(false, false);
-                    this->showToast("All settings reset to default", kWarning);
-                });
+                // Every other destructive action in the menu asks first; this one used
+                // to wipe the whole config on a single tap.
+                geode::WeakRef<MobileShell> self(this);
+                openConfirmPopup("Reset all settings",
+                    "Restore every Axis setting, on both platforms, to its default value?",
+                    "Reset", [self]() {
+                        if (auto shell = self.lock()) {
+                            Config::get().resetAllToDefaults();
+                            Config::get().flushSave(true);
+                            shell->rebuildWindowBg();
+                            shell->buildRail();
+                            shell->buildTelemetry();
+                            shell->rebuildContent(false, false);
+                            shell->showToast("All settings reset to default", kWarning);
+                        }
+                    });
             }), 36.0f, 0.0f);
         grid.addSpan2(c3);
     }
@@ -4748,93 +4715,6 @@ void MobileShell::toastFinished(cocos2d::CCNode* sender) {
     if (!sender) return;
     if (m_toast == sender) m_toast = nullptr;
     sender->removeFromParent();
-}
-
-// The undo chip sits right under the toast for 4.5 s. It is a menu item whose sprite
-// is the drawn pill, so the tap target is exactly what the user sees.
-void MobileShell::showUndoToast(std::string const& label, std::string const& key, bool previous) {
-    if (!m_stageRoot) return;
-    m_undoKey = key;
-    m_undoLabel = label;
-    m_undoPrev = previous;
-    m_undoLeft = 4.5f;
-    if (m_undoChip) {
-        m_undoChip->removeFromParent();
-        m_undoChip = nullptr;
-    }
-
-    auto acc = accentCol();
-    constexpr float kW = 186.0f;
-    constexpr float kH = 30.0f;
-    auto* chip = roundBox(kW, kH, kH * 0.5f, kBgElevated, 252,
-                          blend(kBgElevated, acc, 0.55f), 255, 1.0f);
-    if (!chip) return;
-    chip->setAnchorPoint({0.0f, 0.0f});
-    chip->setContentSize({kW, kH});
-    if (auto* ic = icon("axis_ic_restart.png", 12.0f, acc)) {
-        ic->setPosition({16.0f, kH * 0.5f});
-        chip->addChild(ic, 2);
-    }
-    if (auto* l = lbl(fmt::format("Undo  {}", label), FSemi, 10.8f, kText, kW - 40.0f)) {
-        l->setAnchorPoint({0.0f, 0.5f});
-        l->setPosition({28.0f, kH * 0.5f});
-        chip->addChild(l, 2);
-    }
-
-    geode::WeakRef<MobileShell> self(this);
-    auto* menu = CCMenu::create();
-    if (!menu) return;
-    menu->setAnchorPoint({0.0f, 0.0f});
-    menu->setContentSize({kW, kH});
-    menu->setPosition({0.0f, 0.0f});
-    if (auto* item = CCMenuItemExt::createSpriteExtra(chip, [self](CCObject*) {
-            if (auto s = self.lock()) s->applyUndo();
-        })) {
-        item->m_scaleMultiplier = 0.96f;
-        item->setAnchorPoint({0.0f, 0.0f});
-        item->setPosition({0.0f, 0.0f});
-        menu->addChild(item);
-    }
-
-    auto* host = cocos2d::CCNode::create();
-    if (!host) return;
-    host->setAnchorPoint({0.0f, 0.0f});
-    host->setContentSize({kW, kH});
-    host->addChild(menu);
-    host->setPosition({kDesignW * 0.5f - kW * 0.5f, kDesignH - 64.0f});
-    host->setScale(0.92f);
-    m_stageRoot->addChild(host, 91);
-    m_undoChip = host;
-    host->runAction(cocos2d::CCEaseBackOut::create(
-        cocos2d::CCScaleTo::create(0.18f * animMult(), 1.0f)));
-}
-
-void MobileShell::clearUndo() {
-    m_undoKey.clear();
-    m_undoLeft = 0.0f;
-    if (m_undoChip) {
-        m_undoChip->removeFromParent();
-        m_undoChip = nullptr;
-    }
-}
-
-void MobileShell::applyUndo() {
-    if (m_undoKey.empty()) return;
-    std::string const key = m_undoKey;
-    std::string const label = m_undoLabel;
-    bool const value = m_undoPrev;
-    clearUndo();
-    applyBool(key, value);
-    m_contentDirty = true;
-    showToast(fmt::format("{} restored", label), kSuccess);
-    refreshRail(false);
-    refreshTelemetry();
-    // Same rule as every other in-place toggle: never rebuild from inside the menu
-    // callback that is still dispatching.
-    geode::WeakRef<MobileShell> self(this);
-    geode::Loader::get()->queueInMainThread([self]() {
-        if (auto s = self.lock()) s->rebuildContent(false, true);
-    });
 }
 
 // ============================================================================
@@ -5865,6 +5745,8 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
             // every other tap on the row flips the hack. Rows used to have a switch
             // that never fired because the scroll layer owned the gesture, and this
             // menu item restores the obvious tap target on top of it.
+            menu->ignoreAnchorPointForPosition(false);
+            menu->setPosition({0.0f, 0.0f});
             if (isBool) {
                 auto* rowHit = cocos2d::CCNode::create();
                 if (rowHit) rowHit->setContentSize({w - kSwW - 44.0f, rowH});
@@ -5937,6 +5819,9 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                 }
             }
             wrap->addChild(menu, 5);
+            // Rows are created after disableSubtree(body) ran, but be explicit: a row
+            // that arrives disabled is a switch that never answers.
+            enableSubtree(menu);
         }
         col->add(wrap, rowH, 6.0f);
     }
@@ -5983,7 +5868,6 @@ void MobileShell::closeNow() {
     s_afterChange = nullptr;
     s_afterTheme = nullptr;
     s_toastFn = nullptr;
-    s_undoFn = nullptr;
     closeSheet();
     Config::get().flushSave(true);
     MobileUI::get().setFloatingButtonHidden(false);
@@ -6004,7 +5888,6 @@ void MobileShell::onClose(CCObject* sender) {
     s_afterChange = nullptr;
     s_afterTheme = nullptr;
     s_toastFn = nullptr;
-    s_undoFn = nullptr;
     closeSheet();
     disableSubtree(this);
     Config::get().flushSave(true);

@@ -109,6 +109,12 @@ std::string hackDescription(std::string const& key, std::string const& label);
 // Opens the small info dialog for a hack from any surface (favourites rows).
 void openHackInfoPopup(std::string const& key, std::string const& title);
 
+// Modal confirmation in the shell's own chrome. Used by every destructive action the
+// mobile menu offers (reset all, reset a hack's settings), so a mistap never wipes a
+// configuration silently.
+bool openConfirmPopup(std::string const& title, std::string const& message,
+                      std::string const& confirmText, std::function<void()> onConfirm);
+
 // Applies a hack toggle from an options popup through the shell's own mutator, so
 // the Auto Safe Mode warning follows the same one-per-streak rule as the shell rows.
 void applyHackToggle(std::string const& key, bool value);
