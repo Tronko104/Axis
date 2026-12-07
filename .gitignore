@@ -15,3 +15,6 @@ cmake-build-*/
 
 raster-out/
 __pycache__/
+
+# Personal reference, kept local only (the user asked it not to live in the repo)
+HACKS.txt
