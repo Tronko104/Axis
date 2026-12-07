@@ -283,7 +283,7 @@ inline float stackedBottomFromTop(float containerH, float topOffset, float itemH
 
 // --- Hack-options popup (MobileUI.cpp) -------------------------------------
 // The per-hack settings sheet is authored in the same 840 x 430 design space as the
-// shell: a 704 x 396 panel whose scroll body is 680 x 292 at 12 units of inset, above
+// shell: a 660 x 372 panel whose scroll body is 636 x 268 at 12 units of inset, above
 // a pinned 36-unit Cancel/Save footer. The
 // geometry below is the only place its row surfaces, its switch and its close chip are
 // computed. It used to be derived from the row host's content size and anchor point,
@@ -295,10 +295,10 @@ inline float stackedBottomFromTop(float containerH, float topOffset, float itemH
 // these rects, added to a plain CCNode host.
 namespace popup {
 
-inline constexpr float kSheetW = 704.0f;
-inline constexpr float kSheetH = 396.0f;
-inline constexpr float kBodyW = 680.0f;
-inline constexpr float kBodyH = 292.0f;
+inline constexpr float kSheetW = 660.0f;
+inline constexpr float kSheetH = 372.0f;
+inline constexpr float kBodyW = 636.0f;
+inline constexpr float kBodyH = 268.0f;
 inline constexpr float kBodyBottom = 54.0f;
 inline constexpr float kHeadH = 44.0f;
 

@@ -167,7 +167,10 @@ void Config::applyDefaults() {
     m_bools["level.respawn_time.ignore_speedhack"] = true;
 
     m_bools["level.show_hitboxes.player"] = true;
-    m_bools["level.show_hitboxes.player_rot"] = true;
+    // Eclipse draws the player hitbox as two axis-aligned rects (outer + 0.25 inner).
+    // The extra rotated orange box is a third outline the vanilla/Eclipse view never
+    // shows, so it is off by default and can still be enabled from the options sheet.
+    m_bools["level.show_hitboxes.player_rot"] = false;
     m_bools["level.show_hitboxes.player_col"] = true;
     m_bools["level.show_hitboxes.solids"] = true;
     m_colors["level.show_hitboxes.solids_color"] = {0.0f, 0.25f, 1.0f, 1.0f};
@@ -180,7 +183,7 @@ void Config::applyDefaults() {
     m_bools["level.show_hitboxes.axis_aligned"] = false;
     m_bools["level.show_hitboxes.fill"] = false;
     m_floats["level.show_hitboxes.opacity"] = 100.0f;
-    m_floats["level.show_hitboxes.stroke"] = 1.5f;
+    m_floats["level.show_hitboxes.stroke"] = 0.75f;
     m_bools["level.show_hitboxes.hide_used"] = false;
     m_bools["level.show_hitboxes.active_only"] = false;
     m_bools["level.show_hitboxes.selected_only"] = false;
@@ -308,39 +311,34 @@ void Config::applyDefaults() {
     m_ints["replay.convert_format"] = 0; // 0 = .json, 1 = .gdr
 
     // Register flagged cheat keys. The split follows the user's Axis cheating
-    // classification (AXIS_CHEATING_CLASSIFICATION.txt, kept outside the repo):
+    // classification:
     //   registerCheatKey(key, name)        -> a cheat in every ruleset
     //   registerCheatKey(key, name, true)  -> usage-dependent ("conditional"): flagged
     //                                         on the Axis/DemonList rulesets, allowed
     //                                         under Leaderboards
-    // Keys that are not registered here are the non-cheating half of that list:
-    // pure visual, audio, informational, comfort or editor features. They never trip
-    // Safe Mode, never enter the Active Modules cheat set and never carry the CHEAT
-    // tag, even when they reveal information (Show Hitboxes, Show Layout, Show
-    // Trajectory, Show Triggers) or belong to the editor (Free Scroll, Level Edit,
-    // No Copy Mark, Toolbox Bypass). Replay input blocking is not listed either: the
-    // option is on by default and only means something while a replay plays, and
-    // playback itself is already flagged through `m_fast.replayState`.
+    // Keys that are not registered here never trip Safe Mode, never enter the Active
+    // Modules cheat set and never carry the CHEAT tag.
+    //
+    // Non-cheating by the user's call: Click Between Frames, the whole Bypass tab
+    // (except Anti-Kick, which is a real "anticheat bypass" that suppresses GD's own
+    // kicks), the editor bypasses (Copy Hack, Verify Hack, Custom Object Bypass,
+    // Default Song Bypass, Free Scroll, Level Edit, No Copy Mark, Toolbox Bypass),
+    // Auto Kill and everything around StartPos Switcher (StartPos Switcher, Smart
+    // StartPos).
+    // Cheating by the user's call: Show Hitboxes, Layout Mode, Show Trajectory, 0%
+    // Practice Complete, Respawn Time and bot playback (flagged through
+    // `m_fast.replayState == 2` in `isFlaggedCheatActive`).
+    // `replay.block_inputs` stays out on purpose: it defaults to on, and playback
+    // itself is already flagged.
 
     // -- Cheats in every ruleset -------------------------------------------
+    // Anti-Kick is the only bypass that stays flagged: it is real (it suppresses the
+    // automatic local kicks) and it changes what the game does.
     registerCheatKey("bypass.anti_kick", "Anti-Kick");
-    // Bypasses change game state (unlocks, limits, protection), so they trip the
-    // same ruleset as the gameplay hacks instead of being invisible to Safe Mode.
-    registerCheatKey("bypass.challenge", "Challenge Bypass");
-    registerCheatKey("bypass.keymaster", "Keymaster Bypass");
-    registerCheatKey("bypass.main_levels", "Main Levels Bypass");
-    registerCheatKey("bypass.music_unlocker", "Music Unlocker");
-    registerCheatKey("bypass.slider_limit", "Slider Limit Bypass");
-    registerCheatKey("bypass.text_length", "Text Length Bypass");
-    registerCheatKey("bypass.treasure_room", "Treasure Room Bypass");
-    registerCheatKey("bypass.unlock_icons", "Unlock Icons");
-    registerCheatKey("bypass.unlock_shops", "Unlock Shops");
-    registerCheatKey("bypass.unlock_vaults", "Unlock Vaults");
     registerCheatKey("display.physics_tps", "Physics TPS");
     registerCheatKey("level.0_practice_complete", "0% Practice Complete");
     registerCheatKey("level.all_modes_platformer", "All Modes Platformer");
     registerCheatKey("level.auto_clicker", "Auto Clicker");
-    registerCheatKey("level.auto_kill", "Auto Kill");
     registerCheatKey("level.auto_pickup_coins", "Auto Pickup Coins");
     registerCheatKey("level.checkpoint_limit_bypass", "No Checkpoint Limit");
     registerCheatKey("level.force_ice", "Force Ice");
@@ -352,21 +350,17 @@ void Config::applyDefaults() {
     registerCheatKey("level.noclip", "Noclip");
     registerCheatKey("level.no_collision", "No Collision");
     registerCheatKey("level.random_seed", "Random Seed");
+    registerCheatKey("level.respawn_time", "Respawn Time");
+    registerCheatKey("level.show_hitboxes", "Show Hitboxes");
+    registerCheatKey("level.show_layout", "Layout Mode");
+    registerCheatKey("level.show_trajectory", "Show Trajectory");
     registerCheatKey("level.shipcopter", "Shipcopter");
     registerCheatKey("speedhack.enabled", "Speedhack");
 
     // -- Conditional: flagged on Axis/DemonList, allowed on Leaderboards --
-    registerCheatKey("creator.copy_hack", "Copy Hack", true);
-    registerCheatKey("creator.custom_object_bypass", "Custom Object Bypass", true);
-    registerCheatKey("creator.default_song_bypass", "Default Song Bypass", true);
-    registerCheatKey("creator.verify_hack", "Verify Hack", true);
     registerCheatKey("level.allow_pause_buffering", "Allow Pause Buffering", true);
-    registerCheatKey("level.cbf", "Click Between Frames", true);
     registerCheatKey("level.collect_coins_practice", "Collect Coins In Practice", true);
     registerCheatKey("level.replay_last_checkpoint", "Replay Last Checkpoint", true);
-    registerCheatKey("level.respawn_time", "Respawn Time", true);
-    registerCheatKey("level.smart_startpos", "Smart StartPos", true);
-    registerCheatKey("level.startpos_switcher", "StartPos Switcher", true);
 
     // Snapshot of everything above. The UI's "Reset to Default" restores these
     // values, so the defaults exist in exactly one place (this function).
@@ -473,7 +467,7 @@ void Config::syncFastCache() {
     f.showHitboxesTrailMaxDraw = getInt("level.show_hitboxes_trail.max_draw", 240);
     f.showHitboxesFill = getBool("level.show_hitboxes.fill", false);
     f.showHitboxesOpacity = getFloat("level.show_hitboxes.opacity", 100.0f);
-    f.showHitboxesStroke = getFloat("level.show_hitboxes.stroke", 1.5f);
+    f.showHitboxesStroke = getFloat("level.show_hitboxes.stroke", 0.75f);
     f.showHitboxesPlayer = getBool("level.show_hitboxes.player", true);
     f.showHitboxesPlayerRot = getBool("level.show_hitboxes.player_rot", true);
     f.showHitboxesPlayerCol = getBool("level.show_hitboxes.player_col", true);
@@ -712,6 +706,16 @@ void Config::load() {
             m_colors["home.theme.background"] = {0.039f, 0.039f, 0.047f, 1.0f};
         } else {
             m_ints["home.theme"] = std::clamp(t + 1, 1, 6);
+        }
+        save();
+    }
+    if (ver < 14) {
+        m_ints["config.version"] = 14;
+        // Match Eclipse's hitbox look for configs saved before this change: no extra
+        // rotated player box and a thinner outline.
+        m_bools["level.show_hitboxes.player_rot"] = false;
+        if (std::abs(getFloat("level.show_hitboxes.stroke", 1.5f) - 1.5f) < 0.001f) {
+            m_floats["level.show_hitboxes.stroke"] = 0.75f;
         }
         save();
     }

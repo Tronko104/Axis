@@ -102,9 +102,15 @@ static void auroraPopupChrome(cocos2d::CCNode* mainLayer, cocos2d::CCSize size,
                               std::function<void()> onClose) {
     if (!mainLayer) return;
     auto acc = danger ? aurora::danger() : aurora::accent();
+    // Explicit bottom-left placement: `aurora::box` returns a plain node with a (0,0)
+    // anchor, so Anchor::Center put the panel's *origin* at the layer centre and the
+    // whole popup drew half its size up and to the right (the info sheet hanging off
+    // the top-right of its own dialog).
     if (auto* panel = aurora::box(size.width, size.height, 15.0f, aurora::bg(), 252,
                                   aurora::borderStrong(), 255, 1.0f)) {
-        mainLayer->addChildAtPosition(panel, Anchor::Center);
+        panel->setAnchorPoint({0.0f, 0.0f});
+        panel->setPosition({0.0f, 0.0f});
+        mainLayer->addChild(panel, 0);
     }
     if (auto* titleLbl = aurora::label(title, 3, 14.5f, aurora::text(), size.width - 78.0f)) {
         titleLbl->setAnchorPoint({0.0f, 0.5f});
@@ -130,7 +136,8 @@ static void auroraPopupChrome(cocos2d::CCNode* mainLayer, cocos2d::CCSize size,
             item->setPosition({0.0f, 0.0f});
             menu->addChild(item);
         }
-        mainLayer->addChildAtPosition(menu, Anchor::TopRight, {-18.0f, -18.0f});
+        menu->setPosition({size.width - 48.0f, size.height - 48.0f});
+        mainLayer->addChild(menu, 4);
     }
 }
 
@@ -655,7 +662,9 @@ protected:
 
         if (auto* boxBg = aurora::box(292.0f, 86.0f, 12.0f, aurora::drawer(), 245,
                                       aurora::borderSubtle(), 225, 1.0f)) {
-            m_mainLayer->addChildAtPosition(boxBg, Anchor::Center, {0.0f, 2.0f});
+            boxBg->setAnchorPoint({0.0f, 0.0f});
+            boxBg->setPosition({14.0f, 44.0f});
+            m_mainLayer->addChild(boxBg, 2);
             if (auto* descLbl = aurora::labelWrapped(description, 0, 10.8f, aurora::text(), 264.0f)) {
                 descLbl->setAnchorPoint({0.5f, 0.5f});
                 descLbl->setPosition({146.0f, 43.0f});
@@ -679,7 +688,8 @@ protected:
             });
             okMenu->addChildAtPosition(okBtn, Anchor::Center);
         }
-        m_mainLayer->addChildAtPosition(okMenu, Anchor::Bottom, {0.0f, 18.0f});
+        okMenu->setPosition({100.0f, 12.0f});
+        m_mainLayer->addChild(okMenu, 2);
 
         return true;
     }
@@ -739,7 +749,10 @@ protected:
 
         auto* btnMenu = CCMenu::create();
         btnMenu->setContentSize({230.0f, 28.0f});
-        m_mainLayer->addChildAtPosition(btnMenu, Anchor::Bottom, {0.0f, 20.0f});
+        // Same explicit placement as the info dialog: a CCMenu ignores its anchor, so
+        // Anchor::Bottom put the two buttons half a panel to the right.
+        btnMenu->setPosition({(m_size.width - 230.0f) * 0.5f, 20.0f});
+        m_mainLayer->addChild(btnMenu, 2);
 
         geode::WeakRef<AxisConfirmPopup> self(this);
         auto* cancelSpr = aurora::box(96.0f, 27.0f, 13.5f, aurora::card(), 255,
@@ -1506,17 +1519,23 @@ public:
         // Registered cheats get the red pill in every state; the name itself stays
         // in the normal text colour (the old red-name rule only fired when the hack
         // was already on).
+        // The red CHEAT pill follows the name instead of leading it: the eye reads
+        // "Noclip CHEAT", not a badge that eats the left margin of every row.
         bool isCheat = Config::get().isRegisteredCheatKey(key);
-        float labelX = isCheat ? 58.0f : 14.0f;
-        float labelW = std::max(40.0f, infoX - labelX - 8.0f);
+        float labelX = 14.0f;
+        float labelW = std::max(40.0f, infoX - labelX - 8.0f - (isCheat ? 50.0f : 0.0f));
+        float labelRendered = 0.0f;
         if (auto* nameLbl = aurora::label(label, 2, 12.8f, aurora::text(), labelW)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
             menu->addChildAtPosition(nameLbl, Anchor::Left, {labelX, 0.0f});
+            labelRendered = nameLbl->getContentSize().width * nameLbl->getScaleX();
         }
         if (isCheat) {
             if (auto* tag = aurora::cheatBadge()) {
+                float tagW = tag->getContentSize().width * tag->getScaleX();
                 tag->setAnchorPoint({0.0f, 0.5f});
-                tag->setPosition({14.0f, kToggleRowH * 0.5f});
+                tag->setPosition({std::min(labelX + labelRendered + 6.0f, infoX - 8.0f - tagW),
+                                  kToggleRowH * 0.5f});
                 menu->addChild(tag, 3);
             }
         }
@@ -1676,7 +1695,16 @@ public:
     ) {
         auto* container = CCNode::create();
         container->setContentSize({m_width, kSliderRowH});
-        addRowBackgrounds(container, m_width, kSliderRowH, false);
+        // Slider cards are soft rounded rects, not the full pill the toggle rows use:
+        // a 58-unit pill curves across its whole lower half, so the track (drawn near
+        // the bottom) left the card at both ends and the Auto Kill sheet read as
+        // broken. 14 units keeps every slider inside the outline.
+        if (auto* rowBg = aurora::box(m_width, kSliderRowH, 14.0f, aurora::drawer(), 240,
+                                      aurora::border(), 235, 1.0f)) {
+            rowBg->setAnchorPoint({0.0f, 0.0f});
+            rowBg->setPosition({0.0f, 0.0f});
+            container->addChild(rowBg, 0);
+        }
 
         if (auto* nameLbl = aurora::label(label, 1, 12.2f, aurora::textDim(), m_width - 130.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
@@ -1721,7 +1749,7 @@ public:
             }
         );
         if (slider) {
-            slider->setPosition({14.0f, 6.0f});
+            slider->setPosition({14.0f, 9.0f});
             container->addChild(slider, 3);
         }
 
@@ -1764,7 +1792,16 @@ public:
     ) {
         auto* container = CCNode::create();
         container->setContentSize({m_width, kSliderRowH});
-        addRowBackgrounds(container, m_width, kSliderRowH, false);
+        // Slider cards are soft rounded rects, not the full pill the toggle rows use:
+        // a 58-unit pill curves across its whole lower half, so the track (drawn near
+        // the bottom) left the card at both ends and the Auto Kill sheet read as
+        // broken. 14 units keeps every slider inside the outline.
+        if (auto* rowBg = aurora::box(m_width, kSliderRowH, 14.0f, aurora::drawer(), 240,
+                                      aurora::border(), 235, 1.0f)) {
+            rowBg->setAnchorPoint({0.0f, 0.0f});
+            rowBg->setPosition({0.0f, 0.0f});
+            container->addChild(rowBg, 0);
+        }
 
         if (auto* nameLbl = aurora::label(label, 1, 12.2f, aurora::textDim(), m_width - 130.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
@@ -1811,7 +1848,7 @@ public:
             }
         );
         if (slider) {
-            slider->setPosition({14.0f, 6.0f});
+            slider->setPosition({14.0f, 9.0f});
             container->addChild(slider, 3);
         }
 
@@ -2208,6 +2245,13 @@ private:
         }
     }
 
+    // The filled star art is drawn with a 3 px inset at 64 px (its ink is 58/64 of
+    // the outline's), so drawing both at the same box size made the star visibly
+    // shrink the moment it turned gold. The filled glyph is drawn one step larger so
+    // the silhouette stays the same size in both states.
+    static constexpr float kStarOutlinePx = 15.0f;
+    static constexpr float kStarFillPx = 16.5f;
+
     // Favourite star. The glyph is swapped in place, so tapping it never rebuilds the
     // menu that is currently dispatching the tap.
     void addFavouriteButton(CCMenu* menu, std::string const& key, std::string const& label,
@@ -2217,7 +2261,8 @@ private:
         auto* host = cocos2d::CCNode::create();
         host->setContentSize({28.0f, 28.0f});
         auto* star = makeIconSprite(fav ? "axis_ic_star_fill.png"_spr : "axis_ic_star.png"_spr,
-                                    15.0f, fav ? ccColor3B{255, 212, 68} : ccColor3B{158, 164, 189});
+                                    fav ? kStarFillPx : kStarOutlinePx,
+                                    fav ? ccColor3B{255, 212, 68} : ccColor3B{158, 164, 189});
         if (star) {
             star->setPosition({14.0f, 14.0f});
             host->addChild(star, 1);
@@ -2227,7 +2272,8 @@ private:
             bool nowFav = Config::get().isFavorite(key);
             host->removeAllChildren();
             if (auto* next = makeIconSprite(nowFav ? "axis_ic_star_fill.png"_spr : "axis_ic_star.png"_spr,
-                                            15.0f, nowFav ? ccColor3B{255, 212, 68} : ccColor3B{158, 164, 189})) {
+                                            nowFav ? kStarFillPx : kStarOutlinePx,
+                                            nowFav ? ccColor3B{255, 212, 68} : ccColor3B{158, 164, 189})) {
                 next->setPosition({14.0f, 14.0f});
                 host->addChild(next, 1);
             }
@@ -2552,6 +2598,8 @@ protected:
     CCLabelBMFont* m_titleLbl = nullptr;
     cocos2d::CCNode* m_backHost = nullptr;
     cocos2d::CCNode* m_starHost = nullptr;
+    cocos2d::CCNode* m_infoHost = nullptr;
+    cocos2d::CCNode* m_resetHost = nullptr;
     cocos2d::CCNode* m_toast = nullptr;
     std::vector<MobileContentBuilder::Snapshot> m_snapshots;
     std::vector<std::string> m_snapshotKeys;
@@ -2639,6 +2687,7 @@ protected:
         // when positioning, so the anchor has to be re-enabled for the rect to mean
         // a rect.
         buildHeaderStar();
+        buildHeaderChips();
 
         auto* scroll = ScrollLayer::create({kBodyW, kBodyH});
         if (!scroll) return false;
@@ -2657,11 +2706,9 @@ protected:
 
         updateHeader();
 
-        // Tap outside the sheet closes it. Priority -1000 runs before any menu, and it
-        // returns false inside the panel so the sheet keeps every touch.
-        if (auto* gate = AxisDismissGate<AxisMobileOptionsPopup>::create(this)) {
-            m_mainLayer->addChild(gate, 5);
-        }
+        // No tap-outside dismissal any more: the footer now owns both exits (Cancel
+        // and Save), and a tap on the dimmed page must never close the sheet with the
+        // edits still live.
         return true;
     }
 
@@ -2678,10 +2725,98 @@ protected:
         }
         bool fav = !m_hackKey.empty() && Config::get().isFavorite(m_hackKey);
         if (auto* star = makeIconSprite(fav ? "axis_ic_star_fill.png"_spr : "axis_ic_star.png"_spr,
-                                        16.0f, fav ? ccColor3B{255, 212, 68} : aurora::textDim())) {
+                                        fav ? 17.6f : 16.0f,
+                                        fav ? ccColor3B{255, 212, 68} : aurora::textDim())) {
             star->setPosition({rect.w * 0.5f, rect.h * 0.5f});
             m_starHost->addChild(star, 2);
         }
+    }
+
+    // Small 26 x 26 header chips: the reset for this hack's settings (with its own
+    // confirmation) and the info that explains the hack. Both are menus placed on
+    // exact rects, like the star.
+    void buildHeaderChip(cocos2d::CCNode** out, char const* iconName, cocos2d::CCPoint pos,
+                         std::function<void(CCObject*)> onClick) {
+        constexpr float kChip = 26.0f;
+        auto* menu = CCMenu::create();
+        if (!menu) return;
+        menu->ignoreAnchorPointForPosition(false);
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setContentSize({kChip, kChip});
+        menu->setPosition(pos);
+
+        auto* host = cocos2d::CCNode::create();
+        if (!host) return;
+        host->setAnchorPoint({0.0f, 0.0f});
+        host->setContentSize({kChip, kChip});
+        if (auto* bg = aurora::box(kChip, kChip, 8.0f, aurora::card(), 255,
+                                   aurora::border(), 255, 1.0f)) {
+            bg->setAnchorPoint({0.0f, 0.0f});
+            host->addChild(bg, 0);
+        }
+        if (auto* ic = makeIconSprite(iconName, kChip * 0.5f, aurora::textDim())) {
+            ic->setPosition({kChip * 0.5f, kChip * 0.5f});
+            host->addChild(ic, 1);
+        }
+        if (auto* item = CCMenuItemExt::createSpriteExtra(host, std::move(onClick))) {
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.0f, 0.0f});
+            item->setPosition({0.0f, 0.0f});
+            menu->addChild(item);
+        }
+        m_sheet->addChild(menu, 6);
+        if (out) *out = menu;
+    }
+
+    void buildHeaderChips() {
+        if (m_hackKey.empty()) return;
+        auto star = model::popup::headerChip();
+        constexpr float kChip = 26.0f;
+        float chipY = star.y + (star.h - kChip) * 0.5f;
+        float resetX = star.x - 8.0f - kChip;
+
+        geode::WeakRef<AxisMobileOptionsPopup> self(this);
+        buildHeaderChip(&m_resetHost, "axis_ic_restart.png", {resetX, chipY},
+            [self](CCObject*) {
+                auto p = self.lock();
+                if (!p) return;
+                if (auto* confirm = AxisConfirmPopup::create(
+                        "Reset settings",
+                        fmt::format("Restore every {} setting to its default?", p->m_hackLabel),
+                        "Reset",
+                        [self]() {
+                            if (auto q = self.lock()) q->resetHackSettings();
+                        })) {
+                    confirm->show();
+                }
+            });
+        buildHeaderChip(&m_infoHost, "axis_ic_info.png", {0.0f, chipY},
+            [self](CCObject*) {
+                auto p = self.lock();
+                if (!p) return;
+                if (auto* pop = AxisInfoPopup::create(p->m_hackLabel,
+                        hackDescription(p->m_hackKey, p->m_hackLabel))) {
+                    pop->show();
+                }
+            });
+        updateHeader();
+    }
+
+    // "Reset this hack": every key the open sheet (and its sub-menus) exposes goes
+    // back to the value in Config's default snapshot. The confirmation lives in
+    // AxisConfirmPopup, so a mistap can never wipe the settings silently.
+    void resetHackSettings() {
+        auto& cfg = Config::get();
+        bool any = false;
+        for (auto const& key : m_snapshotKeys) {
+            any = cfg.resetKeyToDefault(key) || any;
+        }
+        cfg.syncFastCache();
+        cfg.markDirty();
+        cfg.flushSave(true);
+        if (m_scroll) buildList(m_scroll);
+        updateHeader();
+        showToast(any ? "Settings reset to defaults" : "Nothing to reset", aurora::accent());
     }
 
     void buildHeaderStar() {
@@ -2754,11 +2889,22 @@ protected:
     }
 
     void updateHeader() {
+        float titleX = m_stack.size() > 1 ? 52.0f : 16.0f;
         if (m_titleLbl) {
             m_titleLbl->setString(m_title.c_str());
-            m_titleLbl->setPosition({m_stack.size() > 1 ? 52.0f : 16.0f, kSheetH - kHeadH * 0.5f - 2.0f});
+            m_titleLbl->setPosition({titleX, kSheetH - kHeadH * 0.5f - 2.0f});
         }
         if (m_backHost) m_backHost->setVisible(m_stack.size() > 1);
+        if (m_infoHost) {
+            auto star = model::popup::headerChip();
+            constexpr float kChip = 26.0f;
+            float titleW = m_titleLbl
+                ? m_titleLbl->getContentSize().width * m_titleLbl->getScaleX() : 0.0f;
+            // Right of the hack name, but never under the reset chip.
+            float maxX = star.x - 8.0f - kChip - 8.0f - kChip;
+            float chipX = std::min(titleX + titleW + 10.0f, maxX);
+            m_infoHost->setPositionX(std::max(titleX + 8.0f, chipX));
+        }
     }
 
     void buildList(ScrollLayer* scroll) {
@@ -5585,6 +5731,16 @@ void openTpsValueEditor(std::function<void(int)> onApply) {
 
 void openHackOptionsPopup(std::string const& key, std::string const& title) {
     openHackOptionsPopupImpl(key, title);
+}
+
+std::string hackDescription(std::string const& key, std::string const& label) {
+    return getHackDescription(key, label);
+}
+
+void openHackInfoPopup(std::string const& key, std::string const& title) {
+    if (auto* pop = AxisInfoPopup::create(title, getHackDescription(key, title))) {
+        pop->show();
+    }
 }
 
 bool showOptionsToast(std::string const& text, cocos2d::ccColor3B color) {

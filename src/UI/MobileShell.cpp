@@ -1169,17 +1169,24 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
     bool cheat = !spec.key.empty() && Config::get().isRegisteredCheatKey(spec.key);
     float nameY = spec.desc.empty() ? h * 0.5f : h - 15.0f;
 
-    float nameX = cheat ? 50.0f : 2.0f;
-    float nameMaxW = std::max(40.0f, textW - (cheat ? 48.0f : 0.0f));
+    // The CHEAT pill trails the name: the row starts at the text, and the badge is
+    // pushed after it (the old left-hand pill indented every flagged hack by 48).
+    float nameX = 2.0f;
+    float nameMaxW = std::max(40.0f, textW - (cheat ? 50.0f : 0.0f));
+    float nameRendered = 0.0f;
     auto* nameLbl = lbl(spec.label, FSemi, 12.2f, kText, nameMaxW);
     if (nameLbl) {
         nameLbl->setAnchorPoint({0.0f, 0.5f});
         nameLbl->setPosition({nameX, nameY});
         row->addChild(nameLbl, 2);
+        nameRendered = nameLbl->getContentSize().width * nameLbl->getScaleX();
     }
     if (cheat) {
         if (auto* tag = aurora::cheatBadge()) {
-            tag->setPosition({2.0f, nameY - 7.0f});
+            float tagW = tag->getContentSize().width * tag->getScaleX();
+            float tagX = std::min(nameX + nameRendered + 6.0f,
+                                  w - rightReserve - tagW - 4.0f);
+            tag->setPosition({std::max(nameX, tagX), nameY - 7.0f});
             row->addChild(tag, 2);
         }
     }
@@ -2536,6 +2543,10 @@ protected:
     // Content
     CCNode* m_content = nullptr;
     ScrollLayer* m_scroll = nullptr;
+    // Last page offset, sampled every frame. A ScrollLayer that is still settling can
+    // report a positive (overscrolled) position for one frame; remembering the last
+    // real offset keeps a rebuild from reading that transient and resetting the page.
+    float m_pageScroll = 0.0f;
 
     // Live Speedhack Metronome refs (valid only on Speedhack tab)
     geode::WeakRef<CCNode> m_metroPulse;
@@ -3225,7 +3236,8 @@ void MobileShell::refreshTopbarStates() {
             m_favBtnHost->addChild(bg, 0);
         }
         ccColor3B tint = open ? acc : (hasFavs ? ccColor3B{255, 212, 68} : kTextDim);
-        if (auto* ic = icon(hasFavs ? "axis_ic_star_fill.png" : "axis_ic_star.png", 16.0f, tint)) {
+        if (auto* ic = icon(hasFavs ? "axis_ic_star_fill.png" : "axis_ic_star.png",
+                            hasFavs ? 17.6f : 16.0f, tint)) {
             ic->setPosition({17.0f, 17.0f});
             m_favBtnHost->addChild(ic, 2);
         }
@@ -3428,6 +3440,9 @@ void MobileShell::refreshChrome() {
 }
 
 void MobileShell::update(float dt) {
+    if (m_scroll && m_scroll->m_contentLayer) {
+        m_pageScroll = m_scroll->m_contentLayer->getPositionY();
+    }
     float s = computeScale();
     if (std::abs(s - m_scale) > 0.002f) applyShellScale(s);
 
@@ -3601,8 +3616,13 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
     if (!m_content) return;
 
     float offset = 0.0f;
-    if (keepScroll && m_scroll && m_scroll->m_contentLayer) {
-        offset = m_scroll->m_contentLayer->getPositionY();
+    if (keepScroll) {
+        if (m_scroll && m_scroll->m_contentLayer) {
+            m_pageScroll = m_scroll->m_contentLayer->getPositionY();
+        }
+        // Never let an overscroll frame (position > 0) count as "at the top": that is
+        // what made toggling a hack at the bottom of a section jump the page back.
+        offset = std::min(0.0f, m_pageScroll);
     }
 
     disableSubtree(m_content);
@@ -3652,10 +3672,13 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
     col->setPosition({cw * 0.5f, pageH - kPadTop});
     layer->addChild(col);
 
-    if (keepScroll && offset < 0.0f) {
-        layer->setPositionY(std::clamp(offset, std::min(0.0f, ch - pageH), 0.0f));
+    if (keepScroll) {
+        float clamped = std::clamp(offset, std::min(0.0f, ch - pageH), 0.0f);
+        layer->setPositionY(clamped);
+        m_pageScroll = clamped;
     } else {
         scroll->scrollToTop();
+        m_pageScroll = 0.0f;
     }
 
     if (animate) {
@@ -4974,9 +4997,9 @@ void MobileShell::fillSearch(CCNode* body, float w) {
         row->setContentSize({w, rH});
 
         bool cheat = Config::get().isRegisteredCheatKey(entry.key);
-        float nameX = cheat ? 46.0f : 10.0f;
+        float nameX = 10.0f;
         auto* nameLbl = lbl(entry.label, FSemi, 12.2f, kText,
-                            w - 150.0f - (cheat ? 36.0f : 0.0f));
+                            w - 150.0f - (cheat ? 46.0f : 0.0f));
         float nw = 0.0f;
         if (nameLbl) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
@@ -4984,17 +5007,23 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             row->addChild(nameLbl, 2);
             nw = nameLbl->getContentSize().width * nameLbl->getScaleX();
         }
+        // The red pill and the cyan section pill both follow the name, on the same
+        // baseline: a badge drawn at the row's left overlapped the first letters (the
+        // "CHEAT above the name" in the search sheet).
+        float afterNameX = nameX + nw + 6.0f;
         if (cheat) {
             if (auto* tag = aurora::cheatBadge()) {
-                tag->setPosition({10.0f, 23.0f});
+                float tagW = tag->getContentSize().width * tag->getScaleX();
+                tag->setPosition({afterNameX, 23.0f});
                 row->addChild(tag, 2);
+                afterNameX += tagW + 6.0f;
             }
         }
         // Cyan tab pill badge (.search-tab-pill)
         auto* tabLbl = lbl(secName, FMonoBold, 9.0f, acc);
         float tw = tabLbl ? (tabLbl->getContentSize().width * tabLbl->getScaleX() + 10.0f) : 34.0f;
         if (auto* pill = roundBox(tw, 15.0f, 4.0f, {32, 32, 40}, 255)) {
-            pill->setPosition({nameX + nw + 6.0f, 22.5f});
+            pill->setPosition({afterNameX, 22.5f});
             row->addChild(pill, 2);
             if (tabLbl) {
                 tabLbl->setAnchorPoint({0.5f, 0.5f});
@@ -5283,17 +5312,21 @@ void MobileShell::fillActive(CCNode* body, float w) {
         surface->setAnchorPoint({0.0f, 0.0f});
         surface->setContentSize({w, rh});
 
-        float labelX = cheat ? model::layout::kSheetRowLabelInset + 46.0f
-                             : model::layout::kSheetRowLabelInset;
+        float labelX = model::layout::kSheetRowLabelInset;
+        float labelRendered = 0.0f;
         if (auto* l = lbl(label, FSemi, 12.0f, labelCol,
                           w - kSwW - 30.0f - (cheat ? 46.0f : 0.0f))) {
             l->setAnchorPoint({0.0f, 0.5f});
             l->setPosition({labelX, rh * 0.5f});
             surface->addChild(l, 2);
+            labelRendered = l->getContentSize().width * l->getScaleX();
         }
         if (cheat) {
             if (auto* tag = aurora::cheatBadge()) {
-                tag->setPosition({model::layout::kSheetRowLabelInset, rh * 0.5f - 7.0f});
+                float tagW = tag->getContentSize().width * tag->getScaleX();
+                tag->setPosition({std::min(labelX + labelRendered + 6.0f,
+                                           w - kSwW - 24.0f - tagW),
+                                  rh * 0.5f - 7.0f});
                 surface->addChild(tag, 2);
             }
         }
@@ -5428,7 +5461,8 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
         return;
     }
 
-    constexpr float rowH = 46.0f;
+    constexpr float rowH = 50.0f;
+    constexpr float kInfoChip = 28.0f;
     for (auto const& fav : favs) {
         auto* wrap = cocos2d::CCNode::create();
         if (!wrap) continue;
@@ -5439,25 +5473,42 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
         if (!surface) continue;
         surface->setAnchorPoint({0.0f, 0.0f});
         surface->setContentSize({w, rowH});
-        wrap->addChild(surface);
+        wrap->addChild(surface, 0);
+
+        bool const isBool = Config::get().hasBool(fav.key);
+        bool const cheat = Config::get().isRegisteredCheatKey(fav.key);
+        std::string const label = fav.label.empty() ? fav.key : fav.label;
 
         // The star is the unpin control and its art is the item, so the tap area is
         // exactly the glyph the user sees.
         auto* starHost = cocos2d::CCNode::create();
         if (starHost) starHost->setContentSize({30.0f, 30.0f});
-        if (auto* star = icon("axis_ic_star_fill.png", 16.0f, {255, 212, 68})) {
+        if (auto* star = icon("axis_ic_star_fill.png", 17.6f, {255, 212, 68})) {
             star->setPosition({15.0f, 15.0f});
             starHost->addChild(star, 2);
         }
 
-        if (auto* l = lbl(fav.label.empty() ? fav.key : fav.label, FSemi, 11.8f, kText,
-                          w - kSwW - 68.0f)) {
+        // Right side, from the edge inwards: switch, info. The CHEAT pill trails the
+        // name, exactly like the main rows and the options sheet.
+        float infoX = w - kSwW - model::layout::kSheetRowSwitchRight - 6.0f - kInfoChip * 0.5f;
+        float labelW = std::max(40.0f, infoX - kInfoChip * 0.5f - 8.0f - 32.0f - (cheat ? 50.0f : 0.0f));
+        float labelRendered = 0.0f;
+        if (auto* l = lbl(label, FSemi, 11.8f, kText, labelW)) {
             l->setAnchorPoint({0.0f, 0.5f});
             l->setPosition({32.0f, rowH * 0.5f});
             surface->addChild(l, 2);
+            labelRendered = l->getContentSize().width * l->getScaleX();
+        }
+        if (cheat) {
+            if (auto* tag = aurora::cheatBadge()) {
+                float tagW = tag->getContentSize().width * tag->getScaleX();
+                tag->setPosition({std::min(32.0f + labelRendered + 6.0f,
+                                           infoX - kInfoChip * 0.5f - 8.0f - tagW),
+                                  rowH * 0.5f - 7.0f});
+                surface->addChild(tag, 2);
+            }
         }
 
-        bool isBool = Config::get().hasBool(fav.key);
         ToggleSwitch* sw = nullptr;
         if (isBool) {
             sw = ToggleSwitch::create();
@@ -5474,11 +5525,37 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
             menu->setAnchorPoint({0.0f, 0.0f});
             menu->setContentSize({w, rowH});
             std::string key = fav.key;
-            std::string label = fav.label;
+            std::string favLabel = fav.label;
+            std::string shownLabel = label;
+
+            // Whole-row toggle behind the three controls. The star, the info chip and
+            // the switch are added after it, so CCMenu dispatches their taps to them;
+            // every other tap on the row flips the hack. Rows used to have a switch
+            // that never fired because the scroll layer owned the gesture, and this
+            // menu item restores the obvious tap target on top of it.
+            if (isBool) {
+                auto* rowHit = cocos2d::CCNode::create();
+                if (rowHit) rowHit->setContentSize({w - kSwW - 44.0f, rowH});
+                geode::WeakRef<ToggleSwitch> weakSw(sw);
+                if (rowHit) {
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, weakSw](CCObject*) {
+                            bool nv = !Config::get().getBool(key, false);
+                            applyBool(key, nv);
+                            if (auto s = weakSw.lock()) s->setOn(nv, true);
+                            this->m_contentDirty = true;
+                            afterChange();
+                        })) {
+                        it->m_scaleMultiplier = 1.0f;
+                        it->setAnchorPoint({0.0f, 0.0f});
+                        it->setPosition({0.0f, 0.0f});
+                        menu->addChild(it);
+                    }
+                }
+            }
 
             if (starHost) {
-                if (auto* it = CCMenuItemExt::createSpriteExtra(starHost, [this, key, label](CCObject*) {
-                        Config::get().toggleFavorite(key, label);
+                if (auto* it = CCMenuItemExt::createSpriteExtra(starHost, [this, key, favLabel](CCObject*) {
+                        Config::get().toggleFavorite(key, favLabel);
                         Config::get().flushSave(true);
                         this->m_contentDirty = true;
                         this->refreshTopbarStates();
@@ -5511,7 +5588,23 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                     }
                 }
             }
-            wrap->addChild(menu);
+
+            if (auto* infoHost = cocos2d::CCNode::create()) {
+                infoHost->setContentSize({kInfoChip, kInfoChip});
+                if (auto* ic = icon("axis_ic_info.png", 13.0f, kTextDim)) {
+                    ic->setPosition({kInfoChip * 0.5f, kInfoChip * 0.5f});
+                    infoHost->addChild(ic, 1);
+                }
+                if (auto* it = CCMenuItemExt::createSpriteExtra(infoHost, [key, shownLabel](CCObject*) {
+                        openHackInfoPopup(key, shownLabel);
+                    })) {
+                    it->m_scaleMultiplier = 0.92f;
+                    it->setAnchorPoint({0.0f, 0.0f});
+                    it->setPosition({infoX - kInfoChip * 0.5f, (rowH - kInfoChip) * 0.5f});
+                    menu->addChild(it);
+                }
+            }
+            wrap->addChild(menu, 5);
         }
         col->add(wrap, rowH, 6.0f);
     }

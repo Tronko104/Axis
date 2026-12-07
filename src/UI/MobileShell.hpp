@@ -102,6 +102,13 @@ protected:
 // key has no dedicated options panel).
 void openHackOptionsPopup(std::string const& key, std::string const& title);
 
+// The same one-line description the options popups show, exposed so the star and
+// info chips outside them (favourites rows) explain the hack instead of guessing.
+std::string hackDescription(std::string const& key, std::string const& label);
+
+// Opens the small info dialog for a hack from any surface (favourites rows).
+void openHackInfoPopup(std::string const& key, std::string const& title);
+
 // Applies a hack toggle from an options popup through the shell's own mutator, so
 // the Auto Safe Mode warning follows the same one-per-streak rule as the shell rows.
 void applyHackToggle(std::string const& key, bool value);

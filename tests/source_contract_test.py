@@ -374,26 +374,34 @@ def main() -> int:
           "both the PlayLayer and the editor tint paths must latch the death flash")
 
     # --- cheat classification (Safe / Auto Safe Mode) ---------------------
-    # The user's classification file is the source of truth: only gameplay, input,
-    # progress and bypass features are cheats. Viewers and editor helpers are not,
-    # and usage-dependent ones are "conditional" (registered with demonListOnly,
-    # so the Leaderboards ruleset lets them through).
-    for key in ("level.show_hitboxes", "level.show_layout", "level.show_trajectory",
-                "level.show_triggers", "creator.free_scroll", "creator.level_edit",
-                "creator.no_c_mark", "creator.toolbox_button_bypass"):
-        check(f'registerCheatKey("{key}"' not in config,
-              f"{key} is a visual or editor feature, not a cheat: it must not trip Safe Mode")
-    for key in ("level.cbf", "level.collect_coins_practice", "level.replay_last_checkpoint",
-                "level.respawn_time", "level.smart_startpos", "level.startpos_switcher",
+    # The user's classification is the source of truth: only gameplay, input and
+    # progress features are cheats. The Bypass tab (except Anti-Kick), the editor
+    # bypasses, Auto Kill, Click Between Frames and everything around StartPos
+    # Switcher are utility/QoL and must not trip Safe Mode. Show Hitboxes, Layout
+    # Mode, Show Trajectory, 0% Practice Complete and Respawn Time are cheats again.
+    for key in ("level.cbf", "level.auto_kill", "level.show_triggers",
+                "level.smart_startpos", "level.startpos_switcher",
                 "creator.copy_hack", "creator.custom_object_bypass",
-                "creator.default_song_bypass", "creator.verify_hack"):
+                "creator.default_song_bypass", "creator.verify_hack",
+                "creator.free_scroll", "creator.level_edit", "creator.no_c_mark",
+                "creator.toolbox_button_bypass", "bypass.challenge", "bypass.keymaster",
+                "bypass.main_levels", "bypass.music_unlocker", "bypass.slider_limit",
+                "bypass.text_length", "bypass.treasure_room", "bypass.unlock_icons",
+                "bypass.unlock_shops", "bypass.unlock_vaults"):
+        check(f'registerCheatKey("{key}"' not in config,
+              f"{key} is a utility/editor/StartPos feature, not a cheat: it must not trip Safe Mode")
+    for key in ("level.show_hitboxes", "level.show_layout", "level.show_trajectory",
+                "level.0_practice_complete", "level.respawn_time", "bypass.anti_kick"):
+        check(re.search(rf'registerCheatKey\("{re.escape(key)}", "[^"]+"\)', config) is not None,
+              f"{key} is a cheat in every ruleset")
+    for key in ("level.allow_pause_buffering", "level.collect_coins_practice",
+                "level.replay_last_checkpoint"):
         check(re.search(rf'registerCheatKey\("{re.escape(key)}", "[^"]+", true\)', config) is not None,
               f"{key} is usage-dependent: it must be a conditional cheat (allowed on Leaderboards)")
     check('registerCheatKey("replay.block_inputs"' not in config,
           "replay.block_inputs defaults to true: registering it would flag every session")
-    check('key == "level.0_practice_complete"' not in config
-          and 'if (key == "level.show_hitboxes")' not in config,
-          "the ruleset exemptions for 0% Practice Complete and Show Hitboxes must be gone")
+    check('if (m_fast.replayState == 2) return true;' in config,
+          "bot playback must stay a flagged cheat so Safe Mode protects the completion")
 
     check("m_favBtnHost" in shell and "fillFavourites" in shell and '"Favourites"' in shell,
           "the shell needs a top-bar entry point and a sheet for pinned favourite hacks")

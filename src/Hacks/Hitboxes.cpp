@@ -297,9 +297,13 @@ void drawPlayerHitboxes(
         return;
     }
 
+    // Eclipse's player hitbox is two axis-aligned rectangles: the full outer box in
+    // red and the real collision box at 0.25 of its size in green. Axis used a 0.3
+    // inner box plus an always-on rotated orange outline, which is why it read as a
+    // different (and much noisier) hitbox overlay.
     CCRect outer = player->getObjectRect();
     if (fast.showHitboxesPlayer) {
-        ccColor4F playerCol{1.0f, 0.15f, 0.15f, alpha};
+        ccColor4F playerCol{1.0f, 0.0f, 0.0f, alpha};
         drawAxisRect(node, outer, playerCol, strokeHalfWidth, fast.showHitboxesFill);
     }
 
@@ -318,9 +322,9 @@ void drawPlayerHitboxes(
     }
 
     if (fast.showHitboxesPlayerCol) {
-        float const innerScale = 0.3f;
+        float const innerScale = 0.25f; // Eclipse's inner player box
         CCRect inner = player->getObjectRect(innerScale, innerScale);
-        ccColor4F innerCol{0.15f, 0.95f, 0.35f, alpha};
+        ccColor4F innerCol{0.0f, 1.0f, 0.0f, alpha};
         drawAxisRect(node, inner, innerCol, strokeHalfWidth, fast.showHitboxesFill);
     }
 }
@@ -372,7 +376,7 @@ void appendTrailSample(std::deque<TrailSnapshot>& deque, PlayerObject* player, b
     if (!player) {
         return;
     }
-    float innerScale = 0.3f;
+    float innerScale = 0.25f;
     deque.push_back({
         player->getObjectRect(),
         player->getObjectRect(innerScale, innerScale),
