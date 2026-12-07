@@ -1293,13 +1293,14 @@ protected:
         // Drawn through the same pill path as the fill: the rounded-box helper put a
         // slightly squarer cap on the left end than the accent bar it sits under, which
         // read as "the start of the slider is cut".
-        m_track = cocos2d::CCDrawNode::create();
-        if (m_track) {
-            m_track->setAnchorPoint({0.0f, 0.0f});
-            m_track->setContentSize({m_width - 12.0f, 6.0f});
-            m_track->setPosition({6.0f, 8.0f});
-            this->addChild(m_track, 1);
-            redrawPill(m_track, m_width - 12.0f, 6.0f, aurora::borderSubtle());
+        auto* trackDraw = cocos2d::CCDrawNode::create();
+        m_track = trackDraw;
+        if (trackDraw) {
+            trackDraw->setAnchorPoint({0.0f, 0.0f});
+            trackDraw->setContentSize({m_width - 12.0f, 6.0f});
+            trackDraw->setPosition({6.0f, 8.0f});
+            this->addChild(trackDraw, 1);
+            redrawPill(trackDraw, m_width - 12.0f, 6.0f, aurora::borderSubtle());
         }
         m_fill = cocos2d::CCDrawNode::create();
         if (m_fill) {

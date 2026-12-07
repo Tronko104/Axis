@@ -478,7 +478,7 @@ def main() -> int:
     # Slider tracks use the same pill outline as their fill.
     check("drawPillInto(track, m_w, 7.0f, kSliderTrk" in shell,
           "the shell slider track must be the same pill as its fill")
-    check("redrawPill(m_track, m_width - 12.0f, 6.0f" in ui,
+    check("redrawPill(trackDraw, m_width - 12.0f, 6.0f" in ui,
           "the popup slider track must be the same pill as its fill")
 
     # --- report ----------------------------------------------------------
