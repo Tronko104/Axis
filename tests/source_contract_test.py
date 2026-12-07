@@ -316,6 +316,13 @@ def main() -> int:
           "closing an option popup must refresh the shell once for every kind of edit")
     check("showOptionsToast" in shell and "showOptionsToast" in mobile_ui,
           "toasts posted while an option popup is open must be drawn above that popup")
+    options_init = body_of(mobile_ui, "bool initWithBuilder(")
+    check(options_init is not None and "closeMenu->ignoreAnchorPointForPosition(false);" in options_init,
+          "the options-popup close chip must honour its anchor so it lands on closeChip()")
+    close_z = re.search(r"m_sheet->addChild\(closeMenu,\s*(\d+)\);", mobile_ui)
+    body_z = re.search(r"m_sheet->addChild\(scroll,\s*(\d+)\);", mobile_ui)
+    check(bool(close_z and body_z and int(close_z.group(1)) > int(body_z.group(1))),
+          "the options-popup close chip must be drawn above the scrolling body")
     check("sliderDragActive()" in shell,
           "the Quick Access strip must stand down while a slider is being dragged")
     check("ScrollLayer::create({kRailW, viewH})" in shell,
