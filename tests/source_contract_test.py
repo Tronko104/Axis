@@ -298,10 +298,13 @@ def main() -> int:
           "hack menus must stack their rows themselves, not leave them to the ScrollLayer layout")
     check("void attachRow(" in mobile_ui and "void layoutRows(" in mobile_ui,
           "every hack-menu row must be placed by attachRow/layoutRows")
-    check("Reset to Default" in mobile_ui,
-          "every hack menu needs a Reset to Default row")
-    check("Config::get().resetKeyToDefault(" in mobile_ui,
-          "the Reset row must restore each tracked key through Config")
+    check("buildFooter" in mobile_ui and "Cancel" in mobile_ui and "Save" in mobile_ui,
+          "every hack menu needs the pinned Cancel/Save footer")
+    check("restoreSnapshots" in mobile_ui and "cancelAndClose" in mobile_ui
+              and "saveAndClose" in mobile_ui,
+          "Cancel must restore the values captured when the sheet opened, Save must keep them")
+    check("model::popup::footerButton(" in mobile_ui,
+          "the footer buttons must be placed by the tested model")
     check("m_defaultBools = m_bools;" in config and "resetAllToDefaults" in config,
           "Config must snapshot applyDefaults() and expose resetAllToDefaults()")
     check("Reset all settings to default" in shell,
@@ -317,12 +320,31 @@ def main() -> int:
     check("showOptionsToast" in shell and "showOptionsToast" in mobile_ui,
           "toasts posted while an option popup is open must be drawn above that popup")
     options_init = body_of(mobile_ui, "bool initWithBuilder(")
-    check(options_init is not None and "closeMenu->ignoreAnchorPointForPosition(false);" in options_init,
-          "the options-popup close chip must honour its anchor so it lands on closeChip()")
-    close_z = re.search(r"m_sheet->addChild\(closeMenu,\s*(\d+)\);", mobile_ui)
+    check(options_init is not None and "buildHeaderStar();" in options_init,
+          "the sheet header must carry the hack's own star, not a close X")
+    star_build = body_of(mobile_ui, "void buildHeaderStar()")
+    check(star_build is not None and "model::popup::headerChip()" in star_build
+              and "ignoreAnchorPointForPosition(false);" in star_build,
+          "the header star chip must honour its anchor so it lands on headerChip()")
+    star_z = re.search(r"m_sheet->addChild\(menu,\s*(\d+)\);", star_build or "")
     body_z = re.search(r"m_sheet->addChild\(scroll,\s*(\d+)\);", mobile_ui)
-    check(bool(close_z and body_z and int(close_z.group(1)) > int(body_z.group(1))),
-          "the options-popup close chip must be drawn above the scrolling body")
+    check(bool(star_z and body_z and int(star_z.group(1)) > int(body_z.group(1))),
+          "the header star must be drawn above the scrolling body")
+
+    # Hack settings must never carry the hack's own on/off switch: that lives only in
+    # the main menu. These three used to sit inside another hack's options sheet.
+    options_start = mobile_ui.find("static OptionsBuilderFn makeNoclipOptions()")
+    options_end = mobile_ui.find("static std::vector<SearchableHack> getAllSearchableHacks()")
+    options_body = mobile_ui[options_start:options_end] if 0 <= options_start < options_end else ""
+    for master in ('"level.smart_startpos"', '"cosmetic.startpos_reset_camera"',
+                   '"status.noclip_accuracy"'):
+        check(master not in options_body,
+              f"hack settings must not toggle another hack ({master})")
+
+    check("m_favBtnHost" in shell and "fillFavourites" in shell and '"Favourites"' in shell,
+          "the shell needs a top-bar entry point and a sheet for pinned favourite hacks")
+    check("m_sheetKind == 5" in shell and "kind >= 2 && kind <= 5" in shell,
+          "the favourites sheet must be one of the rebuildable sheets")
     check("sliderDragActive()" in shell,
           "the Quick Access strip must stand down while a slider is being dragged")
     check("ScrollLayer::create({kRailW, viewH})" in shell,

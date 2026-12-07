@@ -2531,6 +2531,7 @@ protected:
     CCLabelBMFont* m_subtitle = nullptr;
     CCNode* m_themeBtnHost = nullptr;
     CCNode* m_profilesBtnHost = nullptr;
+    CCNode* m_favBtnHost = nullptr;
 
     // Content
     CCNode* m_content = nullptr;
@@ -2617,6 +2618,7 @@ protected:
     void fillTheme(CCNode* body, float w);
     void fillProfiles(CCNode* body, float w);
     void fillActive(CCNode* body, float w);
+    void fillFavourites(CCNode* body, float w);
     void layoutTelemetry();
     void disableAllActiveModules();
     void scheduleActiveSheetRebuild();
@@ -3139,10 +3141,33 @@ void MobileShell::buildTopbar() {
         }
     }
 
+    // Favourites (star): one tap from any page, and the sheet lists every pinned
+    // hack with its own switch. It sits between the theme and the search pill so it
+    // is reachable without opening a page first.
+    float favX = themeX - 6.0f - 34.0f;
+    m_favBtnHost = cocos2d::CCNode::create();
+    m_favBtnHost->setAnchorPoint({0.0f, 0.0f});
+    m_favBtnHost->setContentSize({34.0f, 34.0f});
+    m_favBtnHost->setPosition({favX, midY - 17.0f});
+    m_topbarRoot->addChild(m_favBtnHost, 3);
+    {
+        auto* hit = cocos2d::CCNode::create();
+        hit->setContentSize({34.0f, 34.0f});
+        if (auto* item = CCMenuItemExt::createSpriteExtra(hit, [this](CCObject*) {
+            if (this->m_sheetKind == 5) this->closeSheet();
+            else this->openSheet(5);
+        })) {
+            item->m_scaleMultiplier = 0.94f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({favX + 17.0f, midY});
+            menu->addChild(item);
+        }
+    }
+
     // Search Pill (.search-pill: 196 x 32, full pill r=16)
     constexpr float pillW = 196.0f;
     constexpr float pillH = 32.0f;
-    float pillX = themeX - 8.0f - pillW;
+    float pillX = favX - 8.0f - pillW;
     if (auto* pill = roundBox(pillW, pillH, pillH * 0.5f, kBgCard, 255, kBorder, 255, 1.0f)) {
         if (auto* sIc = icon("axis_ic_search.png", 14.0f, kTextDim)) {
             sIc->setPosition({17.0f, pillH * 0.5f});
@@ -3185,6 +3210,26 @@ void MobileShell::refreshTopbarStates() {
     };
     paintBtn(m_themeBtnHost, "axis_ic_sun.png", m_sheetKind == 2);
     paintBtn(m_profilesBtnHost, "axis_ic_user.png", m_sheetKind == 3);
+
+    // The star turns gold as soon as a hack is pinned, so the entry point itself says
+    // whether the sheet has anything in it without opening it.
+    if (m_favBtnHost) {
+        m_favBtnHost->removeAllChildren();
+        bool open = (m_sheetKind == 5);
+        bool hasFavs = !Config::get().getFavorites().empty();
+        auto* bg = open
+            ? roundBox(34.0f, 34.0f, 17.0f, blend(kBgCard, acc, 0.16f), 255, blend(kBgCard, acc, 0.48f), 255, 1.0f)
+            : roundBox(34.0f, 34.0f, 17.0f, kBgCard, 255, kBorder, 255, 1.0f);
+        if (bg) {
+            bg->setPosition({0.0f, 0.0f});
+            m_favBtnHost->addChild(bg, 0);
+        }
+        ccColor3B tint = open ? acc : (hasFavs ? ccColor3B{255, 212, 68} : kTextDim);
+        if (auto* ic = icon(hasFavs ? "axis_ic_star_fill.png" : "axis_ic_star.png", 16.0f, tint)) {
+            ic->setPosition({17.0f, 17.0f});
+            m_favBtnHost->addChild(ic, 2);
+        }
+    }
 }
 
 void MobileShell::buildTelemetry() {
@@ -4685,7 +4730,7 @@ void MobileShell::openSheet(int kind) {
         panelX = (kDesignW - panelW) * 0.5f;
         panelY = kDesignH - 10.0f - panelH;
         slideFrom = cocos2d::CCPoint{panelX, panelY + 24.0f};
-    } else if (kind == 2 || kind == 3) { // Right Slide-In Theme / Profiles
+    } else if (kind == 2 || kind == 3 || kind == 5) { // Right Slide-In Theme / Profiles / Favourites
         panelW = 300.0f;
         panelH = kDesignH - 20.0f;
         panelX = kDesignW - 10.0f - panelW;
@@ -4793,7 +4838,9 @@ void MobileShell::openSheet(int kind) {
     }
 
     // Standard Sheet Header (46px): title + 28x28 close button + border
-    char const* title = (kind == 2) ? "Quick Theme" : (kind == 3 ? "Profiles" : "Active Modules");
+    char const* title = (kind == 2) ? "Quick Theme"
+                        : (kind == 3 ? "Profiles"
+                                     : (kind == 5 ? "Favourites" : "Active Modules"));
     if (auto* tLbl = lbl(title, FBold, 13.0f, kText, panelW - 60.0f)) {
         tLbl->setAnchorPoint({0.0f, 0.5f});
         tLbl->setPosition({14.0f, panelH - 23.0f});
@@ -4834,6 +4881,7 @@ void MobileShell::openSheet(int kind) {
 
     if (kind == 2) fillTheme(scroll->m_contentLayer, bodyW);
     else if (kind == 3) fillProfiles(scroll->m_contentLayer, bodyW);
+    else if (kind == 5) fillFavourites(scroll->m_contentLayer, bodyW);
     else fillActive(scroll->m_contentLayer, bodyW);
     scroll->scrollToTop();
 
@@ -5351,18 +5399,146 @@ void MobileShell::fillActive(CCNode* body, float w) {
     placeColumn(body, col);
 }
 
+// Pinned hacks, in the order they were starred. One row per favourite: the filled
+// star unpins it, the switch is the hack's only on/off surface outside its own row.
+void MobileShell::fillFavourites(CCNode* body, float w) {
+    if (!body) return;
+    disableSubtree(body);
+    body->removeAllChildren();
+
+    auto* col = Column::create(w, 8.0f);
+    if (!col) return;
+
+    auto favs = Config::get().getFavorites(); // copy: unpinning inside the loop is safe
+    if (favs.empty()) {
+        auto* empty = cocos2d::CCNode::create();
+        empty->setContentSize({w, 118.0f});
+        if (auto* star = icon("axis_ic_star.png", 28.0f, kTextMuted)) {
+            star->setPosition({w * 0.5f, 84.0f});
+            empty->addChild(star, 2);
+        }
+        if (auto* l = lbl("No favourites yet", FSemi, 12.4f, kText, w - 20.0f)) {
+            l->setAnchorPoint({0.5f, 0.5f});
+            l->setPosition({w * 0.5f, 54.0f});
+            empty->addChild(l, 2);
+        }
+        if (auto* hint = aurora::labelWrapped(
+                "Tap the star in a hack's settings, or on any row of its options, to pin it here.",
+                0, 10.2f, kTextDim, w - 40.0f)) {
+            hint->setAnchorPoint({0.5f, 1.0f});
+            hint->setPosition({w * 0.5f, 42.0f});
+            empty->addChild(hint, 2);
+        }
+        col->add(empty, 118.0f);
+        col->finalize();
+        placeColumn(body, col);
+        return;
+    }
+
+    constexpr float rowH = 46.0f;
+    for (auto const& fav : favs) {
+        auto* wrap = cocos2d::CCNode::create();
+        if (!wrap) continue;
+        wrap->setAnchorPoint({0.0f, 0.0f});
+        wrap->setContentSize({w, rowH});
+
+        auto* surface = roundBox(w, rowH, 9.0f, kBgCard, 255, kBorderSub, 255, 1.0f);
+        if (!surface) continue;
+        surface->setAnchorPoint({0.0f, 0.0f});
+        surface->setContentSize({w, rowH});
+        wrap->addChild(surface);
+
+        // The star is the unpin control and its art is the item, so the tap area is
+        // exactly the glyph the user sees.
+        auto* starHost = cocos2d::CCNode::create();
+        if (starHost) starHost->setContentSize({30.0f, 30.0f});
+        if (auto* star = icon("axis_ic_star_fill.png", 16.0f, {255, 212, 68})) {
+            star->setPosition({15.0f, 15.0f});
+            starHost->addChild(star, 2);
+        }
+
+        if (auto* l = lbl(fav.label.empty() ? fav.key : fav.label, FSemi, 11.8f, kText,
+                          w - kSwW - 68.0f)) {
+            l->setAnchorPoint({0.0f, 0.5f});
+            l->setPosition({32.0f, rowH * 0.5f});
+            surface->addChild(l, 2);
+        }
+
+        bool isBool = Config::get().hasBool(fav.key);
+        ToggleSwitch* sw = nullptr;
+        if (isBool) {
+            sw = ToggleSwitch::create();
+            if (sw) {
+                sw->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight,
+                                 (rowH - kSwH) * 0.5f});
+                sw->setOn(Config::get().getBool(fav.key, false), false);
+                surface->addChild(sw, 3);
+            }
+        }
+
+        auto* menu = CCMenu::create();
+        if (menu) {
+            menu->setAnchorPoint({0.0f, 0.0f});
+            menu->setContentSize({w, rowH});
+            std::string key = fav.key;
+            std::string label = fav.label;
+
+            if (starHost) {
+                if (auto* it = CCMenuItemExt::createSpriteExtra(starHost, [this, key, label](CCObject*) {
+                        Config::get().toggleFavorite(key, label);
+                        Config::get().flushSave(true);
+                        this->m_contentDirty = true;
+                        this->refreshTopbarStates();
+                        this->scheduleActiveSheetRebuild();
+                    })) {
+                    it->m_scaleMultiplier = 0.92f;
+                    it->setAnchorPoint({0.0f, 0.0f});
+                    it->setPosition({2.0f, (rowH - 30.0f) * 0.5f});
+                    menu->addChild(it);
+                }
+            }
+
+            if (sw && isBool) {
+                auto* swHit = cocos2d::CCNode::create();
+                if (swHit) swHit->setContentSize({kSwW + 10.0f, kSwH + 10.0f});
+                geode::WeakRef<ToggleSwitch> weakSw(sw);
+                if (swHit) {
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, weakSw](CCObject*) {
+                            bool nv = !Config::get().getBool(key, false);
+                            applyBool(key, nv);
+                            if (auto s = weakSw.lock()) s->setOn(nv, true);
+                            this->m_contentDirty = true;
+                            afterChange();
+                        })) {
+                        it->m_scaleMultiplier = 1.0f;
+                        it->setAnchorPoint({0.0f, 0.0f});
+                        it->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight - 5.0f,
+                                         (rowH - (kSwH + 10.0f)) * 0.5f});
+                        menu->addChild(it);
+                    }
+                }
+            }
+            wrap->addChild(menu);
+        }
+        col->add(wrap, rowH, 6.0f);
+    }
+
+    col->finalize();
+    placeColumn(body, col);
+}
+
 void MobileShell::scheduleActiveSheetRebuild() {
     // Every sheet rebuilds, not just Active Modules: a theme or profile change has to
     // move the ring/check marks inside the open sheet, otherwise the tap looks dead
     // even though the config changed.
-    if ((m_sheetKind != 2 && m_sheetKind != 3 && m_sheetKind != 4) || m_sheetRebuildQueued) return;
+    if ((m_sheetKind < 2 || m_sheetKind > 5) || m_sheetRebuildQueued) return;
     m_sheetRebuildQueued = true;
     geode::WeakRef<MobileShell> self(this);
     geode::Loader::get()->queueInMainThread([self]() {
         if (auto shell = self.lock()) {
             shell->m_sheetRebuildQueued = false;
             int kind = shell->m_sheetKind;
-            if (kind >= 2 && kind <= 4) shell->openSheet(kind);
+            if (kind >= 2 && kind <= 5) shell->openSheet(kind);
         }
     });
 }

@@ -521,20 +521,35 @@ void testPopupLayout() {
     CHECK(sw.x + sw.w <= popup::kBodyW);
     CHECK(sw.y + sw.h <= popup::kToggleRowH);
 
-    // The close chip is 29 from the right and 22 from the top, and never leaves the
-    // sheet; it also stays clear of the scrolling body below the head.
-    auto close = popup::closeChip();
-    CHECK_EQ(close.w, popup::kCloseSize);
-    CHECK_EQ(close.h, popup::kCloseSize);
-    CHECK(std::abs(close.x + close.w - (popup::kSheetW - 29.0f)) < 0.01f);
-    CHECK(std::abs(close.y + close.h - (popup::kSheetH - 22.0f)) < 0.01f);
-    CHECK(close.x >= 0.0f && close.x + close.w <= popup::kSheetW);
-    CHECK(close.y >= 0.0f && close.y + close.h <= popup::kSheetH);
-    CHECK(close.y + close.h >= popup::kSheetH - popup::kHeadH);
+    // The header action (the hack star) is 29 from the right and 22 from the top, and
+    // never leaves the sheet; it also stays clear of the scrolling body below the head.
+    auto chip = popup::headerChip();
+    CHECK_EQ(chip.w, popup::kHeaderChipSize);
+    CHECK_EQ(chip.h, popup::kHeaderChipSize);
+    CHECK(std::abs(chip.x + chip.w - (popup::kSheetW - 29.0f)) < 0.01f);
+    CHECK(std::abs(chip.y + chip.h - (popup::kSheetH - 22.0f)) < 0.01f);
+    CHECK(chip.x >= 0.0f && chip.x + chip.w <= popup::kSheetW);
+    CHECK(chip.y >= 0.0f && chip.y + chip.h <= popup::kSheetH);
+    CHECK(chip.y + chip.h >= popup::kSheetH - popup::kHeadH);
 
     // The body is inset 12 on both sides and the sheet's head leaves room for the chip.
     CHECK(std::abs((popup::kSheetW - popup::kBodyW) * 0.5f - 12.0f) < 0.01f);
-    CHECK(popup::kCloseSize + popup::kCloseTop <= popup::kSheetH - popup::kHeadH);
+    CHECK(popup::kHeaderChipSize + popup::kHeaderChipTop <= popup::kSheetH - popup::kHeadH);
+
+    // The footer sits below the scrolling body, fully inside the sheet, and its two
+    // buttons split the same 680 units the rows use without overlapping.
+    auto strip = popup::footer();
+    auto cancel = popup::footerButton(0);
+    auto save = popup::footerButton(1);
+    CHECK(strip.y >= 0.0f && strip.y + strip.h <= popup::kSheetH);
+    CHECK(strip.y + strip.h <= popup::kBodyBottom);
+    CHECK(popup::kBodyBottom + popup::kBodyH <= popup::kSheetH - popup::kHeadH);
+    CHECK(std::abs(strip.x - (popup::kSheetW - popup::kBodyW) * 0.5f) < 0.01f);
+    CHECK(std::abs(cancel.w + save.w + popup::kFooterGap - popup::kBodyW) < 0.01f);
+    CHECK(save.x >= cancel.x + cancel.w);
+    CHECK(save.x + save.w <= strip.x + strip.w + 0.01f);
+    CHECK(std::abs(cancel.y - save.y) < 0.01f);
+    CHECK(std::abs(cancel.h - popup::kFooterH) < 0.01f);
 }
 
 static void dumpReference() {

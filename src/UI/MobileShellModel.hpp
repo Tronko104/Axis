@@ -283,7 +283,8 @@ inline float stackedBottomFromTop(float containerH, float topOffset, float itemH
 
 // --- Hack-options popup (MobileUI.cpp) -------------------------------------
 // The per-hack settings sheet is authored in the same 840 x 430 design space as the
-// shell: a 704 x 396 panel whose scroll body is 680 x 336 at 12 units of inset. The
+// shell: a 704 x 396 panel whose scroll body is 680 x 292 at 12 units of inset, above
+// a pinned 36-unit Cancel/Save footer. The
 // geometry below is the only place its row surfaces, its switch and its close chip are
 // computed. It used to be derived from the row host's content size and anchor point,
 // and neither is trustworthy in Cocos: a CCMenu reports the window size as its content
@@ -297,17 +298,27 @@ namespace popup {
 inline constexpr float kSheetW = 704.0f;
 inline constexpr float kSheetH = 396.0f;
 inline constexpr float kBodyW = 680.0f;
-inline constexpr float kBodyH = 336.0f;
+inline constexpr float kBodyH = 292.0f;
+inline constexpr float kBodyBottom = 54.0f;
 inline constexpr float kHeadH = 44.0f;
+
+// The footer is pinned below the scrolling body: Cancel on the left, Save on the
+// right. It replaces the single full-width Reset row that spent as much height as
+// two real actions and pushed the sheet's exit into the scroll.
+inline constexpr float kFooterH = 36.0f;
+inline constexpr float kFooterGap = 8.0f;
+inline constexpr float kFooterBottom = 10.0f;
 
 inline constexpr float kToggleRowH = 42.0f;
 inline constexpr float kSwitchScale = 0.92f;
 // The switch's drawn right edge sits 11 units inside the row, like the shell's rows.
 inline constexpr float kSwitchRight = layout::kSheetRowSwitchRight;
 
-inline constexpr float kCloseSize = 30.0f;
-inline constexpr float kCloseRight = 29.0f;
-inline constexpr float kCloseTop = 22.0f;
+// The header's single action chip at the top-right. It used to be the X; now it is
+// the star that pins the hack itself, because the footer owns closing.
+inline constexpr float kHeaderChipSize = 30.0f;
+inline constexpr float kHeaderChipRight = 29.0f;
+inline constexpr float kHeaderChipTop = 22.0f;
 
 // The row surface starts at the row's origin and is exactly as wide as the row.
 inline Rect rowSurface(float width, float height) {
@@ -323,11 +334,24 @@ inline Rect rowSwitch(float width, float height) {
             std::max(0.0f, (height - h) * 0.5f), w, h};
 }
 
-// The sheet's X chip, 29 units from the right edge and 22 below the top edge.
-inline Rect closeChip(float sheetW = kSheetW, float sheetH = kSheetH) {
-    return {std::max(0.0f, sheetW - kCloseRight - kCloseSize),
-            std::max(0.0f, sheetH - kCloseTop - kCloseSize),
-            kCloseSize, kCloseSize};
+// The header action chip, 29 units from the right edge and 22 below the top edge.
+inline Rect headerChip(float sheetW = kSheetW, float sheetH = kSheetH) {
+    return {std::max(0.0f, sheetW - kHeaderChipRight - kHeaderChipSize),
+            std::max(0.0f, sheetH - kHeaderChipTop - kHeaderChipSize),
+            kHeaderChipSize, kHeaderChipSize};
+}
+
+// The pinned footer strip and its two half-width buttons (0 = Cancel, 1 = Save).
+inline Rect footer(float sheetW = kSheetW, float sheetH = kSheetH) {
+    (void)sheetH;
+    float inset = std::max(0.0f, (sheetW - kBodyW) * 0.5f);
+    return {inset, kFooterBottom, kBodyW, kFooterH};
+}
+
+inline Rect footerButton(int index, float sheetW = kSheetW, float sheetH = kSheetH) {
+    auto strip = footer(sheetW, sheetH);
+    float w = (kBodyW - kFooterGap) * 0.5f;
+    return {strip.x + static_cast<float>(index) * (w + kFooterGap), strip.y, w, strip.h};
 }
 
 } // namespace popup

@@ -1394,7 +1394,8 @@ protected:
 class AxisMobileOptionsPopup;
 static void refreshLabelsListBadges();
 using OptionsBuilderFn = std::function<void(class MobileContentBuilder&)>;
-static void openOptionsSubMenu(std::string const& title, OptionsBuilderFn builder);
+static void openOptionsSubMenu(std::string const& hackKey, std::string const& title,
+                               OptionsBuilderFn builder);
 
 class MobileContentBuilder {
 public:
@@ -1408,13 +1409,6 @@ public:
     }
 
     void finalize() {
-        // The reset row is part of the same stack, so it scrolls with the rest and can
-        // never land on top of the last control.
-        if (m_resetHandler && !m_keys.empty()) {
-            addButton("Reset to Default", [handler = m_resetHandler]() {
-                if (handler) handler();
-            }, false, "axis_ic_restart.png");
-        }
         layoutRows();
         // One press feel for the whole menu. CCMenuItemSpriteExtra defaults to a 1.1
         // multiplier (the button grows on press) while the shell's own buttons shrink,
@@ -1424,16 +1418,15 @@ public:
         normalizePressFeedback(m_parent);
     }
 
-    void setFavoriteCallback(std::function<void()> cb) {
-        m_onFavToggled = std::move(cb);
-    }
-
-    // The row that restores every key this menu touched.
-    void setResetHandler(std::function<void()> handler) {
-        m_resetHandler = std::move(handler);
-    }
-
-    std::vector<std::string> const& keys() const { return m_keys; }
+    // Every value this menu can edit, paired with the value it had when the builder
+    // first showed it. Cancel replays these restores; Save keeps the live config. The
+    // first snapshot of a key wins, so re-entering a sub-menu never overwrites the
+    // value Cancel has to go back to.
+    struct Snapshot {
+        std::string key;
+        std::function<void()> restore;
+    };
+    std::vector<Snapshot> const& snapshots() const { return m_snapshots; }
 
     static void normalizePressFeedback(cocos2d::CCNode* node) {
         if (!node) return;
@@ -1488,11 +1481,11 @@ public:
         OptionsBuilderFn optionsFn = nullptr,
         std::function<void(bool)> onChanged = nullptr
     ) {
-        trackKey(key);
         auto* menu = makeRowMenu(kToggleRowH);
         if (!menu) return;
 
         bool curVal = Config::get().getBool(key, false);
+        watchBool(key, curVal);
         addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
 
         // Right side, from the edge inwards: switch, settings gear, favourite, info.
@@ -1556,7 +1549,7 @@ public:
 
         if (optionsFn) {
             addGearButton(menu, gearX, [label, optionsFn](CCObject*) {
-                openOptionsSubMenu(label, optionsFn);
+                openOptionsSubMenu("", label, optionsFn);
             });
         }
 
@@ -1570,12 +1563,13 @@ public:
         std::string const& colorKey,
         std::function<void()> onChanged = nullptr
     ) {
-        trackKey(toggleKey);
-        trackKey(colorKey);
         auto* menu = makeRowMenu(kToggleRowH);
         if (!menu) return;
 
         bool curVal = Config::get().getBool(toggleKey, false);
+        watchBool(toggleKey, curVal);
+        auto curColor = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
+        watchColor(colorKey, curColor);
         addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
 
         auto sw = model::popup::rowSwitch(m_width, kToggleRowH);
@@ -1587,7 +1581,7 @@ public:
             toggler->setPosition({sw.x, sw.y});
         }
 
-        auto* swatch = makeColorChip(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
+        auto* swatch = makeColorChip(to3B(curColor));
         geode::WeakRef<cocos2d::CCNode> weakSwatch(swatch);
         float colX = sw.x - 34.0f;
         if (swatch) {
@@ -1636,9 +1630,10 @@ public:
         std::string const& colorKey,
         std::function<void()> onChanged = nullptr
     ) {
-        trackKey(colorKey);
         auto* menu = makeRowMenu(kRowH);
         if (!menu) return;
+        auto curColor = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
+        watchColor(colorKey, curColor);
         addRowBackgrounds(menu, m_width, kRowH, false);
 
         if (auto* nameLbl = aurora::label(label, 1, 12.2f, aurora::text(), m_width - 90.0f)) {
@@ -1646,7 +1641,7 @@ public:
             menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 0.0f});
         }
 
-        auto* swatch = makeColorChip(to3B(Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f})));
+        auto* swatch = makeColorChip(to3B(curColor));
         geode::WeakRef<cocos2d::CCNode> weakSwatch(swatch);
         if (swatch) {
             auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
@@ -1679,7 +1674,6 @@ public:
         std::string const& suffix = "",
         std::function<void(float)> onChanged = nullptr
     ) {
-        trackKey(key);
         auto* container = CCNode::create();
         container->setContentSize({m_width, kSliderRowH});
         addRowBackgrounds(container, m_width, kSliderRowH, false);
@@ -1693,7 +1687,9 @@ public:
             container->addChild(nameLbl, 2);
         }
 
-        float initVal = std::clamp(Config::get().getFloat(key, minVal), minVal, maxVal);
+        float storedVal = Config::get().getFloat(key, minVal);
+        watchFloat(key, storedVal);
+        float initVal = std::clamp(storedVal, minVal, maxVal);
         auto fmtVal = [decimals, suffix](float v) {
             return fmt::format("{:.{}f}{}", v, decimals, suffix);
         };
@@ -1766,7 +1762,6 @@ public:
         std::string const& suffix = "",
         std::function<void(int)> onChanged = nullptr
     ) {
-        trackKey(key);
         auto* container = CCNode::create();
         container->setContentSize({m_width, kSliderRowH});
         addRowBackgrounds(container, m_width, kSliderRowH, false);
@@ -1780,7 +1775,9 @@ public:
             container->addChild(nameLbl, 2);
         }
 
-        int initVal = std::clamp(Config::get().getInt(key, minVal), minVal, maxVal);
+        int storedVal = Config::get().getInt(key, minVal);
+        watchInt(key, storedVal);
+        int initVal = std::clamp(storedVal, minVal, maxVal);
         auto fmtVal = [suffix](int v) {
             return fmt::format("{}{}", v, suffix);
         };
@@ -1856,7 +1853,6 @@ public:
         std::function<void(int)> onChanged = nullptr
     ) {
         if (options.empty()) return;
-        trackKey(key);
         auto* menu = makeRowMenu(kRowH);
         if (!menu) return;
         addRowBackgrounds(menu, m_width, kRowH, false);
@@ -1866,7 +1862,9 @@ public:
             menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 0.0f});
         }
 
-        int cur = std::clamp(Config::get().getInt(key, 0), 0, static_cast<int>(options.size()) - 1);
+        int storedCur = Config::get().getInt(key, 0);
+        watchInt(key, storedCur);
+        int cur = std::clamp(storedCur, 0, static_cast<int>(options.size()) - 1);
         auto* valLbl = aurora::label(options[cur], 2, 11.6f, getAccentColor(), 56.0f);
         if (valLbl) {
             // Right-aligned to the left of both chevrons: centring an 84-wide label at
@@ -1902,9 +1900,9 @@ public:
         std::string const& placeholder,
         std::function<void(std::string const&)> onChanged = nullptr
     ) {
-        trackKey(key);
         auto* menu = makeRowMenu(48.0f);
         if (!menu) return;
+        watchString(key, Config::get().getString(key, ""));
         addRowBackgrounds(menu, m_width, 48.0f, false);
 
         if (auto* nameLbl = aurora::label(label, 1, 12.0f, aurora::text(), m_width - 26.0f)) {
@@ -2042,7 +2040,6 @@ public:
     }
 
     void addAlignmentGrid(std::string const& label, std::string const& key) {
-        trackKey(key);
         constexpr float gridRowH = 96.0f;
         auto* menu = makeRowMenu(gridRowH);
         if (!menu) return;
@@ -2068,7 +2065,9 @@ public:
             "BL", "BC", "BR"
         };
 
-        int curPos = std::clamp(Config::get().getInt(key, 0), 0, 8);
+        int storedPos = Config::get().getInt(key, 0);
+        watchInt(key, storedPos);
+        int curPos = std::clamp(storedPos, 0, 8);
         if (auto* titleLbl = aurora::label(label, 2, 12.0f, aurora::text(), 140.0f)) {
             titleLbl->setAnchorPoint({0.0f, 0.5f});
             menu->addChildAtPosition(titleLbl, Anchor::Left, {14.0f, gridRowH * 0.5f + 12.0f});
@@ -2174,13 +2173,11 @@ private:
     CCNode* m_parent = nullptr;
     float m_width = 320.0f;
     ScrollLayer* m_scroll = nullptr;
-    std::function<void()> m_onFavToggled;
-    std::function<void()> m_resetHandler;
     // Rows in the order they were added, top to bottom. Positions come from the real
     // heights in layoutRows(), so two rows can never be laid out one below the other
     // from a half-height anchor.
     std::vector<std::pair<cocos2d::CCNode*, float>> m_rows;
-    std::vector<std::string> m_keys;
+    std::vector<Snapshot> m_snapshots;
     float m_rowGap = 5.0f;
 
     CCMenu* makeRowMenu(float h) {
@@ -2220,7 +2217,7 @@ private:
         auto* host = cocos2d::CCNode::create();
         host->setContentSize({28.0f, 28.0f});
         auto* star = makeIconSprite(fav ? "axis_ic_star_fill.png"_spr : "axis_ic_star.png"_spr,
-                                    12.5f, fav ? ccColor3B{255, 212, 68} : ccColor3B{135, 140, 165});
+                                    15.0f, fav ? ccColor3B{255, 212, 68} : ccColor3B{158, 164, 189});
         if (star) {
             star->setPosition({14.0f, 14.0f});
             host->addChild(star, 1);
@@ -2230,7 +2227,7 @@ private:
             bool nowFav = Config::get().isFavorite(key);
             host->removeAllChildren();
             if (auto* next = makeIconSprite(nowFav ? "axis_ic_star_fill.png"_spr : "axis_ic_star.png"_spr,
-                                            12.5f, nowFav ? ccColor3B{255, 212, 68} : ccColor3B{135, 140, 165})) {
+                                            15.0f, nowFav ? ccColor3B{255, 212, 68} : ccColor3B{158, 164, 189})) {
                 next->setPosition({14.0f, 14.0f});
                 host->addChild(next, 1);
             }
@@ -2283,11 +2280,34 @@ private:
         }
     }
 
-    void trackKey(std::string const& key) {
+    // Records the value a control had when the menu first showed it. The first
+    // snapshot of a key wins; Cancel replays them, Save ignores them.
+    void watch(std::string const& key, std::function<void()> restore) {
         if (key.empty()) return;
-        if (std::find(m_keys.begin(), m_keys.end(), key) == m_keys.end()) {
-            m_keys.push_back(key);
+        for (auto const& s : m_snapshots) {
+            if (s.key == key) return;
         }
+        m_snapshots.push_back({key, std::move(restore)});
+    }
+
+    void watchBool(std::string const& key, bool value) {
+        watch(key, [key, value]() { Config::get().setBool(key, value); });
+    }
+
+    void watchInt(std::string const& key, int value) {
+        watch(key, [key, value]() { Config::get().setInt(key, value); });
+    }
+
+    void watchFloat(std::string const& key, float value) {
+        watch(key, [key, value]() { Config::get().setFloat(key, value); });
+    }
+
+    void watchString(std::string const& key, std::string value) {
+        watch(key, [key, value = std::move(value)]() { Config::get().setString(key, value); });
+    }
+
+    void watchColor(std::string const& key, std::array<float, 4> value) {
+        watch(key, [key, value]() { Config::get().setColor(key, value); });
     }
 
     void attachRow(cocos2d::CCNode* node, float height = 0.0f) {
@@ -2376,13 +2396,14 @@ public:
 
     static AxisMobileOptionsPopup* getActive() { return s_active; }
 
-    static AxisMobileOptionsPopup* create(std::string const& title, OptionsBuilderFn builder) {
+    static AxisMobileOptionsPopup* create(std::string const& hackKey, std::string const& title,
+                                          OptionsBuilderFn builder) {
         if (auto* active = getActive(); active && !active->m_closing) {
             active->pushMenu(title, std::move(builder));
             return active;
         }
         auto* ret = new AxisMobileOptionsPopup();
-        if (ret && ret->initWithBuilder(title, std::move(builder))) {
+        if (ret && ret->initWithBuilder(hackKey, title, std::move(builder))) {
             ret->autorelease();
             return ret;
         }
@@ -2407,10 +2428,6 @@ public:
 
     ~AxisMobileOptionsPopup() override {
         if (s_active == this) s_active = nullptr;
-    }
-
-    void refreshFavourites() {
-        if (m_scroll) buildList(m_scroll);
     }
 
     // Same top-centre pill as the shell's toast, drawn inside this popup because a
@@ -2477,8 +2494,33 @@ public:
         return p.x >= 0.0f && p.y >= 0.0f && p.x <= kSheetW && p.y <= kSheetH;
     }
 
+    // A tap outside, or any other dismissal that is not the footer's Save, is a
+    // Cancel: the footer is the only way to keep the edits.
     void dismiss() {
-        if (!m_closing) safeClosePopupDeferred(this);
+        if (!m_closing) cancelAndClose();
+    }
+
+    void cancelAndClose() {
+        if (!m_closing) {
+            restoreSnapshots();
+            safeClosePopupDeferred(this);
+        }
+    }
+
+    void saveAndClose() {
+        if (!m_closing) {
+            Config::get().flushSave(true);
+            safeClosePopupDeferred(this);
+        }
+    }
+
+    void restoreSnapshots() {
+        for (auto it = m_snapshots.rbegin(); it != m_snapshots.rend(); ++it) {
+            if (it->restore) it->restore();
+        }
+        Config::get().syncFastCache();
+        Config::get().markDirty();
+        Config::get().flushSave(true);
     }
 
 protected:
@@ -2492,6 +2534,7 @@ protected:
     static constexpr float kSheetH = model::popup::kSheetH;
     static constexpr float kBodyH = model::popup::kBodyH;
     static constexpr float kBodyW = model::popup::kBodyW;
+    static constexpr float kBodyBottom = model::popup::kBodyBottom;
     static constexpr float kHeadH = model::popup::kHeadH;
 
     static inline AxisMobileOptionsPopup* s_active = nullptr;
@@ -2500,21 +2543,27 @@ protected:
     bool m_closed = false;
     OptionsBuilderFn m_builder;
     std::string m_title;
+    std::string m_hackKey;
+    std::string m_hackLabel;
     std::vector<std::pair<std::string, OptionsBuilderFn>> m_stack;
     cocos2d::CCNode* m_stage = nullptr;
     cocos2d::CCNode* m_sheet = nullptr;
     ScrollLayer* m_scroll = nullptr;
     CCLabelBMFont* m_titleLbl = nullptr;
     cocos2d::CCNode* m_backHost = nullptr;
+    cocos2d::CCNode* m_starHost = nullptr;
     cocos2d::CCNode* m_toast = nullptr;
-    std::vector<std::string> m_keys{};
+    std::vector<MobileContentBuilder::Snapshot> m_snapshots;
+    std::vector<std::string> m_snapshotKeys;
 
-    bool initWithBuilder(std::string const& title, OptionsBuilderFn builder) {
+    bool initWithBuilder(std::string const& hackKey, std::string const& title, OptionsBuilderFn builder) {
         auto win = cocos2d::CCDirector::sharedDirector()->getWinSize();
         if (!Popup::init(win.width, win.height)) return false;
         s_active = this;
         m_builder = std::move(builder);
         m_title = title;
+        m_hackKey = hackKey;
+        m_hackLabel = title;
         m_stack.push_back({m_title, m_builder});
 
         m_bgSprite->setVisible(false);
@@ -2584,35 +2633,17 @@ protected:
             m_sheet->addChild(m_titleLbl, 3);
         }
 
-        // Close chip, pinned inside the sheet's top-right corner. It is its own CCMenu
-        // placed by the model's exact rect, above the scrolling body; CCMenu is a
-        // CCLayer and CCLayer ignores its anchor point when positioning, so the anchor
-        // has to be re-enabled for the rect to mean a rect.
-        auto closeRect = model::popup::closeChip();
-        if (auto* closeMenu = CCMenu::create()) {
-            closeMenu->ignoreAnchorPointForPosition(false);
-            closeMenu->setAnchorPoint({0.0f, 0.0f});
-            closeMenu->setContentSize({closeRect.w, closeRect.h});
-            closeMenu->setPosition({closeRect.x, closeRect.y});
-            if (auto* chip = aurora::box(closeRect.w, closeRect.h, 10.0f, aurora::card(), 255,
-                                         aurora::border(), 255, 1.0f)) {
-                if (auto* x = makeIconSprite("axis_ic_x.png"_spr, 13.0f, aurora::textDim())) {
-                    x->setPosition({closeRect.w * 0.5f, closeRect.h * 0.5f});
-                    chip->addChild(x, 2);
-                }
-                auto* item = CCMenuItemExt::createSpriteExtra(chip, [this](CCObject*) { this->dismiss(); });
-                item->m_scaleMultiplier = 0.92f;
-                item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({0.0f, 0.0f});
-                closeMenu->addChild(item);
-            }
-            m_sheet->addChild(closeMenu, 5);
-        }
+        // Header action: the star pins the hack itself. It sits where the X used to
+        // be, but it is its own CCMenu placed by the model's exact rect, above the
+        // scrolling body; CCMenu is a CCLayer and CCLayer ignores its anchor point
+        // when positioning, so the anchor has to be re-enabled for the rect to mean
+        // a rect.
+        buildHeaderStar();
 
         auto* scroll = ScrollLayer::create({kBodyW, kBodyH});
         if (!scroll) return false;
         scroll->setAnchorPoint({0.0f, 0.0f});
-        scroll->setPosition({(kSheetW - kBodyW) * 0.5f, 10.0f});
+        scroll->setPosition({(kSheetW - kBodyW) * 0.5f, kBodyBottom});
         scroll->setStealingTouches(true);
         scroll->setCancelTouchLimit(8.0f);
         if (auto* layer = scroll->m_contentLayer) {
@@ -2622,6 +2653,7 @@ protected:
         m_scroll = scroll;
         buildList(scroll);
         m_sheet->addChild(scroll, 2);
+        buildFooter();
 
         updateHeader();
 
@@ -2631,6 +2663,94 @@ protected:
             m_mainLayer->addChild(gate, 5);
         }
         return true;
+    }
+
+    // The header star, drawn in place so tapping it never rebuilds the sheet that is
+    // currently dispatching the tap.
+    void paintHeaderStar() {
+        if (!m_starHost) return;
+        m_starHost->removeAllChildren();
+        auto rect = model::popup::headerChip();
+        if (auto* bg = aurora::box(rect.w, rect.h, 10.0f, aurora::card(), 255,
+                                   aurora::border(), 255, 1.0f)) {
+            bg->setPosition({0.0f, 0.0f});
+            m_starHost->addChild(bg, 0);
+        }
+        bool fav = !m_hackKey.empty() && Config::get().isFavorite(m_hackKey);
+        if (auto* star = makeIconSprite(fav ? "axis_ic_star_fill.png"_spr : "axis_ic_star.png"_spr,
+                                        16.0f, fav ? ccColor3B{255, 212, 68} : aurora::textDim())) {
+            star->setPosition({rect.w * 0.5f, rect.h * 0.5f});
+            m_starHost->addChild(star, 2);
+        }
+    }
+
+    void buildHeaderStar() {
+        if (m_hackKey.empty()) return;
+        auto rect = model::popup::headerChip();
+        auto* menu = CCMenu::create();
+        if (!menu) return;
+        menu->ignoreAnchorPointForPosition(false);
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setContentSize({rect.w, rect.h});
+        menu->setPosition({rect.x, rect.y});
+
+        auto* host = cocos2d::CCNode::create();
+        if (!host) return;
+        host->setAnchorPoint({0.0f, 0.0f});
+        host->setContentSize({rect.w, rect.h});
+        m_starHost = host;
+        paintHeaderStar();
+
+        if (auto* item = CCMenuItemExt::createSpriteExtra(host, [this](CCObject*) {
+                Config::get().toggleFavorite(m_hackKey, m_hackLabel);
+                Config::get().flushSave(true);
+                paintHeaderStar();
+            })) {
+            item->m_scaleMultiplier = 0.92f;
+            item->setAnchorPoint({0.0f, 0.0f});
+            item->setPosition({0.0f, 0.0f});
+            menu->addChild(item);
+        }
+        m_sheet->addChild(menu, 6);
+    }
+
+    // Pinned footer: Cancel discards every edit the sheet made, Save keeps it. The old
+    // full-width Reset row is gone; it cost the height of both actions and put the
+    // sheet's only exit at the bottom of the scroll.
+    void buildFooter() {
+        auto strip = model::popup::footer();
+        auto* menu = CCMenu::create();
+        if (!menu) return;
+        menu->ignoreAnchorPointForPosition(false);
+        menu->setAnchorPoint({0.0f, 0.0f});
+        menu->setContentSize({strip.w, strip.h});
+        menu->setPosition({strip.x, strip.y});
+        addFooterButton(menu, strip, 0, "Cancel", false);
+        addFooterButton(menu, strip, 1, "Save", true);
+        m_sheet->addChild(menu, 4);
+    }
+
+    void addFooterButton(CCMenu* menu, model::Rect const& strip, int index,
+                         std::string const& text, bool primary) {
+        auto r = model::popup::footerButton(index);
+        auto acc = aurora::accent();
+        auto* spr = aurora::box(r.w, r.h, r.h * 0.5f,
+            primary ? aurora::blend(aurora::card(), acc, 0.24f) : aurora::card(), 255,
+            primary ? aurora::blend(aurora::card(), acc, 0.55f) : aurora::border(), 255, 1.0f);
+        if (!spr) return;
+        if (auto* lbl = aurora::label(text, 2, 12.2f, primary ? acc : aurora::text(), r.w - 16.0f)) {
+            lbl->setAnchorPoint({0.5f, 0.5f});
+            lbl->setPosition({r.w * 0.5f, r.h * 0.5f});
+            spr->addChild(lbl, 2);
+        }
+        auto* item = CCMenuItemExt::createSpriteExtra(spr, [this, primary](CCObject*) {
+            if (primary) this->saveAndClose();
+            else this->cancelAndClose();
+        });
+        item->m_scaleMultiplier = 0.94f;
+        item->setAnchorPoint({0.0f, 0.0f});
+        item->setPosition({r.x - strip.x, 0.0f});
+        menu->addChild(item);
     }
 
     void updateHeader() {
@@ -2647,34 +2767,24 @@ protected:
         if (!content) return;
         content->removeAllChildren();
         MobileContentBuilder contentBuilder(content, kBodyW, scroll);
-        contentBuilder.setResetHandler([this]() { this->resetToDefaults(); });
         if (m_builder) m_builder(contentBuilder);
         contentBuilder.finalize();
-        m_keys = contentBuilder.keys();
-        scroll->scrollToTop();
-    }
-
-    // Restores every key the current menu touched. The rebuild is deferred: the Reset
-    // button already runs on the next main-thread tick, and swapping the rows under a
-    // dispatching CCMenu would otherwise free the item that is still on the stack.
-    void resetToDefaults() {
-        std::size_t changed = 0;
-        for (auto const& key : m_keys) {
-            if (Config::get().resetKeyToDefault(key)) ++changed;
-        }
-        Config::get().flushSave(true);
-        if (changed == 0) return;
-        geode::WeakRef<AxisMobileOptionsPopup> self(this);
-        geode::Loader::get()->queueInMainThread([self]() {
-            if (auto pop = self.lock()) {
-                if (pop->m_scroll) pop->buildList(pop->m_scroll);
+        // The first snapshot of a key is the one Cancel must go back to, so a sub-menu
+        // entered a second time never replaces it with an edited value.
+        for (auto const& snap : contentBuilder.snapshots()) {
+            if (std::find(m_snapshotKeys.begin(), m_snapshotKeys.end(), snap.key) != m_snapshotKeys.end()) {
+                continue;
             }
-        });
+            m_snapshotKeys.push_back(snap.key);
+            m_snapshots.push_back(snap);
+        }
+        scroll->scrollToTop();
     }
 };
 
-static void openOptionsSubMenu(std::string const& title, OptionsBuilderFn builder) {
-    if (auto* pop = AxisMobileOptionsPopup::create(title, std::move(builder))) {
+static void openOptionsSubMenu(std::string const& hackKey, std::string const& title,
+                               OptionsBuilderFn builder) {
+    if (auto* pop = AxisMobileOptionsPopup::create(hackKey, title, std::move(builder))) {
         if (!pop->getParent()) pop->show();
     }
 }
@@ -2800,8 +2910,9 @@ static std::vector<StatusLabelSpec> getAllStatusLabelSpecs() {
     };
 }
 
-// Dedicated HUD Labels menu: every status label is one toggle, each keeps its own
-// gear for per-label options, and the standard Reset row restores all of them.
+// Dedicated HUD Labels menu: every status label is one toggle and each keeps its own
+// gear for per-label options. This is the dedicated menu for labels, so it is the one
+// place where a label's own on/off switch belongs.
 static void labelsOptionsBuilder(MobileContentBuilder& b) {
     b.addNote("Toggle the labels shown in game. The gear on a row opens that label's own options.");
     b.addToggle("Hide All Labels", "status.hide");
@@ -3228,7 +3339,7 @@ protected:
             if (gearSpr) {
                 auto optsFn = row.spec.extraOptions;
                 auto* gearBtn = CCMenuItemExt::createSpriteExtra(gearSpr, [label, optsFn](auto) {
-                    openOptionsSubMenu(label, optsFn);
+                    openOptionsSubMenu("", label, optsFn);
                 });
                 gearBtn->setPosition({width - 12.0f, kRowH * 0.5f});
                 menu->addChild(gearBtn, 2);
@@ -3367,7 +3478,6 @@ static OptionsBuilderFn makeNoclipOptions() {
         b.addToggle("Player 2", "level.noclip.p2");
         b.addToggle("Complete on 0 Deaths", "level.noclip.complete_on_0_deaths");
         b.addToggle("Passable Plat", "level.noclip.passable_plat");
-        b.addToggle("Noclip Accuracy HUD", "status.noclip_accuracy");
         b.addToggleWithColor("Noclip Tint", "level.noclip.tint", "level.noclip.tint_color");
     };
 }
@@ -3454,8 +3564,6 @@ static OptionsBuilderFn makeStartPosOptions() {
         b.addToggle("Allow in Rated", "level.startpos_switcher.allow_rated");
         b.addToggle("Disable in Practice", "level.startpos_switcher.disable_practice");
         b.addToggle("Switch on Death", "level.startpos_switcher.switch_after_death");
-        b.addToggle("Smart StartPos", "level.smart_startpos");
-        b.addToggle("Reset Camera", "cosmetic.startpos_reset_camera");
         b.addFloatSlider("Switcher Scale", "level.startpos_switcher.ui_scale", 0.4f, 2.5f, 2, "x");
         b.addSplitButtons(
             "Prev StartPos", [] { hacks::switchStartPosDelta(-1); },
@@ -3740,7 +3848,7 @@ void openHackOptionsPopupImpl(std::string const& key, std::string const& title) 
         hacks::showQuickToast("No extra options for this module", hacks::ToastIcon::Info, 0.8f);
         return;
     }
-    openOptionsSubMenu(title, builder);
+    openOptionsSubMenu(key, title, builder);
 }
 
 // ============================================================================
