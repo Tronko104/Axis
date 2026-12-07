@@ -34,7 +34,7 @@ void Config::init() {
 }
 
 void Config::applyDefaults() {
-    m_ints["config.version"] = 13;
+    m_ints["config.version"] = 14;
 
     // Home / Axis defaults
     m_strings["home.search"] = "";
@@ -718,6 +718,17 @@ void Config::load() {
             m_floats["level.show_hitboxes.stroke"] = 0.75f;
         }
         save();
+    }
+
+    // The desktop ruleset selector is a "coming soon" placeholder, so Axis is the only
+    // ruleset the UI can put you on. A config saved by an older build (or restored from
+    // a backup) can still hold Demon List / Leaderboards / None, and "None" makes
+    // isKeyFlaggedByRuleset() report nothing at all: Safe Mode would look enabled while
+    // flagging zero hacks, silently. Pin everyone back to Axis on every load; the value
+    // is not rewritten to disk, so a future working selector can take over again.
+    if (getInt("cheat_safety.ruleset", 0) != static_cast<int>(Ruleset::Axis)) {
+        m_ints["cheat_safety.ruleset"] = static_cast<int>(Ruleset::Axis);
+        m_dirty = true; // let the next regular flush persist it
     }
 
     syncFastCache();

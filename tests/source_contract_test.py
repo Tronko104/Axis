@@ -402,6 +402,14 @@ def main() -> int:
           "replay.block_inputs defaults to true: registering it would flag every session")
     check('if (m_fast.replayState == 2) return true;' in config,
           "bot playback must stay a flagged cheat so Safe Mode protects the completion")
+    # The desktop selector is a placeholder, so a config carrying Demon List /
+    # Leaderboards / None must not leave Safe Mode flagging nothing.
+    check('m_ints["config.version"] = 14;' in config.split('void Config::applyDefaults()')[1][:120],
+          "applyDefaults must declare the newest config version (14)")
+    ruleset_pin = re.search(r'if \(getInt\("cheat_safety\.ruleset", 0\) != static_cast<int>\(Ruleset::Axis\)\)'
+                            r'\s*\{\s*m_ints\["cheat_safety\.ruleset"\] = static_cast<int>\(Ruleset::Axis\);', config)
+    check(ruleset_pin is not None,
+          "load() must pin a stale cheat_safety.ruleset back to Axis, or Safe Mode can silently flag nothing")
 
     check("m_favBtnHost" in shell and "fillFavourites" in shell and '"Favourites"' in shell,
           "the shell needs a top-bar entry point and a sheet for pinned favourite hacks")
