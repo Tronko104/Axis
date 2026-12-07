@@ -307,27 +307,23 @@ void Config::applyDefaults() {
     m_bools["replay.block_inputs"] = true;
     m_ints["replay.convert_format"] = 0; // 0 = .json, 1 = .gdr
 
-    // Register flagged cheat keys (demonListOnly = flagged strictly on DemonList/Axis, allowed on Leaderboards)
-    // Audit of the whole mobile catalogue: only hacks that change physics, input,
-    // progress, unlocks or reveal hidden information are cheats. Pure visual/audio
-    // preferences (No Camera, No Mirror, No Shaders, Player on Top, ...) no longer
-    // trip Safe Mode. Unlock All Icons is a client-progress unlock and stays a cheat,
-    // like every other unlock/bypass.
+    // Register flagged cheat keys. The split follows the user's Axis cheating
+    // classification (AXIS_CHEATING_CLASSIFICATION.txt, kept outside the repo):
+    //   registerCheatKey(key, name)        -> a cheat in every ruleset
+    //   registerCheatKey(key, name, true)  -> usage-dependent ("conditional"): flagged
+    //                                         on the Axis/DemonList rulesets, allowed
+    //                                         under Leaderboards
+    // Keys that are not registered here are the non-cheating half of that list:
+    // pure visual, audio, informational, comfort or editor features. They never trip
+    // Safe Mode, never enter the Active Modules cheat set and never carry the CHEAT
+    // tag, even when they reveal information (Show Hitboxes, Show Layout, Show
+    // Trajectory, Show Triggers) or belong to the editor (Free Scroll, Level Edit,
+    // No Copy Mark, Toolbox Bypass). Replay input blocking is not listed either: the
+    // option is on by default and only means something while a replay plays, and
+    // playback itself is already flagged through `m_fast.replayState`.
+
+    // -- Cheats in every ruleset -------------------------------------------
     registerCheatKey("bypass.anti_kick", "Anti-Kick");
-    registerCheatKey("creator.copy_hack", "Copy Hack");
-    registerCheatKey("creator.custom_object_bypass", "Custom Object Bypass");
-    registerCheatKey("creator.default_song_bypass", "Default Song Bypass");
-    registerCheatKey("creator.level_edit", "Level Edit");
-    registerCheatKey("creator.no_c_mark", "No Copy Mark");
-    registerCheatKey("creator.toolbox_button_bypass", "Toolbox Bypass");
-    registerCheatKey("creator.verify_hack", "Verify Hack");
-    registerCheatKey("level.0_practice_complete", "0% Practice Complete");
-    registerCheatKey("level.allow_pause_buffering", "Allow Pause Buffering", true);
-    registerCheatKey("level.all_modes_platformer", "All Modes Platformer");
-    registerCheatKey("level.auto_clicker", "Auto Clicker");
-    registerCheatKey("level.auto_kill", "Auto Kill");
-    registerCheatKey("level.auto_pickup_coins", "Auto Pickup Coins");
-    registerCheatKey("creator.free_scroll", "Free Scroll");
     // Bypasses change game state (unlocks, limits, protection), so they trip the
     // same ruleset as the gameplay hacks instead of being invisible to Safe Mode.
     registerCheatKey("bypass.challenge", "Challenge Bypass");
@@ -340,9 +336,13 @@ void Config::applyDefaults() {
     registerCheatKey("bypass.unlock_icons", "Unlock Icons");
     registerCheatKey("bypass.unlock_shops", "Unlock Shops");
     registerCheatKey("bypass.unlock_vaults", "Unlock Vaults");
-    registerCheatKey("level.cbf", "Click Between Frames");
+    registerCheatKey("display.physics_tps", "Physics TPS");
+    registerCheatKey("level.0_practice_complete", "0% Practice Complete");
+    registerCheatKey("level.all_modes_platformer", "All Modes Platformer");
+    registerCheatKey("level.auto_clicker", "Auto Clicker");
+    registerCheatKey("level.auto_kill", "Auto Kill");
+    registerCheatKey("level.auto_pickup_coins", "Auto Pickup Coins");
     registerCheatKey("level.checkpoint_limit_bypass", "No Checkpoint Limit");
-    registerCheatKey("level.collect_coins_practice", "Collect Coins In Practice");
     registerCheatKey("level.force_ice", "Force Ice");
     registerCheatKey("level.force_platformer", "Force Platformer");
     registerCheatKey("level.frame_stepper", "Frame Stepper");
@@ -353,12 +353,20 @@ void Config::applyDefaults() {
     registerCheatKey("level.no_collision", "No Collision");
     registerCheatKey("level.random_seed", "Random Seed");
     registerCheatKey("level.shipcopter", "Shipcopter");
-    registerCheatKey("level.show_hitboxes", "Show Hitboxes");
-    registerCheatKey("level.show_layout", "Show Layout");
-    registerCheatKey("level.show_trajectory", "Show Trajectory");
-    registerCheatKey("level.show_triggers", "Show Triggers");
     registerCheatKey("speedhack.enabled", "Speedhack");
-    registerCheatKey("display.physics_tps", "Physics TPS");
+
+    // -- Conditional: flagged on Axis/DemonList, allowed on Leaderboards --
+    registerCheatKey("creator.copy_hack", "Copy Hack", true);
+    registerCheatKey("creator.custom_object_bypass", "Custom Object Bypass", true);
+    registerCheatKey("creator.default_song_bypass", "Default Song Bypass", true);
+    registerCheatKey("creator.verify_hack", "Verify Hack", true);
+    registerCheatKey("level.allow_pause_buffering", "Allow Pause Buffering", true);
+    registerCheatKey("level.cbf", "Click Between Frames", true);
+    registerCheatKey("level.collect_coins_practice", "Collect Coins In Practice", true);
+    registerCheatKey("level.replay_last_checkpoint", "Replay Last Checkpoint", true);
+    registerCheatKey("level.respawn_time", "Respawn Time", true);
+    registerCheatKey("level.smart_startpos", "Smart StartPos", true);
+    registerCheatKey("level.startpos_switcher", "StartPos Switcher", true);
 
     // Snapshot of everything above. The UI's "Reset to Default" restores these
     // values, so the defaults exist in exactly one place (this function).
@@ -922,9 +930,6 @@ bool Config::isKeyFlaggedByRuleset(std::string_view key) const {
         return false;
     }
 
-    if (key == "level.0_practice_complete" && ruleset == Ruleset::Axis) {
-        return false;
-    }
     if (key == "level.noclip") {
         // Noclip is a cheat whenever it is on. The old "completed with 0 noclip
         // deaths" exception removed it from the Active Modules sheet, the rail badge
@@ -939,14 +944,6 @@ bool Config::isKeyFlaggedByRuleset(std::string_view key) const {
     }
     if (key == "display.physics_tps") {
         return m_fast.physicsTpsEnabled && m_fast.physicsTps != 240;
-    }
-    if (key == "level.show_hitboxes") {
-        if (!m_fast.showHitboxes) return false;
-        // Show Hitboxes is legal in Practice Mode
-        if (auto* pl = PlayLayer::get(); pl && pl->m_isPracticeMode) {
-            return false;
-        }
-        return true;
     }
     return getBool(key, false);
 }
