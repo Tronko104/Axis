@@ -19,8 +19,8 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
-#include <vector>
 #include <vector>
 
 namespace axis::ui::model {
@@ -129,9 +129,12 @@ inline ActiveStatus computeActiveStatus(std::size_t cheatCount, bool botActive, 
     ActiveStatus s;
     s.viewCount = cheatCount + (botActive ? 1u : 0u);
     s.safe = safe;
-    // Safe Mode is protection, not a warning: the SAFE badge and telemetry word are
-    // green in every state, exactly like the clean OK state.
-    if (safe) s.role = StatusRole::Success;
+    // Safe Mode alone is protection, so it stays green. Safe Mode *with* a cheat on is
+    // the one state that is neither clean nor an alarm: the badge, the telemetry dot and
+    // the label under the rail turn orange, because progress is protected but a cheat
+    // is still running.
+    if (safe && s.viewCount > 0) s.role = StatusRole::Warning;
+    else if (safe) s.role = StatusRole::Success;
     else if (s.viewCount > 0) s.role = StatusRole::Danger;
     else s.role = StatusRole::Success;
     return s;
@@ -154,6 +157,80 @@ inline std::string railBadgeText(ActiveStatus const& s) {
 inline char const* telemetryText(ActiveStatus const& s) {
     if (s.viewCount > 0) return s.safe ? "Safe" : "Mod";
     return s.safe ? "Safe" : "Live";
+}
+
+// --- Search ----------------------------------------------------------------
+// The matcher the search sheet ranks with. It replaced a subsequence scan over the
+// concatenated "label desc section key": that matched almost any module, so the old
+// 22-row cap filled with unrelated entries and the searched hack never showed up.
+
+inline std::string searchNormalise(std::string_view in) {
+    std::string out;
+    out.reserve(in.size());
+    bool pendingSpace = false;
+    for (unsigned char c : in) {
+        if (std::isalnum(c)) {
+            if (pendingSpace && !out.empty()) out.push_back(' ');
+            pendingSpace = false;
+            out.push_back(static_cast<char>(std::tolower(c)));
+        } else {
+            pendingSpace = true;
+        }
+    }
+    return out;
+}
+
+inline std::vector<std::string> searchTokens(std::string const& normalised) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (char c : normalised) {
+        if (c == ' ') {
+            if (!cur.empty()) out.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+
+inline std::string searchCompact(std::string const& normalised) {
+    std::string out;
+    out.reserve(normalised.size());
+    for (char c : normalised) if (c != ' ') out.push_back(c);
+    return out;
+}
+
+// Every query token must match somewhere; the score only decides the order, so the
+// exact hit is on top instead of 20 modules that share a letter.
+inline int searchRank(std::string_view query, std::string_view label, std::string_view desc,
+                      std::string_view section, std::string_view key) {
+    std::string const q = searchNormalise(query);
+    if (q.empty()) return 1;
+    std::string const lab = searchNormalise(label);
+    std::string const det = searchNormalise(desc);
+    std::string const sec = searchNormalise(section);
+    std::string const ky = searchNormalise(key);
+    std::string const labC = searchCompact(lab);
+    std::string const kyC = searchCompact(ky);
+    std::string const qC = searchCompact(q);
+    int score = 0;
+    for (auto const& token : searchTokens(q)) {
+        int best = 0;
+        if (lab.rfind(token, 0) == 0) best = 120;
+        else if (lab.find(token) != std::string::npos) best = 90;
+        else if (labC.find(token) != std::string::npos) best = 70;
+        else if (det.find(token) != std::string::npos) best = 40;
+        else if (ky.find(token) != std::string::npos || kyC.find(token) != std::string::npos) best = 30;
+        else if (sec.find(token) != std::string::npos) best = 20;
+        else return 0;
+        score += best;
+    }
+    // Whole-label hits first ("noclip" beats "Noclip Accuracy HUD" only by a little,
+    // but "speedhack" beats "Speedhack Speed" clearly).
+    if (lab == q || labC == qC) score += 300;
+    return score;
 }
 
 // --- Active Modules sheet rows ---------------------------------------------

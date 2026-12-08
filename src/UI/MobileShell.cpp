@@ -2488,20 +2488,6 @@ std::vector<CatalogEntry> const& catalog() {
     return entries;
 }
 
-bool fuzzyMatch(std::string const& needle, std::string const& hay) {
-    if (needle.empty()) return true;
-    std::string n, h;
-    n.reserve(needle.size());
-    h.reserve(hay.size());
-    for (unsigned char c : needle) n.push_back(static_cast<char>(std::tolower(c)));
-    for (unsigned char c : hay) h.push_back(static_cast<char>(std::tolower(c)));
-    if (h.find(n) != std::string::npos) return true;
-    size_t j = 0;
-    for (size_t i = 0; i < h.size() && j < n.size(); ++i) {
-        if (h[i] == n[j]) ++j;
-    }
-    return j == n.size();
-}
 
 std::string formatWithCommas(size_t n) {
     std::string s = std::to_string(n);
@@ -5160,19 +5146,38 @@ void MobileShell::fillSearch(CCNode* body, float w) {
         }
     }
 
-    int shown = 0;
-    for (auto const& entry : catalog()) {
-        if (shown >= 22) break;
-        bool isOn = Config::get().getBool(entry.key, false);
+    // Rank every match before drawing. The old scan stopped at 22 rows in catalogue
+    // order after a permissive subsequence match, so a query filled the list with
+    // unrelated modules and the hack being looked for never appeared. The matcher is
+    // strict per token and scores the label first, so the exact hit is at the top.
+    auto const& cat = catalog();
+    std::vector<std::pair<int, std::size_t>> hits;
+    hits.reserve(cat.size());
+    for (std::size_t i = 0; i < cat.size(); ++i) {
+        auto const& entry = cat[i];
+        bool const isOn = Config::get().getBool(entry.key, false);
         if (m_searchFilter == 1 && !isOn) continue;
         if (m_searchFilter >= 2) {
-            int wantSec = m_searchFilter - 1; // 2->1(Gameplay)..7->6(Bypass)
+            int const wantSec = m_searchFilter - 1; // 2->1(Gameplay)..7->6(Bypass)
             if (entry.section != wantSec) continue;
         }
         char const* secName = (entry.section >= 0 && entry.section < static_cast<int>(secs.size()))
             ? secs[entry.section].id : "home";
-        std::string hay = fmt::format("{} {} {} {}", entry.label, entry.desc, secName, entry.key);
-        if (!fuzzyMatch(m_query, hay)) continue;
+        int const score = model::searchRank(m_query, entry.label, entry.desc, secName, entry.key);
+        if (score <= 0) continue;
+        hits.emplace_back(score, i);
+    }
+    std::stable_sort(hits.begin(), hits.end(),
+        [](auto const& a, auto const& b) { return a.first > b.first; });
+
+    int shown = 0;
+    constexpr int kMaxResults = 40;
+    for (auto const& hit : hits) {
+        if (shown >= kMaxResults) break;
+        auto const& entry = cat[hit.second];
+        bool const isOn = Config::get().getBool(entry.key, false);
+        char const* secName = (entry.section >= 0 && entry.section < static_cast<int>(secs.size()))
+            ? secs[entry.section].id : "home";
 
         constexpr float rH = 44.0f;
         auto* row = cocos2d::CCNode::create();
@@ -5232,16 +5237,21 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             menu->setAnchorPoint({0.0f, 0.0f});
             menu->setContentSize({w, rH});
             std::string key = entry.key;
-            int sec = entry.section;
-            std::string pKey = entry.parentKey ? entry.parentKey : "";
+            std::string rowLabel = entry.label;
 
-            // Tap row -> jump to tab & open parent drawer
+            // Tap anywhere on the row -> toggle it in place. It used to jump to the
+            // module's tab, so a search felt broken: the switch was the only toggle and
+            // the rest of the row navigated away. The section pill still says where the
+            // module lives.
             auto* rowHit = cocos2d::CCNode::create();
-            rowHit->setContentSize({w - kSwW - 22.0f, rH});
-            if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, sec, pKey](CCObject*) {
-                if (!pKey.empty()) this->m_openDrawers.insert(pKey);
-                this->closeSheet();
-                this->selectSection(sec, true);
+            rowHit->setContentSize({w - kSwW - 18.0f, rH});
+            if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, rowLabel, sw](CCObject*) {
+                bool const nv = !Config::get().getBool(key, false);
+                toggleLogged(key, nv, rowLabel);
+                if (sw) sw->setOn(nv, true);
+                if (!this->m_query.empty()) rememberSearch(this->m_query);
+                this->m_contentDirty = true;
+                afterChange();
             })) {
                 it->m_scaleMultiplier = 1.0f;
                 it->setAnchorPoint({0.0f, 0.0f});
@@ -5251,11 +5261,10 @@ void MobileShell::fillSearch(CCNode* body, float w) {
 
             // Tap switch -> toggle in-place
             auto* swHit = cocos2d::CCNode::create();
-            swHit->setContentSize({kSwW + 16.0f, rH});
-            std::string entryLabel = entry.label;
-            if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, sw, entryLabel](CCObject*) {
-                bool nv = !Config::get().getBool(key, false);
-                toggleLogged(key, nv, entryLabel);
+            swHit->setContentSize({kSwW + 18.0f, rH});
+            if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, sw, rowLabel](CCObject*) {
+                bool const nv = !Config::get().getBool(key, false);
+                toggleLogged(key, nv, rowLabel);
                 if (sw) sw->setOn(nv, true);
                 // A query that produced a real toggle is worth remembering.
                 if (!this->m_query.empty()) rememberSearch(this->m_query);
@@ -5264,7 +5273,7 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             })) {
                 it->m_scaleMultiplier = 1.0f;
                 it->setAnchorPoint({0.0f, 0.0f});
-                it->setPosition({w - kSwW - 16.0f, 0.0f});
+                it->setPosition({w - kSwW - 18.0f, 0.0f});
                 menu->addChild(it);
             }
             row->addChild(menu, 4);
@@ -5501,7 +5510,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
         float labelX = model::layout::kSheetRowLabelInset;
         float labelRendered = 0.0f;
         if (auto* l = lbl(label, FSemi, 12.0f, labelCol,
-                          w - 64.0f - 30.0f - (cheat ? 46.0f : 0.0f))) {
+                          w - kSwW - 34.0f - (cheat ? 46.0f : 0.0f))) {
             l->setAnchorPoint({0.0f, 0.5f});
             l->setPosition({labelX, rh * 0.5f});
             surface->addChild(l, 2);
@@ -5511,17 +5520,18 @@ void MobileShell::fillActive(CCNode* body, float w) {
             if (auto* tag = aurora::cheatBadge()) {
                 float tagW = tag->getContentSize().width * tag->getScaleX();
                 tag->setPosition({std::min(labelX + labelRendered + 6.0f,
-                                           w - 64.0f - 24.0f - tagW),
+                                           w - kSwW - 28.0f - tagW),
                                   rh * 0.5f - 7.0f});
                 surface->addChild(tag, 2);
             }
         }
-        // Same labelled pill as every other list: the drawn capsule stayed invisible
-        // on these surfaces.
-        auto const pillRect = model::popup::rowPill(w, rh);
-        if (auto* pill = aurora::statePill(pillRect.w, pillRect.h, on)) {
-            pill->setPosition({pillRect.x, pillRect.y});
-            surface->addChild(pill, 3);
+        // The classic switch, drawn on the row like the page rows (the pill is only
+        // used in the hack-settings sheet). The menu's hit box sits on top of it.
+        float const swX = w - kSwW - model::layout::kSheetRowSwitchRight;
+        if (auto* sw = ToggleSwitch::create()) {
+            sw->setOn(on, false);
+            sw->setPosition({swX, (rh - kSwH) * 0.5f});
+            surface->addChild(sw, 3);
         }
 
         if (!onTap) {
@@ -5539,18 +5549,23 @@ void MobileShell::fillActive(CCNode* body, float w) {
         menu->setAnchorPoint({0.0f, 0.0f});
         menu->setPosition({0.0f, 0.0f});
         menu->setContentSize({w, rh});
+        // The row's content (background, label, pill) is drawn on `surface`, and the
+        // menu only carries the invisible hit box. Without this line every Active
+        // Modules row was built, laid out and tappable but never attached: the sheet
+        // showed a section header over an empty list.
+        wrap->addChild(surface);
+
         // Only the switch flips the hack; tapping the row or its name does nothing.
         auto cb = std::move(onTap);
-        auto const pillHit = model::popup::rowPillHit(w, rh);
         auto* swHit = cocos2d::CCNode::create();
-        if (swHit) swHit->setContentSize({pillHit.w, pillHit.h});
+        if (swHit) swHit->setContentSize({kSwW + 14.0f, rh});
         if (swHit) {
             if (auto* item = CCMenuItemExt::createSpriteExtra(swHit, [cb](CCObject*) {
                     if (cb) cb();
                 })) {
                 item->m_scaleMultiplier = 1.0f;
                 item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({pillHit.x, pillHit.y});
+                item->setPosition({swX - 7.0f, 0.0f});
                 menu->addChild(item);
             }
         }
@@ -5709,18 +5724,12 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
             starHost->addChild(star, 2);
         }
 
-        // Right side, from the edge inwards: ON/OFF pill, info. The CHEAT pill trails
-        // the name, exactly like the main rows and the options sheet. The drawn switch
-        // never showed up on this surface, so the state is a labelled pill like the
-        // option rows — and the whole row toggles besides it.
-        auto const pillRect = model::popup::rowPill(w, rowH);
-        auto const pillHit = model::popup::rowPillHit(w, rowH);
-        float const pillX = pillRect.x;
-        float const pillY = pillRect.y;
-        float const pillW = pillRect.w;
-        float const pillH = pillRect.h;
+        // Right side, from the edge inwards: the classic 44 x 25 switch, the info chip.
+        // The switch is drawn on the row (like the page rows) and the menu carries its
+        // hit box on top; the CHEAT pill trails the name, like the main rows.
+        float const swX = w - kSwW - model::layout::kSheetRowSwitchRight;
         bool const favOn = Config::get().getBool(fav.key, false);
-        float infoX = pillX - 8.0f - kInfoChip * 0.5f;
+        float infoX = swX - 6.0f - kInfoChip * 0.5f;
         float labelW = std::max(40.0f, infoX - kInfoChip * 0.5f - 8.0f - 32.0f - (cheat ? 50.0f : 0.0f));
         float labelRendered = 0.0f;
         if (auto* l = lbl(label, FSemi, 11.8f, kText, labelW)) {
@@ -5740,9 +5749,10 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
         }
 
         if (isBool) {
-            if (auto* pill = aurora::statePill(pillW, pillH, favOn)) {
-                pill->setPosition({pillX, pillY});
-                surface->addChild(pill, 3);
+            if (auto* sw = ToggleSwitch::create()) {
+                sw->setOn(favOn, false);
+                sw->setPosition({swX, (rowH - kSwH) * 0.5f});
+                surface->addChild(sw, 3);
             }
         }
 
@@ -5763,7 +5773,7 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
             menu->setPosition({0.0f, 0.0f});
             if (isBool) {
                 auto* rowHit = cocos2d::CCNode::create();
-                if (rowHit) rowHit->setContentSize({pillX - 8.0f, rowH});
+                if (rowHit) rowHit->setContentSize({swX - 8.0f, rowH});
                 if (rowHit) {
                     if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, shownLabel](CCObject*) {
                             bool nv = !Config::get().getBool(key, false);
@@ -5799,7 +5809,7 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
 
             if (isBool) {
                 auto* swHit = cocos2d::CCNode::create();
-                if (swHit) swHit->setContentSize({pillHit.w, pillHit.h});
+                if (swHit) swHit->setContentSize({kSwW + 14.0f, rowH});
                 if (swHit) {
                     if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, shownLabel](CCObject*) {
                             bool nv = !Config::get().getBool(key, false);
@@ -5809,7 +5819,7 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                         })) {
                         it->m_scaleMultiplier = 1.0f;
                         it->setAnchorPoint({0.0f, 0.0f});
-                        it->setPosition({pillHit.x, pillHit.y});
+                        it->setPosition({swX - 7.0f, 0.0f});
                         menu->addChild(it);
                     }
                 }

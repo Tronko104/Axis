@@ -73,12 +73,13 @@ void testActiveStatus() {
         CHECK_EQ(std::string{telemetryText(s)}, std::string{"Mod"});
         CHECK(s.role == StatusRole::Danger);
     }
-    // Cheats active with safe mode on: protection keeps the green role.
+    // Cheats active with safe mode on: protection AND a running cheat is the orange
+    // state - progress is protected, but the session is not clean either.
     {
         auto s = computeActiveStatus(3, false, true);
         CHECK_EQ(railBadgeText(s), std::string{"3"});
         CHECK_EQ(std::string{telemetryText(s)}, std::string{"Safe"});
-        CHECK(s.role == StatusRole::Success);
+        CHECK(s.role == StatusRole::Warning);
     }
     // Replay only: the sheet draws one Bot Playback row, so the badge counts 1
     // and the strip leaves "Live" behind.
@@ -548,6 +549,39 @@ void testRowPill() {
     CHECK_EQ(popup::rowPillHit(40.0f, 42.0f).y >= 0.0f, true);
 }
 
+// ---------------------------------------------------------------------------
+// Search matching: strict per token, label first. The old subsequence scan over
+// "label desc section key" matched nearly everything, so the 22-row cap filled up
+// with unrelated modules and the searched hack never appeared.
+// ---------------------------------------------------------------------------
+void testSearchRank() {
+    CHECK_EQ(searchRank("", "Noclip", "Makes the player invincible.", "gameplay", "level.noclip"), 1);
+    CHECK(searchRank("nocli", "Noclip", "Makes the player invincible.", "gameplay", "level.noclip") > 0);
+    CHECK(searchRank("clip", "Noclip", "", "", "level.noclip") > 0);       // inside the label
+    CHECK(searchRank("NOCLIP", "Noclip", "", "", "level.noclip") > 0);      // case-insensitive
+    CHECK(searchRank("invincible", "Noclip", "Makes the player invincible.", "", "") > 0);
+    CHECK(searchRank("zigzag", "Noclip", "Makes the player invincible.", "", "") == 0);
+
+    // "speed hack" must find "Speedhack": the compact form is compared too.
+    CHECK(searchRank("speed hack", "Speedhack", "Modify engine speed", "speed", "speedhack.enabled") > 0);
+    CHECK(searchRank("speedhack", "Speedhack", "", "", "") > 0);
+    // A short prefix of one word is enough, a random subsequence is not.
+    CHECK(searchRank("traj", "Show Trajectory", "", "", "") > 0);
+    CHECK(searchRank("ncp", "Noclip", "", "", "") == 0);
+    // Every token has to land somewhere.
+    CHECK(searchRank("noclip invincible", "Noclip", "Makes the player invincible.", "", "") > 0);
+    CHECK(searchRank("noclip zzz", "Noclip", "Makes the player invincible.", "", "") == 0);
+    // The key and the section are searchable too.
+    CHECK(searchRank("level.noclip", "Noclip", "", "", "level.noclip") > 0);
+    CHECK(searchRank("bypass", "Unlock Icons", "", "bypass", "bypass.unlock_icons") > 0);
+
+    // An exact label outranks a longer one that merely contains the word.
+    int exact = searchRank("noclip", "Noclip", "", "", "level.noclip");
+    int longer = searchRank("noclip", "Noclip Accuracy HUD", "", "", "level.noclip_limits");
+    CHECK(exact > longer);
+    CHECK(longer > 0);
+}
+
 void testPopupLayout() {
     // The row surface starts at the row's origin and is exactly as wide as the row.
     auto surface = popup::rowSurface(popup::kBodyW, popup::kToggleRowH);
@@ -674,6 +708,7 @@ int main(int argc, char** argv) {
     testFabScreen();
     testFloatingBall();
     testPopupLayout();
+    testSearchRank();
     testRowPill();
     testSearchHistory();
     testScrollFling();

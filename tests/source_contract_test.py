@@ -506,8 +506,16 @@ def main() -> int:
           "the option rows must place their pill through model::popup::rowPill")
     check(ui.count("model::popup::rowPillHit(") >= 2,
           "the option rows must take their tap target from model::popup::rowPillHit")
-    check(shell.count("model::popup::rowPill(") >= 2,
-          "the favourites and Active Modules rows must use the same pill rect")
+    check("model::searchRank(m_query" in shell,
+          "the search sheet must rank with the model's token matcher")
+    check("kMaxResults = 40" in shell and "shown >= 22" not in shell,
+          "the search sheet must not truncate a broad query to 22 rows")
+    check("searchRank(\"speed hack\"" in (ROOT / "tests" / "mobile_shell_model_test.cpp").read_text(),
+          "the model test must pin the space-insensitive search match")
+    check(shell.count("ToggleSwitch::create()") >= 4,
+          "the favourites and Active Modules rows must use the mod's classic switch")
+    check("w - kSwW - model::layout::kSheetRowSwitchRight" in shell,
+          "the list switches must sit 11 units from the row's right edge")
     check('addToggle("Enabled", m_hackKey)' in ui,
           "a hack's settings sheet must lead with its own on/off row")
     check("config_rows_overlap" not in ui, "overlap helper must live in the model")
