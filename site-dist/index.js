@@ -6,10 +6,10 @@ const PAGE = `<!doctype html>
 main{max-width:34rem;padding:2rem;border:1px solid #24242c;border-radius:14px;background:#111116}
 a{color:#00e5ff}h1{font-size:1.15rem;margin:0 0 .5rem}code{background:#1a1a22;padding:.1rem .35rem;border-radius:5px;font-size:.85em}
 p{margin:.4rem 0}small{color:#8a8a99}</style>
-<main><h1>Axis &mdash; build <code>1e732e3</code></h1>
-<p>Run #236 &middot; Android64 / Android32 / Windows</p>
-<p><a href="/axis.geode">Scarica axis.geode</a> (3.968.148 byte)</p>
-<p><small>sha256 57a9887e3179a9a63034d895805518dae7872342227e0945bf2a62c117b825b6</small></p>
+<main><h1>Axis &mdash; build <code>4440627</code></h1>
+<p>Run #238 &middot; Android64 / Android32 / Windows</p>
+<p><a href="/axis.geode">Scarica axis.geode</a> (3.968.820 byte)</p>
+<p><small>sha256 a185d584dad1770c4a2a9b3f7c375e7d0399f8b9564e113c774af97d6bf2592c</small></p>
 </main></html>`;
 
 export default {
