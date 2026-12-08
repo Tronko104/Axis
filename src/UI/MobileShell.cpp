@@ -643,6 +643,13 @@ void applyBool(std::string const& key, bool val) {
     }
 }
 
+void resyncHackSideEffects() {
+    auto& cfg = Config::get();
+    cfg.syncFastCache();
+    axis::hacks::syncCBFSettings();
+    MobileUI::get().refreshFloatingButton();
+}
+
 // ---- Row toggles ----------------------------------------------------------
 // One entry point for every row switch in the menu (page rows, search results,
 // favourites, Active Modules, the top-bar Safe chip): it applies the value and
@@ -4618,6 +4625,9 @@ void MobileShell::buildInterface(Column* col, float w) {
                         if (auto shell = self.lock()) {
                             Config::get().resetAllToDefaults();
                             Config::get().flushSave(true);
+                            // Turning every hack off must also stop its hooks: the
+                            // reset only rewrites the config.
+                            resyncHackSideEffects();
                             shell->rebuildWindowBg();
                             shell->buildRail();
                             shell->buildTelemetry();

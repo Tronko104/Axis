@@ -1529,14 +1529,11 @@ public:
         watchBool(key, curVal);
         addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
 
-        // Right side, from the edge inwards: switch, settings gear, favourite, info.
-        // The name is not a toggle target: only the switch flips the hack.
-        // Right side, from the edge inwards: switch, settings gear, favourite. The
-        // per-row info glyph is gone: the sheet explains itself at the top now, and a
-        // second copy behind a 12 unit target only made the row look busy.
-        // A labelled ON/OFF pill instead of the drawn switch: on a phone the drawn
-        // capsule came up empty in the option sheets and in the favourites list, while
-        // a box plus a label always renders. It is also a bigger, unambiguous target.
+        // Right side, from the edge inwards: ON/OFF pill, settings gear, favourite.
+        // The per-row info glyph is gone: the sheet explains itself at the top now.
+        // The pill replaced the drawn switch because that capsule came up empty in
+        // these rows; a box plus a label always renders, and it is a bigger target.
+        // The name is not a toggle target: only the pill's hit box flips the hack.
         auto const pillRect = model::popup::rowPill(m_width, kToggleRowH);
         auto const pillHit = model::popup::rowPillHit(m_width, kToggleRowH);
         float const pillX = pillRect.x;
@@ -1559,7 +1556,9 @@ public:
         // "Noclip CHEAT", not a badge that eats the left margin of every row.
         bool isCheat = Config::get().isRegisteredCheatKey(key);
         float labelX = 14.0f;
-        float labelW = std::max(40.0f, starX - 6.0f - labelX - (isCheat ? 56.0f : 0.0f));
+        // Stops 14 units short of the star's centre so a long name never runs under
+        // the star's 28-unit chip (the ink of its 16.5 unit glyph starts at -8).
+        float labelW = std::max(40.0f, starX - 14.0f - labelX - (isCheat ? 56.0f : 0.0f));
         float labelRendered = 0.0f;
         if (auto* nameLbl = aurora::label(label, 2, 12.8f, aurora::text(), labelW)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
@@ -1570,7 +1569,7 @@ public:
             if (auto* tag = aurora::cheatBadge()) {
                 float tagW = tag->getContentSize().width * tag->getScaleX();
                 tag->setAnchorPoint({0.0f, 0.5f});
-                tag->setPosition({std::min(labelX + labelRendered + 6.0f, starX - 4.0f - tagW),
+                tag->setPosition({std::min(labelX + labelRendered + 6.0f, starX - 14.0f - tagW),
                                   kToggleRowH * 0.5f});
                 menu->addChild(tag, 3);
             }
@@ -2606,7 +2605,7 @@ public:
         for (auto it = m_snapshots.rbegin(); it != m_snapshots.rend(); ++it) {
             if (it->restore) it->restore();
         }
-        Config::get().syncFastCache();
+        resyncHackSideEffects();
         Config::get().markDirty();
         Config::get().flushSave(true);
     }
@@ -2842,9 +2841,13 @@ protected:
         auto& cfg = Config::get();
         bool any = false;
         for (auto const& key : m_snapshotKeys) {
+            // The hack's own switch is not one of "its settings": resetting the options
+            // of Noclip must not turn Noclip off under the user's finger. Cancel still
+            // undoes it, because Cancel is an undo and not a reset.
+            if (key == m_hackKey) continue;
             any = cfg.resetKeyToDefault(key) || any;
         }
-        cfg.syncFastCache();
+        resyncHackSideEffects();
         cfg.markDirty();
         cfg.flushSave(true);
         if (m_scroll) buildList(m_scroll);

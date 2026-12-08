@@ -125,6 +125,13 @@ bool openConfirmPopup(std::string const& title, std::string const& message,
 // the Auto Safe Mode warning follows the same one-per-streak rule as the shell rows.
 void applyHackToggle(std::string const& key, bool value);
 
+// Re-applies the side effects of a bulk config change: the fast cache, the CBF hook
+// settings and the floating button's visibility. Cancel and a reset write several keys
+// without going through applyBool, so without this the config said one thing while the
+// game still ran the old hooks (a cancelled Click Between Frames toggle kept its hooks
+// on until the next change, and turning the floating button off in a reset left it up).
+void resyncHackSideEffects();
+
 // Refreshes the shell once after an options popup closes: one pass covers toggles
 // (applyHackToggle) as well as sliders and cycles that write config directly.
 void refreshAfterOptionsPopup();
