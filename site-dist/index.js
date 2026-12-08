@@ -1,15 +1,15 @@
 // Minimal static host for the Axis build artifact: "/" shows a one-link page,
 // everything else is served straight from the uploaded assets.
 const PAGE = `<!doctype html>
-<html lang="it"><meta charset="utf-8"><title>Axis build f4feb66</title>
+<html lang="it"><meta charset="utf-8"><title>Axis build d7f8948</title>
 <style>body{background:#0b0b0f;color:#e8e8ed;font:15px/1.6 system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0}
 main{max-width:34rem;padding:2rem;border:1px solid #24242c;border-radius:14px;background:#111116}
 a{color:#00e5ff}h1{font-size:1.15rem;margin:0 0 .5rem}code{background:#1a1a22;padding:.1rem .35rem;border-radius:5px;font-size:.85em}
 p{margin:.4rem 0}small{color:#8a8a99}</style>
-<main><h1>Axis &mdash; build <code>f4feb66</code></h1>
-<p>Run #247 &middot; Android64 / Android32 / Windows</p>
-<p><a href="/axis.geode">Scarica axis.geode</a> (3.994.479 byte)</p>
-<p><small>sha256 7af79ec9862224a5af30a387b0a5166f0ba9b91a3adc8d5c59548e36e93539a3</small></p>
+<main><h1>Axis &mdash; build <code>d7f8948</code></h1>
+<p>Run #249 &middot; Android64 / Android32 / Windows</p>
+<p><a href="/axis.geode">Scarica axis.geode</a> (3.997.968 byte)</p>
+<p><small>sha256 e2fb436bbb48568bad5020ba7008f0d4cc4c8b4294531206ce0c094fe4c2754a</small></p>
 </main></html>`;
 
 export default {
