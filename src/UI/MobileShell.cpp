@@ -5498,7 +5498,7 @@ void MobileShell::fillActive(CCNode* body, float w) {
         float labelX = model::layout::kSheetRowLabelInset;
         float labelRendered = 0.0f;
         if (auto* l = lbl(label, FSemi, 12.0f, labelCol,
-                          w - kSwW - 30.0f - (cheat ? 46.0f : 0.0f))) {
+                          w - 64.0f - 30.0f - (cheat ? 46.0f : 0.0f))) {
             l->setAnchorPoint({0.0f, 0.5f});
             l->setPosition({labelX, rh * 0.5f});
             surface->addChild(l, 2);
@@ -5508,16 +5508,16 @@ void MobileShell::fillActive(CCNode* body, float w) {
             if (auto* tag = aurora::cheatBadge()) {
                 float tagW = tag->getContentSize().width * tag->getScaleX();
                 tag->setPosition({std::min(labelX + labelRendered + 6.0f,
-                                           w - kSwW - 24.0f - tagW),
+                                           w - 64.0f - 24.0f - tagW),
                                   rh * 0.5f - 7.0f});
                 surface->addChild(tag, 2);
             }
         }
-        if (auto* sw = ToggleSwitch::create()) {
-            sw->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight,
-                             (rh - kSwH) * 0.5f});
-            sw->setOn(on, false);
-            surface->addChild(sw, 3);
+        // Same labelled pill as every other list: the drawn capsule stayed invisible
+        // on these surfaces.
+        if (auto* pill = aurora::statePill(54.0f, 24.0f, on)) {
+            pill->setPosition({w - 11.0f - 54.0f, (rh - 24.0f) * 0.5f});
+            surface->addChild(pill, 3);
         }
 
         if (!onTap) {
@@ -5538,15 +5538,14 @@ void MobileShell::fillActive(CCNode* body, float w) {
         // Only the switch flips the hack; tapping the row or its name does nothing.
         auto cb = std::move(onTap);
         auto* swHit = cocos2d::CCNode::create();
-        if (swHit) swHit->setContentSize({kSwW + 10.0f, kSwH + 10.0f});
+        if (swHit) swHit->setContentSize({62.0f, rh});
         if (swHit) {
             if (auto* item = CCMenuItemExt::createSpriteExtra(swHit, [cb](CCObject*) {
                     if (cb) cb();
                 })) {
                 item->m_scaleMultiplier = 1.0f;
                 item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight - 5.0f,
-                                   (rh - (kSwH + 10.0f)) * 0.5f});
+                item->setPosition({w - 15.0f - 54.0f, 0.0f});
                 menu->addChild(item);
             }
         }
@@ -5705,9 +5704,16 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
             starHost->addChild(star, 2);
         }
 
-        // Right side, from the edge inwards: switch, info. The CHEAT pill trails the
-        // name, exactly like the main rows and the options sheet.
-        float infoX = w - kSwW - model::layout::kSheetRowSwitchRight - 6.0f - kInfoChip * 0.5f;
+        // Right side, from the edge inwards: ON/OFF pill, info. The CHEAT pill trails
+        // the name, exactly like the main rows and the options sheet. The drawn switch
+        // never showed up on this surface, so the state is a labelled pill like the
+        // option rows — and the whole row toggles besides it.
+        constexpr float kPillW = 54.0f;
+        constexpr float kPillH = 24.0f;
+        float const pillX = w - 11.0f - kPillW;
+        float const pillY = (rowH - kPillH) * 0.5f;
+        bool const favOn = Config::get().getBool(fav.key, false);
+        float infoX = pillX - 8.0f - kInfoChip * 0.5f;
         float labelW = std::max(40.0f, infoX - kInfoChip * 0.5f - 8.0f - 32.0f - (cheat ? 50.0f : 0.0f));
         float labelRendered = 0.0f;
         if (auto* l = lbl(label, FSemi, 11.8f, kText, labelW)) {
@@ -5726,14 +5732,10 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
             }
         }
 
-        ToggleSwitch* sw = nullptr;
         if (isBool) {
-            sw = ToggleSwitch::create();
-            if (sw) {
-                sw->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight,
-                                 (rowH - kSwH) * 0.5f});
-                sw->setOn(Config::get().getBool(fav.key, false), false);
-                surface->addChild(sw, 3);
+            if (auto* pill = aurora::statePill(kPillW, kPillH, favOn)) {
+                pill->setPosition({pillX, pillY});
+                surface->addChild(pill, 3);
             }
         }
 
@@ -5754,14 +5756,15 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
             menu->setPosition({0.0f, 0.0f});
             if (isBool) {
                 auto* rowHit = cocos2d::CCNode::create();
-                if (rowHit) rowHit->setContentSize({w - kSwW - 44.0f, rowH});
-                geode::WeakRef<ToggleSwitch> weakSw(sw);
+                if (rowHit) rowHit->setContentSize({pillX - 8.0f, rowH});
                 if (rowHit) {
-                    if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, weakSw, shownLabel](CCObject*) {
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, shownLabel](CCObject*) {
                             bool nv = !Config::get().getBool(key, false);
                             toggleLogged(key, nv, shownLabel);
-                            if (auto s = weakSw.lock()) s->setOn(nv, true);
                             this->m_contentDirty = true;
+                            // Rebuild the open list so the pill flips and the value
+                            // survives the rebuild: a row that only painted itself
+                            // could look toggled while the config said otherwise.
                             afterChange();
                         })) {
                         it->m_scaleMultiplier = 1.0f;
@@ -5787,22 +5790,19 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                 }
             }
 
-            if (sw && isBool) {
+            if (isBool) {
                 auto* swHit = cocos2d::CCNode::create();
-                if (swHit) swHit->setContentSize({kSwW + 10.0f, kSwH + 10.0f});
-                geode::WeakRef<ToggleSwitch> weakSw(sw);
+                if (swHit) swHit->setContentSize({kPillW + 8.0f, kPillH + 10.0f});
                 if (swHit) {
-                    if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, weakSw, shownLabel](CCObject*) {
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, shownLabel](CCObject*) {
                             bool nv = !Config::get().getBool(key, false);
                             toggleLogged(key, nv, shownLabel);
-                            if (auto s = weakSw.lock()) s->setOn(nv, true);
                             this->m_contentDirty = true;
                             afterChange();
                         })) {
                         it->m_scaleMultiplier = 1.0f;
                         it->setAnchorPoint({0.0f, 0.0f});
-                        it->setPosition({w - kSwW - model::layout::kSheetRowSwitchRight - 5.0f,
-                                         (rowH - (kSwH + 10.0f)) * 0.5f});
+                        it->setPosition({pillX - 4.0f, (rowH - (kPillH + 10.0f)) * 0.5f});
                         menu->addChild(it);
                     }
                 }
@@ -6044,6 +6044,26 @@ cocos2d::CCNode* toast(std::string const& text, cocos2d::ccColor3B dotColor, flo
         label->setAnchorPoint({0.0f, 0.5f});
         label->setPosition({27.0f, boxH * 0.5f});
         host->addChild(label, 2);
+    }
+    return host;
+}
+
+CCNode* statePill(float w, float h, bool on) {
+    auto* host = CCNode::create();
+    if (!host) return nullptr;
+    host->setAnchorPoint({0.0f, 0.0f});
+    host->setContentSize({w, h});
+    auto acc = accentCol();
+    if (auto* bg = box(w, h, h * 0.5f, on ? blend(kBgCard, acc, 0.62f) : kTrackOff, 255,
+                       on ? acc : kBorder, 255, 1.0f)) {
+        bg->setPosition({0.0f, 0.0f});
+        host->addChild(bg, 0);
+    }
+    if (auto* l = label(on ? "ON" : "OFF", 2, 10.2f,
+                        on ? cocos2d::ccColor3B{255, 255, 255} : kTextDim, w - 8.0f)) {
+        l->setAnchorPoint({0.5f, 0.5f});
+        l->setPosition({w * 0.5f, h * 0.5f});
+        host->addChild(l, 2);
     }
     return host;
 }

@@ -191,6 +191,9 @@ static void setRowActive(cocos2d::CCNode* host, bool active) {
     if (auto* off = host->getChildByTag(kRowOffTag)) off->setVisible(!active);
 }
 
+// The state pill a row repaints when it is toggled.
+constexpr int kRowPillTag = 8811;
+
 // Colour rows used the stock GD ColorChannelSprite, the last piece of GD artwork in
 // the option popups. The swatch is now a circular chip drawn with the shell's own
 // geometry; repainting rebuilds the polygon, because a CCDrawNode bakes its colours.
@@ -737,33 +740,41 @@ protected:
         std::string const& confirmText,
         std::function<void()> onConfirm
     ) {
-        if (!Popup::init(280.0f, 144.0f)) return false;
+        // A wide, short banner instead of a tall box with a floating X: the question
+        // reads on one or two lines, and the two answers sit under it as a full pair of
+        // equally sized buttons. Cancel is the only way out besides tapping outside, so
+        // there is no third control competing with them.
+        if (!Popup::init(372.0f, 138.0f)) return false;
         m_bgSprite->setVisible(false);
         if (m_closeBtn) m_closeBtn->setVisible(false);
 
-        auroraPopupChrome(m_mainLayer, m_size, title, true,
-                          [this]() { safeClosePopupDeferred(this); });
+        auroraPopupChrome(m_mainLayer, m_size, title, true, nullptr);
 
-        if (auto* msgLbl = aurora::labelWrapped(message, 0, 10.8f, aurora::text(), 236.0f)) {
-            msgLbl->setAnchorPoint({0.5f, 0.5f});
-            msgLbl->setPosition({m_size.width * 0.5f, m_size.height * 0.5f});
+        if (auto* bar = aurora::box(3.0f, 34.0f, 1.5f, aurora::danger(), 255,
+                                    aurora::danger(), 0, 0.0f)) {
+            bar->setPosition({16.0f, 62.0f});
+            m_mainLayer->addChild(bar, 1);
+        }
+        if (auto* msgLbl = aurora::labelWrapped(message, 0, 11.2f, aurora::text(), 300.0f)) {
+            msgLbl->setAnchorPoint({0.0f, 0.5f});
+            msgLbl->setPosition({28.0f, 62.0f});
             m_mainLayer->addChild(msgLbl, 2);
         }
 
         auto* btnMenu = CCMenu::create();
-        btnMenu->setContentSize({230.0f, 28.0f});
+        btnMenu->setContentSize({340.0f, 32.0f});
         // Same explicit placement as the info dialog: a CCMenu ignores its anchor, so
         // Anchor::Bottom put the two buttons half a panel to the right.
-        btnMenu->setPosition({(m_size.width - 230.0f) * 0.5f, 20.0f});
+        btnMenu->setPosition({16.0f, 16.0f});
         m_mainLayer->addChild(btnMenu, 2);
 
         geode::WeakRef<AxisConfirmPopup> self(this);
-        auto* cancelSpr = aurora::box(96.0f, 27.0f, 13.5f, aurora::card(), 255,
+        auto* cancelSpr = aurora::box(164.0f, 32.0f, 16.0f, aurora::card(), 255,
                                       aurora::border(), 255, 1.0f);
         if (cancelSpr) {
-            if (auto* cancelLbl = aurora::label("Cancel", 2, 11.8f, aurora::text())) {
+            if (auto* cancelLbl = aurora::label("Cancel", 2, 12.2f, aurora::text())) {
                 cancelLbl->setAnchorPoint({0.5f, 0.5f});
-                cancelLbl->setPosition({48.0f, 13.5f});
+                cancelLbl->setPosition({82.0f, 16.0f});
                 cancelSpr->addChild(cancelLbl, 2);
             }
         }
@@ -774,16 +785,16 @@ protected:
         // measures from a rect the menu does not really have, which is what put
         // "Cancel" half a panel to the left of the dialog.
         cancelBtn->setAnchorPoint({0.0f, 0.0f});
-        cancelBtn->setPosition({12.0f, 2.0f});
+        cancelBtn->setPosition({0.0f, 0.0f});
         btnMenu->addChild(cancelBtn);
 
-        auto* okSpr = aurora::box(96.0f, 27.0f, 13.5f,
+        auto* okSpr = aurora::box(164.0f, 32.0f, 16.0f,
                                   aurora::blend(aurora::card(), aurora::danger(), 0.26f), 255,
                                   aurora::blend(aurora::card(), aurora::danger(), 0.58f), 255, 1.0f);
         if (okSpr) {
-            if (auto* okLbl = aurora::label(confirmText, 2, 11.8f, cocos2d::ccColor3B{255, 255, 255})) {
+            if (auto* okLbl = aurora::label(confirmText, 2, 12.2f, cocos2d::ccColor3B{255, 255, 255})) {
                 okLbl->setAnchorPoint({0.5f, 0.5f});
-                okLbl->setPosition({48.0f, 13.5f});
+                okLbl->setPosition({82.0f, 16.0f});
                 okSpr->addChild(okLbl, 2);
             }
         }
@@ -806,7 +817,7 @@ protected:
             });
         });
         okBtn->setAnchorPoint({0.0f, 0.0f});
-        okBtn->setPosition({230.0f - 12.0f - 96.0f, 2.0f});
+        okBtn->setPosition({176.0f, 0.0f});
         btnMenu->addChild(okBtn);
 
         return true;
@@ -1523,16 +1534,20 @@ public:
         // Right side, from the edge inwards: switch, settings gear, favourite. The
         // per-row info glyph is gone: the sheet explains itself at the top now, and a
         // second copy behind a 12 unit target only made the row look busy.
-        auto sw = model::popup::rowSwitch(m_width, kToggleRowH);
-        float gearX = sw.x - (optionsFn ? 34.0f : 0.0f);
+        // A labelled ON/OFF pill instead of the drawn switch: on a phone the drawn
+        // capsule came up empty in the option sheets and in the favourites list, while
+        // a box plus a label always renders. It is also a bigger, unambiguous target.
+        constexpr float kPillW = 54.0f;
+        constexpr float kPillH = 26.0f;
+        float const pillX = m_width - 11.0f - kPillW;
+        float const pillY = (kToggleRowH - kPillH) * 0.5f;
+        float gearX = pillX - 34.0f;
         float starX = gearX - 30.0f;
 
-        auto* toggler = aurora::Switch::create();
-        if (toggler) {
-            toggler->setScale(model::popup::kSwitchScale);
-            toggler->setOn(curVal, false);
-            menu->addChild(toggler, 3);
-            toggler->setPosition({sw.x, sw.y});
+        if (auto* pill = aurora::statePill(kPillW, kPillH, curVal)) {
+            pill->setTag(kRowPillTag);
+            pill->setPosition({pillX, pillY});
+            menu->addChild(pill, 3);
         }
 
         // Registered cheats get the red pill in every state; the name itself stays
@@ -1561,19 +1576,24 @@ public:
 
         // Only the switch toggles: the label/info/star/gear are not a toggle target.
         auto* swHit = CCNode::create();
-        swHit->setContentSize({kSwitchW + 10.0f, kSwitchH + 10.0f});
-        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [key, menu, toggler, onChanged](CCObject*) {
+        swHit->setContentSize({kPillW + 8.0f, kPillH + 10.0f});
+        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [key, menu, pillX, pillY, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(key, false);
             // Same mutator as the shell rows: Auto Safe Mode warns exactly once per
             // cheat streak no matter which surface enabled the hack.
             applyHackToggle(key, newVal);
-            if (toggler) toggler->setOn(newVal, true);
             setRowActive(menu, newVal);
+            if (auto* old = menu->getChildByTag(kRowPillTag)) old->removeFromParent();
+            if (auto* pill = aurora::statePill(kPillW, kPillH, newVal)) {
+                pill->setTag(kRowPillTag);
+                pill->setPosition({pillX, pillY});
+                menu->addChild(pill, 3);
+            }
             if (onChanged) onChanged(newVal);
         });
         swBtn->m_scaleMultiplier = 1.0f;
         swBtn->setAnchorPoint({0.0f, 0.0f});
-        swBtn->setPosition({sw.x - 3.0f, (kToggleRowH - (kSwitchH + 10.0f)) * 0.5f});
+        swBtn->setPosition({pillX - 4.0f, (kToggleRowH - (kPillH + 10.0f)) * 0.5f});
         menu->addChild(swBtn, 6);
 
         addFavouriteButton(menu, key, label, starX - 4.0f);
@@ -1603,18 +1623,19 @@ public:
         watchColor(colorKey, curColor);
         addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
 
-        auto sw = model::popup::rowSwitch(m_width, kToggleRowH);
-        auto* toggler = aurora::Switch::create();
-        if (toggler) {
-            toggler->setScale(model::popup::kSwitchScale);
-            toggler->setOn(curVal, false);
-            menu->addChild(toggler, 3);
-            toggler->setPosition({sw.x, sw.y});
+        constexpr float kPillW = 54.0f;
+        constexpr float kPillH = 26.0f;
+        float const pillX = m_width - 11.0f - kPillW;
+        float const pillY = (kToggleRowH - kPillH) * 0.5f;
+        if (auto* pill = aurora::statePill(kPillW, kPillH, curVal)) {
+            pill->setTag(kRowPillTag);
+            pill->setPosition({pillX, pillY});
+            menu->addChild(pill, 3);
         }
 
         auto* swatch = makeColorChip(to3B(curColor));
         geode::WeakRef<cocos2d::CCNode> weakSwatch(swatch);
-        float colX = sw.x - 34.0f;
+        float colX = pillX - 34.0f;
         if (swatch) {
             auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
                 auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
@@ -1640,17 +1661,22 @@ public:
 
         // Switch-only hit area, same rule as the plain toggle rows.
         auto* swHit = CCNode::create();
-        swHit->setContentSize({kSwitchW + 10.0f, kSwitchH + 10.0f});
-        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, toggler, onChanged](CCObject*) {
+        swHit->setContentSize({kPillW + 8.0f, kPillH + 10.0f});
+        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, pillX, pillY, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(toggleKey, false);
             applyHackToggle(toggleKey, newVal);
-            if (toggler) toggler->setOn(newVal, true);
             setRowActive(menu, newVal);
+            if (auto* old = menu->getChildByTag(kRowPillTag)) old->removeFromParent();
+            if (auto* pill = aurora::statePill(kPillW, kPillH, newVal)) {
+                pill->setTag(kRowPillTag);
+                pill->setPosition({pillX, pillY});
+                menu->addChild(pill, 3);
+            }
             if (onChanged) onChanged();
         });
         swBtn->m_scaleMultiplier = 1.0f;
         swBtn->setAnchorPoint({0.0f, 0.0f});
-        swBtn->setPosition({sw.x - 3.0f, (kToggleRowH - (kSwitchH + 10.0f)) * 0.5f});
+        swBtn->setPosition({pillX - 4.0f, (kToggleRowH - (kPillH + 10.0f)) * 0.5f});
         menu->addChild(swBtn, 6);
 
         attachRow(menu, kToggleRowH);
@@ -2906,6 +2932,12 @@ protected:
         if (!content) return;
         content->removeAllChildren();
         MobileContentBuilder contentBuilder(content, kBodyW, scroll);
+        // The hack's own switch lives at the top of its settings. It used to be
+        // excluded on purpose (the page row owned it), but reaching the settings of a
+        // hack was then the one place where it could not be turned on at all.
+        if (!m_hackKey.empty() && m_stack.size() <= 1 && Config::get().hasBool(m_hackKey)) {
+            contentBuilder.addToggle("Enabled", m_hackKey);
+        }
         // Same reading order as the page: name, then what the hack does, then its
         // settings. It replaces the header info chip that used to hide this text.
         if (!m_hackKey.empty() && m_stack.size() <= 1) {
