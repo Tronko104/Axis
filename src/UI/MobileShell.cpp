@@ -594,6 +594,29 @@ std::function<void(std::string const&, cocos2d::ccColor3B)> s_toastFn;
 // progress is protected, every later toggle must not repeat the same sheet.
 bool s_autoSafeWarned = false;
 
+// The search field is a Geometry Dash text input: it registers with the touch dispatcher
+// at -500 and swallows, i.e. *ahead* of every CCMenu (-128). Its hit test is written for
+// an unscaled node and the whole shell is a scaled stage, so while the field is focused
+// (it is focused the moment the search sheet opens) it ate the taps that landed anywhere
+// outside its own box — which is why a result row or a filter chip never answered after a
+// search. Lifting the sheet's menus above the field fixes that without touching GD's
+// input: setTouchPriority covers the registration path, setHandlerPriority moves the
+// entry that is already in the dispatcher.
+void raiseMenusAboveSearchField(CCNode* root) {
+    if (!root) return;
+    if (auto* menu = typeinfo_cast<CCMenu*>(root)) {
+        menu->setTouchPriority(model::layout::kSheetMenuTouchPriority);
+        menu->setHandlerPriority(model::layout::kSheetMenuTouchPriority);
+    }
+    if (auto* children = root->getChildren()) {
+        for (unsigned int i = 0; i < children->count(); ++i) {
+            if (auto* ch = static_cast<CCNode*>(children->objectAtIndex(i))) {
+                raiseMenusAboveSearchField(ch);
+            }
+        }
+    }
+}
+
 void afterChange() { if (s_afterChange) s_afterChange(); }
 void afterTheme() {
     if (!s_afterTheme) return;
@@ -4778,7 +4801,7 @@ protected:
         m_panel = panelWorld;
         m_onDismiss = std::move(cb);
         this->setTouchEnabled(true);
-        this->setTouchPriority(-1000);
+        this->setTouchPriority(model::layout::kSheetDismissTouchPriority);
         this->setTouchMode(cocos2d::kCCTouchesOneByOne);
         return true;
     }
@@ -4916,9 +4939,11 @@ void MobileShell::openSheet(int kind) {
                 m_query = text;
                 this->refreshSearchResults();
             });
-            // Enter commits the query to the recent list even when nothing was toggled.
+            // Enter commits the query and drops the keyboard: the list is the point of
+            // the query, and the IME covers its lower half.
             input->setEnterCallback([this](std::string const& text) {
                 rememberSearch(text);
+                if (auto in = this->m_searchInput.lock()) in->unfocus();
                 this->refreshSearchResults();
             });
         }
@@ -4967,6 +4992,9 @@ void MobileShell::openSheet(int kind) {
             fillSearch(scroll->m_contentLayer, bodyW);
             scroll->scrollToTop();
         }
+        // Header, filter chips, close chip and the first page of results, all ahead of
+        // the search field in the dispatcher (see raiseMenusAboveSearchField).
+        raiseMenusAboveSearchField(sheet);
         return;
     }
 
@@ -5064,8 +5092,15 @@ void MobileShell::refreshSearchFilters() {
         if (box) {
             if (auto* it = CCMenuItemExt::createSpriteExtra(box, [this, fid](CCObject*) {
                 this->m_searchFilter = fid;
-                this->refreshSearchFilters();
-                this->refreshSearchResults();
+                // Rebuilding the chip row from inside its own CCMenu callback frees the
+                // item that is still dispatching (the trap the page rebuilds avoid).
+                geode::WeakRef<MobileShell> self(this);
+                geode::Loader::get()->queueInMainThread([self]() {
+                    if (auto shell = self.lock()) {
+                        shell->refreshSearchFilters();
+                        shell->refreshSearchResults();
+                    }
+                });
             })) {
                 it->m_scaleMultiplier = 0.94f;
                 it->setAnchorPoint({0.0f, 0.5f});
@@ -5075,6 +5110,8 @@ void MobileShell::refreshSearchFilters() {
         }
         x += cw + 6.0f;
     }
+    // The chips are as tappable as the rows: ahead of the search field, behind the gate.
+    raiseMenusAboveSearchField(host);
 }
 
 void MobileShell::refreshSearchResults() {
@@ -5239,19 +5276,27 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             std::string key = entry.key;
             std::string rowLabel = entry.label;
 
+            // One path for both hit boxes (the row and the switch). It flips the key,
+            // paints the switch, remembers the query that found the hack and drops the
+            // keyboard, because the IME covers the lower half of this list.
+            auto toggle = [this, key, rowLabel, sw]() {
+                bool const nv = !Config::get().getBool(key, false);
+                toggleLogged(key, nv, rowLabel);
+                if (sw) sw->setOn(nv, true);
+                if (auto input = this->m_searchInput.lock()) input->unfocus();
+                if (!this->m_query.empty()) rememberSearch(this->m_query);
+                this->m_contentDirty = true;
+                afterChange();
+            };
+
             // Tap anywhere on the row -> toggle it in place. It used to jump to the
             // module's tab, so a search felt broken: the switch was the only toggle and
             // the rest of the row navigated away. The section pill still says where the
             // module lives.
             auto* rowHit = cocos2d::CCNode::create();
             rowHit->setContentSize({w - kSwW - 18.0f, rH});
-            if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, rowLabel, sw](CCObject*) {
-                bool const nv = !Config::get().getBool(key, false);
-                toggleLogged(key, nv, rowLabel);
-                if (sw) sw->setOn(nv, true);
-                if (!this->m_query.empty()) rememberSearch(this->m_query);
-                this->m_contentDirty = true;
-                afterChange();
+            if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [toggle](CCObject*) {
+                toggle();
             })) {
                 it->m_scaleMultiplier = 1.0f;
                 it->setAnchorPoint({0.0f, 0.0f});
@@ -5262,14 +5307,8 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             // Tap switch -> toggle in-place
             auto* swHit = cocos2d::CCNode::create();
             swHit->setContentSize({kSwW + 18.0f, rH});
-            if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, sw, rowLabel](CCObject*) {
-                bool const nv = !Config::get().getBool(key, false);
-                toggleLogged(key, nv, rowLabel);
-                if (sw) sw->setOn(nv, true);
-                // A query that produced a real toggle is worth remembering.
-                if (!this->m_query.empty()) rememberSearch(this->m_query);
-                this->m_contentDirty = true;
-                afterChange();
+            if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [toggle](CCObject*) {
+                toggle();
             })) {
                 it->m_scaleMultiplier = 1.0f;
                 it->setAnchorPoint({0.0f, 0.0f});
@@ -5297,6 +5336,9 @@ void MobileShell::fillSearch(CCNode* body, float w) {
 
     col->finalize();
     placeColumn(body, col);
+    // Every rebuilt row (a keystroke, a filter, a toggle) has to be lifted again: a new
+    // menu registers itself at the default priority. See raiseMenusAboveSearchField.
+    raiseMenusAboveSearchField(body);
 }
 
 void MobileShell::fillTheme(CCNode* body, float w) {

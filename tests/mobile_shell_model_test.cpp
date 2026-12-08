@@ -582,6 +582,23 @@ void testSearchRank() {
     CHECK(longer > 0);
 }
 
+// ---------------------------------------------------------------------------
+// The search sheet's controls must beat the search field in the touch dispatcher:
+// GD registers a text input at -500 with swallow enabled (ahead of every CCMenu),
+// and on the scaled stage its hit test ate the taps outside its own box.
+// ---------------------------------------------------------------------------
+void testSearchTouchPriorities() {
+    CHECK_EQ(layout::kSheetDismissTouchPriority, -1000);
+    CHECK_EQ(layout::kSheetInputTouchPriority, -500);
+    CHECK_EQ(layout::kSheetMenuTouchPriority, -600);
+    // Lower numbers are dispatched first: gate, then the sheet's menus, then the field.
+    CHECK(layout::kSheetDismissTouchPriority < layout::kSheetMenuTouchPriority);
+    CHECK(layout::kSheetMenuTouchPriority < layout::kSheetInputTouchPriority);
+    // The field's own priority is GD's, not ours: it must stay what GD registers.
+    CHECK(layout::kSheetMenuTouchPriority < 0);
+    CHECK(layout::kSheetInputTouchPriority < 0);
+}
+
 void testPopupLayout() {
     // The row surface starts at the row's origin and is exactly as wide as the row.
     auto surface = popup::rowSurface(popup::kBodyW, popup::kToggleRowH);
@@ -709,6 +726,7 @@ int main(int argc, char** argv) {
     testFloatingBall();
     testPopupLayout();
     testSearchRank();
+    testSearchTouchPriorities();
     testRowPill();
     testSearchHistory();
     testScrollFling();

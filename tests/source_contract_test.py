@@ -512,6 +512,30 @@ def main() -> int:
           "the search sheet must not truncate a broad query to 22 rows")
     check("searchRank(\"speed hack\"" in (ROOT / "tests" / "mobile_shell_model_test.cpp").read_text(),
           "the model test must pin the space-insensitive search match")
+
+    # GD registers the search field at -500 with swallow enabled, ahead of every CCMenu
+    # (-128): on the shell's scaled stage it ate the taps on the result rows and chips.
+    model_hpp = read(ROOT / "src/UI/MobileShellModel.hpp")
+    check("kSheetDismissTouchPriority = -1000" in model_hpp and
+          "kSheetInputTouchPriority = -500" in model_hpp and
+          "kSheetMenuTouchPriority = -600" in model_hpp,
+          "the sheet's touch priorities must live in the model, ordered gate < menu < field")
+    check("void raiseMenusAboveSearchField(CCNode* root)" in shell and
+          "setTouchPriority(model::layout::kSheetMenuTouchPriority)" in shell and
+          "setHandlerPriority(model::layout::kSheetMenuTouchPriority)" in shell,
+          "the search sheet must lift its menus above the text field in the dispatcher")
+    check("raiseMenusAboveSearchField(sheet);" in shell and
+          "raiseMenusAboveSearchField(body);" in shell and
+          "raiseMenusAboveSearchField(host);" in shell,
+          "header, result rows and filter chips must all be lifted, including rebuilt ones")
+    check("setTouchPriority(model::layout::kSheetDismissTouchPriority)" in shell,
+          "the dismiss gate must use the model's priority so the order cannot drift")
+    check("if (auto input = this->m_searchInput.lock()) input->unfocus();" in shell,
+          "a search-result toggle must drop the keyboard so the list is reachable")
+    check("if (auto in = this->m_searchInput.lock()) in->unfocus();" in shell,
+          "Enter must commit the query and drop the keyboard")
+    check("testSearchTouchPriorities();" in (ROOT / "tests" / "mobile_shell_model_test.cpp").read_text(),
+          "the model test must pin the gate < menu < field ordering")
     check(shell.count("ToggleSwitch::create()") >= 4,
           "the favourites and Active Modules rows must use the mod's classic switch")
     check("w - kSwW - model::layout::kSheetRowSwitchRight" in shell,

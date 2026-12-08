@@ -71,6 +71,15 @@ inline constexpr float kSwitchH = 25.0f;
 inline constexpr float kChipH = 36.0f;
 inline constexpr float kTopIconBtn = 34.0f;
 
+// Touch priorities inside the search sheet. Lower numbers are dispatched first. Geometry
+// Dash registers a text input at -500 with swallow enabled, i.e. ahead of every CCMenu
+// (-128), and its hit test is written for an unscaled node: on the shell's scaled stage
+// a focused search field ate the taps that landed on the result rows and filter chips.
+// The sheet's menus therefore sit ahead of the field and behind the modal dismiss gate.
+inline constexpr int kSheetDismissTouchPriority = -1000;
+inline constexpr int kSheetMenuTouchPriority = -600;
+inline constexpr int kSheetInputTouchPriority = -500;
+
 } // namespace layout
 
 // The measured values the shell actually uses, named the same way as in
