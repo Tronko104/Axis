@@ -2612,6 +2612,9 @@ protected:
 
     // Slide-over Sheets (1=Search top, 2=Theme right, 3=Profiles right, 4=Status left)
     CCNode* m_sheetRoot = nullptr;
+    geode::WeakRef<CCNode> m_sheetPanel;
+    geode::WeakRef<CCLayerColor> m_sheetDim;
+    cocos2d::CCPoint m_sheetFrom{0.0f, 0.0f};
     int m_sheetKind = 0;
     bool m_sheetRebuildQueued = false;
     bool m_contentDirty = false;
@@ -2670,7 +2673,8 @@ protected:
     void buildLabels(Column* col, float w);
 
     void openSheet(int kind);
-    void closeSheet();
+    void closeSheet(bool animate = true);
+    void sheetSlideOutFinished(cocos2d::CCNode* sender);
     void refreshSearchFilters();
     void refreshSearchResults();
     void fillSearch(CCNode* body, float w);
@@ -4815,7 +4819,7 @@ protected:
 
 } // anonymous namespace
 
-void MobileShell::closeSheet() {
+void MobileShell::closeSheet(bool animate) {
     m_sheetKind = 0;
     bool refreshPage = m_contentDirty && !m_closing;
     m_contentDirty = false;
@@ -4827,26 +4831,55 @@ void MobileShell::closeSheet() {
     m_searchInput = {};
     m_searchScroll = {};
     m_searchFiltersHost = {};
+    auto panel = m_sheetPanel.lock();
+    auto dim = m_sheetDim.lock();
+    m_sheetPanel = {};
+    m_sheetDim = {};
     if (m_sheetRoot) {
         auto* old = m_sheetRoot;
         m_sheetRoot = nullptr;
         disableSubtree(old);
-        old->setVisible(false);
-        geode::WeakRef<cocos2d::CCNode> ref(old);
-        geode::Loader::get()->queueInMainThread([ref]() {
-            if (auto node = ref.lock()) node->removeFromParent();
-        });
+        // Dismissal slides the panel back out and fades the scrim, mirroring the
+        // slide-in. Re-opening the sheet (openSheet) and teardown pass animate=false:
+        // one panel leaves at a time and closing the menu never waits on an action.
+        if (animate && panel && !m_closing) {
+            float m = animMult();
+            if (dim) {
+                dim->runAction(cocos2d::CCEaseSineIn::create(
+                    cocos2d::CCFadeTo::create(0.16f * m, 0)));
+            }
+            panel->stopAllActions();
+            panel->runAction(cocos2d::CCSequence::create(
+                cocos2d::CCEaseSineIn::create(
+                    cocos2d::CCMoveTo::create(0.18f * m, m_sheetFrom)),
+                cocos2d::CCCallFuncN::create(
+                    this, callfuncN_selector(MobileShell::sheetSlideOutFinished)),
+                nullptr));
+        } else {
+            old->setVisible(false);
+            geode::WeakRef<cocos2d::CCNode> ref(old);
+            geode::Loader::get()->queueInMainThread([ref]() {
+                if (auto node = ref.lock()) node->removeFromParent();
+            });
+        }
     }
     refreshTopbarStates();
     enableSubtree(m_windowRoot);
     if (refreshPage) rebuildContent(false, true);
 }
 
+void MobileShell::sheetSlideOutFinished(cocos2d::CCNode* sender) {
+    if (!sender) return;
+    if (auto* root = sender->getParent()) root->removeFromParent();
+}
+
 void MobileShell::openSheet(int kind) {
     // Rebuilding the open sheet (a toggle flipped inside it) must not replay the
     // slide-in: the panel stays where it is and only its rows change.
     bool reopening = (m_sheetKind == kind);
-    closeSheet();
+    // Re-opening replaces the panel in place: the old one must not slide out under
+    // the new one, so only a user dismissal animates (closeSheet's default).
+    closeSheet(false);
     m_sheetKind = kind;
     refreshTopbarStates();
 
@@ -4867,6 +4900,7 @@ void MobileShell::openSheet(int kind) {
         dim->setAnchorPoint({0.0f, 0.0f});
         dim->setPosition({0.0f, 0.0f});
         m_sheetRoot->addChild(dim, 0);
+        m_sheetDim = geode::WeakRef<CCLayerColor>(dim);
     }
 
     // Exact directional geometry matching prototype CSS (.sheet-top / .sheet-right / .sheet-left)
@@ -4915,6 +4949,8 @@ void MobileShell::openSheet(int kind) {
     if (!sheet) return;
     sheet->setPosition(slideFrom);
     m_sheetRoot->addChild(sheet, 2);
+    m_sheetPanel = geode::WeakRef<CCNode>(sheet);
+    m_sheetFrom = slideFrom;
 
     if (reopening) {
         sheet->setPosition({panelX, panelY});
@@ -6108,30 +6144,6 @@ cocos2d::CCNode* toast(std::string const& text, cocos2d::ccColor3B dotColor, flo
     return host;
 }
 
-CCNode* statePill(float w, float h, bool on) {
-    auto* host = CCNode::create();
-    if (!host) return nullptr;
-    host->setAnchorPoint({0.0f, 0.0f});
-    host->setContentSize({w, h});
-    auto acc = accentCol();
-    // ON is a dark accent tint with an accent border and an accent label, not a solid
-    // accent pill: white on #00e5ff is about 1.5:1 and disappears in daylight. OFF is
-    // the neutral track with a lighter edge so the pill's outline is visible on the
-    // row's own card, which is darker than the track.
-    auto const offEdge = blend(kBorder, kTextDim, 0.55f);
-    if (auto* bg = box(w, h, h * 0.5f, on ? blend(kBgCard, acc, 0.32f) : kTrackOff, 255,
-                       on ? acc : offEdge, 255, 1.0f)) {
-        bg->setPosition({0.0f, 0.0f});
-        host->addChild(bg, 0);
-    }
-    if (auto* l = label(on ? "ON" : "OFF", 2, 10.2f, on ? acc : kTextDim, w - 8.0f)) {
-        l->setAnchorPoint({0.5f, 0.5f});
-        l->setPosition({w * 0.5f, h * 0.5f});
-        host->addChild(l, 2);
-    }
-    return host;
-}
-
 Switch* Switch::create() {
     auto* ret = new Switch();
     if (ret && ret->initSwitch()) {
@@ -6175,10 +6187,20 @@ void Switch::setOn(bool on, bool animated) {
     cocos2d::CCPoint target{on ? 21.0f : 2.0f, 3.0f};
     m_knob->stopAllActions();
     if (animated) {
-        m_knob->runAction(cocos2d::CCEaseBackOut::create(
-            cocos2d::CCMoveTo::create(0.24f * animMult(), target)));
+        float m = animMult();
+        // The knob stretches along the travel and settles back: the 19 unit disc is
+        // the only part of the switch that moves, so the squash is what sells the
+        // press at a glance.
+        m_knob->runAction(cocos2d::CCSpawn::create(
+            cocos2d::CCEaseBackOut::create(cocos2d::CCMoveTo::create(0.24f * m, target)),
+            cocos2d::CCSequence::create(
+                cocos2d::CCScaleTo::create(0.07f * m, 1.12f, 0.90f),
+                cocos2d::CCEaseBackOut::create(cocos2d::CCScaleTo::create(0.19f * m, 1.0f)),
+                nullptr),
+            nullptr));
     } else {
         m_knob->setPosition(target);
+        m_knob->setScale(1.0f);
     }
 }
 

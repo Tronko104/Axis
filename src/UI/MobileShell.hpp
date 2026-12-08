@@ -80,12 +80,6 @@ cocos2d::CCNode* toast(std::string const& text, cocos2d::ccColor3B dotColor,
 // Mode. Replaces the old red naming convention.
 cocos2d::CCNode* cheatBadge();
 
-// A 52 x 26 ON/OFF pill. It exists because the drawn switch is invisible in two
-// contexts the label path already handles correctly (the option sheets and the
-// favourites list): a box and a label always render there, so the state is legible
-// and the tap target is explicit.
-cocos2d::CCNode* statePill(float w, float h, bool on);
-
 // The shell's 44 x 25 tactile switch, reused by the option popups so they do not
 // fall back to the stock GD toggler artwork.
 class Switch : public cocos2d::CCNode {

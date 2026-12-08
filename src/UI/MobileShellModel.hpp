@@ -430,21 +430,15 @@ inline Rect rowSwitch(float width, float height) {
             std::max(0.0f, (height - h) * 0.5f), w, h};
 }
 
-// The labelled ON/OFF pill used in place of the drawn switch by the option sheets,
-// the Active Modules sheet and the favourites list: 54 x 26 so an ON/OFF label fits,
-// 11 units from the row's right edge like the switch it replaces.
-inline constexpr float kPillW = 54.0f;
-inline constexpr float kPillH = 26.0f;
-inline constexpr float kPillRight = 11.0f;
-inline Rect rowPill(float width, float height) {
-    return {std::max(0.0f, width - kPillRight - kPillW),
-            std::max(0.0f, (height - kPillH) * 0.5f),
-            kPillW, kPillH};
-}
-// The tap target is larger than the pill, but still inside the row.
-inline Rect rowPillHit(float width, float height) {
-    Rect p = rowPill(width, height);
-    return {p.x - 4.0f, std::max(0.0f, p.y - 5.0f), p.w + 8.0f, p.h + 10.0f};
+// The switch's tap target: the drawn capsule plus 6 units sideways and 5 above and
+// below, clamped inside the row so it can never reach the row above or below.
+inline Rect rowSwitchHit(float width, float height) {
+    Rect s = rowSwitch(width, height);
+    float x = std::max(0.0f, s.x - 6.0f);
+    float y = std::max(0.0f, s.y - 5.0f);
+    return {x, y,
+            std::min(std::max(1.0f, width) - x, s.w + 12.0f),
+            std::min(std::max(1.0f, height) - y, s.h + 10.0f)};
 }
 
 // The 28 x 28 chip a row's star or gear glyph is drawn in, centred on `centreX`.

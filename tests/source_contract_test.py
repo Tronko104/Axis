@@ -496,16 +496,23 @@ def main() -> int:
     check("redrawPill(trackDraw, m_width - 12.0f, 6.0f" in ui,
           "the popup slider track must be the same pill as its fill")
 
-    # The ON/OFF pill replaced the drawn switch in every list surface, and its
-    # geometry comes from the model so the model test can prove no overlap.
-    check("cocos2d::CCNode* statePill(float w, float h, bool on);" in read(ROOT / "src/UI/MobileShell.hpp"),
-          "aurora::statePill must be declared for the list rows")
-    check("CCNode* statePill(float w, float h, bool on) {" in shell,
-          "aurora::statePill must be defined next to the shell's drawing helpers")
-    check(ui.count("model::popup::rowPill(") >= 2,
-          "the option rows must place their pill through model::popup::rowPill")
-    check(ui.count("model::popup::rowPillHit(") >= 2,
-          "the option rows must take their tap target from model::popup::rowPillHit")
+    # The option rows use the shell's own animated 44 x 25 switch, on the row
+    # surface rather than on the row's CCMenu (where it came up empty on device),
+    # and its geometry comes from the model so the taps stay inside the row.
+    check("statePill" not in read(ROOT / "src/UI/MobileShell.hpp"),
+          "the ON/OFF pill must be gone from the shell API")
+    check("statePill" not in shell and "statePill" not in ui,
+          "no surface may draw an ON/OFF pill")
+    check(ui.count("aurora::Switch::create()") >= 2,
+          "the option toggle rows must reuse the shell's animated switch")
+    check(ui.count("model::popup::rowSwitch(") >= 2,
+          "the option rows must place their switch through model::popup::rowSwitch")
+    check(ui.count("model::popup::rowSwitchHit(") >= 2,
+          "the option rows must take their tap target from model::popup::rowSwitchHit")
+    check(ui.count("surface->addChild(toggle, 3)") >= 2,
+          "the switch must sit on the row surface, like the favourites rows")
+    check(ui.count("sw->setOn(newVal, true)") >= 2,
+          "tapping a row must animate its switch")
     check("model::searchRank(m_query" in shell,
           "the search sheet must rank with the model's token matcher")
     check("kMaxResults = 40" in shell and "shown >= 22" not in shell,

@@ -505,48 +505,48 @@ static void dumpRects() {
 // Hack-options popup: every decoration stays on its row and inside the sheet.
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// The ON/OFF pill that replaced the drawn switch in the list surfaces: right
-// aligned on its row, inside it, and clear of the star and the gear glyphs.
+// The classic 44 x 25 switch used by the option rows: right aligned on its row,
+// inside it, and clear of the star and the gear glyphs.
 // ---------------------------------------------------------------------------
-void testRowPill() {
+void testRowSwitch() {
     float const w = popup::kBodyW;
     float const h = popup::kToggleRowH;
-    auto pill = popup::rowPill(w, h);
-    CHECK_EQ(pill.w, popup::kPillW);
-    CHECK_EQ(pill.h, popup::kPillH);
-    CHECK(std::abs((pill.x + pill.w) - (w - popup::kPillRight)) < 0.01f);
-    CHECK(pill.x >= 0.0f && pill.x + pill.w <= w);
-    CHECK(pill.y >= 0.0f && pill.y + pill.h <= h);
+    auto sw = popup::rowSwitch(w, h);
+    CHECK(std::abs(sw.w - (layout::kSwitchW * popup::kSwitchScale)) < 0.01f);
+    CHECK(std::abs(sw.h - (layout::kSwitchH * popup::kSwitchScale)) < 0.01f);
+    CHECK(std::abs((sw.x + sw.w) - (w - popup::kSwitchRight)) < 0.01f);
+    CHECK(sw.x >= 0.0f && sw.x + sw.w <= w);
+    CHECK(sw.y >= 0.0f && sw.y + sw.h <= h);
 
-    // Placed exactly as the row builders place them: gear 34 left of the pill, star
+    // Placed exactly as the row builders place them: gear 34 left of the switch, star
     // another 30 left of that, both drawn in a 28 unit chip.
-    float const gearX = pill.x - 34.0f;
+    float const gearX = sw.x - 34.0f;
     float const starX = gearX - 30.0f;
     auto gear = popup::rowChip(gearX, h);
     auto star = popup::rowChip(starX, h);
     CHECK(!rectsOverlap(star, gear));
-    CHECK(!rectsOverlap(gear, pill));
-    CHECK(!rectsOverlap(star, pill));
+    CHECK(!rectsOverlap(gear, sw));
+    CHECK(!rectsOverlap(star, sw));
     CHECK(star.x + star.w <= gear.x);
-    CHECK(gear.x + gear.w <= pill.x);
+    CHECK(gear.x + gear.w <= sw.x);
     CHECK(star.x >= 0.0f);
 
-    // The tap target covers the pill and still fits inside the row.
-    auto hit = popup::rowPillHit(w, h);
-    CHECK(hit.x <= pill.x && hit.y <= pill.y);
-    CHECK(hit.x + hit.w >= pill.x + pill.w);
-    CHECK(hit.y + hit.h >= pill.y + pill.h);
+    // The tap target covers the switch and still fits inside the row.
+    auto hit = popup::rowSwitchHit(w, h);
+    CHECK(hit.x <= sw.x && hit.y <= sw.y);
+    CHECK(hit.x + hit.w >= sw.x + sw.w);
+    CHECK(hit.y + hit.h >= sw.y + sw.h);
     CHECK(hit.x >= 0.0f && hit.x + hit.w <= w);
     CHECK(hit.y >= 0.0f && hit.y + hit.h <= h);
 
-    // A narrow row (the favourites sheet: 265 x 50) and a row too small for the pill.
-    auto fav = popup::rowPill(265.0f, 50.0f);
-    CHECK(std::abs((fav.x + fav.w) - (265.0f - 11.0f)) < 0.01f);
-    CHECK(std::abs(fav.y - ((50.0f - 26.0f) * 0.5f)) < 0.01f);
-    auto favHit = popup::rowPillHit(265.0f, 50.0f);
+    // A narrow row (the favourites sheet: 265 x 50) and a row too small for the switch.
+    auto fav = popup::rowSwitch(265.0f, 50.0f);
+    CHECK(std::abs((fav.x + fav.w) - (265.0f - popup::kSwitchRight)) < 0.01f);
+    CHECK(std::abs(fav.y - ((50.0f - fav.h) * 0.5f)) < 0.01f);
+    auto favHit = popup::rowSwitchHit(265.0f, 50.0f);
     CHECK(favHit.y >= 0.0f && favHit.y + favHit.h <= 50.0f);
-    CHECK_EQ(popup::rowPill(40.0f, 42.0f).x, 0.0f);
-    CHECK_EQ(popup::rowPillHit(40.0f, 42.0f).y >= 0.0f, true);
+    CHECK_EQ(popup::rowSwitch(40.0f, 42.0f).x, 0.0f);
+    CHECK_EQ(popup::rowSwitchHit(40.0f, 42.0f).y >= 0.0f, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -727,7 +727,7 @@ int main(int argc, char** argv) {
     testPopupLayout();
     testSearchRank();
     testSearchTouchPriorities();
-    testRowPill();
+    testRowSwitch();
     testSearchHistory();
     testScrollFling();
 

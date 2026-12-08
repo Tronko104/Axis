@@ -191,9 +191,6 @@ static void setRowActive(cocos2d::CCNode* host, bool active) {
     if (auto* off = host->getChildByTag(kRowOffTag)) off->setVisible(!active);
 }
 
-// The state pill a row repaints when it is toggled.
-constexpr int kRowPillTag = 8811;
-
 // Colour rows used the stock GD ColorChannelSprite, the last piece of GD artwork in
 // the option popups. The swatch is now a circular chip drawn with the shell's own
 // geometry; repainting rebuilds the polygon, because a CCDrawNode bakes its colours.
@@ -1446,10 +1443,13 @@ public:
     ~MobileContentBuilder() {
         // Rows added by a builder that never called finalize() (an early return in a
         // hack builder) still get a real position instead of piling up at y = 0.
-        layoutRows();
+        // After finalize() the positions must be left alone: laying them out again
+        // would cancel the entrance offsets the rows are about to animate from.
+        if (!m_finalized) layoutRows();
     }
 
     void finalize() {
+        m_finalized = true;
         layoutRows();
         // One press feel for the whole menu. CCMenuItemSpriteExtra defaults to a 1.1
         // multiplier (the button grows on press) while the shell's own buttons shrink,
@@ -1457,6 +1457,7 @@ public:
         // item is normalised to the shell's 0.94 factor here, once, instead of at 40
         // call sites.
         normalizePressFeedback(m_parent);
+        animateEntrance();
     }
 
     // Every value this menu can edit, paired with the value it had when the builder
@@ -1522,31 +1523,39 @@ public:
         OptionsBuilderFn optionsFn = nullptr,
         std::function<void(bool)> onChanged = nullptr
     ) {
-        auto* menu = makeRowMenu(kToggleRowH);
-        if (!menu) return;
-
         bool curVal = Config::get().getBool(key, false);
         watchBool(key, curVal);
-        addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
 
-        // Right side, from the edge inwards: ON/OFF pill, settings gear, favourite.
-        // The per-row info glyph is gone: the sheet explains itself at the top now.
-        // The pill replaced the drawn switch because that capsule came up empty in
-        // these rows; a box plus a label always renders, and it is a bigger target.
-        // The name is not a toggle target: only the pill's hit box flips the hack.
-        auto const pillRect = model::popup::rowPill(m_width, kToggleRowH);
-        auto const pillHit = model::popup::rowPillHit(m_width, kToggleRowH);
-        float const pillX = pillRect.x;
-        float const pillY = pillRect.y;
-        float const pillW = pillRect.w;
-        float const pillH = pillRect.h;
-        float gearX = pillX - 34.0f;
+        // The switch is drawn on a plain row surface, exactly like the page rows and
+        // the favourites list; the menu only carries the hit boxes on top. A switch
+        // added straight to the row's CCMenu came up empty on device.
+        auto* surface = cocos2d::CCNode::create();
+        if (!surface) return;
+        surface->setAnchorPoint({0.0f, 0.0f});
+        surface->setContentSize({m_width, kToggleRowH});
+        addRowBackgrounds(surface, m_width, kToggleRowH, curVal);
+
+        auto* menu = makeRowMenu(kToggleRowH);
+        if (!menu) return;
+        menu->ignoreAnchorPointForPosition(false);
+        menu->setPosition({0.0f, 0.0f});
+        surface->addChild(menu, 4);
+
+        // Right side, from the edge inwards: the classic animated switch, settings
+        // gear, favourite. The name is not a toggle target: only the switch flips it.
+        auto const swRect = model::popup::rowSwitch(m_width, kToggleRowH);
+        auto const swHitRect = model::popup::rowSwitchHit(m_width, kToggleRowH);
+        float const swX = swRect.x;
+        float const swY = swRect.y;
+        float gearX = swX - 34.0f;
         float starX = gearX - 30.0f;
 
-        if (auto* pill = aurora::statePill(pillW, pillH, curVal)) {
-            pill->setTag(kRowPillTag);
-            pill->setPosition({pillX, pillY});
-            menu->addChild(pill, 3);
+        auto* toggle = aurora::Switch::create();
+        if (toggle) {
+            toggle->setScale(model::popup::kSwitchScale);
+            toggle->setPosition({swX, swY});
+            toggle->setOn(curVal, false);
+            surface->addChild(toggle, 3);
         }
 
         // Registered cheats get the red pill in every state; the name itself stays
@@ -1562,7 +1571,8 @@ public:
         float labelRendered = 0.0f;
         if (auto* nameLbl = aurora::label(label, 2, 12.8f, aurora::text(), labelW)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            menu->addChildAtPosition(nameLbl, Anchor::Left, {labelX, 0.0f});
+            nameLbl->setPosition({labelX, kToggleRowH * 0.5f});
+            surface->addChild(nameLbl, 2);
             labelRendered = nameLbl->getContentSize().width * nameLbl->getScaleX();
         }
         if (isCheat) {
@@ -1571,30 +1581,27 @@ public:
                 tag->setAnchorPoint({0.0f, 0.5f});
                 tag->setPosition({std::min(labelX + labelRendered + 6.0f, starX - 14.0f - tagW),
                                   kToggleRowH * 0.5f});
-                menu->addChild(tag, 3);
+                surface->addChild(tag, 3);
             }
         }
 
         // Only the switch toggles: the label/info/star/gear are not a toggle target.
         auto* swHit = CCNode::create();
-        swHit->setContentSize({pillHit.w, pillHit.h});
-        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [key, menu, pillX, pillY, pillW, pillH, onChanged](CCObject*) {
+        swHit->setContentSize({swHitRect.w, swHitRect.h});
+        geode::WeakRef<aurora::Switch> weakToggle(toggle);
+        geode::WeakRef<cocos2d::CCNode> weakSurface(surface);
+        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [key, weakSurface, weakToggle, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(key, false);
             // Same mutator as the shell rows: Auto Safe Mode warns exactly once per
             // cheat streak no matter which surface enabled the hack.
             applyHackToggle(key, newVal);
-            setRowActive(menu, newVal);
-            if (auto* old = menu->getChildByTag(kRowPillTag)) old->removeFromParent();
-            if (auto* pill = aurora::statePill(pillW, pillH, newVal)) {
-                pill->setTag(kRowPillTag);
-                pill->setPosition({pillX, pillY});
-                menu->addChild(pill, 3);
-            }
+            if (auto host = weakSurface.lock()) setRowActive(host, newVal);
+            if (auto sw = weakToggle.lock()) sw->setOn(newVal, true);
             if (onChanged) onChanged(newVal);
         });
         swBtn->m_scaleMultiplier = 1.0f;
         swBtn->setAnchorPoint({0.0f, 0.0f});
-        swBtn->setPosition({pillHit.x, pillHit.y});
+        swBtn->setPosition({swHitRect.x, swHitRect.y});
         menu->addChild(swBtn, 6);
 
         addFavouriteButton(menu, key, label, starX - 4.0f);
@@ -1605,7 +1612,7 @@ public:
             });
         }
 
-        attachRow(menu, kToggleRowH);
+        attachRow(surface, kToggleRowH);
     }
 
     // Full-width row toggle + colour swatch.
@@ -1615,30 +1622,41 @@ public:
         std::string const& colorKey,
         std::function<void()> onChanged = nullptr
     ) {
-        auto* menu = makeRowMenu(kToggleRowH);
-        if (!menu) return;
-
         bool curVal = Config::get().getBool(toggleKey, false);
         watchBool(toggleKey, curVal);
         auto curColor = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
         watchColor(colorKey, curColor);
-        addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
 
-        auto const pillRect = model::popup::rowPill(m_width, kToggleRowH);
-        auto const pillHit = model::popup::rowPillHit(m_width, kToggleRowH);
-        float const pillX = pillRect.x;
-        float const pillY = pillRect.y;
-        float const pillW = pillRect.w;
-        float const pillH = pillRect.h;
-        if (auto* pill = aurora::statePill(pillW, pillH, curVal)) {
-            pill->setTag(kRowPillTag);
-            pill->setPosition({pillX, pillY});
-            menu->addChild(pill, 3);
+        // Same row split as the plain toggle: decorations and the switch on a plain
+        // surface, the hit boxes on the menu above it.
+        auto* surface = cocos2d::CCNode::create();
+        if (!surface) return;
+        surface->setAnchorPoint({0.0f, 0.0f});
+        surface->setContentSize({m_width, kToggleRowH});
+        addRowBackgrounds(surface, m_width, kToggleRowH, curVal);
+
+        auto* menu = makeRowMenu(kToggleRowH);
+        if (!menu) return;
+        menu->ignoreAnchorPointForPosition(false);
+        menu->setPosition({0.0f, 0.0f});
+        surface->addChild(menu, 4);
+
+        auto const swRect = model::popup::rowSwitch(m_width, kToggleRowH);
+        auto const swHitRect = model::popup::rowSwitchHit(m_width, kToggleRowH);
+        float const swX = swRect.x;
+        float const swY = swRect.y;
+
+        auto* toggle = aurora::Switch::create();
+        if (toggle) {
+            toggle->setScale(model::popup::kSwitchScale);
+            toggle->setPosition({swX, swY});
+            toggle->setOn(curVal, false);
+            surface->addChild(toggle, 3);
         }
 
         auto* swatch = makeColorChip(to3B(curColor));
         geode::WeakRef<cocos2d::CCNode> weakSwatch(swatch);
-        float colX = pillX - 34.0f;
+        float colX = swX - 34.0f;
         if (swatch) {
             auto* colBtn = CCMenuItemExt::createSpriteExtra(swatch, [colorKey, weakSwatch, onChanged](auto) {
                 auto c = Config::get().getColor(colorKey, {1.0f, 1.0f, 1.0f, 1.0f});
@@ -1659,30 +1677,28 @@ public:
 
         if (auto* nameLbl = aurora::label(label, 2, 12.8f, aurora::text(), colX - 44.0f)) {
             nameLbl->setAnchorPoint({0.0f, 0.5f});
-            menu->addChildAtPosition(nameLbl, Anchor::Left, {14.0f, 0.0f});
+            nameLbl->setPosition({14.0f, kToggleRowH * 0.5f});
+            surface->addChild(nameLbl, 2);
         }
 
         // Switch-only hit area, same rule as the plain toggle rows.
         auto* swHit = CCNode::create();
-        swHit->setContentSize({pillHit.w, pillHit.h});
-        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, pillX, pillY, pillW, pillH, onChanged](CCObject*) {
+        swHit->setContentSize({swHitRect.w, swHitRect.h});
+        geode::WeakRef<aurora::Switch> weakToggle(toggle);
+        geode::WeakRef<cocos2d::CCNode> weakSurface(surface);
+        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, weakSurface, weakToggle, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(toggleKey, false);
             applyHackToggle(toggleKey, newVal);
-            setRowActive(menu, newVal);
-            if (auto* old = menu->getChildByTag(kRowPillTag)) old->removeFromParent();
-            if (auto* pill = aurora::statePill(pillW, pillH, newVal)) {
-                pill->setTag(kRowPillTag);
-                pill->setPosition({pillX, pillY});
-                menu->addChild(pill, 3);
-            }
+            if (auto host = weakSurface.lock()) setRowActive(host, newVal);
+            if (auto sw = weakToggle.lock()) sw->setOn(newVal, true);
             if (onChanged) onChanged();
         });
         swBtn->m_scaleMultiplier = 1.0f;
         swBtn->setAnchorPoint({0.0f, 0.0f});
-        swBtn->setPosition({pillHit.x, pillHit.y});
+        swBtn->setPosition({swHitRect.x, swHitRect.y});
         menu->addChild(swBtn, 6);
 
-        attachRow(menu, kToggleRowH);
+        attachRow(surface, kToggleRowH);
     }
 
     void addColor(
@@ -2256,6 +2272,7 @@ private:
     // from a half-height anchor.
     std::vector<std::pair<cocos2d::CCNode*, float>> m_rows;
     std::vector<Snapshot> m_snapshots;
+    bool m_finalized = false;
     float m_rowGap = 5.0f;
 
     CCMenu* makeRowMenu(float h) {
@@ -2405,6 +2422,28 @@ private:
         node->setContentSize({m_width, h});
         if (m_parent) m_parent->addChild(node);
         m_rows.emplace_back(node, h);
+    }
+
+    // The sheet sits on top of everything, so its rows settle into place instead of
+    // popping: a 10 unit slide with a short, capped stagger. Only the first rows get
+    // a delay, so a long list never takes longer than the screenful the user sees.
+    void animateEntrance() {
+        if (!m_parent || m_rows.empty()) return;
+        float m = aurora::animMult();
+        int i = 0;
+        for (auto const& [node, h] : m_rows) {
+            (void)h;
+            if (node) {
+                float y = node->getPositionY();
+                node->setPositionY(y - 10.0f);
+                node->runAction(cocos2d::CCSequence::create(
+                    cocos2d::CCDelayTime::create(static_cast<float>(std::min(i, 10)) * 0.02f * m),
+                    cocos2d::CCEaseSineOut::create(
+                        cocos2d::CCMoveBy::create(0.20f * m, {0.0f, 10.0f})),
+                    nullptr));
+            }
+            ++i;
+        }
     }
 
     void layoutRows() {
