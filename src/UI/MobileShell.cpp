@@ -498,6 +498,74 @@ cocos2d::CCNode* roundBoxSmooth(float w, float h, float radius, cocos2d::ccColor
     return host;
 }
 
+// ============================================================================
+// Anti-aliased silhouettes
+// ============================================================================
+// CCDrawNode triangles get no coverage anti-aliasing on Android, and the switch is
+// the smallest always-visible control: its 1 unit rim is only 2-4 device pixels, so
+// a single hard outline read on a phone as a stair-stepped edge where pixels looked
+// missing on the rounded caps. The silhouette is drawn as a short stack of nested
+// copies that fade outwards (kAaSteps layers, kAaPad units deep). Composited in
+// order they give a ~0.5 coverage slope across the nominal edge — the result MSAA
+// would produce — while the geometry, the size and the colours stay untouched.
+constexpr int kAaSteps = 5;
+constexpr float kAaPad = 0.75f;
+
+GLubyte aaFeather(GLubyte alpha) {
+    return std::max<GLubyte>(1, static_cast<GLubyte>(
+        std::lround(static_cast<float>(alpha) * 0.145f)));
+}
+
+void drawAaRoundedRect(cocos2d::CCDrawNode* node, float w, float h, float radius,
+                       cocos2d::ccColor3B col, GLubyte alpha) {
+    if (!node) return;
+    for (int i = 0; i < kAaSteps; ++i) {
+        float const e = kAaPad * static_cast<float>(kAaSteps - i) / static_cast<float>(kAaSteps);
+        auto outline = axis::ui::geom::roundedRectSmooth(w + e * 2.0f, h + e * 2.0f, radius + e);
+        std::vector<cocos2d::CCPoint> pts;
+        pts.reserve(outline.size());
+        for (auto const& p : outline) pts.push_back({p.x - e, p.y - e});
+        node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+            c4f(col, aaFeather(alpha)), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+    }
+    auto outline = axis::ui::geom::roundedRectSmooth(w, h, radius);
+    std::vector<cocos2d::CCPoint> pts;
+    pts.reserve(outline.size());
+    for (auto const& p : outline) pts.push_back({p.x, p.y});
+    node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+        c4f(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+}
+
+// Rounded surface with a feathered silhouette. Used by the switch track, where the
+// thin border is the part that showed the aliasing; large cards keep roundBox.
+cocos2d::CCDrawNode* roundBoxAa(float w, float h, float radius, cocos2d::ccColor3B fillCol,
+                                GLubyte fillAlpha = 255,
+                                cocos2d::ccColor3B borderCol = kBorder,
+                                GLubyte borderAlpha = 0,
+                                float borderW = 1.0f) {
+    auto* node = cocos2d::CCDrawNode::create();
+    if (!node) return nullptr;
+    w = std::max(1.0f, w);
+    h = std::max(1.0f, h);
+    node->setAnchorPoint({0.0f, 0.0f});
+    node->setContentSize({w, h});
+    if (borderAlpha == 0 || borderW <= 0.05f) {
+        drawAaRoundedRect(node, w, h, radius, fillCol, fillAlpha);
+        return node;
+    }
+    drawAaRoundedRect(node, w, h, radius, borderCol, borderAlpha);
+    float const iw = std::max(1.0f, w - borderW * 2.0f);
+    float const ih = std::max(1.0f, h - borderW * 2.0f);
+    float const ir = std::max(0.0f, radius - borderW);
+    auto inner = axis::ui::geom::roundedRectSmooth(iw, ih, ir);
+    std::vector<cocos2d::CCPoint> pts;
+    pts.reserve(inner.size());
+    for (auto const& p : inner) pts.push_back({p.x + borderW, p.y + borderW});
+    node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+        c4f(fillCol, fillAlpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+    return node;
+}
+
 // Dots, switch knobs and the slider thumb go through geom::circle, which keeps the
 // sides at least 1.8 design units apart at every size the shell uses (a 36-gon
 // inside 6 units is the shape that came out as an arrow).
@@ -508,6 +576,32 @@ cocos2d::CCDrawNode* disc(float diameter, cocos2d::ccColor3B col, GLubyte alpha 
     node->setAnchorPoint({0.0f, 0.0f});
     node->setContentSize({d, d});
 
+    auto outline = axis::ui::geom::circle(d);
+    std::vector<cocos2d::CCPoint> pts;
+    pts.reserve(outline.size());
+    for (auto const& p : outline) pts.push_back({p.x, p.y});
+    node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+        c4f(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+    return node;
+}
+
+// The switch knob: same feathered silhouette, since a 19 unit white disc on an
+// accent track showed the polygon's hard edge just as plainly as the track did.
+cocos2d::CCDrawNode* discAa(float diameter, cocos2d::ccColor3B col, GLubyte alpha = 255) {
+    auto* node = cocos2d::CCDrawNode::create();
+    if (!node) return nullptr;
+    float const d = std::max(1.0f, diameter);
+    node->setAnchorPoint({0.0f, 0.0f});
+    node->setContentSize({d, d});
+    for (int i = 0; i < kAaSteps; ++i) {
+        float const e = kAaPad * static_cast<float>(kAaSteps - i) / static_cast<float>(kAaSteps);
+        auto outline = axis::ui::geom::circle(d + e * 2.0f);
+        std::vector<cocos2d::CCPoint> pts;
+        pts.reserve(outline.size());
+        for (auto const& p : outline) pts.push_back({p.x - e, p.y - e});
+        node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
+            c4f(col, aaFeather(alpha)), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+    }
     auto outline = axis::ui::geom::circle(d);
     std::vector<cocos2d::CCPoint> pts;
     pts.reserve(outline.size());
@@ -2498,6 +2592,7 @@ std::vector<CatalogEntry> const& catalog() {
         {"Anticheat Bypass", "bypass.anti_kick", 6, "Prevent automatic level kicks"},
         {"Challenge Bypass", "bypass.challenge", 6, "Unlock Vault Challenge"},
         {"Keymaster Bypass", "bypass.keymaster", 6, "Unlock Keymaster doors"},
+        {"Fast Chests", "universal.fast_chests", 6, "Speed up the chest animation"},
 
         // Interface & Controls / HUD
         {"Floating Button", "home.floating_button", 8, "Show draggable Axis FAB"},
@@ -4463,6 +4558,7 @@ void MobileShell::buildBypass(Column* col, float w) {
         addToggle(c1, "Music Unlocker", "bypass.music_unlocker", "Unlock custom song slots");
         addToggle(c1, "Unlock Shops", "bypass.unlock_shops", "Unlock all in-game shops");
         addToggle(c1, "Unlock Vaults", "bypass.unlock_vaults", "Unlock all secret vaults", false, false, false);
+        addToggle(c1, "Fast Chests", "universal.fast_chests", "Speed up the chest animation", false, false, false);
         grid.addHalf(c1);
     }
 
@@ -6158,7 +6254,7 @@ bool Switch::initSwitch() {
     if (!cocos2d::CCNode::init()) return false;
     this->setAnchorPoint({0.0f, 0.0f});
     this->setContentSize({kSwW, kSwH});
-    m_knob = disc(19.0f, {255, 255, 255});
+    m_knob = discAa(19.0f, {255, 255, 255});
     if (m_knob) this->addChild(m_knob, 2);
     setOn(false, false);
     return true;
@@ -6175,9 +6271,9 @@ void Switch::setOn(bool on, bool animated) {
     // Smooth capsule: the switch is the smallest always-visible control and its
     // radius-12.5 corners showed the 8-segment chord on device.
     if (on) {
-        m_track = roundBoxSmooth(kSwW, kSwH, kSwH * 0.5f, blend(kBgCard, acc, 0.80f), 255, acc, 255, 1.0f);
+        m_track = roundBoxAa(kSwW, kSwH, kSwH * 0.5f, blend(kBgCard, acc, 0.80f), 255, acc, 255, 1.0f);
     } else {
-        m_track = roundBoxSmooth(kSwW, kSwH, kSwH * 0.5f, kTrackOff, 255, {255, 255, 255}, 30, 1.0f);
+        m_track = roundBoxAa(kSwW, kSwH, kSwH * 0.5f, kTrackOff, 255, {255, 255, 255}, 30, 1.0f);
     }
     if (m_track) {
         m_track->setPosition({0.0f, 0.0f});
