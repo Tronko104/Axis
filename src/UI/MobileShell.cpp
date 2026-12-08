@@ -643,13 +643,6 @@ void applyBool(std::string const& key, bool val) {
     }
 }
 
-void resyncHackSideEffects() {
-    auto& cfg = Config::get();
-    cfg.syncFastCache();
-    axis::hacks::syncCBFSettings();
-    MobileUI::get().refreshFloatingButton();
-}
-
 // ---- Row toggles ----------------------------------------------------------
 // One entry point for every row switch in the menu (page rows, search results,
 // favourites, Active Modules, the top-bar Safe chip): it applies the value and
@@ -6068,13 +6061,17 @@ CCNode* statePill(float w, float h, bool on) {
     host->setAnchorPoint({0.0f, 0.0f});
     host->setContentSize({w, h});
     auto acc = accentCol();
-    if (auto* bg = box(w, h, h * 0.5f, on ? blend(kBgCard, acc, 0.62f) : kTrackOff, 255,
-                       on ? acc : kBorder, 255, 1.0f)) {
+    // ON is a dark accent tint with an accent border and an accent label, not a solid
+    // accent pill: white on #00e5ff is about 1.5:1 and disappears in daylight. OFF is
+    // the neutral track with a lighter edge so the pill's outline is visible on the
+    // row's own card, which is darker than the track.
+    auto const offEdge = blend(kBorder, kTextDim, 0.55f);
+    if (auto* bg = box(w, h, h * 0.5f, on ? blend(kBgCard, acc, 0.32f) : kTrackOff, 255,
+                       on ? acc : offEdge, 255, 1.0f)) {
         bg->setPosition({0.0f, 0.0f});
         host->addChild(bg, 0);
     }
-    if (auto* l = label(on ? "ON" : "OFF", 2, 10.2f,
-                        on ? cocos2d::ccColor3B{255, 255, 255} : kTextDim, w - 8.0f)) {
+    if (auto* l = label(on ? "ON" : "OFF", 2, 10.2f, on ? acc : kTextDim, w - 8.0f)) {
         l->setAnchorPoint({0.5f, 0.5f});
         l->setPosition({w * 0.5f, h * 0.5f});
         host->addChild(l, 2);
@@ -6167,6 +6164,21 @@ bool isMobileShellOpen() {
 
 cocos2d::CCNode* mobileShellNode() {
     return static_cast<cocos2d::CCNode*>(s_shell);
+}
+
+} // namespace axis::ui
+
+namespace axis::ui {
+
+// Re-applies the side effects of a bulk config change (Cancel, a per-hack reset, the
+// global reset): the fast cache, the CBF hook settings and the floating button's
+// visibility. Defined here, outside the file's anonymous helper namespace, because the
+// header declares it in `axis::ui` and a same-named helper inside the anonymous one
+// made every call ambiguous.
+void resyncHackSideEffects() {
+    Config::get().syncFastCache();
+    axis::hacks::syncCBFSettings();
+    MobileUI::get().refreshFloatingButton();
 }
 
 } // namespace axis::ui
