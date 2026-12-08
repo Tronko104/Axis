@@ -71,13 +71,16 @@ inline constexpr float kSwitchH = 25.0f;
 inline constexpr float kChipH = 36.0f;
 inline constexpr float kTopIconBtn = 34.0f;
 
-// Touch priorities inside the search sheet. Lower numbers are dispatched first. GD's
-// popup force priority clamps every menu and the text input to the same target and equal
-// priorities are dispatched in registration order, so the field (created first) has to be
-// moved behind the controls once it is registered. The menus are deliberately left in
-// their natural order: pushing them ahead of the result ScrollLayer would also swallow
-// the drags that scroll the list. The modal dismiss gate stays ahead of everything.
+// Touch priorities inside the search sheet. Lower numbers are dispatched first. GD
+// registers its text input at -500 with swallow enabled, ahead of every CCMenu, and its
+// hit test is written for an unscaled node: on the shell's scaled stage a search field
+// that keeps that priority eats every tap that lands outside its own box, which is why
+// the switch of a result row did nothing. Both sides are therefore pinned: the sheet's
+// menus sit ahead of the field, the field is pushed behind them as well, and the modal
+// dismiss gate stays ahead of everything. Either change alone is enough; together they
+// keep the sheet usable whichever priority GD's popup forces on the handlers.
 inline constexpr int kSheetDismissTouchPriority = -1000;
+inline constexpr int kSheetMenuTouchPriority = -600;
 inline constexpr int kSheetInputTouchPriority = 0;
 
 } // namespace layout

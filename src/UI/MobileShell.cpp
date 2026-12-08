@@ -704,16 +704,55 @@ std::function<void(std::string const&, cocos2d::ccColor3B)> s_toastFn;
 // progress is protected, every later toggle must not repeat the same sheet.
 bool s_autoSafeWarned = false;
 
-// The search field registers with the touch dispatcher at -500 with swallow enabled.
-// Inside a popup GD's force priority clamps the sheet's controls to the same target and
-// equal priorities are dispatched in registration order, so the field (created first) is
-// looked at before the filter chips and the result rows. Moving it behind them cannot
-// happen in the tap that opens the sheet: the dispatcher is locked there and the field's
-// handler is still in its add queue, so setPriority looks up a null handler and
-// dereferences it (the SIGSEGV at +0x40 when tapping Search). It runs on the next frame
-// instead, after the queue is flushed, and only when the handler is really registered.
-// The menus are left alone on purpose: moving them ahead of the result ScrollLayer also
-// swallows the drags that scroll the list.
+// The search field registers with the touch dispatcher at -500 with swallow enabled, i.e.
+// ahead of every CCMenu, and its hit test is written for an unscaled node: while the sheet
+// is open it claims the taps that land *outside* its own box, so the switch of a result
+// row (and the filter chips) never answered. Both sides are fixed here — the sheet's menus
+// are lifted above the field and the field is pushed behind the menus — because GD's popup
+// clamps handlers to a forced target and either move alone may be undone.
+// Neither can run in the tap that opens the sheet: the dispatcher is locked there, the new
+// handlers are still in its add queue and a live setPriority dereferences a null handler
+// (the SIGSEGV at +0x40 when tapping Search). Both run on the next frames, after the queue
+// is flushed, and only once findHandler confirms the entry exists.
+// A search row's only hit box is its switch: the lifted menu cannot own the whole row, or
+// the drags that scroll the result list would be swallowed with it.
+bool raiseMenusNow(cocos2d::CCNode* root) {
+    auto* dispatcher = cocos2d::CCDirector::sharedDirector()->getTouchDispatcher();
+    if (!dispatcher || !root) return true;
+    bool done = true;
+    if (auto* menu = typeinfo_cast<CCMenu*>(root)) {
+        // A menu added during the opening tap is only queued in the dispatcher's add
+        // list and has no handler yet: touching its priority then dereferences null
+        // (the crash that opening the sheet used to produce). Skip it and come back.
+        if (dispatcher->findHandler(menu)) {
+            dispatcher->setPriority(model::layout::kSheetMenuTouchPriority, menu);
+        } else {
+            done = false;
+        }
+    }
+    if (auto* children = root->getChildren()) {
+        for (unsigned int i = 0; i < children->count(); ++i) {
+            if (auto* ch = static_cast<CCNode*>(children->objectAtIndex(i))) {
+                if (!raiseMenusNow(ch)) done = false;
+            }
+        }
+    }
+    return done;
+}
+
+// Runs on the next frame and retries for a few of them: the sheet is built inside the
+// Search button's touch dispatch, where the dispatcher is locked and freshly added menus
+// are still queued. Safe to call on every rebuild (a keystroke, a filter, a toggle).
+void raiseSearchSheetMenus(geode::WeakRef<cocos2d::CCNode> ref, int tries) {
+    auto root = ref.lock();
+    if (!root) return;
+    if (raiseMenusNow(root)) return;
+    if (tries <= 1) return;
+    geode::Loader::get()->queueInMainThread([ref, tries]() {
+        raiseSearchSheetMenus(ref, tries - 1);
+    });
+}
+
 void lowerSearchFieldBelowMenus(geode::WeakRef<TextInput> ref, int tries) {
     auto input = ref.lock();
     if (!input) return;
@@ -5293,6 +5332,11 @@ void MobileShell::openSheet(int kind) {
             fillSearch(scroll->m_contentLayer, bodyW);
             scroll->scrollToTop();
         }
+        // The sheet's controls outrank the search field (see raiseSearchSheetMenus).
+        geode::WeakRef<cocos2d::CCNode> sheetRef(m_sheetRoot);
+        geode::Loader::get()->queueInMainThread([sheetRef]() {
+            raiseSearchSheetMenus(sheetRef, 4);
+        });
         return;
     }
 
@@ -5408,6 +5452,11 @@ void MobileShell::refreshSearchFilters() {
         }
         x += cw + 6.0f;
     }
+    // The chips were just rebuilt, so their menus are new dispatcher entries.
+    geode::WeakRef<cocos2d::CCNode> sheetRef(m_sheetRoot);
+    geode::Loader::get()->queueInMainThread([sheetRef]() {
+        raiseSearchSheetMenus(sheetRef, 3);
+    });
 }
 
 void MobileShell::refreshSearchResults() {
@@ -5579,36 +5628,32 @@ void MobileShell::fillSearch(CCNode* body, float w) {
                 bool const nv = !Config::get().getBool(key, false);
                 toggleLogged(key, nv, rowLabel);
                 if (sw) sw->setOn(nv, true);
-                if (auto input = this->m_searchInput.lock()) input->unfocus();
                 if (!this->m_query.empty()) rememberSearch(this->m_query);
                 this->m_contentDirty = true;
                 afterChange();
+                // The keyboard goes away on the next frame: dropping it inside a menu
+                // callback can rebuild the field's handler under the touch that is still
+                // dispatching, and the switch must be free to play its animation.
+                geode::WeakRef<MobileShell> self(this);
+                geode::Loader::get()->queueInMainThread([self]() {
+                    if (auto shell = self.lock()) {
+                        if (auto input = shell->m_searchInput.lock()) input->unfocus();
+                    }
+                });
             };
 
-            // Tap anywhere on the row -> toggle it in place. It used to jump to the
-            // module's tab, so a search felt broken: the switch was the only toggle and
-            // the rest of the row navigated away. The section pill still says where the
-            // module lives.
-            auto* rowHit = cocos2d::CCNode::create();
-            rowHit->setContentSize({w - kSwW - 18.0f, rH});
-            if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [toggle](CCObject*) {
-                toggle();
-            })) {
-                it->m_scaleMultiplier = 1.0f;
-                it->setAnchorPoint({0.0f, 0.0f});
-                it->setPosition({0.0f, 0.0f});
-                menu->addChild(it);
-            }
-
-            // Tap switch -> toggle in-place
+            // Only the switch is a target, like every other surface: the name and the
+            // row background stay inert, so a drag that starts on a row still scrolls
+            // the list (the sheet's menus sit ahead of the scroll layer, and a menu
+            // that owned the whole row would swallow those drags).
             auto* swHit = cocos2d::CCNode::create();
-            swHit->setContentSize({kSwW + 18.0f, rH});
+            swHit->setContentSize({kSwW + 20.0f, rH});
             if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [toggle](CCObject*) {
                 toggle();
             })) {
                 it->m_scaleMultiplier = 1.0f;
                 it->setAnchorPoint({0.0f, 0.0f});
-                it->setPosition({w - kSwW - 18.0f, 0.0f});
+                it->setPosition({w - kSwW - 20.0f, 0.0f});
                 menu->addChild(it);
             }
             row->addChild(menu, 4);
@@ -5632,6 +5677,11 @@ void MobileShell::fillSearch(CCNode* body, float w) {
 
     col->finalize();
     placeColumn(body, col);
+    // Rebuilt rows are fresh dispatcher entries: lift them above the search field again.
+    geode::WeakRef<cocos2d::CCNode> sheetRef(m_sheetRoot);
+    geode::Loader::get()->queueInMainThread([sheetRef]() {
+        raiseSearchSheetMenus(sheetRef, 3);
+    });
 }
 
 void MobileShell::fillTheme(CCNode* body, float w) {

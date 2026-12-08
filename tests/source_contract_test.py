@@ -520,27 +520,37 @@ def main() -> int:
     check("searchRank(\"speed hack\"" in (ROOT / "tests" / "mobile_shell_model_test.cpp").read_text(),
           "the model test must pin the space-insensitive search match")
 
-    # The sheet's menus keep their natural order and the search field is lowered behind
-    # them on the next frame: inside the opening tap the dispatcher is locked, the new
-    # handlers are still queued and a live setPriority dereferences a null handler.
+    # GD's text input registers at -500 with swallow enabled, ahead of every CCMenu, so
+    # the sheet's menus are lifted above it and the field is also pushed behind them. Both
+    # moves happen on the next frame: inside the opening tap the dispatcher is locked, the
+    # new handlers are still queued and a live setPriority dereferences a null handler.
     model_hpp = read(ROOT / "src/UI/MobileShellModel.hpp")
     check("kSheetDismissTouchPriority = -1000" in model_hpp and
-          "kSheetInputTouchPriority = 0" in model_hpp and
-          "kSheetMenuTouchPriority" not in model_hpp,
-          "the sheet's touch priorities must live in the model: gate first, field behind the menus")
+          "kSheetMenuTouchPriority = -600" in model_hpp and
+          "kSheetInputTouchPriority = 0" in model_hpp,
+          "the sheet's touch priorities must live in the model: gate, then menus, then the field")
     check("void lowerSearchFieldBelowMenus(geode::WeakRef<TextInput> ref, int tries)" in shell and
           "dispatcher->findHandler(input)" in shell and
           "dispatcher->setPriority(model::layout::kSheetInputTouchPriority, input)" in shell,
           "the field must be lowered only after its handler is registered")
+    check("void raiseSearchSheetMenus(geode::WeakRef<cocos2d::CCNode> ref, int tries)" in shell and
+          "dispatcher->findHandler(menu)" in shell and
+          "dispatcher->setPriority(model::layout::kSheetMenuTouchPriority, menu)" in shell,
+          "the sheet's menus must be lifted above the search field, guarded by findHandler")
     check("setHandlerPriority" not in shell and "raiseMenusAboveSearchField" not in shell,
           "the shell must not move a just-created menu by handler priority: the dispatcher is locked during a tap")
     check("lowerSearchFieldBelowMenus(field, 3)" in shell and
+          "raiseSearchSheetMenus(sheetRef, 4)" in shell and
+          "raiseSearchSheetMenus(sheetRef, 3)" in shell and
           "queueInMainThread" in shell,
-          "the field must be lowered on the next frame, when the sheet has entered the dispatcher")
+          "both moves must run on the next frame, after the dispatcher flushed its queue")
+    fill_search = shell.split("void MobileShell::fillSearch(", 1)[1].split("\nvoid MobileShell::", 1)[0]
+    check("rowHit" not in fill_search and "kSwW + 20.0f" in fill_search,
+          "a search row's only hit box is its switch: a lifted full-row menu would swallow list drags")
     check("setTouchPriority(model::layout::kSheetDismissTouchPriority)" in shell,
           "the dismiss gate must use the model's priority so the order cannot drift")
-    check("if (auto input = this->m_searchInput.lock()) input->unfocus();" in shell,
-          "a search-result toggle must drop the keyboard so the list is reachable")
+    check("if (auto input = shell->m_searchInput.lock()) input->unfocus();" in shell,
+          "a search-result toggle must drop the keyboard on the next frame, after the switch animation starts")
     check("if (auto in = this->m_searchInput.lock()) in->unfocus();" in shell,
           "Enter must commit the query and drop the keyboard")
     check("testSearchTouchPriorities();" in (ROOT / "tests" / "mobile_shell_model_test.cpp").read_text(),
