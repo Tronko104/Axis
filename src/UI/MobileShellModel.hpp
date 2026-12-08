@@ -277,6 +277,13 @@ struct Rect {
     float h = 0.0f;
 };
 
+// Two axes-aligned rects share area. Used to prove that a row's decorations (pill,
+// star, gear) never sit on top of each other, which is not visible without a renderer.
+inline bool rectsOverlap(Rect const& a, Rect const& b) {
+    return a.x < b.x + b.w && b.x < a.x + a.w &&
+           a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
 // Column stacking: a child added at `topOffset` from the container top ends up with
 // this bottom edge once the stack is flipped to Cocos' bottom-left origin. Both the
 // shell's Column and the sheet rects below use it.
@@ -335,6 +342,28 @@ inline Rect rowSwitch(float width, float height) {
     float h = layout::kSwitchH * kSwitchScale;
     return {std::max(0.0f, width - kSwitchRight - w),
             std::max(0.0f, (height - h) * 0.5f), w, h};
+}
+
+// The labelled ON/OFF pill used in place of the drawn switch by the option sheets,
+// the Active Modules sheet and the favourites list: 54 x 26 so an ON/OFF label fits,
+// 11 units from the row's right edge like the switch it replaces.
+inline constexpr float kPillW = 54.0f;
+inline constexpr float kPillH = 26.0f;
+inline constexpr float kPillRight = 11.0f;
+inline Rect rowPill(float width, float height) {
+    return {std::max(0.0f, width - kPillRight - kPillW),
+            std::max(0.0f, (height - kPillH) * 0.5f),
+            kPillW, kPillH};
+}
+// The tap target is larger than the pill, but still inside the row.
+inline Rect rowPillHit(float width, float height) {
+    Rect p = rowPill(width, height);
+    return {p.x - 4.0f, std::max(0.0f, p.y - 5.0f), p.w + 8.0f, p.h + 10.0f};
+}
+
+// The 28 x 28 chip a row's star or gear glyph is drawn in, centred on `centreX`.
+inline Rect rowChip(float centreX, float rowH) {
+    return {centreX - 14.0f, (rowH - 28.0f) * 0.5f, 28.0f, 28.0f};
 }
 
 // The header action chip, 29 units from the right edge and 22 below the top edge.

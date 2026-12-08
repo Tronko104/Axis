@@ -370,6 +370,81 @@ void Config::applyDefaults() {
     registerCheatKey("level.collect_coins_practice", "Collect Coins In Practice", true);
     registerCheatKey("level.replay_last_checkpoint", "Replay Last Checkpoint", true);
 
+    // Same for the integer keys the shell, the labels library and the keybind panel
+    // write: without a default they had nothing for a reset to restore, so "Reset all
+    // settings" left HUD label positions and keybinds where they were. The two
+    // non-zero values are the fallbacks their readers already used.
+    m_ints["home.shortcut.alt"] = 0;
+    m_ints["home.shortcut.iconic"] = 0;
+    m_ints["keybinds.chosen_key"] = 0;
+    m_ints["level.startpos_switcher.qs_0"] = 0;
+    for (auto const* key : {
+        "status.attempts.pos", "status.best_run.pos", "status.dead.pos", "status.frame.pos",
+        "status.jumps.pos", "status.level_time.pos", "status.message.pos", "status.position.pos",
+        "status.session_time.pos", "status.testmode.pos", "status.velocity.pos",
+        "utility.p1_click", "utility.p1_left", "utility.p1_right",
+        "utility.p2_click", "utility.p2_left", "utility.p2_right",
+    }) {
+        m_ints[key] = 0;
+    }
+    m_ints["status.clock.pos"] = 1;
+    m_ints["status.replay_state.pos"] = 3;
+
+    // Declared here so hasBool() is true before the first write. A key that only
+    // appeared after being toggled once made three surfaces read it wrong: the
+    // favourites list refused to draw its switch (a pinned hack could not be turned
+    // on at all), a hack's settings sheet skipped its own on/off row, and the
+    // per-hack reset had no default to restore. `boolKeys()` (the desktop command
+    // palette) reads this same map too. Every read site falls back to `false`, so
+    // declaring them `false` keeps the shipped behaviour exactly.
+    for (auto const* key : {
+        "bypass.challenge", "bypass.keymaster", "bypass.main_levels", "bypass.music_unlocker",
+        "bypass.slider_limit", "bypass.text_length", "bypass.treasure_room", "bypass.unlock_icons",
+        "bypass.unlock_shops", "bypass.unlock_vaults", "cosmetic.accurate_percentage",
+        "cosmetic.force_dont_enter", "cosmetic.force_dont_fade", "cosmetic.hide_endscreen",
+        "cosmetic.hide_pause_button", "cosmetic.hide_player", "cosmetic.no_bg_flash",
+        "cosmetic.no_camera_shake", "cosmetic.no_camera_zoom", "cosmetic.no_circle_effect",
+        "cosmetic.no_dash_fire", "cosmetic.no_death_effect", "cosmetic.no_end_shake",
+        "cosmetic.no_ghost_trail", "cosmetic.no_glow", "cosmetic.no_lightning", "cosmetic.no_mirror",
+        "cosmetic.no_mirror_portal", "cosmetic.no_new_best", "cosmetic.no_new_best_popup",
+        "cosmetic.no_orb_ring", "cosmetic.no_particles", "cosmetic.no_particles_classic",
+        "cosmetic.no_portal_circle", "cosmetic.no_portal_lightning", "cosmetic.no_pulse",
+        "cosmetic.no_respawn_flash", "cosmetic.no_robot_fire", "cosmetic.no_shaders",
+        "cosmetic.no_shake", "cosmetic.no_spider_dash", "cosmetic.no_swing_fire", "cosmetic.no_trail",
+        "cosmetic.no_trail_behind_wave", "cosmetic.no_wave_pulse", "cosmetic.no_wave_trail",
+        "cosmetic.player_1_on_top", "cosmetic.player_on_top", "cosmetic.show_total_attempts",
+        "cosmetic.solid_wave_trail", "cosmetic.startpos_reset_camera",
+        "cosmetic.stop_triggers_on_death", "cosmetic.trail_always_on", "cosmetic.trail_cutting",
+        "cosmetic.wave_pulse_size", "creator.copy_hack", "creator.custom_object_bypass",
+        "creator.default_song_bypass", "creator.free_scroll", "creator.hide_grid", "creator.hide_ui",
+        "creator.level_edit", "creator.no_c_mark", "creator.smooth_editor_trail",
+        "creator.toolbox_button_bypass", "creator.verify_hack", "interface.hide_attempt",
+        "interface.hide_endscreen_cheats", "interface.hide_endscreen_extras",
+        "interface.hide_menu_snow", "interface.hide_pause_button", "interface.hide_pause_iconic",
+        "interface.hide_practice_buttons", "interface.hide_robsvault", "level.0_practice_complete",
+        "level.all_modes_platformer", "level.allow_pause_buffering", "level.auto_clicker",
+        "level.auto_kill", "level.auto_pickup_coins", "level.auto_song_download", "level.cbf",
+        "level.checkpoint_limit_bypass", "level.collect_coins_practice", "level.confirm_exit",
+        "level.confirm_full_reset", "level.confirm_normal", "level.confirm_practice",
+        "level.confirm_reset", "level.confirm_restart", "level.force_ice", "level.force_platformer",
+        "level.frame_stepper", "level.hitbox_multiplier", "level.instant_complete", "level.jump_hack",
+        "level.no_collision", "level.noclip", "level.noclip_limits", "level.pause_during_complete",
+        "level.practice_music", "level.random_seed", "level.replay_last_checkpoint",
+        "level.respawn_time", "level.shipcopter", "level.show_hitboxes",
+        "level.show_hitboxes_on_death", "level.show_hitboxes_trail", "level.show_layout",
+        "level.show_trajectory", "level.show_triggers", "level.smart_startpos",
+        "level.startpos_switcher", "level.zero_practice_complete", "status.attempts",
+        "status.best_run", "status.clock", "status.dead", "status.frame", "status.jumps",
+        "status.level_time", "status.message", "status.position", "status.replay_state",
+        "status.session_time", "status.testmode", "status.velocity", "universal.allow_low_volume",
+        "universal.compact_lists", "universal.custom_bg", "universal.fast_chests",
+        "universal.lock_cursor", "universal.main_menu_play", "universal.no_music_fade_out",
+        "universal.no_transition", "universal.pitch_shifter", "universal.thread_priority",
+        "universal.transition_customiser", "universal.transparent_lists"
+    }) {
+        m_bools[key] = false;
+    }
+
     // Snapshot of everything above. The UI's "Reset to Default" restores these
     // values, so the defaults exist in exactly one place (this function).
     m_defaultBools = m_bools;
@@ -1004,6 +1079,11 @@ void Config::resetAttemptCheated() {
 
 void Config::disableAllFlaggedCheats() {
     for (auto const& [key, entry] : m_cheatKeys) {
+        // Not every registered cheat is a boolean: Respawn Time is a float, Hitbox
+        // Multiplier and Physics TPS are numbers. Writing a bool for those left a
+        // second, wrong-typed entry behind, so the key then answered hasBool() and the
+        // favourites row tried to switch a value that is not a switch.
+        if (!m_bools.contains(key)) continue;
         m_bools[key] = false;
     }
     if (getInt("replay.state", 0) == 2) {

@@ -5515,8 +5515,9 @@ void MobileShell::fillActive(CCNode* body, float w) {
         }
         // Same labelled pill as every other list: the drawn capsule stayed invisible
         // on these surfaces.
-        if (auto* pill = aurora::statePill(54.0f, 24.0f, on)) {
-            pill->setPosition({w - 11.0f - 54.0f, (rh - 24.0f) * 0.5f});
+        auto const pillRect = model::popup::rowPill(w, rh);
+        if (auto* pill = aurora::statePill(pillRect.w, pillRect.h, on)) {
+            pill->setPosition({pillRect.x, pillRect.y});
             surface->addChild(pill, 3);
         }
 
@@ -5537,15 +5538,16 @@ void MobileShell::fillActive(CCNode* body, float w) {
         menu->setContentSize({w, rh});
         // Only the switch flips the hack; tapping the row or its name does nothing.
         auto cb = std::move(onTap);
+        auto const pillHit = model::popup::rowPillHit(w, rh);
         auto* swHit = cocos2d::CCNode::create();
-        if (swHit) swHit->setContentSize({62.0f, rh});
+        if (swHit) swHit->setContentSize({pillHit.w, pillHit.h});
         if (swHit) {
             if (auto* item = CCMenuItemExt::createSpriteExtra(swHit, [cb](CCObject*) {
                     if (cb) cb();
                 })) {
                 item->m_scaleMultiplier = 1.0f;
                 item->setAnchorPoint({0.0f, 0.0f});
-                item->setPosition({w - 15.0f - 54.0f, 0.0f});
+                item->setPosition({pillHit.x, pillHit.y});
                 menu->addChild(item);
             }
         }
@@ -5708,10 +5710,12 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
         // the name, exactly like the main rows and the options sheet. The drawn switch
         // never showed up on this surface, so the state is a labelled pill like the
         // option rows — and the whole row toggles besides it.
-        constexpr float kPillW = 54.0f;
-        constexpr float kPillH = 24.0f;
-        float const pillX = w - 11.0f - kPillW;
-        float const pillY = (rowH - kPillH) * 0.5f;
+        auto const pillRect = model::popup::rowPill(w, rowH);
+        auto const pillHit = model::popup::rowPillHit(w, rowH);
+        float const pillX = pillRect.x;
+        float const pillY = pillRect.y;
+        float const pillW = pillRect.w;
+        float const pillH = pillRect.h;
         bool const favOn = Config::get().getBool(fav.key, false);
         float infoX = pillX - 8.0f - kInfoChip * 0.5f;
         float labelW = std::max(40.0f, infoX - kInfoChip * 0.5f - 8.0f - 32.0f - (cheat ? 50.0f : 0.0f));
@@ -5733,7 +5737,7 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
         }
 
         if (isBool) {
-            if (auto* pill = aurora::statePill(kPillW, kPillH, favOn)) {
+            if (auto* pill = aurora::statePill(pillW, pillH, favOn)) {
                 pill->setPosition({pillX, pillY});
                 surface->addChild(pill, 3);
             }
@@ -5792,7 +5796,7 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
 
             if (isBool) {
                 auto* swHit = cocos2d::CCNode::create();
-                if (swHit) swHit->setContentSize({kPillW + 8.0f, kPillH + 10.0f});
+                if (swHit) swHit->setContentSize({pillHit.w, pillHit.h});
                 if (swHit) {
                     if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, shownLabel](CCObject*) {
                             bool nv = !Config::get().getBool(key, false);
@@ -5802,7 +5806,7 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                         })) {
                         it->m_scaleMultiplier = 1.0f;
                         it->setAnchorPoint({0.0f, 0.0f});
-                        it->setPosition({pillX - 4.0f, (rowH - (kPillH + 10.0f)) * 0.5f});
+                        it->setPosition({pillHit.x, pillHit.y});
                         menu->addChild(it);
                     }
                 }

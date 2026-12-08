@@ -496,6 +496,44 @@ def main() -> int:
     check("redrawPill(trackDraw, m_width - 12.0f, 6.0f" in ui,
           "the popup slider track must be the same pill as its fill")
 
+    # The ON/OFF pill replaced the drawn switch in every list surface, and its
+    # geometry comes from the model so the model test can prove no overlap.
+    check("cocos2d::CCNode* statePill(float w, float h, bool on);" in read(ROOT / "src/UI/MobileShell.hpp"),
+          "aurora::statePill must be declared for the list rows")
+    check("CCNode* statePill(float w, float h, bool on) {" in shell,
+          "aurora::statePill must be defined next to the shell's drawing helpers")
+    check(ui.count("model::popup::rowPill(") >= 2,
+          "the option rows must place their pill through model::popup::rowPill")
+    check(ui.count("model::popup::rowPillHit(") >= 2,
+          "the option rows must take their tap target from model::popup::rowPillHit")
+    check(shell.count("model::popup::rowPill(") >= 2,
+          "the favourites and Active Modules rows must use the same pill rect")
+    check('addToggle("Enabled", m_hackKey)' in ui,
+          "a hack's settings sheet must lead with its own on/off row")
+    check("config_rows_overlap" not in ui, "overlap helper must live in the model")
+
+    # A boolean key with no default answers hasBool() false until it is written once,
+    # which is what hid the favourites switch and the per-hack on/off row.
+    src = "".join(read(p) for p in (ROOT / "src").rglob("*.cpp"))
+    src += "".join(read(p) for p in (ROOT / "src").rglob("*.hpp"))
+    config = read(CONFIG)
+    bool_defaults = set(re.findall(r'm_bools\["([^"]+)"\]', config))
+    typed = set()
+    for table in ("ints", "floats", "strings", "colors"):
+        typed |= set(re.findall(r'm_' + table + r'\["([^"]+)"\]', config))
+    bool_block = config.split("Declared here so hasBool()", 1)[1]
+    block = bool_block.split("for (auto const* key : {", 1)[1].split("}) {", 1)[0]
+    loop_keys = set(re.findall(r'"([a-z][a-z0-9]*(?:\.[a-z0-9_]+)+)"', block))
+    uses = set()
+    for fn in ("getBool", "setBool", "applyBool", "toggleLogged", "hasBool"):
+        uses |= set(re.findall(fn + r'\(\s*"([^"]+)"', src))
+    missing = sorted(k for k in uses if k not in bool_defaults and k not in typed and k not in loop_keys)
+    check(not missing, f"every boolean key needs a default (missing: {missing[:6]})")
+    check(len(loop_keys) > 100,
+          "the boolean defaults block must declare the whole boolean surface")
+    check("if (!m_bools.contains(key)) continue;" in config,
+          "Disable All must only clear boolean keys, never write a bool for a float")
+
     # --- report ----------------------------------------------------------
     if failures:
         print(f"FAILED: {len(failures)} of {checks} contract checks")

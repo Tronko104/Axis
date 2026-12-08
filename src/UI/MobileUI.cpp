@@ -1537,14 +1537,16 @@ public:
         // A labelled ON/OFF pill instead of the drawn switch: on a phone the drawn
         // capsule came up empty in the option sheets and in the favourites list, while
         // a box plus a label always renders. It is also a bigger, unambiguous target.
-        constexpr float kPillW = 54.0f;
-        constexpr float kPillH = 26.0f;
-        float const pillX = m_width - 11.0f - kPillW;
-        float const pillY = (kToggleRowH - kPillH) * 0.5f;
+        auto const pillRect = model::popup::rowPill(m_width, kToggleRowH);
+        auto const pillHit = model::popup::rowPillHit(m_width, kToggleRowH);
+        float const pillX = pillRect.x;
+        float const pillY = pillRect.y;
+        float const pillW = pillRect.w;
+        float const pillH = pillRect.h;
         float gearX = pillX - 34.0f;
         float starX = gearX - 30.0f;
 
-        if (auto* pill = aurora::statePill(kPillW, kPillH, curVal)) {
+        if (auto* pill = aurora::statePill(pillW, pillH, curVal)) {
             pill->setTag(kRowPillTag);
             pill->setPosition({pillX, pillY});
             menu->addChild(pill, 3);
@@ -1576,15 +1578,15 @@ public:
 
         // Only the switch toggles: the label/info/star/gear are not a toggle target.
         auto* swHit = CCNode::create();
-        swHit->setContentSize({kPillW + 8.0f, kPillH + 10.0f});
-        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [key, menu, pillX, pillY, onChanged](CCObject*) {
+        swHit->setContentSize({pillHit.w, pillHit.h});
+        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [key, menu, pillX, pillY, pillW, pillH, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(key, false);
             // Same mutator as the shell rows: Auto Safe Mode warns exactly once per
             // cheat streak no matter which surface enabled the hack.
             applyHackToggle(key, newVal);
             setRowActive(menu, newVal);
             if (auto* old = menu->getChildByTag(kRowPillTag)) old->removeFromParent();
-            if (auto* pill = aurora::statePill(kPillW, kPillH, newVal)) {
+            if (auto* pill = aurora::statePill(pillW, pillH, newVal)) {
                 pill->setTag(kRowPillTag);
                 pill->setPosition({pillX, pillY});
                 menu->addChild(pill, 3);
@@ -1593,7 +1595,7 @@ public:
         });
         swBtn->m_scaleMultiplier = 1.0f;
         swBtn->setAnchorPoint({0.0f, 0.0f});
-        swBtn->setPosition({pillX - 4.0f, (kToggleRowH - (kPillH + 10.0f)) * 0.5f});
+        swBtn->setPosition({pillHit.x, pillHit.y});
         menu->addChild(swBtn, 6);
 
         addFavouriteButton(menu, key, label, starX - 4.0f);
@@ -1623,11 +1625,13 @@ public:
         watchColor(colorKey, curColor);
         addRowBackgrounds(menu, m_width, kToggleRowH, curVal);
 
-        constexpr float kPillW = 54.0f;
-        constexpr float kPillH = 26.0f;
-        float const pillX = m_width - 11.0f - kPillW;
-        float const pillY = (kToggleRowH - kPillH) * 0.5f;
-        if (auto* pill = aurora::statePill(kPillW, kPillH, curVal)) {
+        auto const pillRect = model::popup::rowPill(m_width, kToggleRowH);
+        auto const pillHit = model::popup::rowPillHit(m_width, kToggleRowH);
+        float const pillX = pillRect.x;
+        float const pillY = pillRect.y;
+        float const pillW = pillRect.w;
+        float const pillH = pillRect.h;
+        if (auto* pill = aurora::statePill(pillW, pillH, curVal)) {
             pill->setTag(kRowPillTag);
             pill->setPosition({pillX, pillY});
             menu->addChild(pill, 3);
@@ -1661,13 +1665,13 @@ public:
 
         // Switch-only hit area, same rule as the plain toggle rows.
         auto* swHit = CCNode::create();
-        swHit->setContentSize({kPillW + 8.0f, kPillH + 10.0f});
-        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, pillX, pillY, onChanged](CCObject*) {
+        swHit->setContentSize({pillHit.w, pillHit.h});
+        auto* swBtn = CCMenuItemExt::createSpriteExtra(swHit, [toggleKey, menu, pillX, pillY, pillW, pillH, onChanged](CCObject*) {
             bool newVal = !Config::get().getBool(toggleKey, false);
             applyHackToggle(toggleKey, newVal);
             setRowActive(menu, newVal);
             if (auto* old = menu->getChildByTag(kRowPillTag)) old->removeFromParent();
-            if (auto* pill = aurora::statePill(kPillW, kPillH, newVal)) {
+            if (auto* pill = aurora::statePill(pillW, pillH, newVal)) {
                 pill->setTag(kRowPillTag);
                 pill->setPosition({pillX, pillY});
                 menu->addChild(pill, 3);
@@ -1676,7 +1680,7 @@ public:
         });
         swBtn->m_scaleMultiplier = 1.0f;
         swBtn->setAnchorPoint({0.0f, 0.0f});
-        swBtn->setPosition({pillX - 4.0f, (kToggleRowH - (kPillH + 10.0f)) * 0.5f});
+        swBtn->setPosition({pillHit.x, pillHit.y});
         menu->addChild(swBtn, 6);
 
         attachRow(menu, kToggleRowH);
@@ -2932,17 +2936,17 @@ protected:
         if (!content) return;
         content->removeAllChildren();
         MobileContentBuilder contentBuilder(content, kBodyW, scroll);
-        // The hack's own switch lives at the top of its settings. It used to be
-        // excluded on purpose (the page row owned it), but reaching the settings of a
-        // hack was then the one place where it could not be turned on at all.
-        if (!m_hackKey.empty() && m_stack.size() <= 1 && Config::get().hasBool(m_hackKey)) {
-            contentBuilder.addToggle("Enabled", m_hackKey);
-        }
-        // Same reading order as the page: name, then what the hack does, then its
-        // settings. It replaces the header info chip that used to hide this text.
+        // Same reading order as the page: name, what the hack does, then its controls.
+        // It replaces the header info chip that used to hide this text.
         if (!m_hackKey.empty() && m_stack.size() <= 1) {
             auto desc = getHackDescription(m_hackKey, m_hackLabel);
             if (!desc.empty()) contentBuilder.addNote(desc);
+        }
+        // The hack's own switch leads the controls. It used to be excluded on purpose
+        // (the page row owned it), but the settings of a hack were then the one place
+        // where it could not be turned on at all.
+        if (!m_hackKey.empty() && m_stack.size() <= 1 && Config::get().hasBool(m_hackKey)) {
+            contentBuilder.addToggle("Enabled", m_hackKey);
         }
         if (m_builder) m_builder(contentBuilder);
         contentBuilder.finalize();

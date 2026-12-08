@@ -9,7 +9,7 @@ p{margin:.4rem 0}small{color:#8a8a99}</style>
 <main><h1>Axis &mdash; build <code>d15e643</code></h1>
 <p>Run #224 &middot; Android64 / Android32 / Windows</p>
 <p><a href="/axis.geode">Scarica axis.geode</a> (3.926.157 byte)</p>
-<p><small>sha256 377d0dd772f740d0fa54f73df3aceef791ee1d735b780554bf9218a79910b2e5</small></p>
+<p><small>sha256 df99926abef62072470f284eb06c115cb897df5ddd51fd35e7aed0357f18d584</small></p>
 </main></html>`;
 
 export default {
