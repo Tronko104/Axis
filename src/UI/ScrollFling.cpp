@@ -123,7 +123,7 @@ void noteTouch(int phase, cocos2d::CCTouch* touch) {
     if (!touch) return;
     auto& state = active();
 
-    if (phase == ccTouchType::CCTOUCHBEGAN) {
+    if (phase == cocos2d::ccTouchType::CCTOUCHBEGAN) {
         state.scroll = geode::WeakRef<geode::ScrollLayer>();
         prune();
         cocos2d::CCPoint const world = touch->getLocation();
@@ -145,7 +145,7 @@ void noteTouch(int phase, cocos2d::CCTouch* touch) {
     auto scroll = state.scroll.lock();
     if (!scroll) return;
 
-    if (phase == ccTouchType::CCTOUCHMOVED) {
+    if (phase == cocos2d::ccTouchType::CCTOUCHMOVED) {
         double const now = nowSeconds();
         float const dt = static_cast<float>(std::clamp(now - state.track.lastT, 1.0 / 240.0, 0.15));
         float const y = contentY(scroll.data());
@@ -162,7 +162,7 @@ void noteTouch(int phase, cocos2d::CCTouch* touch) {
     float const v = state.track.velocity;
     state.scroll = geode::WeakRef<geode::ScrollLayer>();
     state.track.velocity = 0.0f;
-    if (phase == ccTouchType::CCTOUCHENDED && model::flingWorthIt(v)) {
+    if (phase == cocos2d::ccTouchType::CCTOUCHENDED && model::flingWorthIt(v)) {
         startFling(scroll.data(), v);
     }
 }
