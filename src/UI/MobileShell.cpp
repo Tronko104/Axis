@@ -2549,6 +2549,17 @@ std::vector<CatalogEntry> const& catalog() {
         {"Force Platformer", "level.force_platformer", 1, "Force platformer controls"},
         {"All Modes Platformer", "level.all_modes_platformer", 1, "Unlock wave/swing in platformer"},
         {"Respawn Time", "level.respawn_time", 1, "Custom or instant respawn delay"},
+        {"Instant Complete", "level.instant_complete", 1, "Finish the level instantly"},
+        {"Jump Hack", "level.jump_hack", 1, "Jump in every gamemode"},
+        {"Shipcopter", "level.shipcopter", 1, "Ship and UFO fly like a copter"},
+        {"Checkpoint Limit Bypass", "level.checkpoint_limit_bypass", 1, "Unlimited checkpoints in Practice"},
+        {"Replay Last Checkpoint", "level.replay_last_checkpoint", 1, "Resume from the last checkpoint"},
+        {"Auto Pickup Coins", "level.auto_pickup_coins", 1, "Collect every coin automatically"},
+        {"Auto Song Download", "level.auto_song_download", 1, "Download custom songs on load"},
+        {"Pause During Complete", "level.pause_during_complete", 1, "Allow pausing on the endscreen"},
+        {"Allow Pause Buffering", "level.allow_pause_buffering", 1, "Buffer inputs while paused"},
+        {"Confirm Full Reset", "level.confirm_full_reset", 1, "Ask before a full reset"},
+        {"Confirm Normal", "level.confirm_normal", 1, "Confirm the normal restart"},
 
         // Speedhack
         {"Speedhack", "speedhack.enabled", 2, "Modify game engine speed"},
@@ -2584,6 +2595,28 @@ std::vector<CatalogEntry> const& catalog() {
         {"No Death Effect", "cosmetic.no_death_effect", 4, "Skip death explosion"},
         {"No Camera Zoom", "cosmetic.no_camera_zoom", 4, "Disable camera zoom triggers"},
         {"No Shake", "cosmetic.no_shake", 4, "Disable camera shake"},
+        {"No Particles Classic", "cosmetic.no_particles_classic", 4, "Remove classic-mode particles"},
+        {"No End Shake", "cosmetic.no_end_shake", 4, "Remove the endscreen shake"},
+        {"No Respawn Flash", "cosmetic.no_respawn_flash", 4, "Skip the respawn flash"},
+        {"No Circle Effect", "cosmetic.no_circle_effect", 4, "Remove portal circle effects"},
+        {"No Orb Ring", "cosmetic.no_orb_ring", 4, "Hide the orb activation ring"},
+        {"No Portal Circle", "cosmetic.no_portal_circle", 4, "Hide the portal circle"},
+        {"No Portal Lightning", "cosmetic.no_portal_lightning", 4, "Remove portal lightning"},
+        {"No Wave Pulse", "cosmetic.no_wave_pulse", 4, "Disable the wave pulse"},
+        {"No Trail Behind Wave", "cosmetic.no_trail_behind_wave", 4, "Keep the trail above the wave"},
+        {"Stop Triggers on Death", "cosmetic.stop_triggers_on_death", 4, "Stop trigger effects on death"},
+        {"No Trail", "cosmetic.no_trail", 4, "Remove the player trail"},
+        {"No Ghost Trail", "cosmetic.no_ghost_trail", 4, "Remove the ghost trail"},
+        {"No Dash Fire", "cosmetic.no_dash_fire", 4, "Remove dash fire"},
+        {"No Robot Fire", "cosmetic.no_robot_fire", 4, "Remove robot fire"},
+        {"No Spider Dash", "cosmetic.no_spider_dash", 4, "Remove spider dash effects"},
+        {"No Swing Fire", "cosmetic.no_swing_fire", 4, "Remove swing fire"},
+        {"Player on Top", "cosmetic.player_on_top", 4, "Draw the player above objects"},
+        {"Player 1 on Top", "cosmetic.player_1_on_top", 4, "Draw Player 1 above Player 2"},
+        {"Show Total Attempts", "cosmetic.show_total_attempts", 4, "Show total attempts on the endscreen"},
+        {"No New Best Popup", "cosmetic.no_new_best_popup", 4, "Skip the new-best popup"},
+        {"No Mirror", "cosmetic.no_mirror", 4, "Disable mirror mode"},
+        {"Wave Pulse Size", "cosmetic.wave_pulse_size", 4, "Custom wave trail width"},
 
         // Creator
         {"Copy Hack", "creator.copy_hack", 5, "Copy online levels without password"},
@@ -2596,6 +2629,7 @@ std::vector<CatalogEntry> const& catalog() {
         {"Hide Editor Grid", "creator.hide_grid", 5, "Hide grid in level editor"},
         {"Hide Editor UI", "creator.hide_ui", 5, "Hide editor interface"},
         {"Toolbox Bypass", "creator.toolbox_button_bypass", 5, "Unlock toolbox limits"},
+        {"No Copy Mark", "creator.no_c_mark", 5, "Hide the copied-level mark"},
 
         // Bypass
         {"Unlock All Icons", "bypass.unlock_icons", 6, "Unlock all icons, trails and colors"},
@@ -2609,17 +2643,40 @@ std::vector<CatalogEntry> const& catalog() {
         {"Challenge Bypass", "bypass.challenge", 6, "Unlock Vault Challenge"},
         {"Keymaster Bypass", "bypass.keymaster", 6, "Unlock Keymaster doors"},
         {"Fast Chests", "universal.fast_chests", 6, "Speed up the chest animation"},
+        {"Treasure Room", "bypass.treasure_room", 6, "Unlock the Treasure Room"},
 
         // Interface & Controls / HUD
         {"Floating Button", "home.floating_button", 8, "Show draggable Axis FAB"},
         {"Snap to Edge", "home.floating_button.snap_to_edge", 8, "Magnetic snap to screen sides"},
         {"FAB In Gameplay", "home.floating_button.show_in_level", 8, "Show FAB inside levels"},
         {"FAB In Editor", "home.floating_button.show_in_editor", 8, "Show FAB in level editor"},
+        {"Lock FAB Position", "home.floating_button.allow_drag", 8, "Disable FAB dragging"},
+        {"Show Bottom Bar", "interface.show_bottom_bar", 8, "Keep the in-level bottom bar visible"},
+        {"Hide Endscreen Cheats", "interface.hide_endscreen_cheats", 8, "Hide the cheat dot on the endscreen"},
+        {"Hide Endscreen Extras", "interface.hide_endscreen_extras", 8, "Hide extra endscreen elements"},
+        {"Hide Menu Snow", "interface.hide_menu_snow", 8, "Remove snow from the main menu"},
+        {"Hide Iconic on Pause", "interface.hide_pause_iconic", 8, "Hide the Iconic overlay on pause"},
+        {"Hide RobsVault Shortcut", "interface.hide_robsvault", 8, "Hide the RobsVault shortcut"},
+        {"Allow Low Volume", "universal.allow_low_volume", 8, "Allow volume below the game minimum"},
+        {"Compact Lists", "universal.compact_lists", 8, "Tighter level and comment lists"},
+        {"Main Menu Play", "universal.main_menu_play", 8, "Control the main-menu icon"},
+        {"No Music Fade Out", "universal.no_music_fade_out", 8, "Keep menu music at full volume"},
+        {"No Transition", "universal.no_transition", 8, "Skip scene transitions"},
+        {"Transparent Lists", "universal.transparent_lists", 8, "Transparent list backgrounds"},
+        {"Safe Mode Popup", "cheat_safety.safe_mode_popup", 8, "Warn when Safe Mode is about to trip"},
+        {"Disable in Editor", "keybinds.disable_in_editor", 8, "Ignore keybinds inside the editor"},
         {"FPS Counter", "status.fps", 0, "Show live FPS in HUD"},
         {"CPS / Clicks", "status.cps", 0, "Show clicks per second in HUD"},
         {"Best Run", "status.best_run", 0, "Show session best percentage"},
         {"Noclip Accuracy Label", "status.noclip_accuracy", 0, "Show Noclip accuracy label"},
-        {"Hide All Labels", "status.hide", 7, "Hide all HUD labels"}
+        {"Hide All Labels", "status.hide", 7, "Hide all HUD labels"},
+        {"Percentage", "status.percentage", 7, "Show the level percentage label"},
+        {"Attempts", "status.attempts", 7, "Show the attempts label"},
+        {"Jumps", "status.jumps", 7, "Show the jumps label"},
+        {"Noclip Deaths", "status.noclip_deaths", 7, "Show Noclip deaths"},
+        {"Level Time", "status.level_time", 7, "Show the level timer"},
+        {"Testmode", "status.testmode", 7, "Show the Testmode label"},
+        {"Hide Recording Label", "status.hide_recording_label", 7, "Hide the Recording tag"}
     };
     return entries;
 }
@@ -4147,6 +4204,28 @@ void MobileShell::buildGameplay(Column* col, float w) {
         grid.addSpan2(c3);
     }
 
+    // Card 4: Level Tools — the desktop menu's remaining level hacks. They were
+    // missing from the shell, so neither the page nor search could reach them.
+    if (auto* c4 = Card::create(grid.halfW(), "Level Tools", "axis_ic_target.png", "Instants")) {
+        addToggle(c4, "Instant Complete", "level.instant_complete", "Finish the level instantly");
+        addToggle(c4, "Jump Hack", "level.jump_hack", "Jump in every gamemode");
+        addToggle(c4, "Shipcopter", "level.shipcopter", "Ship and UFO fly like a copter");
+        addToggle(c4, "Checkpoint Limit Bypass", "level.checkpoint_limit_bypass", "Unlimited checkpoints in Practice");
+        addToggle(c4, "Replay Last Checkpoint", "level.replay_last_checkpoint", "Resume from the last checkpoint");
+        addToggle(c4, "Auto Pickup Coins", "level.auto_pickup_coins", "Collect every coin automatically");
+        addToggle(c4, "Auto Song Download", "level.auto_song_download", "Download custom songs on load", false, false, false);
+        grid.addHalf(c4);
+    }
+
+    // Card 5: Timing & Confirms
+    if (auto* c5 = Card::create(grid.halfW(), "Timing & Confirms", "axis_ic_settings.png", "Flow")) {
+        addToggle(c5, "Pause During Complete", "level.pause_during_complete", "Allow pausing on the endscreen");
+        addToggle(c5, "Allow Pause Buffering", "level.allow_pause_buffering", "Buffer inputs while paused");
+        addToggle(c5, "Confirm Full Reset", "level.confirm_full_reset", "Ask before a full reset");
+        addToggle(c5, "Confirm Normal", "level.confirm_normal", "Confirm the normal restart", false, false, false);
+        grid.addHalf(c5);
+    }
+
     grid.flush();
 }
 
@@ -4536,6 +4615,43 @@ void MobileShell::buildCosmetic(Column* col, float w) {
         grid.addHalf(c2);
     }
 
+    // Card 3: Effects & Portals — every desktop cosmetic toggle that the shell did
+    // not draw (and search therefore could not find).
+    if (auto* c3 = Card::create(grid.halfW(), "Effects & Portals", "axis_ic_sparkles.png", "Effects")) {
+        addToggle(c3, "No Particles Classic", "cosmetic.no_particles_classic", "Remove classic-mode particles");
+        addToggle(c3, "No End Shake", "cosmetic.no_end_shake", "Remove the endscreen shake");
+        addToggle(c3, "No Respawn Flash", "cosmetic.no_respawn_flash", "Skip the respawn flash");
+        addToggle(c3, "No Circle Effect", "cosmetic.no_circle_effect", "Remove portal circle effects");
+        addToggle(c3, "No Orb Ring", "cosmetic.no_orb_ring", "Hide the orb activation ring");
+        addToggle(c3, "No Portal Circle", "cosmetic.no_portal_circle", "Hide the portal circle");
+        addToggle(c3, "No Portal Lightning", "cosmetic.no_portal_lightning", "Remove portal lightning");
+        addToggle(c3, "No Wave Pulse", "cosmetic.no_wave_pulse", "Disable the wave pulse");
+        addToggle(c3, "No Trail Behind Wave", "cosmetic.no_trail_behind_wave", "Keep the trail above the wave");
+        addToggle(c3, "Stop Triggers on Death", "cosmetic.stop_triggers_on_death", "Stop trigger effects on death", false, false, false);
+        grid.addHalf(c3);
+    }
+
+    // Card 4: Trails & Player
+    if (auto* c4 = Card::create(grid.halfW(), "Trails & Player", "axis_ic_eye.png", "Style")) {
+        addToggle(c4, "No Trail", "cosmetic.no_trail", "Remove the player trail");
+        addToggle(c4, "No Ghost Trail", "cosmetic.no_ghost_trail", "Remove the ghost trail");
+        addToggle(c4, "No Dash Fire", "cosmetic.no_dash_fire", "Remove dash fire");
+        addToggle(c4, "No Robot Fire", "cosmetic.no_robot_fire", "Remove robot fire");
+        addToggle(c4, "No Spider Dash", "cosmetic.no_spider_dash", "Remove spider dash effects");
+        addToggle(c4, "No Swing Fire", "cosmetic.no_swing_fire", "Remove swing fire");
+        addToggle(c4, "Player on Top", "cosmetic.player_on_top", "Draw the player above objects");
+        addToggle(c4, "Player 1 on Top", "cosmetic.player_1_on_top", "Draw Player 1 above Player 2", false, false, false);
+        grid.addHalf(c4);
+    }
+
+    // Card 5: Endscreens & Mirror
+    if (auto* c5 = Card::create(grid.halfW(), "Endscreens & Mirror", "axis_ic_monitor.png", "Display")) {
+        addToggle(c5, "Show Total Attempts", "cosmetic.show_total_attempts", "Show total attempts on the endscreen");
+        addToggle(c5, "No New Best Popup", "cosmetic.no_new_best_popup", "Skip the new-best popup");
+        addToggle(c5, "No Mirror", "cosmetic.no_mirror", "Disable mirror mode", false, false, false);
+        grid.addHalf(c5);
+    }
+
     grid.flush();
 }
 
@@ -4548,6 +4664,7 @@ void MobileShell::buildCreator(Column* col, float w) {
         addToggle(c1, "Verify Bypass", "creator.verify_hack", "Publish levels without verifying");
         addToggle(c1, "Level Edit", "creator.level_edit", "Edit any online level");
         addToggle(c1, "Custom Object Bypass", "creator.custom_object_bypass", "Remove custom object limit");
+        addToggle(c1, "No Copy Mark", "creator.no_c_mark", "Hide the copied-level mark");
         addToggle(c1, "Default Song Bypass", "creator.default_song_bypass", "Allow default songs", false, false, false);
         grid.addHalf(c1);
     }
@@ -4573,7 +4690,8 @@ void MobileShell::buildBypass(Column* col, float w) {
         addToggle(c1, "Unlock All Levels", "bypass.main_levels", "Unlock all official main levels");
         addToggle(c1, "Music Unlocker", "bypass.music_unlocker", "Unlock custom song slots");
         addToggle(c1, "Unlock Shops", "bypass.unlock_shops", "Unlock all in-game shops");
-        addToggle(c1, "Unlock Vaults", "bypass.unlock_vaults", "Unlock all secret vaults", false, false, false);
+        addToggle(c1, "Unlock Vaults", "bypass.unlock_vaults", "Unlock all secret vaults");
+        addToggle(c1, "Treasure Room", "bypass.treasure_room", "Unlock the Treasure Room", false, false, false);
         addToggle(c1, "Fast Chests", "universal.fast_chests", "Speed up the chest animation", false, false, false);
         grid.addHalf(c1);
     }
@@ -4730,7 +4848,33 @@ void MobileShell::buildInterface(Column* col, float w) {
         grid.addHalf(c4);
     }
 
-    // Card 5 (span-2): Reset — the global counterpart of the Reset row every hack
+    // Card 5: Game UI — the desktop Interface toggles that hide or keep pieces of
+    // the game's own HUD and menu chrome. Missing here meant they did not exist on
+    // Android at all, not even in search.
+    if (auto* c5 = Card::create(grid.halfW(), "Game UI", "axis_ic_eye.png", "Overlays")) {
+        addToggle(c5, "Show Bottom Bar", "interface.show_bottom_bar", "Keep the in-level bottom bar visible");
+        addToggle(c5, "Hide Endscreen Cheats", "interface.hide_endscreen_cheats", "Hide the cheat dot on the endscreen");
+        addToggle(c5, "Hide Endscreen Extras", "interface.hide_endscreen_extras", "Hide extra endscreen elements");
+        addToggle(c5, "Hide Menu Snow", "interface.hide_menu_snow", "Remove snow from the main menu");
+        addToggle(c5, "Hide Iconic on Pause", "interface.hide_pause_iconic", "Hide the Iconic overlay on pause");
+        addToggle(c5, "Hide RobsVault Shortcut", "interface.hide_robsvault", "Hide the RobsVault shortcut");
+        addToggle(c5, "Safe Mode Popup", "cheat_safety.safe_mode_popup", "Warn when Safe Mode is about to trip", false, false, false);
+        grid.addHalf(c5);
+    }
+
+    // Card 6: Universal — the client-wide tweaks from the desktop menu.
+    if (auto* c6 = Card::create(grid.halfW(), "Universal", "axis_ic_settings.png", "Client")) {
+        addToggle(c6, "Allow Low Volume", "universal.allow_low_volume", "Allow volume below the game minimum");
+        addToggle(c6, "Compact Lists", "universal.compact_lists", "Tighter level and comment lists");
+        addToggle(c6, "Main Menu Play", "universal.main_menu_play", "Control the main-menu icon");
+        addToggle(c6, "No Music Fade Out", "universal.no_music_fade_out", "Keep menu music at full volume");
+        addToggle(c6, "No Transition", "universal.no_transition", "Skip scene transitions");
+        addToggle(c6, "Transparent Lists", "universal.transparent_lists", "Transparent list backgrounds");
+        addToggle(c6, "Disable in Editor", "keybinds.disable_in_editor", "Ignore keybinds inside the editor", false, false, false);
+        grid.addHalf(c6);
+    }
+
+    // Card 7 (span-2): Reset — the global counterpart of the Reset row every hack
     // menu carries. Deferred to the next frame because it rebuilds the page it is
     // called from.
     if (auto* c3 = Card::create(grid.fullW(), "Reset", "axis_ic_eraser.png", "Defaults")) {

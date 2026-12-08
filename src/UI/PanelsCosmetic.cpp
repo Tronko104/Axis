@@ -28,7 +28,6 @@ void Menu::drawCosmeticWindow() {
     });
     Theme::toggle("Hide Pause Button", "cosmetic.hide_pause_button", "COSMETIC/HACK_HIDE_PAUSE_BUTTON");
     Theme::toggle("Hide Player", "cosmetic.hide_player", "COSMETIC/HACK_HIDE_PLAYER");
-    Theme::toggle("No Camera", "cosmetic.no_camera", "COSMETIC/HACK_NO_CAMERA");
     Theme::toggle("No Camera Zoom", "cosmetic.no_camera_zoom", "COSMETIC/HACK_NO_CAMERA_ZOOM");
     Theme::toggle("No Circle Effect", "cosmetic.no_circle_effect", "COSMETIC/HACK_NO_CIRCLES");
     Theme::toggle("No Dash Fire", "cosmetic.no_dash_fire", "COSMETIC/HACK_NO_DASH_FIRE");

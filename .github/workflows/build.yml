@@ -91,6 +91,9 @@ jobs:
       - name: Mobile shell wiring contract
         run: python3 tests/source_contract_test.py
 
+      - name: Desktop/Android hack parity
+        run: python3 tests/desktop_parity_test.py
+
       - name: Layout constants vs the measured prototype
         run: |
           set -euo pipefail

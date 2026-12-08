@@ -557,7 +557,6 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
                         Theme::toggle("No Glow", "cosmetic.no_glow", "COSMETIC/HACK_NO_GLOW");
                         Theme::toggle("No Shaders", "cosmetic.no_shaders", "COSMETIC/HACK_NO_SHADERS");
                         Theme::toggle("No Pulse", "cosmetic.no_pulse", "COSMETIC/HACK_NO_PULSE");
-                        Theme::toggle("No Camera", "cosmetic.no_camera", "COSMETIC/HACK_NO_CAMERA");
                         Theme::toggle("No Camera Zoom", "cosmetic.no_camera_zoom", "COSMETIC/HACK_NO_CAMERA_ZOOM");
                         Theme::toggle("No Shake", "cosmetic.no_shake", "COSMETIC/HACK_NO_SHAKE");
                         Theme::toggle("No End Shake", "cosmetic.no_end_shake", "COSMETIC/HACK_NO_END_SHAKE");
