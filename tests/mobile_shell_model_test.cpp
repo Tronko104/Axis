@@ -583,20 +583,20 @@ void testSearchRank() {
 }
 
 // ---------------------------------------------------------------------------
-// The search sheet's controls must beat the search field in the touch dispatcher:
-// GD registers a text input at -500 with swallow enabled (ahead of every CCMenu),
-// and on the scaled stage its hit test ate the taps outside its own box.
+// The search sheet's controls must beat the search field in the touch dispatcher.
+// GD's popup force priority clamps menus and text inputs to the same target and equal
+// priorities dispatch in registration order, so the field (created first) must be moved
+// behind them. It cannot be moved during the opening tap (the dispatcher is locked and
+// the handler is still queued), which is why the shell does it on the next frame.
 // ---------------------------------------------------------------------------
 void testSearchTouchPriorities() {
     CHECK_EQ(layout::kSheetDismissTouchPriority, -1000);
-    CHECK_EQ(layout::kSheetInputTouchPriority, -500);
-    CHECK_EQ(layout::kSheetMenuTouchPriority, -600);
-    // Lower numbers are dispatched first: gate, then the sheet's menus, then the field.
-    CHECK(layout::kSheetDismissTouchPriority < layout::kSheetMenuTouchPriority);
-    CHECK(layout::kSheetMenuTouchPriority < layout::kSheetInputTouchPriority);
-    // The field's own priority is GD's, not ours: it must stay what GD registers.
-    CHECK(layout::kSheetMenuTouchPriority < 0);
-    CHECK(layout::kSheetInputTouchPriority < 0);
+    CHECK_EQ(layout::kSheetInputTouchPriority, 0);
+    // Lower numbers are dispatched first: the gate goes before every control, the field
+    // after every menu (CCMenu's own default is -128, or the popup's forced target).
+    CHECK(layout::kSheetDismissTouchPriority < 0);
+    CHECK(layout::kSheetInputTouchPriority > -128);
+    CHECK(layout::kSheetDismissTouchPriority < layout::kSheetInputTouchPriority);
 }
 
 void testPopupLayout() {

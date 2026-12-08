@@ -594,27 +594,29 @@ std::function<void(std::string const&, cocos2d::ccColor3B)> s_toastFn;
 // progress is protected, every later toggle must not repeat the same sheet.
 bool s_autoSafeWarned = false;
 
-// The search field is a Geometry Dash text input: it registers with the touch dispatcher
-// at -500 and swallows, i.e. *ahead* of every CCMenu (-128). Its hit test is written for
-// an unscaled node and the whole shell is a scaled stage, so while the field is focused
-// (it is focused the moment the search sheet opens) it ate the taps that landed anywhere
-// outside its own box — which is why a result row or a filter chip never answered after a
-// search. Lifting the sheet's menus above the field fixes that without touching GD's
-// input: setTouchPriority covers the registration path, setHandlerPriority moves the
-// entry that is already in the dispatcher.
-void raiseMenusAboveSearchField(CCNode* root) {
-    if (!root) return;
-    if (auto* menu = typeinfo_cast<CCMenu*>(root)) {
-        menu->setTouchPriority(model::layout::kSheetMenuTouchPriority);
-        menu->setHandlerPriority(model::layout::kSheetMenuTouchPriority);
+// The search field registers with the touch dispatcher at -500 with swallow enabled.
+// Inside a popup GD's force priority clamps the sheet's controls to the same target and
+// equal priorities are dispatched in registration order, so the field (created first) is
+// looked at before the filter chips and the result rows. Moving it behind them cannot
+// happen in the tap that opens the sheet: the dispatcher is locked there and the field's
+// handler is still in its add queue, so setPriority looks up a null handler and
+// dereferences it (the SIGSEGV at +0x40 when tapping Search). It runs on the next frame
+// instead, after the queue is flushed, and only when the handler is really registered.
+// The menus are left alone on purpose: moving them ahead of the result ScrollLayer also
+// swallows the drags that scroll the list.
+void lowerSearchFieldBelowMenus(geode::WeakRef<TextInput> ref, int tries) {
+    auto input = ref.lock();
+    if (!input) return;
+    auto* dispatcher = cocos2d::CCDirector::sharedDirector()->getTouchDispatcher();
+    if (!dispatcher) return;
+    if (dispatcher->findHandler(input)) {
+        dispatcher->setPriority(model::layout::kSheetInputTouchPriority, input);
+        return;
     }
-    if (auto* children = root->getChildren()) {
-        for (unsigned int i = 0; i < children->count(); ++i) {
-            if (auto* ch = static_cast<CCNode*>(children->objectAtIndex(i))) {
-                raiseMenusAboveSearchField(ch);
-            }
-        }
-    }
+    if (tries <= 1) return;
+    geode::Loader::get()->queueInMainThread([ref, tries]() {
+        lowerSearchFieldBelowMenus(ref, tries - 1);
+    });
 }
 
 void afterChange() { if (s_afterChange) s_afterChange(); }
@@ -4946,6 +4948,13 @@ void MobileShell::openSheet(int kind) {
                 if (auto in = this->m_searchInput.lock()) in->unfocus();
                 this->refreshSearchResults();
             });
+            // The sheet is built inside the tap that opened it, so the dispatcher is
+            // locked and the field's handler is still queued: lower it on the next frame
+            // (see lowerSearchFieldBelowMenus).
+            geode::WeakRef<TextInput> field(input);
+            geode::Loader::get()->queueInMainThread([field]() {
+                lowerSearchFieldBelowMenus(field, 3);
+            });
         }
         if (auto* cm = CCMenu::create()) {
             cm->setAnchorPoint({0.0f, 0.0f});
@@ -4992,9 +5001,6 @@ void MobileShell::openSheet(int kind) {
             fillSearch(scroll->m_contentLayer, bodyW);
             scroll->scrollToTop();
         }
-        // Header, filter chips, close chip and the first page of results, all ahead of
-        // the search field in the dispatcher (see raiseMenusAboveSearchField).
-        raiseMenusAboveSearchField(sheet);
         return;
     }
 
@@ -5110,8 +5116,6 @@ void MobileShell::refreshSearchFilters() {
         }
         x += cw + 6.0f;
     }
-    // The chips are as tappable as the rows: ahead of the search field, behind the gate.
-    raiseMenusAboveSearchField(host);
 }
 
 void MobileShell::refreshSearchResults() {
@@ -5336,9 +5340,6 @@ void MobileShell::fillSearch(CCNode* body, float w) {
 
     col->finalize();
     placeColumn(body, col);
-    // Every rebuilt row (a keystroke, a filter, a toggle) has to be lifted again: a new
-    // menu registers itself at the default priority. See raiseMenusAboveSearchField.
-    raiseMenusAboveSearchField(body);
 }
 
 void MobileShell::fillTheme(CCNode* body, float w) {

@@ -71,14 +71,14 @@ inline constexpr float kSwitchH = 25.0f;
 inline constexpr float kChipH = 36.0f;
 inline constexpr float kTopIconBtn = 34.0f;
 
-// Touch priorities inside the search sheet. Lower numbers are dispatched first. Geometry
-// Dash registers a text input at -500 with swallow enabled, i.e. ahead of every CCMenu
-// (-128), and its hit test is written for an unscaled node: on the shell's scaled stage
-// a focused search field ate the taps that landed on the result rows and filter chips.
-// The sheet's menus therefore sit ahead of the field and behind the modal dismiss gate.
+// Touch priorities inside the search sheet. Lower numbers are dispatched first. GD's
+// popup force priority clamps every menu and the text input to the same target and equal
+// priorities are dispatched in registration order, so the field (created first) has to be
+// moved behind the controls once it is registered. The menus are deliberately left in
+// their natural order: pushing them ahead of the result ScrollLayer would also swallow
+// the drags that scroll the list. The modal dismiss gate stays ahead of everything.
 inline constexpr int kSheetDismissTouchPriority = -1000;
-inline constexpr int kSheetMenuTouchPriority = -600;
-inline constexpr int kSheetInputTouchPriority = -500;
+inline constexpr int kSheetInputTouchPriority = 0;
 
 } // namespace layout
 
