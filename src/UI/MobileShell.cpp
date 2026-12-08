@@ -189,6 +189,22 @@ cocos2d::ccColor4F c4f(cocos2d::ccColor3B col, GLubyte alpha = 255) {
     };
 }
 
+// CCDrawNode blends with the engine defaults (CC_BLEND_SRC = GL_ONE,
+// CC_BLEND_DST = GL_ONE_MINUS_SRC_ALPHA), i.e. it expects *premultiplied* vertex
+// colours. A plain c4f(col, 30) keeps the RGB at full intensity and only attenuates
+// the destination, so the switch's 12% white rim drew as a solid white ring (the
+// prototype's `.switch` border is rgba(255,255,255,0.06)). The feathered layers
+// below need alpha to mean coverage, so they premultiply first.
+cocos2d::ccColor4F c4fPremult(cocos2d::ccColor3B col, GLubyte alpha = 255) {
+    float const a = static_cast<float>(alpha) / 255.0f;
+    return {
+        static_cast<float>(col.r) / 255.0f * a,
+        static_cast<float>(col.g) / 255.0f * a,
+        static_cast<float>(col.b) / 255.0f * a,
+        a
+    };
+}
+
 // ============================================================================
 // Bitmap Font Engine (Inter & JetBrains Mono, density-independent pixel sizing)
 // ============================================================================
@@ -526,14 +542,14 @@ void drawAaRoundedRect(cocos2d::CCDrawNode* node, float w, float h, float radius
         pts.reserve(outline.size());
         for (auto const& p : outline) pts.push_back({p.x - e, p.y - e});
         node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
-            c4f(col, aaFeather(alpha)), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+            c4fPremult(col, aaFeather(alpha)), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
     }
     auto outline = axis::ui::geom::roundedRectSmooth(w, h, radius);
     std::vector<cocos2d::CCPoint> pts;
     pts.reserve(outline.size());
     for (auto const& p : outline) pts.push_back({p.x, p.y});
     node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
-        c4f(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+        c4fPremult(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
 }
 
 // Rounded surface with a feathered silhouette. Used by the switch track, where the
@@ -562,7 +578,7 @@ cocos2d::CCDrawNode* roundBoxAa(float w, float h, float radius, cocos2d::ccColor
     pts.reserve(inner.size());
     for (auto const& p : inner) pts.push_back({p.x + borderW, p.y + borderW});
     node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
-        c4f(fillCol, fillAlpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+        c4fPremult(fillCol, fillAlpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
     return node;
 }
 
@@ -600,14 +616,14 @@ cocos2d::CCDrawNode* discAa(float diameter, cocos2d::ccColor3B col, GLubyte alph
         pts.reserve(outline.size());
         for (auto const& p : outline) pts.push_back({p.x - e, p.y - e});
         node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
-            c4f(col, aaFeather(alpha)), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+            c4fPremult(col, aaFeather(alpha)), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
     }
     auto outline = axis::ui::geom::circle(d);
     std::vector<cocos2d::CCPoint> pts;
     pts.reserve(outline.size());
     for (auto const& p : outline) pts.push_back({p.x, p.y});
     node->drawPolygon(pts.data(), static_cast<unsigned int>(pts.size()),
-        c4f(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
+        c4fPremult(col, alpha), 0.0f, {0.0f, 0.0f, 0.0f, 0.0f});
     return node;
 }
 
