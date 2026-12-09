@@ -1350,6 +1350,8 @@ struct RowSpec {
     // Main page rows without settings show a star in the chip slot instead of nothing;
     // drawer sub-options keep the plain row.
     bool starFallback = false;
+    // Runs after the star tap: save, toast and topbar refresh live on MobileShell.
+    std::function<void(std::string const&, std::string const&)> onPin;
     bool drawerOpen = false;
     bool isMod = false;
     bool inverted = false;
@@ -1510,15 +1512,11 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
         paintStar(fav);
         std::string favKey = spec.key;
         std::string favLabel = spec.label;
+        auto onPin = spec.onPin;
         if (auto* item = CCMenuItemExt::createSpriteExtra(starHit,
-                [this, favKey, favLabel, paintStar](CCObject*) {
-                    Config::get().toggleFavorite(favKey, favLabel);
-                    Config::get().flushSave(true);
-                    bool const now = Config::get().isFavorite(favKey);
-                    paintStar(now);
-                    this->showToast(now ? "Added to favourites" : "Removed from favourites",
-                                    now ? kSuccess : kTextDim);
-                    this->refreshTopbarStates();
+                [onPin, favKey, favLabel, paintStar](CCObject*) {
+                    if (onPin) onPin(favKey, favLabel);
+                    paintStar(Config::get().isFavorite(favKey));
                 })) {
             item->m_scaleMultiplier = 0.94f;
             item->setAnchorPoint({0.5f, 0.5f});
@@ -3929,6 +3927,14 @@ void MobileShell::addToggle(Card* card, char const* label, char const* key, char
     spec.desc = desc ? desc : "";
     spec.hasDrawer = hasDrawer;
     spec.starFallback = !hasDrawer;
+    spec.onPin = [this](std::string const& k, std::string const& l) {
+        Config::get().toggleFavorite(k, l);
+        Config::get().flushSave(true);
+        bool const now = Config::get().isFavorite(k);
+        this->showToast(now ? "Added to favourites" : "Removed from favourites",
+                        now ? kSuccess : kTextDim);
+        this->refreshTopbarStates();
+    };
     spec.drawerOpen = hasDrawer && isDrawerOpen(key);
     spec.inverted = inverted;
     spec.showDivider = showDivider;

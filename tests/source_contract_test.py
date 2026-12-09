@@ -590,7 +590,8 @@ def main() -> int:
           "the Layout Mode popup must offer colours only, with the layer bools snapshotted")
     check("spec.starFallback = !hasDrawer;" in shell and
           "spec.starFallback && !spec.key.empty()" in shell and
-          "toggleFavorite(favKey, favLabel)" in shell and
+          "toggleFavorite(k, l)" in shell and
+          "spec.onPin = [this]" in shell and
           "axis_ic_star_fill.png" in shell,
           "a page row without settings must show the pin star in the chip slot")
     check("config_rows_overlap" not in ui, "overlap helper must live in the model")
