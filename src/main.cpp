@@ -8,7 +8,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/AppDelegate.hpp>
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
-#include <Geode/binding/CCKeyboardDispatcher.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 
 using namespace geode::prelude;
