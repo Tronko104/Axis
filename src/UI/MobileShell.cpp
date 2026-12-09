@@ -163,6 +163,13 @@ float animSpeedX() {
     return std::clamp(250.0f / static_cast<float>(std::clamp(Config::get().getInt("home.anim_speed", 250), 100, 1200)), 0.25f, 2.0f);
 }
 
+// A row rebuild replaces the switch that is still sliding, so a refresh that follows a
+// toggle waits for the knob to settle. One pending rebuild per surface, restarted by
+// each new change so the last tap always animates.
+constexpr int kSwitchRebuildPageTag = 0x4B31;
+constexpr int kSwitchRebuildSheetTag = 0x4B32;
+constexpr float kSwitchSettleSeconds = 0.34f;
+
 void setAnimSpeedX(float speedX) {
     float s = std::clamp(speedX, 0.25f, 2.0f);
     int ms = std::clamp(static_cast<int>(std::lround(250.0f / s)), 125, 1000);
@@ -2892,6 +2899,9 @@ protected:
     void layoutTelemetry();
     void disableAllActiveModules();
     void scheduleActiveSheetRebuild();
+    void rebuildSheetAfterSwitch(cocos2d::CCNode* sender);
+    void schedulePageRebuildAfterSwitch();
+    void rebuildPageAfterSwitch(cocos2d::CCNode* sender);
     void applyBuiltInProfile(int idx);
     void showToast(std::string const& text, cocos2d::ccColor3B col);
     void toastFinished(cocos2d::CCNode* sender);
@@ -3085,12 +3095,9 @@ bool MobileShell::initShell() {
         if (this->m_section == 0 || this->m_section == 2 || this->m_section == 3) {
             // Never rebuild the page from inside a CCMenu callback: the row, the switch
             // and the menu item that fired are all freed while cocos is still walking
-            // them, which made preset chips and quick-access taps look dead. One frame
-            // later is enough for the rebuild to be invisible.
-            geode::WeakRef<MobileShell> self(this);
-            geode::Loader::get()->queueInMainThread([self]() {
-                if (auto shell = self.lock()) shell->rebuildContent(false, true);
-            });
+            // them. The rebuild also waits for the switch animation to finish, or the
+            // new row replaces the knob mid-slide and the tap looks inert.
+            this->schedulePageRebuildAfterSwitch();
         }
     };
     s_afterTheme = [this]() {
@@ -5112,6 +5119,77 @@ protected:
     bool m_armed = false;
 };
 
+// The result switches of the search sheet answer here, not through the result CCMenu.
+// On device the sheet's handlers were not reliable: GD's popup forces its own priority on
+// the touch handlers inside it, the text field is registered at -500, and the result
+// ScrollLayer sits in the same band, so a tap on a switch could be claimed by a handler
+// that has nothing to do with it. This layer is added inside the scroll's content, so its
+// rects follow the scroll, and it registers ahead of every other handler in the sheet.
+// It returns false outside the switch rects, so the field, the chips and the list keep
+// their own taps and drags. The action runs on release, like a menu item, and a drag that
+// leaves the switch cancels it so a scroll gesture never flips a hack.
+class SheetHitLayer : public cocos2d::CCLayer {
+public:
+    struct Hit {
+        cocos2d::CCRect rect;
+        std::function<void()> action;
+    };
+
+    static SheetHitLayer* create(std::vector<Hit> hits) {
+        auto* ret = new SheetHitLayer();
+        if (ret && ret->initHits(std::move(hits))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        m_active = -1;
+        if (!touch) return false;
+        auto const p = this->convertToNodeSpace(touch->getLocation());
+        for (std::size_t i = 0; i < m_hits.size(); ++i) {
+            if (m_hits[i].rect.containsPoint(p)) {
+                m_active = static_cast<int>(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void ccTouchMoved(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
+        if (m_active < 0 || !touch) return;
+        auto const p = this->convertToNodeSpace(touch->getLocation());
+        if (!m_hits[static_cast<std::size_t>(m_active)].rect.containsPoint(p)) {
+            m_active = -1;
+        }
+    }
+
+    void ccTouchEnded(cocos2d::CCTouch*, cocos2d::CCEvent*) override {
+        int const idx = m_active;
+        m_active = -1;
+        if (idx < 0 || static_cast<std::size_t>(idx) >= m_hits.size()) return;
+        if (auto action = m_hits[static_cast<std::size_t>(idx)].action) action();
+    }
+
+    void ccTouchCancelled(cocos2d::CCTouch*, cocos2d::CCEvent*) override { m_active = -1; }
+
+protected:
+    bool initHits(std::vector<Hit> hits) {
+        if (!cocos2d::CCLayer::init()) return false;
+        m_hits = std::move(hits);
+        this->setAnchorPoint({0.0f, 0.0f});
+        this->setTouchEnabled(true);
+        this->setTouchPriority(model::layout::kSheetHitTouchPriority);
+        this->setTouchMode(cocos2d::kCCTouchesOneByOne);
+        return true;
+    }
+
+    std::vector<Hit> m_hits;
+    int m_active = -1;
+};
+
 } // anonymous namespace
 
 void MobileShell::closeSheet(bool animate) {
@@ -5552,6 +5630,13 @@ void MobileShell::fillSearch(CCNode* body, float w) {
     std::stable_sort(hits.begin(), hits.end(),
         [](auto const& a, auto const& b) { return a.first > b.first; });
 
+    struct PendingHit {
+        cocos2d::CCNode* row = nullptr;
+        cocos2d::CCRect rect;
+        std::function<void()> action;
+    };
+    std::vector<PendingHit> pendingHits;
+
     int shown = 0;
     constexpr int kMaxResults = 40;
     for (auto const& hit : hits) {
@@ -5608,44 +5693,43 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             row->addChild(dLbl, 2);
         }
 
-        auto* sw = ToggleSwitch::create();
+        ToggleSwitch* sw = ToggleSwitch::create();
         if (sw) {
             sw->setPosition({w - kSwW - 10.0f, (rH - kSwH) * 0.5f});
             sw->setOn(isOn, false);
             row->addChild(sw, 3);
         }
 
+        std::string key = entry.key;
+        std::string rowLabel = entry.label;
+
+        // One path for every hit box (the menu item below and the explicit layer above
+        // them). It flips the key, paints the switch, remembers the query that found the
+        // hack and drops the keyboard, because the IME covers the lower half of this list.
+        auto toggle = [this, key, rowLabel, sw]() {
+            bool const nv = !Config::get().getBool(key, false);
+            toggleLogged(key, nv, rowLabel);
+            if (sw) sw->setOn(nv, true);
+            if (!this->m_query.empty()) rememberSearch(this->m_query);
+            this->m_contentDirty = true;
+            afterChange();
+            // The keyboard goes away on the next frame: dropping it inside a menu
+            // callback can rebuild the field's handler under the touch that is still
+            // dispatching, and the switch must be free to play its animation.
+            geode::WeakRef<MobileShell> self(this);
+            geode::Loader::get()->queueInMainThread([self]() {
+                if (auto shell = self.lock()) {
+                    if (auto input = shell->m_searchInput.lock()) input->unfocus();
+                }
+            });
+        };
+
         if (auto* menu = CCMenu::create()) {
             menu->setAnchorPoint({0.0f, 0.0f});
             menu->setContentSize({w, rH});
-            std::string key = entry.key;
-            std::string rowLabel = entry.label;
-
-            // One path for both hit boxes (the row and the switch). It flips the key,
-            // paints the switch, remembers the query that found the hack and drops the
-            // keyboard, because the IME covers the lower half of this list.
-            auto toggle = [this, key, rowLabel, sw]() {
-                bool const nv = !Config::get().getBool(key, false);
-                toggleLogged(key, nv, rowLabel);
-                if (sw) sw->setOn(nv, true);
-                if (!this->m_query.empty()) rememberSearch(this->m_query);
-                this->m_contentDirty = true;
-                afterChange();
-                // The keyboard goes away on the next frame: dropping it inside a menu
-                // callback can rebuild the field's handler under the touch that is still
-                // dispatching, and the switch must be free to play its animation.
-                geode::WeakRef<MobileShell> self(this);
-                geode::Loader::get()->queueInMainThread([self]() {
-                    if (auto shell = self.lock()) {
-                        if (auto input = shell->m_searchInput.lock()) input->unfocus();
-                    }
-                });
-            };
-
-            // Only the switch is a target, like every other surface: the name and the
-            // row background stay inert, so a drag that starts on a row still scrolls
-            // the list (the sheet's menus sit ahead of the scroll layer, and a menu
-            // that owned the whole row would swallow those drags).
+            // Fallback hit box: a menu item that covers the same switch rect. The
+            // explicit layer above normally claims the tap first, but keeping the item
+            // means the switch still answers if the layer is not in the scene yet.
             auto* swHit = cocos2d::CCNode::create();
             swHit->setContentSize({kSwW + 20.0f, rH});
             if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [toggle](CCObject*) {
@@ -5658,6 +5742,9 @@ void MobileShell::fillSearch(CCNode* body, float w) {
             }
             row->addChild(menu, 4);
         }
+
+        pendingHits.push_back({row, cocos2d::CCRect(w - kSwW - 20.0f, 0.0f,
+                                                   kSwW + 20.0f, rH), toggle});
 
         hairline(row, 10.0f, 0.0f, w - 20.0f, 10);
         col->add(row, rH, 2.0f);
@@ -5677,6 +5764,30 @@ void MobileShell::fillSearch(CCNode* body, float w) {
 
     col->finalize();
     placeColumn(body, col);
+
+    // Give each result switch its own hit rect, in the scroll content's coordinates (the
+    // layer is a child of that content, so the rects follow the scroll). The switch is the
+    // only target; the name and the row stay inert so the list can still be dragged.
+    if (!pendingHits.empty()) {
+        std::vector<SheetHitLayer::Hit> layerHits;
+        layerHits.reserve(pendingHits.size());
+        for (auto const& ph : pendingHits) {
+            if (!ph.row) continue;
+            auto a = ph.row->convertToWorldSpace({ph.rect.origin.x, ph.rect.origin.y});
+            auto b = ph.row->convertToWorldSpace({ph.rect.origin.x + ph.rect.size.width,
+                                                  ph.rect.origin.y + ph.rect.size.height});
+            auto la = body->convertToNodeSpace(a);
+            auto lb = body->convertToNodeSpace(b);
+            layerHits.push_back({cocos2d::CCRect(std::min(la.x, lb.x), std::min(la.y, lb.y),
+                                                 std::fabs(lb.x - la.x), std::fabs(lb.y - la.y)),
+                                 ph.action});
+        }
+        if (auto* hitLayer = SheetHitLayer::create(std::move(layerHits))) {
+            hitLayer->setContentSize(body->getContentSize());
+            body->addChild(hitLayer, 60);
+        }
+    }
+
     // Rebuilt rows are fresh dispatcher entries: lift them above the search field again.
     geode::WeakRef<cocos2d::CCNode> sheetRef(m_sheetRoot);
     geode::Loader::get()->queueInMainThread([sheetRef]() {
@@ -5913,7 +6024,8 @@ void MobileShell::fillActive(CCNode* body, float w) {
         // The classic switch, drawn on the row like the page rows (the pill is only
         // used in the hack-settings sheet). The menu's hit box sits on top of it.
         float const swX = w - kSwW - model::layout::kSheetRowSwitchRight;
-        if (auto* sw = ToggleSwitch::create()) {
+        ToggleSwitch* sw = ToggleSwitch::create();
+        if (sw) {
             sw->setOn(on, false);
             sw->setPosition({swX, (rh - kSwH) * 0.5f});
             surface->addChild(sw, 3);
@@ -5940,12 +6052,15 @@ void MobileShell::fillActive(CCNode* body, float w) {
         // showed a section header over an empty list.
         wrap->addChild(surface);
 
-        // Only the switch flips the hack; tapping the row or its name does nothing.
+        // Only the switch flips the hack; tapping the row or its name does nothing. The
+        // switch paints its own new state with its slide animation; the sheet rebuild that
+        // follows is delayed until the knob has settled (see scheduleActiveSheetRebuild).
         auto cb = std::move(onTap);
         auto* swHit = cocos2d::CCNode::create();
         if (swHit) swHit->setContentSize({kSwW + 14.0f, rh});
         if (swHit) {
-            if (auto* item = CCMenuItemExt::createSpriteExtra(swHit, [cb](CCObject*) {
+            if (auto* item = CCMenuItemExt::createSpriteExtra(swHit, [cb, sw](CCObject*) {
+                    if (sw) sw->setOn(!sw->isOn(), true);
                     if (cb) cb();
                 })) {
                 item->m_scaleMultiplier = 1.0f;
@@ -6133,11 +6248,13 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
             }
         }
 
+        ToggleSwitch* favSwitch = nullptr;
         if (isBool) {
-            if (auto* sw = ToggleSwitch::create()) {
-                sw->setOn(favOn, false);
-                sw->setPosition({swX, (rowH - kSwH) * 0.5f});
-                surface->addChild(sw, 3);
+            favSwitch = ToggleSwitch::create();
+            if (favSwitch) {
+                favSwitch->setOn(favOn, false);
+                favSwitch->setPosition({swX, (rowH - kSwH) * 0.5f});
+                surface->addChild(favSwitch, 3);
             }
         }
 
@@ -6160,13 +6277,15 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                 auto* rowHit = cocos2d::CCNode::create();
                 if (rowHit) rowHit->setContentSize({swX - 8.0f, rowH});
                 if (rowHit) {
-                    if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, shownLabel](CCObject*) {
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(rowHit, [this, key, shownLabel, favSwitch](CCObject*) {
                             bool nv = !Config::get().getBool(key, false);
                             toggleLogged(key, nv, shownLabel);
+                            if (favSwitch) favSwitch->setOn(nv, true);
                             this->m_contentDirty = true;
                             // Rebuild the open list so the pill flips and the value
                             // survives the rebuild: a row that only painted itself
-                            // could look toggled while the config said otherwise.
+                            // could look toggled while the config said otherwise. The
+                            // rebuild waits for the knob to settle.
                             afterChange();
                         })) {
                         it->m_scaleMultiplier = 1.0f;
@@ -6196,9 +6315,10 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                 auto* swHit = cocos2d::CCNode::create();
                 if (swHit) swHit->setContentSize({kSwW + 14.0f, rowH});
                 if (swHit) {
-                    if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, shownLabel](CCObject*) {
+                    if (auto* it = CCMenuItemExt::createSpriteExtra(swHit, [this, key, shownLabel, favSwitch](CCObject*) {
                             bool nv = !Config::get().getBool(key, false);
                             toggleLogged(key, nv, shownLabel);
+                            if (favSwitch) favSwitch->setOn(nv, true);
                             this->m_contentDirty = true;
                             afterChange();
                         })) {
@@ -6241,16 +6361,41 @@ void MobileShell::scheduleActiveSheetRebuild() {
     // Every sheet rebuilds, not just Active Modules: a theme or profile change has to
     // move the ring/check marks inside the open sheet, otherwise the tap looks dead
     // even though the config changed.
-    if ((m_sheetKind < 2 || m_sheetKind > 5) || m_sheetRebuildQueued) return;
+    if (m_sheetKind < 2 || m_sheetKind > 5) return;
+    // The row switch paints itself and slides its knob; rebuilding the sheet on the
+    // next frame replaced that knob before the animation ran. Wait for it to settle,
+    // and restart the wait on each new change so the last tap always animates.
     m_sheetRebuildQueued = true;
-    geode::WeakRef<MobileShell> self(this);
-    geode::Loader::get()->queueInMainThread([self]() {
-        if (auto shell = self.lock()) {
-            shell->m_sheetRebuildQueued = false;
-            int kind = shell->m_sheetKind;
-            if (kind >= 2 && kind <= 5) shell->openSheet(kind);
-        }
-    });
+    this->stopActionByTag(kSwitchRebuildSheetTag);
+    auto* wait = cocos2d::CCSequence::create(
+        cocos2d::CCDelayTime::create(kSwitchSettleSeconds * animMult()),
+        cocos2d::CCCallFuncN::create(this, callfuncN_selector(MobileShell::rebuildSheetAfterSwitch)),
+        nullptr);
+    if (!wait) return;
+    wait->setTag(kSwitchRebuildSheetTag);
+    this->runAction(wait);
+}
+
+void MobileShell::rebuildSheetAfterSwitch(cocos2d::CCNode*) {
+    m_sheetRebuildQueued = false;
+    int const kind = m_sheetKind;
+    if (kind >= 2 && kind <= 5) openSheet(kind);
+}
+
+void MobileShell::schedulePageRebuildAfterSwitch() {
+    if (m_closing) return;
+    this->stopActionByTag(kSwitchRebuildPageTag);
+    auto* wait = cocos2d::CCSequence::create(
+        cocos2d::CCDelayTime::create(kSwitchSettleSeconds * animMult()),
+        cocos2d::CCCallFuncN::create(this, callfuncN_selector(MobileShell::rebuildPageAfterSwitch)),
+        nullptr);
+    if (!wait) return;
+    wait->setTag(kSwitchRebuildPageTag);
+    this->runAction(wait);
+}
+
+void MobileShell::rebuildPageAfterSwitch(cocos2d::CCNode*) {
+    if (!m_closing) rebuildContent(false, true);
 }
 
 void MobileShell::disableAllActiveModules() {

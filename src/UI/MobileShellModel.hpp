@@ -77,9 +77,11 @@ inline constexpr float kTopIconBtn = 34.0f;
 // that keeps that priority eats every tap that lands outside its own box, which is why
 // the switch of a result row did nothing. Both sides are therefore pinned: the sheet's
 // menus sit ahead of the field, the field is pushed behind them as well, and the modal
-// dismiss gate stays ahead of everything. Either change alone is enough; together they
-// keep the sheet usable whichever priority GD's popup forces on the handlers.
+// dismiss gate stays ahead of everything. The result switches also get an explicit hit
+// layer that sits ahead of every other handler in the sheet (scroll layer included), so
+// a tap on a switch never depends on which handler the popup let through.
 inline constexpr int kSheetDismissTouchPriority = -1000;
+inline constexpr int kSheetHitTouchPriority = -700;
 inline constexpr int kSheetMenuTouchPriority = -600;
 inline constexpr int kSheetInputTouchPriority = 0;
 

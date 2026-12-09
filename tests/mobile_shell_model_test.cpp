@@ -586,17 +586,21 @@ void testSearchRank() {
 // The search sheet's controls must beat the search field in the touch dispatcher.
 // GD registers its text input at -500 with swallow enabled, ahead of every CCMenu, so a
 // field left there eats every tap outside its own box (the switch of a result row did
-// nothing). The sheet's menus are lifted above it and the field is pushed behind them as
-// well; both moves cannot happen during the opening tap (the dispatcher is locked and the
-// handlers are still queued), which is why the shell retries them on the next frames.
+// nothing). The sheet's menus are lifted above it, the field is pushed behind them, and
+// the result switches get an explicit hit layer ahead of the whole band: GD's popup
+// forces its own priorities on the handlers inside it, so one mechanism alone could not
+// be trusted. The layer's rects are checked in the shell test; this pins the ordering.
 // ---------------------------------------------------------------------------
 void testSearchTouchPriorities() {
     CHECK_EQ(layout::kSheetDismissTouchPriority, -1000);
+    CHECK_EQ(layout::kSheetHitTouchPriority, -700);
     CHECK_EQ(layout::kSheetMenuTouchPriority, -600);
     CHECK_EQ(layout::kSheetInputTouchPriority, 0);
-    // Lower numbers are dispatched first: the gate before every control, the sheet's
-    // menus before GD's own input (-500) and before the lowered field.
-    CHECK(layout::kSheetDismissTouchPriority < layout::kSheetMenuTouchPriority);
+    // Lower numbers are dispatched first: the gate before every control, the switch hit
+    // layer before the menus and the field, and GD's own input (-500) behind both.
+    CHECK(layout::kSheetDismissTouchPriority < layout::kSheetHitTouchPriority);
+    CHECK(layout::kSheetHitTouchPriority < layout::kSheetMenuTouchPriority);
+    CHECK(layout::kSheetHitTouchPriority < -500);
     CHECK(layout::kSheetMenuTouchPriority < -500);
     CHECK(layout::kSheetMenuTouchPriority < layout::kSheetInputTouchPriority);
     CHECK(layout::kSheetDismissTouchPriority < layout::kSheetInputTouchPriority);

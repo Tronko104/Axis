@@ -174,8 +174,11 @@ def main() -> int:
     check("void MobileShell::scheduleActiveSheetRebuild()" in shell,
           "scheduleActiveSheetRebuild() must exist")
     rebuild = body_of(shell, "void MobileShell::scheduleActiveSheetRebuild()")
-    check(rebuild is not None and "shell->openSheet(kind)" in rebuild,
-          "the deferred rebuild must reopen the open sheet (Theme, Profiles or Active Modules)")
+    reopen = body_of(shell, "void MobileShell::rebuildSheetAfterSwitch(cocos2d::CCNode*)")
+    check(rebuild is not None and "rebuildSheetAfterSwitch" in rebuild and
+          "kSwitchSettleSeconds" in rebuild and reopen is not None and
+          "openSheet(kind)" in reopen,
+          "the deferred rebuild must wait for the switch, then reopen the open sheet")
     check(rebuild is not None and "m_sheetRebuildQueued" in rebuild,
           "the deferred rebuild must coalesce, not queue one rebuild per tap")
     check("m_bools[key] = false;" in config,
@@ -526,9 +529,10 @@ def main() -> int:
     # new handlers are still queued and a live setPriority dereferences a null handler.
     model_hpp = read(ROOT / "src/UI/MobileShellModel.hpp")
     check("kSheetDismissTouchPriority = -1000" in model_hpp and
+          "kSheetHitTouchPriority = -700" in model_hpp and
           "kSheetMenuTouchPriority = -600" in model_hpp and
           "kSheetInputTouchPriority = 0" in model_hpp,
-          "the sheet's touch priorities must live in the model: gate, then menus, then the field")
+          "the sheet's touch priorities must live in the model: gate, hit layer, menus, field")
     check("void lowerSearchFieldBelowMenus(geode::WeakRef<TextInput> ref, int tries)" in shell and
           "dispatcher->findHandler(input)" in shell and
           "dispatcher->setPriority(model::layout::kSheetInputTouchPriority, input)" in shell,
@@ -547,6 +551,24 @@ def main() -> int:
     fill_search = shell.split("void MobileShell::fillSearch(", 1)[1].split("\nvoid MobileShell::", 1)[0]
     check("rowHit" not in fill_search and "kSwW + 20.0f" in fill_search,
           "a search row's only hit box is its switch: a lifted full-row menu would swallow list drags")
+    check("class SheetHitLayer : public cocos2d::CCLayer" in shell and
+          "this->setTouchPriority(model::layout::kSheetHitTouchPriority)" in shell and
+          "bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override" in shell,
+          "the result switches must own a touch layer ahead of the field and the scroll")
+    check("SheetHitLayer::create(std::move(layerHits))" in fill_search and
+          "pendingHits.push_back" in fill_search and
+          "body->addChild(hitLayer, 60)" in fill_search,
+          "every result switch must register its own hit rect inside the scroll content")
+    check("if (sw) sw->setOn(!sw->isOn(), true);" in shell,
+          "an Active Modules row must slide its own switch before the sheet rebuilds")
+    check("if (favSwitch) favSwitch->setOn(nv, true);" in shell,
+          "a favourites row must slide its own switch on both hit paths")
+    check("this->schedulePageRebuildAfterSwitch();" in shell and
+          "void MobileShell::schedulePageRebuildAfterSwitch()" in shell and
+          "void MobileShell::rebuildPageAfterSwitch(cocos2d::CCNode*)" in shell and
+          "cocos2d::CCDelayTime::create(kSwitchSettleSeconds * animMult())" in shell and
+          "this->stopActionByTag(kSwitchRebuildSheetTag)" in shell,
+          "a rebuild that follows a toggle must wait for the switch animation to settle")
     check("setTouchPriority(model::layout::kSheetDismissTouchPriority)" in shell,
           "the dismiss gate must use the model's priority so the order cannot drift")
     check("if (auto input = shell->m_searchInput.lock()) input->unfocus();" in shell,
