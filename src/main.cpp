@@ -8,6 +8,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/AppDelegate.hpp>
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
+#include <Geode/binding/CCKeyboardDispatcher.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 
 using namespace geode::prelude;
@@ -82,7 +83,7 @@ class $modify(AxisMenuLayerInit, MenuLayer) {
 };
 
 class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
-    bool dispatchKeyboardMSG(enumKeyCodes key, bool isKeyDown, bool isKeyRepeat, double timestamp) {
+    bool dispatchKeyboardMSG(cocos2d::enumKeyCodes key, bool isKeyDown, bool isKeyRepeat, double timestamp) {
         auto& cfg = Config::get();
 
         // Never intercept gameplay/hack shortcuts while the user is typing in a GD text field
@@ -114,7 +115,7 @@ class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
 
             // Frame Stepper keys
             if (cfg.fast().frameStepper && !menuOpen) {
-                int stepKey = cfg.getInt("level.frame_stepper.step_key", static_cast<int>(enumKeyCodes::KEY_C));
+                int stepKey = cfg.getInt("level.frame_stepper.step_key", static_cast<int>(cocos2d::enumKeyCodes::KEY_C));
                 int pauseKey = cfg.getInt("level.frame_stepper.pause_key", 0);
                 if (stepKey > 0 && kInt == stepKey) {
                     axis::hacks::getRuntimeState().stepNextFrame = true;
@@ -128,8 +129,8 @@ class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
             // StartPos Switcher keys
             if (cfg.getBool("level.startpos_switcher", false) && !menuOpen) {
                 if (auto* pl = PlayLayer::get(); pl && !pl->m_isPaused) {
-                    int leftKey = cfg.getInt("level.startpos_switcher.left_key", static_cast<int>(enumKeyCodes::KEY_Q));
-                    int rightKey = cfg.getInt("level.startpos_switcher.right_key", static_cast<int>(enumKeyCodes::KEY_E));
+                    int leftKey = cfg.getInt("level.startpos_switcher.left_key", static_cast<int>(cocos2d::enumKeyCodes::KEY_Q));
+                    int rightKey = cfg.getInt("level.startpos_switcher.right_key", static_cast<int>(cocos2d::enumKeyCodes::KEY_E));
                     if (leftKey > 0 && kInt == leftKey) {
                         axis::hacks::switchStartPosDelta(-1);
                         return true;
@@ -159,8 +160,8 @@ class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
         // Main Menu Play keyboard controls (Space / Up / W)
         if (!isKeyRepeat && !typingInGD && !menuOpen &&
             cfg.getBool("universal.main_menu_play", false)) {
-            if (key == enumKeyCodes::KEY_Space || key == enumKeyCodes::KEY_Up ||
-                key == enumKeyCodes::KEY_ArrowUp || key == enumKeyCodes::KEY_W) {
+            if (key == cocos2d::enumKeyCodes::KEY_Space || key == cocos2d::enumKeyCodes::KEY_Up ||
+                key == cocos2d::enumKeyCodes::KEY_ArrowUp || key == cocos2d::enumKeyCodes::KEY_W) {
                 if (auto* scene = CCDirector::sharedDirector()->getRunningScene()) {
                     if (auto* ml = scene->getChildByType<MenuLayer>(0)) {
                         if (auto* mgl = ml->getChildByType<MenuGameLayer>(0)) {

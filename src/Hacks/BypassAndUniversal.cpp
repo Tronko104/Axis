@@ -604,23 +604,38 @@ class $modify(AxisRewardUnlockHook, RewardUnlockLayer) {
         bool m_fastChestsArmed = false;
     };
 
-    // The chest animation is a normal action sequence on this layer, so its speed
-    // can be raised through the layer's own action manager. Changing it on the
-    // layer keeps every other screen at its own speed; the layer is destroyed with
-    // the chest, so nothing has to be restored.
+    void onFastChestsClose() {
+        m_fields->m_fastChestsArmed = false;
+        this->showCloseButton();
+    }
+
+    // The chest reveal in showCollectReward is a sequence of timed steps on this
+    // layer (playRewardEffect -> step2 -> step3 -> showCloseButton). Fast Chests
+    // cannot raise an action speed: cocos2d-x has no CCActionManager::setSpeed,
+    // and the shared director action manager would speed the whole game.
+    // So it rides the same sequence concept instead: when enabled, the reward
+    // collect call is skipped and the layer jumps straight to the near-instant
+    // sequence that ends in the game's own showCloseButton(). The chest state
+    // (m_rewardCollected, m_animationPlayed) is set by that same path, so the
+    // close click still uses the stock onClose reward handling.
     bool showCollectReward(GJRewardItem* item) {
-        bool ret = RewardUnlockLayer::showCollectReward(item);
-        if (ret && Config::get().getBool("universal.fast_chests", false)) {
-            this->getActionManager()->setSpeed(100.0f);
+        if (Config::get().getBool("universal.fast_chests", false)) {
             m_fields->m_fastChestsArmed = true;
+            m_rewardCollected = true;
+            m_animationPlayed = true;
+            this->playRewardEffect();
+            this->runAction(CCSequence::create(
+                CCDelayTime::create(0.01f),
+                CCCallFunc::create(this, callfunc_selector(AxisRewardUnlockHook::onFastChestsClose)),
+                nullptr));
+            return true;
         }
-        return ret;
+        return RewardUnlockLayer::showCollectReward(item);
     }
 
     void showCloseButton() {
         if (m_fields->m_fastChestsArmed) {
             m_fields->m_fastChestsArmed = false;
-            this->getActionManager()->setSpeed(1.0f);
         }
         RewardUnlockLayer::showCloseButton();
     }
