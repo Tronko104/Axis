@@ -1347,6 +1347,9 @@ struct RowSpec {
     std::string desc;
     std::string key;
     bool hasDrawer = false;
+    // Main page rows without settings show a star in the chip slot instead of nothing;
+    // drawer sub-options keep the plain row.
+    bool starFallback = false;
     bool drawerOpen = false;
     bool isMod = false;
     bool inverted = false;
@@ -1363,7 +1366,9 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
     // The info chip only exists for rows that have a settings popup to explain.
     // No info chip any more: the description is printed under the name, so the label
     // gets the whole width between the switch and the text.
-    float rightReserve = kSwW + (spec.hasDrawer ? 40.0f : 8.0f);
+    // A page row carries a chip left of the switch: the gear when the hack has
+    // settings, the star when it does not. Drawer sub-rows keep the plain layout.
+    float rightReserve = kSwW + ((spec.hasDrawer || spec.starFallback) ? 40.0f : 8.0f);
     float textW = std::max(60.0f, w - rightReserve - 6.0f);
 
     auto* row = cocos2d::CCNode::create();
@@ -1476,6 +1481,49 @@ CCNode* moduleRow(float w, RowSpec const& spec) {
                 gItem->setPosition({gearX + 16.0f, h * 0.5f});
                 menu->addChild(gItem, 5);
             }
+        }
+    } else if (spec.starFallback && !spec.key.empty()) {
+        // No settings: the same chip holds a star, so every hack can be pinned from the
+        // page without opening its popup first. A filled gold star marks a pinned hack.
+        auto acc = accentCol();
+        bool const fav = Config::get().isFavorite(spec.key);
+        auto* starHost = roundBox(30.0f, 30.0f, 15.0f,
+            blend(kBgCard, acc, fav ? 0.18f : 0.08f), 255,
+            blend(kBgCard, acc, fav ? 0.55f : 0.30f), 255, 1.0f);
+        auto* starHit = cocos2d::CCNode::create();
+        starHit->setContentSize({34.0f, 34.0f});
+        if (starHost) {
+            starHost->setPosition({2.0f, 2.0f});
+            starHit->addChild(starHost, 0);
+        }
+        auto* starGlyph = cocos2d::CCNode::create();
+        starGlyph->setPosition({17.0f, 17.0f});
+        starHit->addChild(starGlyph, 1);
+        auto paintStar = [starGlyph](bool on) {
+            if (!starGlyph) return;
+            starGlyph->removeAllChildren();
+            if (auto* ic = icon(on ? "axis_ic_star_fill.png" : "axis_ic_star.png", 15.5f,
+                                on ? cocos2d::ccColor3B{255, 212, 68} : kTextDim)) {
+                starGlyph->addChild(ic, 1);
+            }
+        };
+        paintStar(fav);
+        std::string favKey = spec.key;
+        std::string favLabel = spec.label;
+        if (auto* item = CCMenuItemExt::createSpriteExtra(starHit,
+                [this, favKey, favLabel, paintStar](CCObject*) {
+                    Config::get().toggleFavorite(favKey, favLabel);
+                    Config::get().flushSave(true);
+                    bool const now = Config::get().isFavorite(favKey);
+                    paintStar(now);
+                    this->showToast(now ? "Added to favourites" : "Removed from favourites",
+                                    now ? kSuccess : kTextDim);
+                    this->refreshTopbarStates();
+                })) {
+            item->m_scaleMultiplier = 0.94f;
+            item->setAnchorPoint({0.5f, 0.5f});
+            item->setPosition({gearX + 16.0f, h * 0.5f});
+            menu->addChild(item, 5);
         }
     }
 
@@ -3880,6 +3928,7 @@ void MobileShell::addToggle(Card* card, char const* label, char const* key, char
     spec.key = key;
     spec.desc = desc ? desc : "";
     spec.hasDrawer = hasDrawer;
+    spec.starFallback = !hasDrawer;
     spec.drawerOpen = hasDrawer && isDrawerOpen(key);
     spec.inverted = inverted;
     spec.showDivider = showDivider;

@@ -1470,6 +1470,12 @@ public:
     };
     std::vector<Snapshot> const& snapshots() const { return m_snapshots; }
 
+    // Record a bool in the Cancel snapshot without drawing a toggle for it. Used by
+    // rows that no longer expose an on/off switch but still change that bool.
+    void snapshotBool(std::string const& key) {
+        watchBool(key, Config::get().getBool(key, true));
+    }
+
     static void normalizePressFeedback(cocos2d::CCNode* node) {
         if (!node) return;
         if (auto* item = typeinfo_cast<CCMenuItemSpriteExtra*>(node)) {
@@ -3761,10 +3767,22 @@ static OptionsBuilderFn makeShowHitboxesTrailOptions() {
 
 static OptionsBuilderFn makeShowLayoutOptions() {
     return [](MobileContentBuilder& b) {
-        b.addToggleWithColor("Background", "level.show_layout.bg", "level.show_layout.bg_color");
-        b.addToggleWithColor("Ground", "level.show_layout.ground", "level.show_layout.ground_color");
-        b.addToggleWithColor("Middle Ground", "level.show_layout.mg", "level.show_layout.mg_color");
-        b.addToggleWithColor("Objects", "level.show_layout.obj", "level.show_layout.obj_color");
+        // Colour only: a layout mode is about the colour of each layer, not about
+        // switching the layer off. The per-layer booleans keep their default (on) and
+        // are raised again when a colour is picked, so a layer hidden from an older
+        // build comes back with its colour instead of leaving a dead swatch.
+        b.snapshotBool("level.show_layout.bg");
+        b.snapshotBool("level.show_layout.ground");
+        b.snapshotBool("level.show_layout.mg");
+        b.snapshotBool("level.show_layout.obj");
+        b.addColor("Background", "level.show_layout.bg_color",
+                   [] { applyHackToggle("level.show_layout.bg", true); });
+        b.addColor("Ground", "level.show_layout.ground_color",
+                   [] { applyHackToggle("level.show_layout.ground", true); });
+        b.addColor("Middle Ground", "level.show_layout.mg_color",
+                   [] { applyHackToggle("level.show_layout.mg", true); });
+        b.addColor("Objects", "level.show_layout.obj_color",
+                   [] { applyHackToggle("level.show_layout.obj", true); });
     };
 }
 

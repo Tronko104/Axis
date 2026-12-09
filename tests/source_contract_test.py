@@ -583,6 +583,16 @@ def main() -> int:
           "the list switches must sit 11 units from the row's right edge")
     check('addToggle("Enabled", m_hackKey)' in ui,
           "a hack's settings sheet must lead with its own on/off row")
+    check("b.addToggleWithColor(\"Background\", \"level.show_layout.bg\"" not in ui and
+          "b.addColor(\"Background\", \"level.show_layout.bg_color\"" in ui and
+          "b.addColor(\"Ground\", \"level.show_layout.ground_color\"" in ui and
+          "b.snapshotBool(\"level.show_layout.bg\")" in ui,
+          "the Layout Mode popup must offer colours only, with the layer bools snapshotted")
+    check("spec.starFallback = !hasDrawer;" in shell and
+          "spec.starFallback && !spec.key.empty()" in shell and
+          "toggleFavorite(favKey, favLabel)" in shell and
+          "axis_ic_star_fill.png" in shell,
+          "a page row without settings must show the pin star in the chip slot")
     check("config_rows_overlap" not in ui, "overlap helper must live in the model")
 
     # A boolean key with no default answers hasBool() false until it is written once,
