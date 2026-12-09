@@ -53,6 +53,12 @@ bool s_lastPitchShiftOn = false;
 float s_lastPitchSemitones = 0.0f;
 FMOD::DSP* s_pitchDsp = nullptr;
 Mod* s_cbfMod = nullptr;
+// One-shot latch for the missing-CBF popup. syncCBFSettings runs again on every
+// menu toggle, keybind flip and bulk reset, so without this latch the alert would
+// come back the next time anyone touched the CBF row. It re-arms only after the
+// saved preference has been seen off, which is exactly the moment when asking the
+// user to turn CBF on again is a new intention.
+bool s_cbfMissingPopupShown = false;
 
 bool s_tpsHiddenSubstep = false;
 float s_tpsRealDelta = 0.0f;
@@ -135,11 +141,21 @@ void syncCBFSettings() {
             s_cbfMod->setSettingValue<bool>("soft-toggle", !wantCbf);
         }
         if (s_cbfMod->hasSetting("click-on-steps")) {
-            s_cbfMod->setSettingValue<bool>("click-on-steps", wantCos);
+            if (wantCbf) {
+                s_cbfMod->setSettingValue<bool>("click-on-steps", true);
+                cfg.setBool("level.cbf.click_on_steps", true);
+            } else {
+                s_cbfMod->setSettingValue<bool>("click-on-steps", wantCos);
+            }
         }
-    } else if (wantCbf) {
-        showQuickToast("Install Click Between Frames mod on Geode!", ToastIcon::Warning, 0.90f);
+    } else if (!wantCbf) {
+        s_cbfMissingPopupShown = false;
+    } else {
         cfg.setBool("level.cbf", false);
+        if (!s_cbfMissingPopupShown) {
+            s_cbfMissingPopupShown = true;
+            FLAlertLayer::create("Missing Mod", "Please install the Click Between Frames mod to use this feature.", "OK")->show();
+        }
     }
 }
 
@@ -584,12 +600,29 @@ class $modify(AxisFMODAudioHook, FMODAudioEngine) {
 // RewardUnlockLayer: Fast Chests
 // ============================================================================
 class $modify(AxisRewardUnlockHook, RewardUnlockLayer) {
+    struct Fields {
+        bool m_fastChestsArmed = false;
+    };
+
+    // The chest animation is a normal action sequence on this layer, so its speed
+    // can be raised through the layer's own action manager. Changing it on the
+    // layer keeps every other screen at its own speed; the layer is destroyed with
+    // the chest, so nothing has to be restored.
     bool showCollectReward(GJRewardItem* item) {
         bool ret = RewardUnlockLayer::showCollectReward(item);
-        if (Config::get().getBool("universal.fast_chests", false)) {
-            this->showCloseButton();
+        if (ret && Config::get().getBool("universal.fast_chests", false)) {
+            this->getActionManager()->setSpeed(100.0f);
+            m_fields->m_fastChestsArmed = true;
         }
         return ret;
+    }
+
+    void showCloseButton() {
+        if (m_fields->m_fastChestsArmed) {
+            m_fields->m_fastChestsArmed = false;
+            this->getActionManager()->setSpeed(1.0f);
+        }
+        RewardUnlockLayer::showCloseButton();
     }
 };
 

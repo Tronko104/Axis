@@ -268,8 +268,8 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         // capped so no label can ever take over the screen again.
         float maxRenderedPt = std::max(11.0f, winSize.height * 0.075f);
         float maxUserScale = std::clamp(maxRenderedPt / std::max(1.0f, targetPtHeight), 0.2f, 3.0f);
-        float initBaseScale = normScale * std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, maxUserScale);
-        GLubyte initOpacity = static_cast<GLubyte>(std::clamp(cfg.getFloat("status.opacity", 0.65f), 0.05f, 1.0f) * 255.0f);
+        float initBaseScale = normScale * std::clamp(cfg.getFloat("status.scale", 1.0f), 0.2f, maxUserScale);
+        GLubyte initOpacity = static_cast<GLubyte>(std::clamp(cfg.getFloat("status.opacity", 1.0f), 0.05f, 1.0f) * 255.0f);
 
         for (int s = 0; s < kSlotCount; ++s) {
             auto* lbl = CCLabelBMFont::create("", fontFile);
@@ -387,9 +387,9 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         float maxRenderedPt = std::max(11.0f, winSz.height * 0.075f);
         float targetPtHeight = std::clamp(winSz.height * 0.042f, 12.0f, 16.0f);
         float maxUserScale = std::clamp(maxRenderedPt / targetPtHeight, 0.2f, 3.0f);
-        float userScale = std::clamp(cfg.getFloat("status.scale", 0.85f), 0.2f, maxUserScale);
+        float userScale = std::clamp(cfg.getFloat("status.scale", 1.0f), 0.2f, maxUserScale);
         float baseScale = m_fields->m_normScale * userScale;
-        float opacityF = std::clamp(cfg.getFloat("status.opacity", 0.65f), 0.05f, 1.0f);
+        float opacityF = std::clamp(cfg.getFloat("status.opacity", 1.0f), 0.05f, 1.0f);
         GLubyte opacity = static_cast<GLubyte>(opacityF * 255.0f);
 
         bool styleChanged = !m_fields->m_hasAppliedStyle ||

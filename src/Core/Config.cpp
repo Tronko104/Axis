@@ -34,7 +34,7 @@ void Config::init() {
 }
 
 void Config::applyDefaults() {
-    m_ints["config.version"] = 14;
+    m_ints["config.version"] = 15;
 
     // Home / Axis defaults
     m_strings["home.search"] = "";
@@ -241,8 +241,8 @@ void Config::applyDefaults() {
 
     // Status HUD defaults
     m_ints["status.font"] = 0;           // 0=Big Font, 1=Chat Font, 2=Gold Font
-    m_floats["status.scale"] = 0.85f;
-    m_floats["status.opacity"] = 0.65f;
+    m_floats["status.scale"] = 1.0f;
+    m_floats["status.opacity"] = 1.0f;
     m_bools["status.hide"] = false;
     m_bools["status.cheat_indicator"] = true;
     m_bools["status.cheat_indicator.hide_legit"] = false;
@@ -712,8 +712,8 @@ void Config::load() {
     if (ver < 4) {
         m_ints["config.version"] = 4;
         m_ints["status.font"] = 0;
-        m_floats["status.scale"] = 0.85f;
-        m_floats["status.opacity"] = 0.65f;
+        m_floats["status.scale"] = 1.0f;
+        m_floats["status.opacity"] = 1.0f;
         m_bools["status.cheat_indicator"] = true;
         m_bools["status.cps.max"] = false;
         m_bools["status.cps.total"] = false;
@@ -799,6 +799,19 @@ void Config::load() {
         m_bools["level.show_hitboxes.player_rot"] = false;
         if (std::abs(getFloat("level.show_hitboxes.stroke", 1.5f) - 1.5f) < 0.001f) {
             m_floats["level.show_hitboxes.stroke"] = 0.75f;
+        }
+        save();
+    }
+    if (ver < 15) {
+        m_ints["config.version"] = 15;
+        // HUD labels now default to full size and full opacity. Only a value that
+        // still sits exactly on the old default is rewritten, so a scale or an
+        // opacity the user picked on purpose survives the update.
+        if (std::abs(getFloat("status.scale", 1.0f) - 0.85f) < 0.001f) {
+            m_floats["status.scale"] = 1.0f;
+        }
+        if (std::abs(getFloat("status.opacity", 1.0f) - 0.65f) < 0.001f) {
+            m_floats["status.opacity"] = 1.0f;
         }
         save();
     }

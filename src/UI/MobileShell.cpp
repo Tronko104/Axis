@@ -5024,19 +5024,19 @@ void MobileShell::buildLabels(Column* col, float w) {
         addToggle(c1, "Hide All Labels", "status.hide", "Hide every HUD label at once");
         addToggle(c1, "Hide Recording Label", "status.hide_recording_label", "Hide the corner Recording tag");
         auto scale = makeSliderBlock(c1->bodyW(), "Label Scale", 0.20f, 3.00f, 0.01f,
-            cfg.getFloat("status.scale", 0.85f), 0.85f,
+            cfg.getFloat("status.scale", 1.0f), 1.0f,
             [](float v) { return fmt::format("{:.2f}x", v); },
             [](float v) { applyFloat("status.scale", v); });
         c1->add(scale.node, 52.0f, 2.0f);
         auto opacity = makeSliderBlock(c1->bodyW(), "Label Opacity", 0.05f, 1.00f, 0.01f,
-            cfg.getFloat("status.opacity", 0.65f), 0.65f,
+            cfg.getFloat("status.opacity", 1.0f), 1.0f,
             [](float v) { return fmt::format("{:.0f}%", v * 100.0f); },
             [](float v) { applyFloat("status.opacity", v); });
         c1->add(opacity.node, 52.0f, 2.0f);
         c1->add(protoButton("Reset Appearance", c1->bodyW(), 32.0f, BtnStyle::Default, "axis_ic_restart.png",
             [this]() {
-                applyFloat("status.scale", 0.85f);
-                applyFloat("status.opacity", 0.65f);
+                applyFloat("status.scale", 1.0f);
+                applyFloat("status.opacity", 1.0f);
                 this->rebuildContent(false, true);
                 this->showToast("Label appearance reset", kSuccess);
             }), 32.0f, 0.0f);

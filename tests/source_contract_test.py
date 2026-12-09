@@ -408,8 +408,8 @@ def main() -> int:
           "bot playback must stay a flagged cheat so Safe Mode protects the completion")
     # The desktop selector is a placeholder, so a config carrying Demon List /
     # Leaderboards / None must not leave Safe Mode flagging nothing.
-    check('m_ints["config.version"] = 14;' in config.split('void Config::applyDefaults()')[1][:120],
-          "applyDefaults must declare the newest config version (14)")
+    check('m_ints["config.version"] = 15;' in config.split('void Config::applyDefaults()')[1][:120],
+          "applyDefaults must declare the newest config version (15)")
     ruleset_pin = re.search(r'if \(getInt\("cheat_safety\.ruleset", 0\) != static_cast<int>\(Ruleset::Axis\)\)'
                             r'\s*\{\s*m_ints\["cheat_safety\.ruleset"\] = static_cast<int>\(Ruleset::Axis\);', config)
     check(ruleset_pin is not None,
