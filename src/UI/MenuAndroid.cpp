@@ -390,6 +390,7 @@ void Menu::drawAndroidTopBar(float width, float scale, float alpha) {
     ImGui::SetCursorScreenPos(ImVec2(right - btnSz, btnY));
     if (dash::iconButton("##top_close", dash::IconClose, scale, alpha)) {
         closeSheet();
+        if (m_isOpen) m_lastToggleTime = {};
         toggle();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Close (Tab)");
