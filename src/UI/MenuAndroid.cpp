@@ -218,7 +218,7 @@ void Menu::drawAndroidSidebar(float width, float height, float scale, float alph
     float statusY = p.y + height - 12.0f * scale - statusH;
     float navBottom = statusY - 10.0f * scale;
     float slot = std::max(1.0f, (navBottom - navTop) / static_cast<float>(kSectionCount));
-    float itemH = std::clamp(slot - 2.0f * scale, 30.0f * scale, 54.0f * scale);
+    float itemH = std::clamp(slot - 2.0f * scale, 22.0f * scale, 54.0f * scale);
     float step = itemH + 2.0f * scale;
     float blockH = step * static_cast<float>(kSectionCount) - 2.0f * scale;
     float navStartY = navTop + std::max(0.0f, (navBottom - navTop - blockH) * 0.5f);

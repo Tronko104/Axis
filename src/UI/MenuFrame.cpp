@@ -228,10 +228,11 @@ void Menu::drawShell(ImVec2 displaySize, float scale, float alpha) {
 
     ImGui::SetNextWindowPos(winPos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(shellW, shellH), ImGuiCond_Always);
+    float panelOpacity = std::clamp(Config::get().getFloat("interface.panel_opacity", 0.98f), 0.70f, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, dash::col4(dash::withAlpha(dash::bgCol(), alpha)));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, dash::col4(dash::withAlpha(dash::bgCol(), alpha * panelOpacity)));
     ImGui::PushStyleColor(ImGuiCol_Border, dash::col4(dash::withAlpha(dash::borderCol(), alpha)));
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
