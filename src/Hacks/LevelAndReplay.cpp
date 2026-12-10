@@ -3917,6 +3917,9 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
     }
 
     void togglePracticeMode(bool practiceMode) {
+        // Entering or leaving practice is a fresh run state. Reset the
+        // per-attempt CPS values even if the game does not call resetLevel.
+        resetAttemptCpsStats();
         PlayLayer::togglePracticeMode(practiceMode);
         syncStartPosSwitcher(0.0f);
     }
