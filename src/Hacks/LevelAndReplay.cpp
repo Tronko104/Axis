@@ -111,18 +111,20 @@ static cocos2d::ccColor3B toCCColor3B(std::array<float, 4> const& col) {
     };
 }
 
-// A single-frame hazard touch is invisible at high TPS. Keep the noclip tint
-// fully lit for a short minimum window (like the CPS green click flash), then
-// fade it out so even the tiniest hit is clearly readable.
+// Visual feedback must survive a single short frame. The CPS flash and the
+// noclip death tint both use this same minimum hold, independent of how many
+// clicks/frames actually happened. Only the visuals are extended.
+static constexpr float kMinFeedbackHoldSeconds = 0.12f;
+
 static void updateNoclipTintFade(float& alpha, float& hold, bool colliding, float dt) {
     if (colliding) {
         alpha = 1.0f;
-        hold = 0.12f;
+        hold = kMinFeedbackHoldSeconds;
         return;
     }
     if (hold > 0.0f) {
         hold = std::max(0.0f, hold - dt);
-        alpha = std::max(alpha, 0.85f);
+        alpha = 1.0f; // stay fully lit for the whole minimum window
         return;
     }
     alpha = std::max(0.0f, alpha - dt * 5.0f);
@@ -176,7 +178,7 @@ void recordClickDown() {
     s_runtime.totalClicks++;
     s_runtime.isHoldingClick = true;
     double now = getSteadySeconds();
-    s_runtime.clickFlashUntil = now + 0.065;
+    s_runtime.clickFlashUntil = now + kMinFeedbackHoldSeconds;
     s_runtime.clickTimestamps.push_back(now);
     int cur = getCurrentCPS();
     if (cur > s_runtime.maxCPS) {
@@ -209,6 +211,7 @@ static void resetAttemptCpsStats() {
     s_runtime.totalClicks = 0;
     s_runtime.clickTimestamps.clear();
     s_runtime.clickFlashUntil = 0.0;
+    s_runtime.isHoldingClick = false;
 }
 
 void showQuickToast(const std::string& message, ToastIcon icon, float duration) {
@@ -3240,7 +3243,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         bool m_completedRun = false;
         bool m_wasShowLayout = false;
         bool m_wasForcePlatformer = false;
-        cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
+        Ref<cocos2d::CCLayerColor> m_noclipTintLayer = nullptr;
         cocos2d::CCLayerColor* m_layoutBgLayer = nullptr;
         AxisStartPosSwitcherNode* m_startPosSwitcher = nullptr;
         float m_noclipTintAlpha = 0.0f;
@@ -3976,6 +3979,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         } else if (m_fields->m_noclipTintLayer) {
             m_fields->m_noclipTintLayer->setOpacity(0);
             m_fields->m_noclipTintAlpha = 0.0f;
+            m_fields->m_noclipTintHold = 0.0f;
         }
 
         // Update Best Run live (float precision)
@@ -4194,7 +4198,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
 // ============================================================================
 class $modify(AxisEditorLayerHook, LevelEditorLayer) {
     struct Fields {
-        cocos2d::CCLayerColor* m_noclipTintLayer = nullptr;
+        Ref<cocos2d::CCLayerColor> m_noclipTintLayer = nullptr;
         float m_noclipTintAlpha = 0.0f;
         float m_noclipTintHold = 0.0f;
         bool m_playtestWasDead = false;
@@ -4202,6 +4206,8 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
 
     bool init(GJGameLevel* level, bool noUI) {
         resetAttemptCpsStats();
+        m_fields->m_noclipTintAlpha = 0.0f;
+        m_fields->m_noclipTintHold = 0.0f;
         s_runtime.editorDead = false;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
@@ -4215,6 +4221,9 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         // A fresh playtest is a fresh attempt: Show Max / Show Total start at 0.
         resetAttemptCpsStats();
         m_fields->m_playtestWasDead = false;
+        m_fields->m_noclipTintAlpha = 0.0f;
+        m_fields->m_noclipTintHold = 0.0f;
+        if (m_fields->m_noclipTintLayer) m_fields->m_noclipTintLayer->setOpacity(0);
         s_runtime.editorDead = false;
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
@@ -4315,6 +4324,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         } else if (m_fields->m_noclipTintLayer) {
             m_fields->m_noclipTintLayer->setOpacity(0);
             m_fields->m_noclipTintAlpha = 0.0f;
+            m_fields->m_noclipTintHold = 0.0f;
         }
 
         updateHitboxesAndTrail(this, isPlaying || s_runtime.editorDead);

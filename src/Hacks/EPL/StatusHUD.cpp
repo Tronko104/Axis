@@ -282,6 +282,21 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         }
     }
 
+    // "Any Labels option" means any toggle in the Labels page, even when the
+    // label has no text right now (for example an empty custom field). The
+    // native Testmode text must stay hidden until every one of them is off.
+    bool anyLabelsOptionEnabled() {
+        auto& cfg = Config::get();
+        for (size_t i = 0; i < kSlotKeys.size(); ++i) {
+            if (i == 19) continue; // status.custom_fields is driven by the fields below
+            if (cfg.getBool(kSlotKeys[i], false)) return true;
+        }
+        for (int i = 1; i <= 24; ++i) {
+            if (!cfg.getString(fmt::format("status.field.{}", i), "").empty()) return true;
+        }
+        return false;
+    }
+
     void syncNativeTestModeLabel(bool hide) {
         auto& hidden = m_fields->m_hiddenTestModeLabels;
 
@@ -325,9 +340,17 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         consider(m_statusLabel);
         consider(m_infoLabel);
 
+        // NodeIDs gives the native label a stable id. This also finds it when
+        // another mod moves it below an intermediate UI node.
+        consider(typeinfo_cast<CCLabelBMFont*>(this->getChildByIDRecursive("testmode-label")));
+        if (m_uiLayer) {
+            consider(typeinfo_cast<CCLabelBMFont*>(m_uiLayer->getChildByIDRecursive("testmode-label")));
+        }
+
         // Fallback for a separate native label added directly to the layer or
-        // UILayer. Never recurse into the object graph, and never touch the
-        // Axis HUD container.
+        // UILayer. The native label is a direct PlayLayer child, but the UI
+        // layer is scanned a few levels deep so a nested copy cannot survive.
+        // Never touch the Axis HUD container or its labels.
         auto scan = [&](CCNode* root) {
             if (!root) return;
             auto* children = root->getChildren();
@@ -339,7 +362,24 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             }
         };
         scan(this);
-        if (m_uiLayer) scan(m_uiLayer);
+        if (m_uiLayer) {
+            scan(m_uiLayer);
+
+            int remaining = 128;
+            auto scanDeep = [&](auto&& self, CCNode* root, int depth) -> void {
+                if (!root || depth <= 0 || remaining <= 0) return;
+                auto* children = root->getChildren();
+                if (!children) return;
+                for (unsigned int i = 0; i < children->count() && remaining > 0; ++i) {
+                    auto* child = static_cast<CCNode*>(children->objectAtIndex(i));
+                    if (!child || child == m_fields->m_hudContainer) continue;
+                    --remaining;
+                    consider(typeinfo_cast<CCLabelBMFont*>(child));
+                    self(self, child, depth - 1);
+                }
+            };
+            scanDeep(scanDeep, m_uiLayer, 4);
+        }
     }
 
     void postUpdate(float dt) {
@@ -635,14 +675,10 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             desired[19].text = std::move(customCombined);
         }
 
-        bool anyLabelActive = false;
-        for (auto const& d : desired) {
-            if (d.active) {
-                anyLabelActive = true;
-                break;
-            }
-        }
-        syncNativeTestModeLabel(anyLabelActive);
+        // Important: use the Labels settings, not only the currently drawn
+        // slots. A configured label can be temporarily empty (custom field,
+        // message, best run) and still counts as an active Labels option.
+        syncNativeTestModeLabel(anyLabelsOptionEnabled());
 
         // Apply diffs per slot & track which anchor containers need re-stacking
         std::array<bool, 9> dirtyAnchors{};

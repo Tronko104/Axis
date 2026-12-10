@@ -3093,7 +3093,7 @@ void openHackOptionsPopupImpl(std::string const& key, std::string const& title) 
     }
 
     if (!builder) {
-        hacks::showQuickToast("Nessuna opzione extra per questo modulo", hacks::ToastIcon::Info, 0.8f);
+        hacks::showQuickToast("No extra options for this module", hacks::ToastIcon::Info, 0.8f);
         return;
     }
     if (auto* pop = AxisMobileOptionsPopup::create(title, builder)) {
