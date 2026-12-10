@@ -7,8 +7,8 @@
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/AppDelegate.hpp>
-#include <Geode/modify/CCKeyboardDispatcher.hpp>
 #include <Geode/modify/MenuLayer.hpp>
+#include <Geode/utils/Keyboard.hpp>
 
 using namespace geode::prelude;
 using axis::core::Config;
@@ -37,6 +37,8 @@ inline void toggleAxisMenu() {
 
 } // namespace
 
+void listenKeyboardShortcuts();
+
 $on_mod(Loaded) {
     Config::get().init();
     Localisation::get().init();
@@ -52,6 +54,14 @@ $on_mod(Loaded) {
             toggleAxisMenu();
         }
     });
+
+    // Keyboard shortcuts go through Geode's own keyboard event: it runs before the
+    // dispatcher and a Stop result swallows the key, which is what the old
+    // CCKeyboardDispatcher hook did. Hooking that class directly does not build with
+    // Geode 6.0.0-beta.3 (its generated modify header loses the cocos2d:: qualifier
+    // on enumKeyCodes), and Geode itself only calls the dispatcher when the event
+    // propagates.
+    listenKeyboardShortcuts();
 }
 
 $on_game(TexturesLoaded) {
@@ -81,8 +91,13 @@ class $modify(AxisMenuLayerInit, MenuLayer) {
     }
 };
 
-class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
-    bool dispatchKeyboardMSG(cocos2d::enumKeyCodes key, bool isKeyDown, bool isKeyRepeat, double timestamp) {
+void listenKeyboardShortcuts() {
+    geode::KeyboardInputEvent().listen([](geode::KeyboardInputData& data) {
+        using Action = geode::KeyboardInputData::Action;
+
+        cocos2d::enumKeyCodes key = data.key;
+        bool isKeyDown = data.action != Action::Release;
+        bool isKeyRepeat = data.action == Action::Repeat;
         auto& cfg = Config::get();
 
         // Never intercept gameplay/hack shortcuts while the user is typing in a GD text field
@@ -95,9 +110,9 @@ class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
             // Alt Menu Hotkey (primary Tab / Geode keybind is handled by listenForKeybindSettingPresses)
             int altKey = cfg.getInt("home.shortcut.alt", 0);
             if (altKey > 0 && kInt == altKey) {
-                toggleAxisMenu();
-                return true;
-            }
+                    toggleAxisMenu();
+                    return ListenerResult::Stop;
+                }
 
             // Icon Kit Hotkey (uses static GJGarageLayer::scene() without leaking a throwaway node)
             int iconKey = cfg.getInt("home.shortcut.iconic", 0);
@@ -106,7 +121,7 @@ class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
                     if (auto* scene = dir->getRunningScene(); scene && !scene->getChildByType<GJGarageLayer>(0)) {
                         if (auto* garageScene = GJGarageLayer::scene()) {
                             dir->replaceScene(CCTransitionFade::create(0.5f, garageScene));
-                            return true;
+                            return ListenerResult::Stop;
                         }
                     }
                 }
@@ -132,23 +147,23 @@ class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
                     int rightKey = cfg.getInt("level.startpos_switcher.right_key", static_cast<int>(cocos2d::enumKeyCodes::KEY_E));
                     if (leftKey > 0 && kInt == leftKey) {
                         axis::hacks::switchStartPosDelta(-1);
-                        return true;
+                        return ListenerResult::Stop;
                     }
                     if (rightKey > 0 && kInt == rightKey) {
                         axis::hacks::switchStartPosDelta(1);
-                        return true;
+                        return ListenerResult::Stop;
                     }
                     if (cfg.getBool("level.startpos_switcher.quick_switch", false)) {
                         int qs0 = cfg.getInt("level.startpos_switcher.qs_0", 0);
                         if (qs0 > 0 && kInt == qs0) {
                             axis::hacks::switchStartPosToIndex(-1);
-                            return true;
+                            return ListenerResult::Stop;
                         }
                         for (int i = 0; i < 15; ++i) {
                             int qsk = cfg.getInt(fmt::format("level.startpos_switcher.qs_{}", i + 1), 0);
                             if (qsk > 0 && kInt == qsk) {
                                 axis::hacks::switchStartPosToIndex(i);
-                                return true;
+                                return ListenerResult::Stop;
                             }
                         }
                     }
@@ -194,6 +209,6 @@ class $modify(AxisKeyboardDispatcher, CCKeyboardDispatcher) {
             KeybindManager::get().onKeyDown(key);
         }
 
-        return CCKeyboardDispatcher::dispatchKeyboardMSG(key, isKeyDown, isKeyRepeat, timestamp);
-    }
-};
+        return ListenerResult::Propagate;
+    });
+}
