@@ -129,10 +129,10 @@ void Menu::drawLevelWindow() {
         Theme::toggle("Highlight Half-ticks", "level.show_hitboxes_trail.highlight_halfticks");
     });
     Theme::toggleWithPopup("Show Layout", "level.show_layout", "LEVEL/SHOW_LAYOUT/HACK_SHOW_LAYOUT", [] {
-        Theme::toggleWithColor("Background", "level.show_layout.bg", "level.show_layout.bg_color");
-        Theme::toggleWithColor("Ground", "level.show_layout.ground", "level.show_layout.ground_color");
-        Theme::toggleWithColor("Middle Ground", "level.show_layout.mg", "level.show_layout.mg_color");
-        Theme::toggleWithColor("Objects", "level.show_layout.obj", "level.show_layout.obj_color");
+        Theme::colorRow("Background", "level.show_layout.bg", "level.show_layout.bg_color");
+        Theme::colorRow("Ground", "level.show_layout.ground", "level.show_layout.ground_color");
+        Theme::colorRow("Middle Ground", "level.show_layout.mg", "level.show_layout.mg_color");
+        Theme::colorRow("Objects", "level.show_layout.obj", "level.show_layout.obj_color");
     });
     Theme::toggleWithPopup("Show Trajectory", "level.show_trajectory", "LEVEL/SHOW_TRAJECTORY/HACK_SHOW_TRAJECTORY", [] {
         Theme::spinnerInt("##st_iter", "Iterations", "", "level.show_trajectory.iterations", 10, 10, 1200);

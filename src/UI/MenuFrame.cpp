@@ -33,18 +33,25 @@ StatusSummary computeStatusSummary() {
     StatusSummary s;
     s.count = static_cast<int>(names.size());
     bool noclipOn = cfg.getBool("level.noclip", false);
+    bool safe = cfg.isSafeModeActive();
 
     if (s.count > 0) {
-        s.color = dash::kColDanger;
-        if (noclipOn && s.count == 1) {
+        // Safe Mode on top of a cheat is a warning, not a clean red: progress is
+        // protected, but the session is still modified.
+        s.color = safe ? dash::kColWarning : dash::kColDanger;
+        if (safe) {
+            s.text = (s.count == 1)
+                ? "Safe Mode + 1 cheat"
+                : fmt::format("Safe Mode + {} cheats", s.count);
+        } else if (noclipOn && s.count == 1) {
             s.text = "Noclip active";
         } else if (s.count == 1) {
             s.text = "1 cheat active";
         } else {
             s.text = fmt::format("{} cheats active", s.count);
         }
-    } else if (cfg.isSafeModeActive()) {
-        s.color = dash::kColWarning;
+    } else if (safe) {
+        s.color = dash::kColSuccess;
         s.text = "Safe Mode";
     } else {
         s.color = dash::kColSuccess;

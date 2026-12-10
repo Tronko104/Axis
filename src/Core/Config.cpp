@@ -293,20 +293,15 @@ void Config::applyDefaults() {
     m_bools["replay.block_inputs"] = true;
     m_ints["replay.convert_format"] = 0; // 0 = .json, 1 = .gdr
 
-    // Register flagged cheat keys (demonListOnly = flagged strictly on DemonList/Axis, allowed on Leaderboards)
+    // Register flagged cheat keys. Keys that are not registered here are visual,
+    // audio, comfort or editor features and never trip Safe Mode.
     registerCheatKey("bypass.anti_kick", "Anti-Kick");
-    registerCheatKey("creator.level_edit", "Level Edit");
-    registerCheatKey("cosmetic.no_camera", "No Camera");
-    registerCheatKey("cosmetic.no_camera_zoom", "No Camera Zoom");
-    registerCheatKey("cosmetic.no_mirror", "No Mirror");
-    registerCheatKey("cosmetic.no_shaders", "No Shaders", true);
-    registerCheatKey("cosmetic.player_on_top", "Player on Top", true);
+    registerCheatKey("display.physics_tps", "Physics TPS");
     registerCheatKey("level.0_practice_complete", "0% Practice Complete");
-    registerCheatKey("level.allow_pause_buffering", "Allow Pause Buffering", true);
     registerCheatKey("level.all_modes_platformer", "All Modes Platformer");
     registerCheatKey("level.auto_clicker", "Auto Clicker");
     registerCheatKey("level.auto_pickup_coins", "Auto Pickup Coins");
-    registerCheatKey("level.collect_coins_practice", "Collect Coins In Practice");
+    registerCheatKey("level.checkpoint_limit_bypass", "No Checkpoint Limit");
     registerCheatKey("level.force_ice", "Force Ice");
     registerCheatKey("level.force_platformer", "Force Platformer");
     registerCheatKey("level.frame_stepper", "Frame Stepper");
@@ -316,13 +311,18 @@ void Config::applyDefaults() {
     registerCheatKey("level.noclip", "Noclip");
     registerCheatKey("level.no_collision", "No Collision");
     registerCheatKey("level.random_seed", "Random Seed");
-    registerCheatKey("level.shipcopter", "Shipcopter");
+    registerCheatKey("level.respawn_time", "Respawn Time");
     registerCheatKey("level.show_hitboxes", "Show Hitboxes");
     registerCheatKey("level.show_layout", "Show Layout");
     registerCheatKey("level.show_trajectory", "Show Trajectory");
     registerCheatKey("level.show_triggers", "Show Triggers");
+    registerCheatKey("level.shipcopter", "Shipcopter");
     registerCheatKey("speedhack.enabled", "Speedhack");
-    registerCheatKey("display.physics_tps", "Physics TPS");
+
+    // Conditional: flagged on Axis/DemonList, allowed on Leaderboards.
+    registerCheatKey("level.allow_pause_buffering", "Allow Pause Buffering", true);
+    registerCheatKey("level.collect_coins_practice", "Collect Coins In Practice", true);
+    registerCheatKey("level.replay_last_checkpoint", "Replay Last Checkpoint", true);
 }
 
 void Config::syncFastCache() {
@@ -771,29 +771,16 @@ bool Config::isKeyFlaggedByRuleset(std::string_view key) const {
         return false;
     }
 
-    if (key == "level.0_practice_complete" && ruleset == Ruleset::Axis) {
-        return false;
-    }
     if (key == "level.noclip") {
-        if (!m_fast.noclip) return false;
-        if (m_fast.noclipCompleteOn0Deaths && !axis::hacks::getRuntimeState().hasNoclipDied) {
-            return false;
-        }
-        return true;
+        // Noclip is a cheat whenever it is on. The 0-deaths completion option still
+        // governs completion; it no longer reclassifies the hack.
+        return m_fast.noclip;
     }
     if (key == "speedhack.enabled") {
         return m_fast.speedhackEnabled && std::abs(m_fast.speedhackSpeed - 1.0f) > 0.001f;
     }
     if (key == "display.physics_tps") {
         return m_fast.physicsTpsEnabled && m_fast.physicsTps != 240;
-    }
-    if (key == "level.show_hitboxes") {
-        if (!m_fast.showHitboxes) return false;
-        // Show Hitboxes is legal in Practice Mode
-        if (auto* pl = PlayLayer::get(); pl && pl->m_isPracticeMode) {
-            return false;
-        }
-        return true;
     }
     return getBool(key, false);
 }

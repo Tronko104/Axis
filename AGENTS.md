@@ -53,6 +53,8 @@ This file is the persistent source of truth for AI coding agents working on **Ax
   - Closing the menu with `Tab` should clear previous search text so reopening shows a clean menu.
   - Search results must preserve active/selected hack highlight colours (never turn all active hacks plain white).
   - Avoid empty dark/black walls in tabs such as `Favorites`.
+  - Layout Mode layer rows are colour-only: choosing a layer colour also enables that layer; do not draw a per-layer on/off switch.
+  - The status pill is green for Safe Mode alone, orange for Safe Mode plus active cheats, and red for cheats without Safe Mode.
 - **Android (`MobileUI.cpp`)**:
   - Native Cocos2d UI opened from the draggable floating Axis button.
   - Keep all `ScrollLayer` instances anchored at `{0.0f, 0.0f}` (see Geode v6 notes below) so content stays inside its container and clips properly.

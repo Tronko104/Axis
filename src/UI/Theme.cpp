@@ -502,6 +502,70 @@ bool Theme::toggleWithColor(
     return toggled;
 }
 
+bool Theme::colorRow(
+    const char* label,
+    const std::string& configKey,
+    const std::string& colorKey,
+    const std::string& tipKey
+) {
+    std::string q;
+    if (!isSearchMatch(label, q)) return false;
+
+    float scale = getUiScale();
+    float w = ImGui::GetContentRegionAvail().x;
+    std::string subTip = resolveTip(tipKey);
+    float rowH = (!subTip.empty() && w > 170.0f * scale) ? (40.0f * scale) : (32.0f * scale);
+
+    ImGui::PushID(configKey.c_str());
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton("##color_row", ImVec2(w, rowH));
+    bool hovered = ImGui::IsItemHovered();
+    drawTooltip(subTip);
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (hovered) {
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH - 1.0f),
+                          IM_COL32(255, 255, 255, 7), 6.0f * scale);
+    }
+
+    auto curCol = Config::get().getColor(colorKey, {0.0f, 0.898f, 1.0f, 1.0f});
+    ImU32 colU32 = ImGui::ColorConvertFloat4ToU32(
+        ImVec4(curCol[0], curCol[1], curCol[2], curCol[3]));
+
+    drawToggleTextBlock(dl, ImVec2(p.x + 2.0f * scale, p.y),
+                        std::max(24.0f, w - 32.0f * scale), rowH, scale,
+                        label, (w > 170.0f * scale) ? subTip : std::string(), false, false);
+
+    float bSz = 20.0f * scale;
+    ImVec2 cMin(p.x + w - bSz - 6.0f * scale, p.y + (rowH - bSz) * 0.5f);
+    ImVec2 cMax(cMin.x + bSz, cMin.y + bSz);
+    dl->AddRectFilled(cMin, cMax, colU32, 5.0f * scale);
+    dl->AddRect(cMin, cMax, hovered ? dash::accentCol() : dash::borderCol(),
+                5.0f * scale, 0, 1.2f);
+    drawRowDivider(dl, p, w, rowH);
+
+    if (clicked) {
+        ImGui::OpenPopup("##color_picker_pop");
+    }
+
+    bool changed = false;
+    if (ImGui::BeginPopup("##color_picker_pop")) {
+        auto& ref = Config::get().refColor(colorKey, {0.0f, 0.898f, 1.0f, 1.0f});
+        if (ImGui::ColorPicker4("##picker", ref.data(),
+                                ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_DisplayRGB)) {
+            // Colour-only rows never expose an on/off switch. Picking a colour is the
+            // intent to show that layer, so raise the old bool as well.
+            Config::get().setBool(configKey, true);
+            Config::get().markDirty();
+            changed = true;
+        }
+        ImGui::EndPopup();
+    }
+
+    ImGui::PopID();
+    return changed;
+}
+
 bool Theme::actionButton(const char* label, const std::string& tipKey, float width) {
     std::string q;
     if (!isSearchMatch(label, q)) return false;

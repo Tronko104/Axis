@@ -45,6 +45,15 @@ public:
         const std::string& tipKey = ""
     );
 
+    // Colour-only row for modes where the layer is always part of the mode.
+    // Choosing a colour also raises configKey, so an old build cannot leave a dead swatch.
+    static bool colorRow(
+        const char* label,
+        const std::string& configKey,
+        const std::string& colorKey,
+        const std::string& tipKey = ""
+    );
+
     static bool actionButton(const char* label, const std::string& tipKey = "", float width = 0.0f);
 
     static bool spinnerFloat(
