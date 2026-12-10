@@ -454,9 +454,22 @@ inline void drawCardHeader(const char* title, int icon, float scale, float alpha
 
     ImU32 icCol = withAlpha(textCol(), 0.72f * alpha);
     drawIcon(dl, icon, ImVec2(p.x + 8.0f * scale, p.y + h * 0.45f), 15.0f * scale, icCol);
-    dl->AddText(
-        ImVec2(p.x + 24.0f * scale, p.y + (h * 0.9f - ImGui::GetTextLineHeight()) * 0.5f),
-        withAlpha(textCol(), alpha), title);
+    // Keep the title inside the card content box. A title that is too wide is
+    // shortened with an ellipsis instead of running under the card border.
+    std::string label = title ? title : "";
+    float titleX = p.x + 24.0f * scale;
+    float titleMaxW = std::max(1.0f, w - 24.0f * scale);
+    if (ImGui::CalcTextSize(label.c_str()).x > titleMaxW) {
+        const char* ellipsis = "...";
+        float ellipsisW = ImGui::CalcTextSize(ellipsis).x;
+        while (!label.empty() &&
+               ImGui::CalcTextSize(label.c_str()).x + ellipsisW > titleMaxW) {
+            label.pop_back();
+        }
+        label += ellipsis;
+    }
+    dl->AddText(ImVec2(titleX, p.y + (h * 0.9f - ImGui::GetTextLineHeight()) * 0.5f),
+                withAlpha(textCol(), alpha), label.c_str());
     ImGui::Dummy(ImVec2(w, h + 4.0f * scale));
 }
 

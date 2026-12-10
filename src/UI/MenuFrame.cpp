@@ -210,8 +210,10 @@ void Menu::drawShell(ImVec2 displaySize, float scale, float alpha) {
     // small floating box. The shell is a percentage of the viewport with a
     // readable minimum and a hard maximum that always leaves a safe margin.
     float margin = std::max(12.0f, 14.0f * scale);
-    float maxW = std::max(560.0f, displaySize.x - margin);
-    float maxH = std::max(420.0f, displaySize.y - margin);
+    // The maximum always follows the real viewport. A fixed floor here would
+    // let the shell grow past a small window and leave the safe margin behind.
+    float maxW = std::max(1.0f, displaySize.x - margin);
+    float maxH = std::max(1.0f, displaySize.y - margin);
     float preferredW = std::max(960.0f, displaySize.x * 0.94f);
     float preferredH = std::max(620.0f, displaySize.y * 0.94f);
     float shellW = std::min(preferredW, maxW);
