@@ -202,6 +202,24 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
     float gap = 14.0f * scale;
     float colW = std::max(160.0f, (innerW - gap) * 0.5f);
 
+    // Cards in a row can have different heights. Advance the cursor past the
+    // taller card, otherwise the next row starts inside the shorter column.
+    auto row = [&](const std::function<void()>& left, const std::function<void()>& right) {
+        ImVec2 rowStart = ImGui::GetCursorScreenPos();
+        ImGui::BeginGroup();
+        left();
+        ImGui::EndGroup();
+        float bottom = ImGui::GetItemRectMax().y;
+        if (right) {
+            ImGui::SameLine(0.0f, gap);
+            ImGui::BeginGroup();
+            right();
+            ImGui::EndGroup();
+            bottom = std::max(bottom, ImGui::GetItemRectMax().y);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(rowStart.x, bottom + ImGui::GetStyle().ItemSpacing.y));
+    };
+
     std::string searchQuery = Config::get().getString("home.search", "");
     if (!searchQuery.empty()) {
         drawSectionHeading("SEARCH RESULTS", scale, alpha);
@@ -232,11 +250,29 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
         };
 
         std::vector<SearchPanelMeta> matched;
-        for (auto const& sp : kSearchPanels) {
-            if (probePanelMatches(sp.index)) {
-                matched.push_back(sp);
+
+        // The probe calls the real panel draw functions so Theme widgets can
+        // count matches. Run it in an offscreen window: otherwise those panels
+        // draw their cards into the live body and overlap the search results.
+        ImVec2 resultsCursor = ImGui::GetCursorPos();
+        ImGui::SetNextWindowPos(ImVec2(-10000.0f, -10000.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(1.0f, 1.0f), ImGuiCond_Always);
+        ImGuiWindowFlags probeFlags = ImGuiWindowFlags_NoTitleBar |
+            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+            ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground |
+            ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
+            ImGuiWindowFlags_NoFocusOnAppearing;
+        if (ImGui::Begin("##axis_search_probe", nullptr, probeFlags)) {
+            for (auto const& sp : kSearchPanels) {
+                if (probePanelMatches(sp.index)) {
+                    matched.push_back(sp);
+                }
             }
         }
+        ImGui::End();
+        ImGui::SetCursorPos(resultsCursor);
 
         if (matched.empty()) {
             drawPanelCard("##search_empty", "No Matches", dash::IconSearch, innerW, [&] {
@@ -248,37 +284,27 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
                 }
             });
         } else {
-            ImGui::BeginGroup();
             for (size_t i = 0; i < matched.size(); i += 2) {
-                auto const& sp = matched[i];
-                drawPanelCard(sp.id, sp.title, sp.icon, colW, [this, idx = sp.index] {
-                    drawPanelByIndex(idx);
-                });
+                auto const& left = matched[i];
+                auto drawLeft = [this, &left, colW] {
+                    drawPanelCard(left.id, left.title, left.icon, colW, [this, idx = left.index] {
+                        drawPanelByIndex(idx);
+                    });
+                };
+                if (i + 1 < matched.size()) {
+                    auto const& right = matched[i + 1];
+                    auto drawRight = [this, &right, colW] {
+                        drawPanelCard(right.id, right.title, right.icon, colW, [this, idx = right.index] {
+                            drawPanelByIndex(idx);
+                        });
+                    };
+                    row(drawLeft, drawRight);
+                } else {
+                    row(drawLeft, {});
+                }
             }
-            ImGui::EndGroup();
-
-            ImGui::SameLine(0.0f, gap);
-
-            ImGui::BeginGroup();
-            for (size_t i = 1; i < matched.size(); i += 2) {
-                auto const& sp = matched[i];
-                drawPanelCard(sp.id, sp.title, sp.icon, colW, [this, idx = sp.index] {
-                    drawPanelByIndex(idx);
-                });
-            }
-            ImGui::EndGroup();
         }
     } else {
-        auto row = [&](const std::function<void()>& left, const std::function<void()>& right) {
-            ImGui::BeginGroup();
-            left();
-            ImGui::EndGroup();
-            ImGui::SameLine(0.0f, gap);
-            ImGui::BeginGroup();
-            right();
-            ImGui::EndGroup();
-        };
-
         switch (m_section) {
             case Section::Home: {
                 drawSectionHeading("QUICK ACCESS", scale, alpha);
