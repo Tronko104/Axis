@@ -206,14 +206,20 @@ void Menu::draw() {
 }
 
 void Menu::drawShell(ImVec2 displaySize, float scale, float alpha) {
-    float maxW = std::max(540.0f, displaySize.x - 36.0f);
-    float maxH = std::max(380.0f, displaySize.y - 36.0f);
-    // Match the Android shell proportions: a slim icon rail, compact topbar,
-    // scrollable two-column card grid and a thin telemetry strip.
-    float shellW = std::min(1180.0f * scale, maxW);
-    float shellH = std::min(720.0f * scale, maxH);
-    float sideMax = std::max(64.0f, shellW * 0.16f);
-    float sideW = std::clamp(84.0f * scale, 64.0f, sideMax);
+    // Fill the game window like the Android dashboard instead of drawing a
+    // small floating box. The shell is a percentage of the viewport with a
+    // readable minimum and a hard maximum that always leaves a safe margin.
+    float margin = std::max(12.0f, 14.0f * scale);
+    float maxW = std::max(560.0f, displaySize.x - margin);
+    float maxH = std::max(420.0f, displaySize.y - margin);
+    float preferredW = std::max(960.0f, displaySize.x * 0.94f);
+    float preferredH = std::max(620.0f, displaySize.y * 0.94f);
+    float shellW = std::min(preferredW, maxW);
+    float shellH = std::min(preferredH, maxH);
+    // Slim Android-style icon rail (about 9% of the shell), widened only when
+    // the interface scale makes the labels larger.
+    float sideMax = std::max(76.0f, shellW * 0.16f);
+    float sideW = std::clamp(92.0f * scale, 76.0f, sideMax);
     float mainW = shellW - sideW;
 
     float slideY = (1.0f - alpha) * 12.0f * scale;
@@ -255,15 +261,18 @@ void Menu::drawShell(ImVec2 displaySize, float scale, float alpha) {
         // Right main pane (topbar + content + optional bottombar)
         ImGui::BeginChild("##axis_main", ImVec2(mainW, shellH), false,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        float topH = 62.0f * scale;
         bool showBottom = Config::get().getBool("interface.show_bottom_bar", true);
         float botH = showBottom ? (34.0f * scale) : 0.0f;
-        float bodyH = std::max(80.0f, shellH - topH - botH);
+        float gap = showBottom ? ImGui::GetStyle().ItemSpacing.y : 0.0f;
 
-        drawAndroidTopBar(mainW, scale, alpha);
-        drawSectionBody(mainW, bodyH, scale, alpha);
+        drawAndroidTopBar(ImGui::GetContentRegionAvail().x, scale, alpha);
+        // The body takes whatever height the topbar leaves over, minus the
+        // optional telemetry strip. It is never a fixed height, so the child
+        // scrolls as soon as its card list is taller than this area.
+        float bodyH = std::max(60.0f, ImGui::GetContentRegionAvail().y - botH - gap);
+        drawSectionBody(ImGui::GetContentRegionAvail().x, bodyH, scale, alpha);
         if (showBottom) {
-            drawAndroidBottomBar(mainW, scale, alpha);
+            drawAndroidBottomBar(ImGui::GetContentRegionAvail().x, scale, alpha);
         }
         ImGui::EndChild();
 

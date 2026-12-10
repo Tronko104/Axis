@@ -203,10 +203,12 @@ void Menu::drawAndroidSidebar(float width, float height, float scale, float alph
                 ImVec2(p.x + width - 1.0f, p.y + height),
                 dash::withAlpha(dash::borderCol(), alpha), 1.0f);
 
-    float padX = 8.0f * scale;
+    float padX = 9.0f * scale;
+    float labelSize = std::max(10.5f, ImGui::GetFontSize() * 0.80f);
+    float iconSize = 16.0f * scale;
     float tileW = width - padX * 2.0f;
     float tileH = 30.0f * scale;
-    ImVec2 tileMin(p.x + padX, p.y + 10.0f * scale);
+    ImVec2 tileMin(p.x + padX, p.y + 12.0f * scale);
     ImVec2 tileMax(tileMin.x + tileW, tileMin.y + tileH);
     dl->AddRectFilled(tileMin, tileMax, dash::withAlpha(IM_COL32(13, 13, 17, 255), alpha), 8.0f * scale);
     dl->AddRect(tileMin, tileMax, dash::withAlpha(dash::accentCol(), 0.34f * alpha), 8.0f * scale);
@@ -218,7 +220,9 @@ void Menu::drawAndroidSidebar(float width, float height, float scale, float alph
     float statusY = p.y + height - 12.0f * scale - statusH;
     float navBottom = statusY - 10.0f * scale;
     float slot = std::max(1.0f, (navBottom - navTop) / static_cast<float>(kSectionCount));
-    float itemH = std::clamp(slot - 2.0f * scale, 22.0f * scale, 54.0f * scale);
+    float minItemH = std::max(28.0f, iconSize + labelSize + 6.0f * scale);
+    float itemH = std::clamp(slot - 2.0f * scale, minItemH,
+                             std::max(minItemH, 54.0f * scale));
     float step = itemH + 2.0f * scale;
     float blockH = step * static_cast<float>(kSectionCount) - 2.0f * scale;
     float navStartY = navTop + std::max(0.0f, (navBottom - navTop - blockH) * 0.5f);
@@ -249,7 +253,6 @@ void Menu::drawAndroidSidebar(float width, float height, float scale, float alph
                       ImVec2(indMin.x + 2.0f * scale, indMax.y - 7.0f * scale),
                       dash::withAlpha(dash::accentCol(), alpha), 2.0f * scale);
 
-    float labelSize = std::clamp(9.5f * scale, 7.0f, 12.0f);
     for (int i = 0; i < kSectionCount; ++i) {
         auto const& meta = kSections[i];
         ImVec2 itemPos(p.x + padX, navStartY + static_cast<float>(i) * step);
@@ -266,10 +269,10 @@ void Menu::drawAndroidSidebar(float width, float height, float scale, float alph
         }
 
         ImU32 fg = active ? dash::withAlpha(dash::accentCol(), alpha)
-                          : dash::withAlpha(hovered ? dash::textCol() : dash::textDimCol(), alpha);
-        float iconY = itemPos.y + itemH * 0.34f;
+                          : dash::withAlpha(dash::textCol(), (hovered ? 0.95f : 0.62f) * alpha);
+        float iconY = itemPos.y + itemH * 0.30f;
         dash::drawIcon(dl, meta.icon, ImVec2(itemPos.x + itemW * 0.5f, iconY),
-                       16.0f * scale, active ? fg : dash::withAlpha(fg, 0.88f));
+                       std::min(iconSize, itemH * 0.55f), active ? fg : dash::withAlpha(fg, 0.88f));
 
         ImVec2 textSz = font->CalcTextSizeA(labelSize, FLT_MAX, 0.0f, meta.rail);
         dl->AddText(font, labelSize,
@@ -327,47 +330,65 @@ void Menu::drawAndroidTopBar(float width, float scale, float alpha) {
     dl->AddLine(ImVec2(p.x, p.y + barH - 1.0f), ImVec2(p.x + width, p.y + barH - 1.0f),
                 dash::withAlpha(dash::borderCol(), alpha), 1.0f);
 
-    auto const& meta = sectionMeta(m_section);
-    float titleSize = std::clamp(19.0f * scale, 13.0f, 30.0f);
-    float subSize = std::clamp(9.5f * scale, 7.5f, 13.0f);
-    dl->AddText(font, titleSize, ImVec2(p.x + padX, p.y + 8.0f * scale),
-                dash::withAlpha(dash::textCol(), alpha), meta.title);
-    dl->AddText(font, subSize, ImVec2(p.x + padX, p.y + 34.0f * scale),
-                dash::withAlpha(dash::textDimCol(), alpha), meta.sub);
-
-    float btnSz = 32.0f * scale;
-    float btnGap = 7.0f * scale;
+    // The icon button helper is 34 px wide: reserve exactly that size, or the
+    // last button pokes out of the topbar on the right.
+    float btnSz = 34.0f * scale;
+    float btnGap = 8.0f * scale;
     float actionsW = btnSz * 3.0f + btnGap * 2.0f;
     float right = p.x + width - padX;
     float btnY = p.y + (barH - btnSz) * 0.5f;
 
-    float searchW = std::clamp(170.0f * scale, 110.0f * scale, width * 0.26f);
-    float searchX = right - actionsW - 10.0f * scale - searchW;
     float searchH = 30.0f * scale;
-    ImVec2 searchMin(searchX, p.y + (barH - searchH) * 0.5f);
-    ImVec2 searchMax(searchX + searchW, searchMin.y + searchH);
+    float searchGap = 10.0f * scale;
+    float searchW = std::clamp(190.0f * scale, 120.0f * scale, 260.0f * scale);
+    float searchRoom = right - actionsW - searchGap - (p.x + padX);
+    bool showSearch = searchRoom >= 120.0f * scale;
+    if (showSearch) searchW = std::min(searchW, searchRoom);
+    float searchX = showSearch ? (right - actionsW - searchGap - searchW) : (right - actionsW);
 
-    ImGui::SetCursorScreenPos(searchMin);
-    bool searchClicked = ImGui::InvisibleButton("##axis_search_pill", ImVec2(searchW, searchH));
-    bool searchHovered = ImGui::IsItemHovered();
-    if (searchClicked) {
-        openSheet(1);
-        m_focusSearchNextFrame = true;
+    auto const& meta = sectionMeta(m_section);
+    float titleSize = std::clamp(19.0f * scale, 13.0f, 30.0f);
+    float subSize = std::clamp(9.5f * scale, 7.5f, 13.0f);
+    // Clip the title/subtitle block to the space left of the actions so long
+    // text can never slide under the search pill or the buttons.
+    dl->PushClipRect(ImVec2(p.x + padX, p.y),
+                     ImVec2(std::max(p.x + padX, searchX - 8.0f * scale), p.y + barH), true);
+    dl->AddText(font, titleSize, ImVec2(p.x + padX, p.y + 8.0f * scale),
+                dash::withAlpha(dash::textCol(), alpha), meta.title);
+    dl->AddText(font, subSize, ImVec2(p.x + padX, p.y + 34.0f * scale),
+                dash::withAlpha(dash::textDimCol(), alpha), meta.sub);
+    dl->PopClipRect();
+
+    if (showSearch) {
+        ImVec2 searchMin(searchX, p.y + (barH - searchH) * 0.5f);
+        ImVec2 searchMax(searchX + searchW, searchMin.y + searchH);
+
+        ImGui::SetCursorScreenPos(searchMin);
+        bool searchClicked = ImGui::InvisibleButton("##axis_search_pill", ImVec2(searchW, searchH));
+        bool searchHovered = ImGui::IsItemHovered();
+        if (searchClicked) {
+            openSheet(1);
+            m_focusSearchNextFrame = true;
+        }
+        if (searchHovered) ImGui::SetTooltip("Search modules and options");
+
+        dl->AddRectFilled(searchMin, searchMax,
+                          dash::withAlpha(searchHovered ? dash::cardHoverCol() : dash::cardCol(), alpha),
+                          searchH * 0.5f);
+        dl->AddRect(searchMin, searchMax,
+                    dash::withAlpha(searchHovered ? dash::accentDimCol() : dash::borderCol(), alpha),
+                    searchH * 0.5f);
+        dl->PushClipRect(searchMin, searchMax, true);
+        dash::drawIcon(dl, dash::IconSearch,
+                       ImVec2(searchMin.x + 17.0f * scale, searchMin.y + searchH * 0.5f),
+                       13.0f * scale, dash::withAlpha(searchHovered ? dash::accentCol() : dash::textDimCol(), alpha));
+        if (searchW > 90.0f * scale) {
+            dl->AddText(font, ImGui::GetFontSize(),
+                        ImVec2(searchMin.x + 30.0f * scale, searchMin.y + (searchH - ImGui::GetTextLineHeight()) * 0.5f),
+                        dash::withAlpha(searchHovered ? dash::textCol() : dash::textDimCol(), alpha), "Search...");
+        }
+        dl->PopClipRect();
     }
-    if (searchHovered) ImGui::SetTooltip("Search modules and options");
-
-    dl->AddRectFilled(searchMin, searchMax,
-                      dash::withAlpha(searchHovered ? dash::cardHoverCol() : dash::cardCol(), alpha),
-                      searchH * 0.5f);
-    dl->AddRect(searchMin, searchMax,
-                dash::withAlpha(searchHovered ? dash::accentDimCol() : dash::borderCol(), alpha),
-                searchH * 0.5f);
-    dash::drawIcon(dl, dash::IconSearch,
-                   ImVec2(searchMin.x + 17.0f * scale, searchMin.y + searchH * 0.5f),
-                   13.0f * scale, dash::withAlpha(searchHovered ? dash::accentCol() : dash::textDimCol(), alpha));
-    dl->AddText(font, ImGui::GetFontSize(),
-                ImVec2(searchMin.x + 30.0f * scale, searchMin.y + (searchH - ImGui::GetTextLineHeight()) * 0.5f),
-                dash::withAlpha(searchHovered ? dash::textCol() : dash::textDimCol(), alpha), "Search...");
 
     ImGuiIO& io = ImGui::GetIO();
     if (io.KeyCtrl && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_K, false)) {
@@ -375,6 +396,8 @@ void Menu::drawAndroidTopBar(float width, float scale, float alpha) {
         m_focusSearchNextFrame = true;
     }
 
+    // All three actions are anchored to the same right padding. The close
+    // button ends exactly at p.x + width - padX.
     ImGui::SetCursorScreenPos(ImVec2(right - actionsW, btnY));
     if (dash::iconButton("##top_theme", dash::IconSun, scale, alpha, m_sheet == 2)) {
         openSheet(2);

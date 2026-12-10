@@ -35,8 +35,9 @@ std::string toLowerCopy(std::string_view s) {
 }
 
 float getUiScale() {
-    float s = Config::get().getFloat("home.scale", 1.0f);
-    return std::clamp(s, 0.5f, 2.5f);
+    // Follow the rendered font so paddings, row heights and switches stay in
+    // proportion with the text even when Auto Scale or DPI scaling is active.
+    return dash::uiScale();
 }
 
 ImU32 lerpColor(ImU32 a, ImU32 b, float t) {

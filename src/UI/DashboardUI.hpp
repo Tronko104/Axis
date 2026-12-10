@@ -98,6 +98,15 @@ inline ImU32 withAlpha(ImU32 c, float a) {
     return (c & ~(0xFFu << IM_COL32_A_SHIFT)) | (av << IM_COL32_A_SHIFT);
 }
 
+// Single source of truth for widget metrics (padding, row heights, switches).
+// The dashboard font is rendered at 14.2 px per UI unit, so this follows the
+// real glyph size instead of a second, possibly stale, config value.
+inline float uiScale() {
+    float fontSize = ImGui::GetFontSize();
+    if (fontSize < 1.0f) fontSize = 14.2f;
+    return std::clamp(fontSize / 14.2f, 0.5f, 2.5f);
+}
+
 enum IconKind : int {
     IconLogo = 0,
     IconHome,

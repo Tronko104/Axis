@@ -121,6 +121,28 @@ void drawMetronomePreview(float scale, float alpha) {
     ImGui::Dummy(ImVec2(w, h + 6.0f * scale));
 }
 
+// Draws two cards in real table columns. A table row is exactly as tall as
+// its tallest cell, so the next row always starts below both cards. This
+// replaces the old SetCursorScreenPos() row helper, which extended the body
+// child boundaries and triggered the Dear ImGui assert.
+void twoColumnRow(char const* id, float gap,
+                  const std::function<void()>& left, const std::function<void()>& right) {
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(gap * 0.5f, 0.0f));
+    if (ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
+        ImGui::TableSetupColumn("##left", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("##right", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        left();
+        if (right) {
+            ImGui::TableSetColumnIndex(1);
+            right();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
+}
+
 bool quickChipsWrapRow(float maxWidth, float scale, float alpha) {
     struct ChipDef {
         const char* label;
@@ -138,6 +160,8 @@ bool quickChipsWrapRow(float maxWidth, float scale, float alpha) {
     bool anyClicked = false;
     float x = 0.0f;
     float gap = 8.0f * scale;
+    // Keep a small safety margin so the last chip never touches the card edge.
+    float wrapWidth = std::max(1.0f, maxWidth - 2.0f * scale);
     std::string speedMeta = fmt::format("{:.2f}x", Config::get().getFloat("speedhack.speed", 1.0f));
 
     auto placeChip = [&](int index, const char* label, const char* meta, bool active) -> bool {
@@ -146,7 +170,7 @@ bool quickChipsWrapRow(float maxWidth, float scale, float alpha) {
             estW += ImGui::CalcTextSize(meta).x + 17.0f * scale;
         }
         if (index > 0) {
-            if (x + gap + estW <= maxWidth) {
+            if (x + gap + estW <= wrapWidth) {
                 ImGui::SameLine(0.0f, gap);
                 x += gap;
             } else {
@@ -190,13 +214,17 @@ bool Menu::probePanelMatches(int panelIndex) {
 }
 
 void Menu::drawSectionBody(float width, float height, float scale, float alpha) {
+    (void)width;
     float pad = 20.0f * scale;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(14.0f * scale, 12.0f * scale));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
 
-    ImGui::BeginChild("##axis_body", ImVec2(width, height), false,
-                      ImGuiWindowFlags_AlwaysUseWindowPadding);
+    // Width 0 means "fill the remaining main pane". An explicit height keeps
+    // the card list scrollable inside the body instead of clipping it at the
+    // bottom of the window.
+    ImGui::BeginChild("##axis_body", ImVec2(0.0f, std::max(60.0f, height)),
+                      ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_None);
 
     // Small Android-style slide/fade when a new tab is selected.
     float bodyOffset = (1.0f - std::clamp(m_contentAnim, 0.0f, 1.0f)) * 7.0f * scale;
@@ -208,22 +236,13 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
     float gap = 14.0f * scale;
     float colW = std::max(160.0f, (innerW - gap) * 0.5f);
 
-    // Cards in a row can have different heights. Advance the cursor past the
-    // taller card, otherwise the next row starts inside the shorter column.
+    // Stable per-row table ids make the column widths persist across frames
+    // without relying on pointer values.
+    int rowIndex = 0;
     auto row = [&](const std::function<void()>& left, const std::function<void()>& right) {
-        ImVec2 rowStart = ImGui::GetCursorScreenPos();
-        ImGui::BeginGroup();
-        left();
-        ImGui::EndGroup();
-        float bottom = ImGui::GetItemRectMax().y;
-        if (right) {
-            ImGui::SameLine(0.0f, gap);
-            ImGui::BeginGroup();
-            right();
-            ImGui::EndGroup();
-            bottom = std::max(bottom, ImGui::GetItemRectMax().y);
-        }
-        ImGui::SetCursorScreenPos(ImVec2(rowStart.x, bottom + ImGui::GetStyle().ItemSpacing.y));
+        ImGui::PushID(rowIndex++);
+        twoColumnRow("##axis_row", gap, left, right);
+        ImGui::PopID();
     };
 
     std::string searchQuery = Config::get().getString("home.search", "");
@@ -822,7 +841,7 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
 }
 
 void Menu::drawBotWindow() {
-    float scale = std::clamp(Config::get().getFloat("home.scale", 1.0f), 0.5f, 2.5f);
+    float scale = dash::uiScale();
     float innerW = std::max(100.0f, ImGui::GetContentRegionAvail().x);
     float gap = 14.0f * scale;
     float colW = std::max(160.0f, (innerW - gap) * 0.5f);
@@ -830,9 +849,8 @@ void Menu::drawBotWindow() {
     int& state = Config::get().refInt("replay.state", 0);
     auto& rt = hacks::getRuntimeState();
 
-    ImVec2 rowStart = ImGui::GetCursorScreenPos();
-    ImGui::BeginGroup();
-    drawPanelCard("##bot_transport", "Bot Mode & Transport", dash::IconBot, colW, [&] {
+    std::function<void()> botTransport = [&] {
+        drawPanelCard("##bot_transport", "Bot Mode & Transport", dash::IconBot, colW, [&] {
         Theme::splitRadioDots(
             "Record", state == 1, [&state] { state = (state == 1) ? 0 : 1; Config::get().markDirty(); },
             "Play", state == 2, [&state] { state = (state == 2) ? 0 : 2; Config::get().markDirty(); });
@@ -859,17 +877,14 @@ void Menu::drawBotWindow() {
             }
         });
 
-        ImGui::Spacing();
-        const char* stateName = (state == 1) ? "Recording" : (state == 2 ? "Playing" : "Idle");
-        ImGui::TextDisabled("State: %s  |  Inputs: %zu", stateName, rt.replayEvents.size());
-    });
-    ImGui::EndGroup();
-    float rowBottom = ImGui::GetItemRectMax().y;
+            ImGui::Spacing();
+            const char* stateName = (state == 1) ? "Recording" : (state == 2 ? "Playing" : "Idle");
+            ImGui::TextDisabled("State: %s  |  Inputs: %zu", stateName, rt.replayEvents.size());
+        });
+    };
 
-    ImGui::SameLine(0.0f, gap);
-
-    ImGui::BeginGroup();
-    drawPanelCard("##bot_library", "Macro Library", dash::IconList, colW, [this] {
+    std::function<void()> botLibrary = [&] {
+        drawPanelCard("##bot_library", "Macro Library", dash::IconList, colW, [this] {
         auto files = hacks::listReplays();
         ImGui::TextDisabled("%zu macro file%s", files.size(), files.size() == 1 ? "" : "s");
         Theme::submenuPopup("Saved Macros", "rep_library_bot", [] {
@@ -895,13 +910,15 @@ void Menu::drawBotWindow() {
             toggle();
             MobileUI::get().openXdBotPopup();
         }
-        Theme::splitButtons(
-            "Delete", [] { hacks::deleteCurrentReplay(); }, "",
-            "Folder", [] { hacks::openReplaysFolder(); }, "");
-    });
-    ImGui::EndGroup();
-    rowBottom = std::max(rowBottom, ImGui::GetItemRectMax().y);
-    ImGui::SetCursorScreenPos(ImVec2(rowStart.x, rowBottom + ImGui::GetStyle().ItemSpacing.y));
+            Theme::splitButtons(
+                "Delete", [] { hacks::deleteCurrentReplay(); }, "",
+                "Folder", [] { hacks::openReplaysFolder(); }, "");
+        });
+    };
+
+    ImGui::PushID("##bot_columns");
+    twoColumnRow("##axis_bot_row", gap, botTransport, botLibrary);
+    ImGui::PopID();
 
     drawPanelCard("##bot_accuracy", "Accuracy & Replay", dash::IconShield, innerW, [] {
         Theme::splitToggleButton("Auto-save", "replay.auto_save", "Save", [] {
