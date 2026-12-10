@@ -2052,8 +2052,13 @@ protected:
             float v = m_presets[static_cast<size_t>(idx)];
             if (m_deleteMode) {
                 if (m_onRemove) m_onRemove(v);
-            } else if (m_onPick) {
-                m_onPick(v);
+            } else {
+                // Paint the pick before telling the shell: the page rebuild waits
+                // kSwitchSettleSeconds for the switch animations, and a chip that
+                // stays dim for a third of a second reads as a tap that did not land.
+                m_cur = v;
+                rebuild();
+                if (m_onPick) m_onPick(v);
             }
             return;
         }
