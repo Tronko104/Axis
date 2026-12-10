@@ -98,9 +98,26 @@ void Menu::draw() {
     }
 
     if (!m_isOpen && m_animProgress <= 0.001f) {
+        m_sheet = 0;
+        m_sheetNext = 0;
+        m_sheetAnim = 0.0f;
         ImGuiCocos::get().setInputMode(ImGuiCocos::InputMode::Default);
         return;
     }
+
+    // Android-style slide-over sheet and tab content transitions.
+    if (m_sheetNext != 0 && m_sheet != m_sheetNext) {
+        m_sheet = m_sheetNext;
+        m_sheetAnim = 0.0f;
+    }
+    float sheetTarget = (m_sheetNext != 0) ? 1.0f : 0.0f;
+    m_sheetAnim += (sheetTarget - m_sheetAnim) * std::clamp(dt * 13.0f, 0.0f, 1.0f);
+    if (std::abs(sheetTarget - m_sheetAnim) < 0.005f) m_sheetAnim = sheetTarget;
+    if (m_sheetNext == 0 && m_sheetAnim <= 0.005f) {
+        m_sheetAnim = 0.0f;
+    }
+    m_contentAnim += (1.0f - m_contentAnim) * std::clamp(dt * 12.0f, 0.0f, 1.0f);
+    if (1.0f - m_contentAnim < 0.005f) m_contentAnim = 1.0f;
 
     ImGuiCocos::get().setInputMode(
         m_isOpen ? ImGuiCocos::InputMode::Blocking : ImGuiCocos::InputMode::Default);
@@ -118,7 +135,10 @@ void Menu::draw() {
             }
         }
         bool anyPopup = ImGui::IsPopupOpen(static_cast<const char*>(nullptr), ImGuiPopupFlags_AnyPopup);
-        if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) || altPressed ||
+        bool sheetOpen = (m_sheet != 0 || m_sheetNext != 0);
+        if (sheetOpen && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            closeSheet();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) || altPressed ||
             (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !anyPopup)) {
             toggle();
         }
@@ -126,6 +146,9 @@ void Menu::draw() {
         if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
             toggle();
         } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            if (m_sheet != 0 || m_sheetNext != 0) {
+                closeSheet();
+            }
             ImGui::ClearActiveID();
         }
     }
@@ -185,10 +208,12 @@ void Menu::draw() {
 void Menu::drawShell(ImVec2 displaySize, float scale, float alpha) {
     float maxW = std::max(540.0f, displaySize.x - 36.0f);
     float maxH = std::max(380.0f, displaySize.y - 36.0f);
-    float shellW = std::min(1100.0f * scale, maxW);
-    float shellH = std::min(680.0f * scale, maxH);
-    float sideMax = std::max(150.0f, shellW * 0.32f);
-    float sideW = std::clamp(218.0f * scale, 150.0f, sideMax);
+    // Match the Android shell proportions: a slim icon rail, compact topbar,
+    // scrollable two-column card grid and a thin telemetry strip.
+    float shellW = std::min(1180.0f * scale, maxW);
+    float shellH = std::min(720.0f * scale, maxH);
+    float sideMax = std::max(64.0f, shellW * 0.16f);
+    float sideW = std::clamp(84.0f * scale, 64.0f, sideMax);
     float mainW = shellW - sideW;
 
     float slideY = (1.0f - alpha) * 12.0f * scale;
@@ -221,7 +246,7 @@ void Menu::drawShell(ImVec2 displaySize, float scale, float alpha) {
         // Left sidebar
         ImGui::BeginChild("##axis_sidebar", ImVec2(sideW, shellH), false,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        drawSidebar(sideW, shellH, scale, alpha);
+        drawAndroidSidebar(sideW, shellH, scale, alpha);
         ImGui::EndChild();
 
         ImGui::SameLine(0.0f, 0.0f);
@@ -229,17 +254,22 @@ void Menu::drawShell(ImVec2 displaySize, float scale, float alpha) {
         // Right main pane (topbar + content + optional bottombar)
         ImGui::BeginChild("##axis_main", ImVec2(mainW, shellH), false,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        float topH = 54.0f * scale;
+        float topH = 62.0f * scale;
         bool showBottom = Config::get().getBool("interface.show_bottom_bar", true);
-        float botH = showBottom ? (36.0f * scale) : 0.0f;
+        float botH = showBottom ? (34.0f * scale) : 0.0f;
         float bodyH = std::max(80.0f, shellH - topH - botH);
 
-        drawTopBar(mainW, scale, alpha);
+        drawAndroidTopBar(mainW, scale, alpha);
         drawSectionBody(mainW, bodyH, scale, alpha);
         if (showBottom) {
-            drawBottomBar(mainW, scale, alpha);
+            drawAndroidBottomBar(mainW, scale, alpha);
         }
         ImGui::EndChild();
+
+        if (m_sheetNext != 0 && !ImGui::IsPopupOpen("##axis_sheet_modal")) {
+            ImGui::OpenPopup("##axis_sheet_modal");
+        }
+        drawSheet(winPos, ImVec2(shellW, shellH), scale, alpha);
 
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();

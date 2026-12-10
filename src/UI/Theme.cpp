@@ -1144,4 +1144,42 @@ bool Theme::keybindBox(const char* label, const std::string& keyConfigId, float 
     return clicked;
 }
 
+bool Theme::compactToggle(const char* label, const std::string& configKey, const std::string& subtitle) {
+    std::string q;
+    if (!isSearchMatch(label, q)) return false;
+
+    float scale = getUiScale();
+    float w = ImGui::GetContentRegionAvail().x;
+    float rowH = subtitle.empty() ? (30.0f * scale) : (40.0f * scale);
+    bool value = Config::get().getBool(configKey, false);
+
+    ImGui::PushID(configKey.c_str());
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton("##compact_tgl", ImVec2(w, rowH));
+    bool hovered = ImGui::IsItemHovered();
+    float animT = animateSwitch(ImGui::GetID("##compact_anim"), value);
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (hovered) {
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH - 1.0f),
+                          IM_COL32(255, 255, 255, 7), 6.0f * scale);
+    }
+
+    float swW = 38.0f * scale;
+    float swH = 20.0f * scale;
+    drawToggleTextBlock(dl, ImVec2(p.x + 2.0f * scale, p.y),
+                        std::max(24.0f, w - swW - 10.0f * scale),
+                        rowH, scale, label, subtitle, value, false);
+    drawPillSwitch(dl, ImVec2(p.x + w - swW, p.y + (rowH - swH) * 0.5f),
+                   scale, animT, hovered);
+
+    if (clicked) {
+        value = !value;
+        Config::get().setBool(configKey, value);
+        Config::get().markDirty();
+    }
+    ImGui::PopID();
+    return clicked;
+}
+
 } // namespace axis::ui

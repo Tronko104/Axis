@@ -80,6 +80,12 @@ void Menu::init() {
 }
 
 void Menu::toggle() {
+    // Escape/Tab closes the top-most slide-over first.
+    if (m_isOpen && (m_sheet != 0 || m_sheetNext != 0)) {
+        closeSheet();
+        return;
+    }
+
     auto now = std::chrono::steady_clock::now();
     if (m_lastToggleTime.time_since_epoch().count() != 0) {
         double elapsedMs = std::chrono::duration<double, std::milli>(now - m_lastToggleTime).count();
@@ -96,12 +102,19 @@ void Menu::toggle() {
     m_isOpen = !m_isOpen;
     m_justToggled = true;
 
-    // Always clear previous search query when closing or opening the menu
+    // Always clear previous search query and close any slide-over sheet.
     Config::get().setString("home.search", "");
     m_clearSearchInput = true;
+    m_searchQuery.clear();
+    m_sheet = 0;
+    m_sheetNext = 0;
+    m_sheetAnim = 0.0f;
 
-    if (m_isOpen && Config::get().getBool("home.auto_select", false)) {
-        m_focusSearchNextFrame = true;
+    if (m_isOpen) {
+        m_contentAnim = 0.0f;
+        if (Config::get().getBool("home.auto_select", false)) {
+            m_focusSearchNextFrame = true;
+        }
     }
     if (!m_isOpen) {
         m_showSettings = false;

@@ -66,9 +66,19 @@ private:
     void drawSidebar(float sideW, float shellH, float scale, float alpha);
     void drawTopBar(float contentW, float scale, float alpha);
     void drawBottomBar(float contentW, float scale, float alpha);
+    void drawAndroidSidebar(float sideW, float shellH, float scale, float alpha);
+    void drawAndroidTopBar(float contentW, float scale, float alpha);
+    void drawAndroidBottomBar(float contentW, float scale, float alpha);
     void drawSectionBody(float contentW, float contentH, float scale, float alpha);
     void drawSettingsWindow(float scale);
     void drawThemeQuickPopup(float scale);
+    void drawSheet(ImVec2 shellPos, ImVec2 shellSize, float scale, float alpha);
+    void drawSearchSheet(float width, float scale);
+    void drawThemeSheet(float width, float scale);
+    void drawProfilesSheet(float width, float scale);
+    void drawActiveSheet(float width, float scale);
+    void openSheet(int kind);
+    void closeSheet();
     void drawPanelCard(const char* id, const char* title, int icon, float width,
                        const std::function<void()>& drawFn);
     void drawPanelByIndex(int panelIndex);
@@ -86,6 +96,11 @@ private:
     Section m_section = Section::Home;
 
     bool m_openDetectPopup = false;
+    int m_sheet = 0;       // 0 none, 1 search, 2 theme, 3 profiles, 4 active
+    int m_sheetNext = 0;
+    float m_sheetAnim = 0.0f;
+    float m_contentAnim = 1.0f;
+    std::string m_searchQuery;
     std::string m_detectSearch;
     std::vector<axis::hacks::DetectedMacroEntry> m_detectedMacros;
 

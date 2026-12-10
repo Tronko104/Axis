@@ -21,6 +21,9 @@ public:
     // Core Axis ImGui widgets (Dashboard / HTML Mockup styled)
     static bool toggle(const char* label, const std::string& configKey, const std::string& tipKey = "", float width = 0.0f);
 
+    // Compact label + optional subtitle + spring switch (search sheet rows).
+    static bool compactToggle(const char* label, const std::string& configKey, const std::string& subtitle = "");
+
     static bool toggleWithPopup(
         const char* label,
         const std::string& configKey,

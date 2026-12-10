@@ -198,6 +198,12 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
     ImGui::BeginChild("##axis_body", ImVec2(width, height), false,
                       ImGuiWindowFlags_AlwaysUseWindowPadding);
 
+    // Small Android-style slide/fade when a new tab is selected.
+    float bodyOffset = (1.0f - std::clamp(m_contentAnim, 0.0f, 1.0f)) * 7.0f * scale;
+    if (bodyOffset > 0.01f) {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + bodyOffset);
+    }
+
     float innerW = std::max(100.0f, ImGui::GetContentRegionAvail().x);
     float gap = 14.0f * scale;
     float colW = std::max(160.0f, (innerW - gap) * 0.5f);
@@ -307,11 +313,12 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
     } else {
         switch (m_section) {
             case Section::Home: {
-                drawSectionHeading("QUICK ACCESS", scale, alpha);
-                quickChipsWrapRow(innerW, scale, alpha);
+                drawPanelCard("##home_quick", "Quick Access", dash::IconHome, innerW, [&] {
+                    quickChipsWrapRow(ImGui::GetContentRegionAvail().x, scale, alpha);
+                });
 
                 row([&] {
-                    drawPanelCard("##home_safety", "Core Safety", dash::IconShield, colW, [] {
+                    drawPanelCard("##home_safety", "Noclip & Safety", dash::IconShield, colW, [] {
                         Theme::toggleWithPopup("Noclip", "level.noclip", "LEVEL/NOCLIP/HACK_NOCLIP", [] {
                             Theme::toggle("Player 1", "level.noclip.p1");
                             Theme::toggle("Player 2", "level.noclip.p2");
@@ -324,7 +331,7 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
                         Theme::toggle("Instant Complete", "level.instant_complete", "LEVEL/HACK_INSTANT_COMPLETE");
                     });
                 }, [&] {
-                    drawPanelCard("##home_speed", "Speed & Precision", dash::IconSpeed, colW, [] {
+                    drawPanelCard("##home_speed", "Speed & Physics", dash::IconSpeed, colW, [] {
                         Theme::spinnerToggleFloat(
                             "Speed", "x", "speedhack.speed",
                             0.05f, 0.01f, 100.0f, "%.2f",
@@ -340,7 +347,7 @@ void Menu::drawSectionBody(float width, float height, float scale, float alpha) 
                 });
 
                 row([&] {
-                    drawPanelCard("##home_visuals", "Visual Aids", dash::IconEye, colW, [] {
+                    drawPanelCard("##home_visuals", "Visuals", dash::IconEye, colW, [] {
                         Theme::toggleWithPopup("Show Hitboxes", "level.show_hitboxes", "LEVEL/SHOW_HITBOXES/HACK_SHOW_HITBOXES", [] {
                             Theme::toggle("Player", "level.show_hitboxes.player");
                             Theme::toggle("Fill Hitboxes", "level.show_hitboxes.fill");
@@ -823,6 +830,7 @@ void Menu::drawBotWindow() {
     int& state = Config::get().refInt("replay.state", 0);
     auto& rt = hacks::getRuntimeState();
 
+    ImVec2 rowStart = ImGui::GetCursorScreenPos();
     ImGui::BeginGroup();
     drawPanelCard("##bot_transport", "Bot Mode & Transport", dash::IconBot, colW, [&] {
         Theme::splitRadioDots(
@@ -856,6 +864,7 @@ void Menu::drawBotWindow() {
         ImGui::TextDisabled("State: %s  |  Inputs: %zu", stateName, rt.replayEvents.size());
     });
     ImGui::EndGroup();
+    float rowBottom = ImGui::GetItemRectMax().y;
 
     ImGui::SameLine(0.0f, gap);
 
@@ -891,6 +900,8 @@ void Menu::drawBotWindow() {
             "Folder", [] { hacks::openReplaysFolder(); }, "");
     });
     ImGui::EndGroup();
+    rowBottom = std::max(rowBottom, ImGui::GetItemRectMax().y);
+    ImGui::SetCursorScreenPos(ImVec2(rowStart.x, rowBottom + ImGui::GetStyle().ItemSpacing.y));
 
     drawPanelCard("##bot_accuracy", "Accuracy & Replay", dash::IconShield, innerW, [] {
         Theme::splitToggleButton("Auto-save", "replay.auto_save", "Save", [] {
