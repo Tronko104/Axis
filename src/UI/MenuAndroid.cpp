@@ -208,7 +208,10 @@ void Menu::drawAndroidSidebar(float width, float height, float scale, float alph
     float iconSize = 16.0f * scale;
     float tileW = width - padX * 2.0f;
     float tileH = 30.0f * scale;
-    ImVec2 tileMin(p.x + padX, p.y + 12.0f * scale);
+    // Anchor the logo to the child window itself, not to a cursor that another
+    // widget may have moved. It therefore always sits on the rail padding.
+    ImVec2 railOrigin = ImGui::GetWindowPos();
+    ImVec2 tileMin(railOrigin.x + padX, railOrigin.y + 12.0f * scale);
     ImVec2 tileMax(tileMin.x + tileW, tileMin.y + tileH);
     dl->AddRectFilled(tileMin, tileMax, dash::withAlpha(IM_COL32(13, 13, 17, 255), alpha), 8.0f * scale);
     dl->AddRect(tileMin, tileMax, dash::withAlpha(dash::accentCol(), 0.34f * alpha), 8.0f * scale);
