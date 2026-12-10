@@ -139,6 +139,13 @@ static double getSteadySeconds() {
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
+// Latch the tint at collision time. A single collision can be consumed by a
+// hidden TPS substep before the visible postUpdate runs; the timestamp keeps
+// the tint visible for the same minimum window as the CPS click flash.
+static void markNoclipTintHit() {
+    s_runtime.noclipTintFlashUntil = getSteadySeconds() + kMinFeedbackHoldSeconds;
+}
+
 void recordFrameTimestamp() {
     using namespace std::chrono;
     static bool s_initialized = false;
@@ -3537,6 +3544,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
         s_runtime.noclipCollidingNow = false;
+        s_runtime.noclipTintFlashUntil = 0.0;
         s_runtime.hasNoclipDied = false;
         s_runtime.currentRunStart = 0.0f;
         s_runtime.bestRunStart = 0.0f;
@@ -3813,6 +3821,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 recordHitboxDeathObject(this, object);
                 s_runtime.wouldDieThisTick = true;
                 s_runtime.noclipCollidingNow = true;
+                markNoclipTintHit();
                 s_runtime.hasNoclipDied = true;
                 if (cfg.isFlaggedCheatActive()) {
                     cfg.markAttemptCheated();
@@ -3972,9 +3981,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
                 m_uiLayer->addChild(tint, 900);
                 m_fields->m_noclipTintLayer = tint;
             }
+            bool tintHit = s_runtime.noclipCollidingNow ||
+                getSteadySeconds() < s_runtime.noclipTintFlashUntil;
             updateNoclipTintFade(
                 m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
-                s_runtime.noclipCollidingNow, dt);
+                tintHit, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
             float maxOp = std::clamp(fast.noclipTintColor[3], 0.05f, 1.0f) * 95.0f;
@@ -3983,6 +3994,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             m_fields->m_noclipTintLayer->setOpacity(0);
             m_fields->m_noclipTintAlpha = 0.0f;
             m_fields->m_noclipTintHold = 0.0f;
+            s_runtime.noclipTintFlashUntil = 0.0;
         }
 
         // Update Best Run live (float precision)
@@ -4085,6 +4097,7 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
         s_runtime.noclipCollidingNow = false;
+        s_runtime.noclipTintFlashUntil = 0.0;
         s_runtime.isDead = false;
         s_runtime.isHoldingClick = false;
         s_runtime.replayPlaybackCursor = 0;
@@ -4215,6 +4228,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
         s_runtime.noclipCollidingNow = false;
+        s_runtime.noclipTintFlashUntil = 0.0;
         clearHitboxesState(this);
         clearTrajectoryState(this);
         return LevelEditorLayer::init(level, noUI);
@@ -4231,6 +4245,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
         s_runtime.wouldDieThisTick = false;
         s_runtime.wasCollidingLastTick = false;
         s_runtime.noclipCollidingNow = false;
+        s_runtime.noclipTintFlashUntil = 0.0;
         resetHitboxTrail(this);
         LevelEditorLayer::onPlaytest();
     }
@@ -4252,6 +4267,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             if (allowNoclip) {
                 s_runtime.wouldDieThisTick = true;
                 s_runtime.noclipCollidingNow = true;
+                markNoclipTintHit();
                 return;
             }
         }
@@ -4317,9 +4333,11 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
                 m_uiLayer->addChild(tint, 900);
                 m_fields->m_noclipTintLayer = tint;
             }
+            bool tintHit = s_runtime.noclipCollidingNow ||
+                getSteadySeconds() < s_runtime.noclipTintFlashUntil;
             updateNoclipTintFade(
                 m_fields->m_noclipTintAlpha, m_fields->m_noclipTintHold,
-                s_runtime.noclipCollidingNow, dt);
+                tintHit, dt);
             auto col = toCCColor3B(fast.noclipTintColor);
             m_fields->m_noclipTintLayer->setColor(col);
             float maxOp = std::clamp(fast.noclipTintColor[3], 0.05f, 1.0f) * 95.0f;
@@ -4328,6 +4346,7 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
             m_fields->m_noclipTintLayer->setOpacity(0);
             m_fields->m_noclipTintAlpha = 0.0f;
             m_fields->m_noclipTintHold = 0.0f;
+            s_runtime.noclipTintFlashUntil = 0.0;
         }
 
         updateHitboxesAndTrail(this, isPlaying || s_runtime.editorDead);

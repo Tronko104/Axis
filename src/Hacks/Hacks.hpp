@@ -30,6 +30,7 @@ struct LevelRuntimeState {
     bool wouldDieThisTick = false;
     bool wasCollidingLastTick = false;
     bool noclipCollidingNow = false;
+    double noclipTintFlashUntil = 0.0;
 
     float currentRunStart = 0.0f;
     float bestRunStart = 0.0f;
