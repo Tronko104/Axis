@@ -410,7 +410,9 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
             if (m_fields->m_hudContainer->isVisible()) {
                 m_fields->m_hudContainer->setVisible(false);
             }
-            syncNativeTestModeLabel(false);
+            // Keep the native Testmode text hidden while any Labels option is
+            // enabled, even if the whole Axis HUD is currently hidden.
+            syncNativeTestModeLabel(anyLabelsOptionEnabled());
             return;
         }
         if (!m_fields->m_hudContainer->isVisible()) {
