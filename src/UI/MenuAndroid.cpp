@@ -181,6 +181,7 @@ void Menu::openSheet(int kind) {
     if (m_sheet == 0) {
         m_sheet = kind;
         m_sheetAnim = 0.0f;
+        m_sheetJustOpened = true;
     }
     if (kind == 1) m_focusSearchNextFrame = true;
     Config::get().setString("home.search", "");
@@ -656,7 +657,9 @@ void Menu::drawSheet(ImVec2 shellPos, ImVec2 shellSize, float scale, float alpha
     dl->AddRect(ImVec2(panelX, panelY), ImVec2(panelX + panelW, panelY + panelH),
                 dash::withAlpha(IM_COL32(45, 45, 55, 255), alpha), 12.0f * scale);
 
-    if (ImGui::IsMouseClicked(0) &&
+    if (m_sheetJustOpened) {
+        m_sheetJustOpened = false;
+    } else if (ImGui::IsMouseClicked(0) &&
         !ImGui::IsMouseHoveringRect(ImVec2(panelX, panelY), ImVec2(panelX + panelW, panelY + panelH))) {
         closeSheet();
     }

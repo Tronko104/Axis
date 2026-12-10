@@ -99,6 +99,7 @@ private:
     int m_sheet = 0;       // 0 none, 1 search, 2 theme, 3 profiles, 4 active
     int m_sheetNext = 0;
     float m_sheetAnim = 0.0f;
+    bool m_sheetJustOpened = false;
     float m_contentAnim = 1.0f;
     std::string m_searchQuery;
     std::string m_detectSearch;
