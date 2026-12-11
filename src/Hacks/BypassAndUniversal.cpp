@@ -613,24 +613,52 @@ class $modify(AxisRewardUnlockHook, RewardUnlockLayer) {
     // layer (playRewardEffect -> step2 -> step3 -> showCloseButton). Fast Chests
     // cannot raise an action speed: cocos2d-x has no CCActionManager::setSpeed,
     // and the shared director action manager would speed the whole game.
-    // So it rides the same sequence concept instead: when enabled, the reward
-    // collect call is skipped and the layer jumps straight to the near-instant
-    // sequence that ends in the game's own showCloseButton(). The chest state
-    // (m_rewardCollected, m_animationPlayed) is set by that same path, so the
-    // close click still uses the stock onClose reward handling.
+    // So it skips the reveal and jumps straight to the game's own showCloseButton().
+    //
+    // playRewardEffect() reads m_rewardItem, which the stock function stores right
+    // before it calls the effect. Calling the effect without that store crashed on
+    // Android (SIGSEGV in playRewardEffect + 0x44, fault at 0x40: a null reward item),
+    // so the fast path keeps the stock gate and the stock store, and it starts the
+    // effect only on a live layer that is still the one held by its page.
     bool showCollectReward(GJRewardItem* item) {
-        if (Config::get().getBool("universal.fast_chests", false)) {
-            m_fields->m_fastChestsArmed = true;
-            m_rewardCollected = true;
-            m_animationPlayed = true;
-            this->playRewardEffect();
-            this->runAction(CCSequence::create(
-                CCDelayTime::create(0.01f),
-                CCCallFunc::create(this, callfunc_selector(AxisRewardUnlockHook::onFastChestsClose)),
-                nullptr));
-            return true;
+        if (!Config::get().getBool("universal.fast_chests", false)) {
+            return RewardUnlockLayer::showCollectReward(item);
         }
-        return RewardUnlockLayer::showCollectReward(item);
+
+        // Same gate as the stock function: a null item, or one that does not
+        // belong to this chest, goes back to the game (which returns false).
+        if (!item || m_chestType != static_cast<int>(item->m_rewardType)) {
+            return RewardUnlockLayer::showCollectReward(item);
+        }
+
+        bool const firstCollect = !m_animationPlayed;
+        m_rewardItem = item;
+        m_fields->m_fastChestsArmed = true;
+
+        // Check the layer itself, not a pointer saved earlier, and only once:
+        // it must be in the scene, running, with its chest built, and it must be
+        // the same instance the open rewards page holds. A layer that fails any
+        // of these keeps the unlock below and only loses the visual effect.
+        bool const layerReady = firstCollect
+            && this->getParent() != nullptr
+            && this->isRunning()
+            && m_chestSprite != nullptr
+            && m_rewardsPage != nullptr
+            && m_rewardsPage->m_openLayer == this;
+
+        if (layerReady) {
+            this->playRewardEffect();
+        }
+
+        // The reward is already granted by the server, so the unlock does not
+        // depend on the effect: mark the collect and show the button right away.
+        m_rewardCollected = true;
+        m_animationPlayed = true;
+        this->runAction(CCSequence::create(
+            CCDelayTime::create(0.01f),
+            CCCallFunc::create(this, callfunc_selector(AxisRewardUnlockHook::onFastChestsClose)),
+            nullptr));
+        return true;
     }
 
     void showCloseButton() {
