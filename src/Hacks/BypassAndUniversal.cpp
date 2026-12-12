@@ -602,11 +602,29 @@ class $modify(AxisFMODAudioHook, FMODAudioEngine) {
 class $modify(AxisRewardUnlockHook, RewardUnlockLayer) {
     struct Fields {
         bool m_fastChestsArmed = false;
+        bool m_fastChestsRewardDone = false;
+        bool m_fastChestsEffectPlayed = false;
+        bool m_fastChestsCloseScheduled = false;
     };
 
     void onFastChestsClose() {
         m_fields->m_fastChestsArmed = false;
         this->showCloseButton();
+    }
+
+    // The reveal (the chest open, the reward pops and the CurrencyRewardLayer
+    // that applies the orbs) runs once per chest. Two paths can start it: this
+    // hook's fast collect and the game's own flow after the early close. The
+    // latch drops the second start, so the animation plays once and the reward
+    // is added to the save once.
+    void playRewardEffect() {
+        if (Config::get().getBool("universal.fast_chests", false)) {
+            if (m_fields->m_fastChestsEffectPlayed) {
+                return;
+            }
+            m_fields->m_fastChestsEffectPlayed = true;
+        }
+        RewardUnlockLayer::playRewardEffect();
     }
 
     // The chest reveal in showCollectReward is a sequence of timed steps on this
@@ -631,6 +649,14 @@ class $modify(AxisRewardUnlockHook, RewardUnlockLayer) {
             return RewardUnlockLayer::showCollectReward(item);
         }
 
+        // One pass per chest. The game's own path can call this again after the
+        // early close; the second call must not store the item again, start the
+        // effect again or schedule a second close.
+        if (m_fields->m_fastChestsRewardDone) {
+            return true;
+        }
+        m_fields->m_fastChestsRewardDone = true;
+
         bool const firstCollect = !m_animationPlayed;
         m_rewardItem = item;
         m_fields->m_fastChestsArmed = true;
@@ -652,12 +678,16 @@ class $modify(AxisRewardUnlockHook, RewardUnlockLayer) {
 
         // The reward is already granted by the server, so the unlock does not
         // depend on the effect: mark the collect and show the button right away.
+        // The close is scheduled once, never twice.
         m_rewardCollected = true;
         m_animationPlayed = true;
-        this->runAction(CCSequence::create(
-            CCDelayTime::create(0.01f),
-            CCCallFunc::create(this, callfunc_selector(AxisRewardUnlockHook::onFastChestsClose)),
-            nullptr));
+        if (!m_fields->m_fastChestsCloseScheduled) {
+            m_fields->m_fastChestsCloseScheduled = true;
+            this->runAction(CCSequence::create(
+                CCDelayTime::create(0.01f),
+                CCCallFunc::create(this, callfunc_selector(AxisRewardUnlockHook::onFastChestsClose)),
+                nullptr));
+        }
         return true;
     }
 
