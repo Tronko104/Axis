@@ -2865,6 +2865,7 @@ protected:
     // Live Bot Transport refs (valid only on Bot tab)
     geode::WeakRef<CCLabelBMFont> m_botFrameLbl;
     geode::WeakRef<CCDrawNode> m_botProgressFill;
+    float m_botProgressRatio = -1.0f;
 
     // Telemetry Bar
     CCNode* m_teleRoot = nullptr;
@@ -3866,7 +3867,18 @@ void MobileShell::update(float dt) {
         fLbl->setString(fmt::format("Frame {} / {}", formatWithCommas(cur), formatWithCommas(total)).c_str());
         if (auto fill = m_botProgressFill.lock()) {
             float ratio = (total > 0) ? std::clamp(static_cast<float>(cur) / static_cast<float>(total), 0.0f, 1.0f) : 0.0f;
-            fill->setScaleX(std::max(0.001f, ratio));
+            // Redrawn at its real width, never squashed with setScaleX: scaling a pill
+            // flattens its trailing cap into a square edge (the same defect the sliders
+            // had) and a 0.001 scale still left a sliver of ink on an empty bar.
+            if (std::abs(ratio - m_botProgressRatio) > 0.0005f) {
+                m_botProgressRatio = ratio;
+                auto* track = fill->getParent();
+                float const trackW = track ? track->getContentSize().width : 0.0f;
+                float const fillW = trackW * ratio;
+                drawPillInto(fill, fillW, 6.0f,
+                    Config::get().getInt("replay.state", 0) == 1 ? kDanger : accentCol());
+                fill->setVisible(model::sliderFillVisible(fillW));
+            }
         }
     }
 
@@ -4032,6 +4044,7 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
     m_lastMetroLed = -1;
     m_botFrameLbl = {};
     m_botProgressFill = {};
+    m_botProgressRatio = -1.0f;
 
     float cw = m_content->getContentSize().width;
     float ch = m_content->getContentSize().height;
@@ -4529,9 +4542,12 @@ void MobileShell::buildBot(Column* col, float w) {
                 tBox->addChild(pTrk, 1);
                 float ratio = (totalF > 0) ? std::clamp(static_cast<float>(curF) / static_cast<float>(totalF), 0.0f, 1.0f) : 0.0f;
                 if (auto* pFill = roundPoly(pW, 6.0f, 3.0f, botMode == 1 ? kDanger : acc)) {
-                    pFill->setScaleX(std::max(0.001f, ratio));
+                    float const fillW = pW * ratio;
+                    drawPillInto(pFill, fillW, 6.0f, botMode == 1 ? kDanger : acc);
+                    pFill->setVisible(model::sliderFillVisible(fillW));
                     pTrk->addChild(pFill, 2);
                     m_botProgressFill = geode::WeakRef<CCDrawNode>(pFill);
+                    m_botProgressRatio = ratio;
                 }
             }
 

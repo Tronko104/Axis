@@ -1972,6 +1972,11 @@ public:
             // out as "Au" with the arrow drawn over the rest of the word.
             valLbl->setAnchorPoint({1.0f, 0.5f});
             valLbl->setPosition({m_width - 84.0f, kRowH * 0.5f});
+            // Without this the row drew only its two arrows: the label was created,
+            // positioned and then never parented, so the current value of every cycle
+            // (every HUD label's "Text Align" row, Auto Clicker "Target") was invisible
+            // and the weak ref the arrows update was already dead.
+            menu->addChild(valLbl, 2);
         }
 
         geode::WeakRef<CCLabelBMFont> weakLbl(valLbl);

@@ -184,6 +184,10 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
         float m_lastScale = -1.0f;
         GLubyte m_lastOpacity = 255;
         bool m_hasAppliedStyle = false;
+        CCSize m_lastWinSize{};
+        // Set when a window resize moved the nine anchors: every group must be
+        // re-stacked on the next pass, not only the groups the value diffs touch.
+        bool m_layoutDirty = false;
 
         struct HiddenTestModeLabel {
             Ref<CCLabelBMFont> label = nullptr;
@@ -195,8 +199,44 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
     void ensureHUDNodes() {
         if (!m_uiLayer) return;
         int fontIdx = std::clamp(Config::get().getInt("status.font", 0), 0, 2);
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
 
         if (m_fields->m_hudContainer && m_fields->m_hudContainer->getParent() == m_uiLayer && m_fields->m_lastFontIdx == fontIdx) {
+            // The HUD used to be laid out exactly once. After a resolution, fullscreen
+            // or split-screen change the container kept the old window size, so every
+            // anchor stayed at the old edge and the labels sat off centre or off
+            // screen. Reflow the same nodes (no rebuild, so the slots keep their
+            // state) and re-stack every group on the next pass.
+            if (m_fields->m_lastWinSize.width != winSize.width ||
+                m_fields->m_lastWinSize.height != winSize.height) {
+                m_fields->m_lastWinSize = winSize;
+                constexpr float kSafe = 4.0f;
+                CCSize containerSize{
+                    std::max(100.0f, winSize.width - kSafe * 2.0f),
+                    std::max(100.0f, winSize.height - kSafe * 2.0f)
+                };
+                m_fields->m_hudContainer->setContentSize(containerSize);
+                for (int a = 0; a < 9; ++a) {
+                    auto pt = getAnchorPointForIndex(a);
+                    if (m_fields->m_anchors[a]) {
+                        m_fields->m_anchors[a]->setPosition(
+                            {containerSize.width * pt.x, containerSize.height * pt.y});
+                    }
+                }
+                if (m_fields->m_recordingLabel) {
+                    m_fields->m_recordingLabel->setPosition({winSize.width - 6.5f, 12.0f});
+                }
+                // Same normalisation the first layout uses, re-derived for the new
+                // height so the labels keep their ~4.2% of the scene height.
+                if (auto* probe = CCLabelBMFont::create("L", getFontFile(fontIdx))) {
+                    float const lh = probe->getContentHeight();
+                    if (lh > 1.0f) {
+                        float const targetPtHeight = std::clamp(winSize.height * 0.042f, 12.0f, 16.0f);
+                        m_fields->m_normScale = targetPtHeight / lh;
+                    }
+                }
+                m_fields->m_layoutDirty = true;
+            }
             return;
         }
         if (m_fields->m_hudContainer) {
@@ -213,7 +253,7 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
 
         // Safe-zone inset matching Eclipse LabelContainer edge margin
         constexpr float kSafeMargin = 4.0f;
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        m_fields->m_lastWinSize = winSize;
         CCSize containerSize{
             std::max(100.0f, winSize.width - kSafeMargin * 2.0f),
             std::max(100.0f, winSize.height - kSafeMargin * 2.0f)
@@ -730,6 +770,13 @@ class $modify(AxisStatusHUDPlayLayer, PlayLayer) {
                 lbl->setString(want.text.c_str());
                 dirtyAnchors[want.anchor] = true;
             }
+        }
+
+        // A resize moved every anchor at once: re-stack all nine groups even when no
+        // label changed this frame, or the labels keep their old local offsets.
+        if (m_fields->m_layoutDirty) {
+            m_fields->m_layoutDirty = false;
+            for (int a = 0; a < 9; ++a) dirtyAnchors[a] = true;
         }
 
         for (int a = 0; a < 9; ++a) {

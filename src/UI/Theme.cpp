@@ -88,7 +88,12 @@ void drawStarBadge(ImDrawList* dl, ImVec2 center, float r, ImU32 col) {
         float rad = (i % 2 == 0) ? r : r * 0.44f;
         pts[i] = ImVec2(center.x + std::cos(a) * rad, center.y + std::sin(a) * rad);
     }
-    dl->AddConvexPolyFilled(pts, 10, col);
+    // A star is not convex. AddConvexPolyFilled fans the polygon from one tip and that
+    // fan spills over the notches between the other tips, so the favourite badge drew
+    // as a round blob. Ten wedges around the centre fill exactly the star.
+    for (int i = 0; i < 10; ++i) {
+        dl->AddTriangleFilled(center, pts[i], pts[(i + 1) % 10], col);
+    }
 }
 
 std::string elideToWidth(ImFont* font, float fontSize, const std::string& text, float maxW) {
