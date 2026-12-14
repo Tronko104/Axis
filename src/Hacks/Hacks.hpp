@@ -131,6 +131,17 @@ bool isCbfActive();
 bool isInputBufferEnabled();
 int inputBufferWindowTicks();
 
+// Live counters for the section's diagnostics card: clicks seen, clicks held back,
+// clicks sent at a landing and clicks that expired unused.
+struct InputBufferStats {
+    int received = 0;
+    int held = 0;
+    int fired = 0;
+    int expired = 0;
+};
+InputBufferStats inputBufferStats();
+void resetInputBufferStats();
+
 // CBF & Display & Speedhack runtime sync
 void syncCBFSettings();
 void updateDisplayAndSpeedhack(float dt);

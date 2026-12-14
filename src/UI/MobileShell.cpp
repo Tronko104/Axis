@@ -2699,13 +2699,15 @@ std::vector<SectionDef> const& sections() {
         {"home",      "Home",     "Home",             "Quick access and core controls",       "axis_ic_home.png"},
         {"gameplay",  "Gameplay", "Gameplay",         "Safety, practice and collisions",      "axis_ic_target.png"},
         {"speedhack", "Speed",    "Speedhack",        "Speed, TPS and Frame Stepper",         "axis_ic_gauge.png"},
+        // Input sits right after Speed so the two timing tools are two taps from Home,
+        // not at the bottom of the rail.
+        {"input",     "Input",    "Input Buffer",     "Landing buffer, minimum hold and prediction", "axis_ic_input_buffer.png"},
         {"bot",       "Bot",      "Bot & Macros",     "Recording, replay and library",        "axis_ic_bot.png"},
         {"cosmetic",  "Cosmetic", "Cosmetic",         "Visual clarity and player style",      "axis_ic_sparkles.png"},
         {"creator",   "Creator",  "Creator",          "Editor tools and bypasses",            "axis_ic_wrench.png"},
         {"bypass",    "Bypass",   "Bypass",           "Client unlocks and limits",            "axis_ic_shield_check.png"},
         {"labels",    "Labels",   "HUD Labels",       "Show, hide and style every HUD label",  "axis_ic_list.png"},
-        {"interface", "UI",       "Interface",        "Theme, animations, widgets and keybinds", "axis_ic_sliders_horizontal.png"},
-        {"input",     "Input",    "Input Buffer",     "Landing buffer, minimum hold and prediction", "axis_ic_input_buffer.png"}
+        {"interface", "UI",       "Interface",        "Theme, animations, widgets and keybinds", "axis_ic_sliders_horizontal.png"}
     };
     return defs;
 }
@@ -2774,116 +2776,116 @@ std::vector<CatalogEntry> const& catalog() {
         {"Click Between Frames", "level.cbf", 2, "Sub-tick input precision"},
 
         // Bot
-        {"Block Inputs", "replay.block_inputs", 3, "Ignore touch inputs during replay"},
-        {"Allow Randomness", "replay.allow_randomness", 3, "Allow physics RNG variance"},
-        {"Auto-Save Macro", "replay.auto_save", 3, "Save automatically when recording stops"},
-        {"Macro Status Label", "status.replay_state", 3, "Show Bot state in HUD"},
+        {"Block Inputs", "replay.block_inputs", 4, "Ignore touch inputs during replay"},
+        {"Allow Randomness", "replay.allow_randomness", 4, "Allow physics RNG variance"},
+        {"Auto-Save Macro", "replay.auto_save", 4, "Save automatically when recording stops"},
+        {"Macro Status Label", "status.replay_state", 4, "Show Bot state in HUD"},
 
         // Cosmetic
-        {"Layout Mode", "level.show_layout", 4, "Hide decorations and background"},
-        {"Hide Particles", "cosmetic.no_particles", 4, "Remove particles for cleaner FPS"},
-        {"No Pulse", "cosmetic.no_pulse", 4, "Disable audio object pulsing"},
-        {"No Glow", "cosmetic.no_glow", 4, "Remove object glow"},
-        {"No Shaders", "cosmetic.no_shaders", 4, "Disable camera shaders"},
-        {"Hide Attempts", "interface.hide_attempt", 4, "Hide attempt label in game"},
-        {"Hide Pause Button", "cosmetic.hide_pause_button", 4, "Hide the pause button"},
-        {"Solid Wave Trail", "cosmetic.solid_wave_trail", 4, "Solid wave trail without fading"},
-        {"No Wave Trail", "cosmetic.no_wave_trail", 4, "Remove wave trail"},
-        {"Trail Always On", "cosmetic.trail_always_on", 4, "Keep regular trail visible"},
-        {"Hide Player", "cosmetic.hide_player", 4, "Make the player invisible"},
-        {"Accurate Percentage", "cosmetic.accurate_percentage", 4, "Decimal percentage display"},
-        {"No Death Effect", "cosmetic.no_death_effect", 4, "Skip death explosion"},
-        {"No Camera Zoom", "cosmetic.no_camera_zoom", 4, "Disable camera zoom triggers"},
-        {"No Shake", "cosmetic.no_shake", 4, "Disable camera shake"},
-        {"No Particles Classic", "cosmetic.no_particles_classic", 4, "Remove classic-mode particles"},
-        {"No End Shake", "cosmetic.no_end_shake", 4, "Remove the endscreen shake"},
-        {"No Respawn Flash", "cosmetic.no_respawn_flash", 4, "Skip the respawn flash"},
-        {"No Circle Effect", "cosmetic.no_circle_effect", 4, "Remove portal circle effects"},
-        {"No Orb Ring", "cosmetic.no_orb_ring", 4, "Hide the orb activation ring"},
-        {"No Portal Circle", "cosmetic.no_portal_circle", 4, "Hide the portal circle"},
-        {"No Portal Lightning", "cosmetic.no_portal_lightning", 4, "Remove portal lightning"},
-        {"No Wave Pulse", "cosmetic.no_wave_pulse", 4, "Disable the wave pulse"},
-        {"No Trail Behind Wave", "cosmetic.no_trail_behind_wave", 4, "Keep the trail above the wave"},
-        {"Stop Triggers on Death", "cosmetic.stop_triggers_on_death", 4, "Stop trigger effects on death"},
-        {"No Trail", "cosmetic.no_trail", 4, "Remove the player trail"},
-        {"No Ghost Trail", "cosmetic.no_ghost_trail", 4, "Remove the ghost trail"},
-        {"No Dash Fire", "cosmetic.no_dash_fire", 4, "Remove dash fire"},
-        {"No Robot Fire", "cosmetic.no_robot_fire", 4, "Remove robot fire"},
-        {"No Spider Dash", "cosmetic.no_spider_dash", 4, "Remove spider dash effects"},
-        {"No Swing Fire", "cosmetic.no_swing_fire", 4, "Remove swing fire"},
-        {"Player on Top", "cosmetic.player_on_top", 4, "Draw the player above objects"},
-        {"Player 1 on Top", "cosmetic.player_1_on_top", 4, "Draw Player 1 above Player 2"},
-        {"Show Total Attempts", "cosmetic.show_total_attempts", 4, "Show total attempts on the endscreen"},
-        {"No New Best Popup", "cosmetic.no_new_best_popup", 4, "Skip the new-best popup"},
-        {"No Mirror", "cosmetic.no_mirror", 4, "Disable mirror mode"},
-        {"Wave Pulse Size", "cosmetic.wave_pulse_size", 4, "Custom wave trail width"},
+        {"Layout Mode", "level.show_layout", 5, "Hide decorations and background"},
+        {"Hide Particles", "cosmetic.no_particles", 5, "Remove particles for cleaner FPS"},
+        {"No Pulse", "cosmetic.no_pulse", 5, "Disable audio object pulsing"},
+        {"No Glow", "cosmetic.no_glow", 5, "Remove object glow"},
+        {"No Shaders", "cosmetic.no_shaders", 5, "Disable camera shaders"},
+        {"Hide Attempts", "interface.hide_attempt", 5, "Hide attempt label in game"},
+        {"Hide Pause Button", "cosmetic.hide_pause_button", 5, "Hide the pause button"},
+        {"Solid Wave Trail", "cosmetic.solid_wave_trail", 5, "Solid wave trail without fading"},
+        {"No Wave Trail", "cosmetic.no_wave_trail", 5, "Remove wave trail"},
+        {"Trail Always On", "cosmetic.trail_always_on", 5, "Keep regular trail visible"},
+        {"Hide Player", "cosmetic.hide_player", 5, "Make the player invisible"},
+        {"Accurate Percentage", "cosmetic.accurate_percentage", 5, "Decimal percentage display"},
+        {"No Death Effect", "cosmetic.no_death_effect", 5, "Skip death explosion"},
+        {"No Camera Zoom", "cosmetic.no_camera_zoom", 5, "Disable camera zoom triggers"},
+        {"No Shake", "cosmetic.no_shake", 5, "Disable camera shake"},
+        {"No Particles Classic", "cosmetic.no_particles_classic", 5, "Remove classic-mode particles"},
+        {"No End Shake", "cosmetic.no_end_shake", 5, "Remove the endscreen shake"},
+        {"No Respawn Flash", "cosmetic.no_respawn_flash", 5, "Skip the respawn flash"},
+        {"No Circle Effect", "cosmetic.no_circle_effect", 5, "Remove portal circle effects"},
+        {"No Orb Ring", "cosmetic.no_orb_ring", 5, "Hide the orb activation ring"},
+        {"No Portal Circle", "cosmetic.no_portal_circle", 5, "Hide the portal circle"},
+        {"No Portal Lightning", "cosmetic.no_portal_lightning", 5, "Remove portal lightning"},
+        {"No Wave Pulse", "cosmetic.no_wave_pulse", 5, "Disable the wave pulse"},
+        {"No Trail Behind Wave", "cosmetic.no_trail_behind_wave", 5, "Keep the trail above the wave"},
+        {"Stop Triggers on Death", "cosmetic.stop_triggers_on_death", 5, "Stop trigger effects on death"},
+        {"No Trail", "cosmetic.no_trail", 5, "Remove the player trail"},
+        {"No Ghost Trail", "cosmetic.no_ghost_trail", 5, "Remove the ghost trail"},
+        {"No Dash Fire", "cosmetic.no_dash_fire", 5, "Remove dash fire"},
+        {"No Robot Fire", "cosmetic.no_robot_fire", 5, "Remove robot fire"},
+        {"No Spider Dash", "cosmetic.no_spider_dash", 5, "Remove spider dash effects"},
+        {"No Swing Fire", "cosmetic.no_swing_fire", 5, "Remove swing fire"},
+        {"Player on Top", "cosmetic.player_on_top", 5, "Draw the player above objects"},
+        {"Player 1 on Top", "cosmetic.player_1_on_top", 5, "Draw Player 1 above Player 2"},
+        {"Show Total Attempts", "cosmetic.show_total_attempts", 5, "Show total attempts on the endscreen"},
+        {"No New Best Popup", "cosmetic.no_new_best_popup", 5, "Skip the new-best popup"},
+        {"No Mirror", "cosmetic.no_mirror", 5, "Disable mirror mode"},
+        {"Wave Pulse Size", "cosmetic.wave_pulse_size", 5, "Custom wave trail width"},
 
         // Creator
-        {"Copy Hack", "creator.copy_hack", 5, "Copy online levels without password"},
-        {"Verify Bypass", "creator.verify_hack", 5, "Publish levels without verifying"},
-        {"Level Edit", "creator.level_edit", 5, "Edit any online level"},
-        {"Custom Object Bypass", "creator.custom_object_bypass", 5, "No custom object limit"},
-        {"Default Song Bypass", "creator.default_song_bypass", 5, "Allow default songs"},
-        {"Smooth Editor Trail", "creator.smooth_editor_trail", 5, "Smooth playtest trail in editor"},
-        {"Free Scroll", "creator.free_scroll", 5, "Scroll past editor bounds"},
-        {"Hide Editor Grid", "creator.hide_grid", 5, "Hide grid in level editor"},
-        {"Hide Editor UI", "creator.hide_ui", 5, "Hide editor interface"},
-        {"Toolbox Bypass", "creator.toolbox_button_bypass", 5, "Unlock toolbox limits"},
-        {"No Copy Mark", "creator.no_c_mark", 5, "Hide the copied-level mark"},
+        {"Copy Hack", "creator.copy_hack", 6, "Copy online levels without password"},
+        {"Verify Bypass", "creator.verify_hack", 6, "Publish levels without verifying"},
+        {"Level Edit", "creator.level_edit", 6, "Edit any online level"},
+        {"Custom Object Bypass", "creator.custom_object_bypass", 6, "No custom object limit"},
+        {"Default Song Bypass", "creator.default_song_bypass", 6, "Allow default songs"},
+        {"Smooth Editor Trail", "creator.smooth_editor_trail", 6, "Smooth playtest trail in editor"},
+        {"Free Scroll", "creator.free_scroll", 6, "Scroll past editor bounds"},
+        {"Hide Editor Grid", "creator.hide_grid", 6, "Hide grid in level editor"},
+        {"Hide Editor UI", "creator.hide_ui", 6, "Hide editor interface"},
+        {"Toolbox Bypass", "creator.toolbox_button_bypass", 6, "Unlock toolbox limits"},
+        {"No Copy Mark", "creator.no_c_mark", 6, "Hide the copied-level mark"},
 
         // Bypass
-        {"Unlock All Icons", "bypass.unlock_icons", 6, "Unlock all icons, trails and colors"},
-        {"Unlock All Levels", "bypass.main_levels", 6, "Unlock all official levels"},
-        {"Music Unlocker", "bypass.music_unlocker", 6, "Unlock custom song slots"},
-        {"Unlock Shops", "bypass.unlock_shops", 6, "Unlock all shops"},
-        {"Unlock Vaults", "bypass.unlock_vaults", 6, "Unlock all vaults"},
-        {"Slider Limit Bypass", "bypass.slider_limit", 6, "Values past slider limits"},
-        {"Text Length Bypass", "bypass.text_length", 6, "Bypass text length limits"},
-        {"Anticheat Bypass", "bypass.anti_kick", 6, "Prevent automatic level kicks"},
-        {"Challenge Bypass", "bypass.challenge", 6, "Unlock Vault Challenge"},
-        {"Keymaster Bypass", "bypass.keymaster", 6, "Unlock Keymaster doors"},
-        {"Fast Chests", "universal.fast_chests", 6, "Speed up the chest animation"},
-        {"Treasure Room", "bypass.treasure_room", 6, "Unlock the Treasure Room"},
+        {"Unlock All Icons", "bypass.unlock_icons", 7, "Unlock all icons, trails and colors"},
+        {"Unlock All Levels", "bypass.main_levels", 7, "Unlock all official levels"},
+        {"Music Unlocker", "bypass.music_unlocker", 7, "Unlock custom song slots"},
+        {"Unlock Shops", "bypass.unlock_shops", 7, "Unlock all shops"},
+        {"Unlock Vaults", "bypass.unlock_vaults", 7, "Unlock all vaults"},
+        {"Slider Limit Bypass", "bypass.slider_limit", 7, "Values past slider limits"},
+        {"Text Length Bypass", "bypass.text_length", 7, "Bypass text length limits"},
+        {"Anticheat Bypass", "bypass.anti_kick", 7, "Prevent automatic level kicks"},
+        {"Challenge Bypass", "bypass.challenge", 7, "Unlock Vault Challenge"},
+        {"Keymaster Bypass", "bypass.keymaster", 7, "Unlock Keymaster doors"},
+        {"Fast Chests", "universal.fast_chests", 7, "Speed up the chest animation"},
+        {"Treasure Room", "bypass.treasure_room", 7, "Unlock the Treasure Room"},
 
         // Interface & Controls / HUD
-        {"Floating Button", "home.floating_button", 8, "Show draggable Axis FAB"},
-        {"Snap to Edge", "home.floating_button.snap_to_edge", 8, "Magnetic snap to screen sides"},
-        {"FAB In Gameplay", "home.floating_button.show_in_level", 8, "Show FAB inside levels"},
-        {"FAB In Editor", "home.floating_button.show_in_editor", 8, "Show FAB in level editor"},
-        {"Lock FAB Position", "home.floating_button.allow_drag", 8, "Disable FAB dragging"},
-        {"Show Bottom Bar", "interface.show_bottom_bar", 8, "Keep the in-level bottom bar visible"},
-        {"Hide Endscreen Cheats", "interface.hide_endscreen_cheats", 8, "Hide the cheat dot on the endscreen"},
-        {"Hide Endscreen Extras", "interface.hide_endscreen_extras", 8, "Hide extra endscreen elements"},
-        {"Hide Menu Snow", "interface.hide_menu_snow", 8, "Remove snow from the main menu"},
-        {"Hide Iconic on Pause", "interface.hide_pause_iconic", 8, "Hide the Iconic overlay on pause"},
-        {"Hide RobsVault Shortcut", "interface.hide_robsvault", 8, "Hide the RobsVault shortcut"},
-        {"Allow Low Volume", "universal.allow_low_volume", 8, "Allow volume below the game minimum"},
-        {"Compact Lists", "universal.compact_lists", 8, "Tighter level and comment lists"},
-        {"Main Menu Play", "universal.main_menu_play", 8, "Control the main-menu icon"},
-        {"No Music Fade Out", "universal.no_music_fade_out", 8, "Keep menu music at full volume"},
-        {"No Transition", "universal.no_transition", 8, "Skip scene transitions"},
-        {"Transparent Lists", "universal.transparent_lists", 8, "Transparent list backgrounds"},
-        {"Safe Mode Popup", "cheat_safety.safe_mode_popup", 8, "Warn when Safe Mode is about to trip"},
-        {"Disable in Editor", "keybinds.disable_in_editor", 8, "Ignore keybinds inside the editor"},
+        {"Floating Button", "home.floating_button", 9, "Show draggable Axis FAB"},
+        {"Snap to Edge", "home.floating_button.snap_to_edge", 9, "Magnetic snap to screen sides"},
+        {"FAB In Gameplay", "home.floating_button.show_in_level", 9, "Show FAB inside levels"},
+        {"FAB In Editor", "home.floating_button.show_in_editor", 9, "Show FAB in level editor"},
+        {"Lock FAB Position", "home.floating_button.allow_drag", 9, "Disable FAB dragging"},
+        {"Show Bottom Bar", "interface.show_bottom_bar", 9, "Keep the in-level bottom bar visible"},
+        {"Hide Endscreen Cheats", "interface.hide_endscreen_cheats", 9, "Hide the cheat dot on the endscreen"},
+        {"Hide Endscreen Extras", "interface.hide_endscreen_extras", 9, "Hide extra endscreen elements"},
+        {"Hide Menu Snow", "interface.hide_menu_snow", 9, "Remove snow from the main menu"},
+        {"Hide Iconic on Pause", "interface.hide_pause_iconic", 9, "Hide the Iconic overlay on pause"},
+        {"Hide RobsVault Shortcut", "interface.hide_robsvault", 9, "Hide the RobsVault shortcut"},
+        {"Allow Low Volume", "universal.allow_low_volume", 9, "Allow volume below the game minimum"},
+        {"Compact Lists", "universal.compact_lists", 9, "Tighter level and comment lists"},
+        {"Main Menu Play", "universal.main_menu_play", 9, "Control the main-menu icon"},
+        {"No Music Fade Out", "universal.no_music_fade_out", 9, "Keep menu music at full volume"},
+        {"No Transition", "universal.no_transition", 9, "Skip scene transitions"},
+        {"Transparent Lists", "universal.transparent_lists", 9, "Transparent list backgrounds"},
+        {"Safe Mode Popup", "cheat_safety.safe_mode_popup", 9, "Warn when Safe Mode is about to trip"},
+        {"Disable in Editor", "keybinds.disable_in_editor", 9, "Ignore keybinds inside the editor"},
         {"FPS Counter", "status.fps", 0, "Show live FPS in HUD"},
         {"CPS / Clicks", "status.cps", 0, "Show clicks per second in HUD"},
         {"Best Run", "status.best_run", 0, "Show session best percentage"},
         {"Noclip Accuracy Label", "status.noclip_accuracy", 0, "Show Noclip accuracy label"},
-        {"Hide All Labels", "status.hide", 7, "Hide all HUD labels"},
-        {"Percentage", "status.percentage", 7, "Show the level percentage label"},
-        {"Attempts", "status.attempts", 7, "Show the attempts label"},
-        {"Jumps", "status.jumps", 7, "Show the jumps label"},
-        {"Noclip Deaths", "status.noclip_deaths", 7, "Show Noclip deaths"},
-        {"Level Time", "status.level_time", 7, "Show the level timer"},
-        {"Testmode", "status.testmode", 7, "Show the Testmode label"},
-        {"Hide Recording Label", "status.hide_recording_label", 7, "Hide the Recording tag"},
+        {"Hide All Labels", "status.hide", 8, "Hide all HUD labels"},
+        {"Percentage", "status.percentage", 8, "Show the level percentage label"},
+        {"Attempts", "status.attempts", 8, "Show the attempts label"},
+        {"Jumps", "status.jumps", 8, "Show the jumps label"},
+        {"Noclip Deaths", "status.noclip_deaths", 8, "Show Noclip deaths"},
+        {"Level Time", "status.level_time", 8, "Show the level timer"},
+        {"Testmode", "status.testmode", 8, "Show the Testmode label"},
+        {"Hide Recording Label", "status.hide_recording_label", 8, "Hide the Recording tag"},
 
         // Input Buffer (declared input assist)
-        {"Input Buffer", "level.input_buffer", 9, "Hold an early tap until it is safe"},
-        {"Buffer Window", "level.input_buffer.window_tier", 9, "2, 4, 8, 16 ticks or custom"},
-        {"Custom Buffer Window", "level.input_buffer.window", 9, "Window in ticks when set to Custom"},
-        {"Ground Strategy", "level.input_buffer.ground", 9, "Off or landing buffer"},
-        {"Flight Strategy", "level.input_buffer.flight", 9, "Off, minimum hold or predictive"}
+        {"Input Buffer", "level.input_buffer", 3, "Hold an early tap until it is safe"},
+        {"Buffer Window", "level.input_buffer.window_tier", 3, "2, 4, 8, 16 ticks or custom"},
+        {"Custom Buffer Window", "level.input_buffer.window", 3, "Window in ticks when set to Custom"},
+        {"Ground Strategy", "level.input_buffer.ground", 3, "Off or landing buffer"},
+        {"Flight Strategy", "level.input_buffer.flight", 3, "Off, minimum hold or predictive"}
     };
     return entries;
 }
@@ -3255,7 +3257,8 @@ bool MobileShell::initShell() {
         // Deferred: rebuilding the sheet destroys the menu that is still dispatching
         // this callback, and the rebuild must keep the panel in place.
         this->scheduleActiveSheetRebuild(waitForSwitch);
-        if (this->m_section == 0 || this->m_section == 2 || this->m_section == 3) {
+        if (this->m_section == 0 || this->m_section == 2 || this->m_section == 3 ||
+            this->m_section == 4) {
             // Never rebuild the page from inside a CCMenu callback: the row, the switch
             // and the menu item that fired are all freed while cocos is still walking
             // them. A switch row also needs the extra wait so the new row does not
@@ -4180,13 +4183,13 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
         case 0: buildHome(col, cw); break;
         case 1: buildGameplay(col, cw); break;
         case 2: buildSpeed(col, cw); break;
-        case 3: buildBot(col, cw); break;
-        case 4: buildCosmetic(col, cw); break;
-        case 5: buildCreator(col, cw); break;
-        case 6: buildBypass(col, cw); break;
-        case 7: buildLabels(col, cw); break;
-        case 8: buildInterface(col, cw); break;
-        case 9: buildInput(col, cw); break;
+        case 3: buildInput(col, cw); break;
+        case 4: buildBot(col, cw); break;
+        case 5: buildCosmetic(col, cw); break;
+        case 6: buildCreator(col, cw); break;
+        case 7: buildBypass(col, cw); break;
+        case 8: buildLabels(col, cw); break;
+        case 9: buildInterface(col, cw); break;
         default: buildHome(col, cw); break;
     }
     col->finalize();
@@ -5150,7 +5153,7 @@ void MobileShell::buildInput(Column* col, float w) {
 
     if (auto* c1 = Card::create(grid.fullW(), "Input Buffer", "axis_ic_input_buffer.png", "Assist")) {
         addToggle(c1, "Input Buffer", "level.input_buffer",
-                  "Hold an early tap and release it at the first safe tick", true);
+                  "Send an early press at the next landing or orb", true);
 
         auto setPreset = [](int idx) {
             static constexpr int kTicks[] = {2, 4, 8, 16};
@@ -5178,6 +5181,34 @@ void MobileShell::buildInput(Column* col, float w) {
             c1->add(row, 48.0f, 0.0f);
         }
         grid.addSpan2(c1);
+    }
+
+    // Live counters. A quiet buffer and a buffer that never sees a click look the same
+    // from the outside, so the page shows what the hook received and what it moved.
+    if (auto* c3 = Card::create(grid.fullW(), "Buffer Activity", "axis_ic_cpu.png", "Live")) {
+        auto const stats = axis::hacks::inputBufferStats();
+        if (auto* row = cocos2d::CCNode::create()) {
+            row->setAnchorPoint({0.0f, 0.0f});
+            row->setContentSize({c3->bodyW(), 40.0f});
+            auto* text = aurora::labelWrapped(
+                fmt::format("Clicks seen {}  -  Held back {}  -  Sent at landing {}  -  Expired {}",
+                            stats.received, stats.held, stats.fired, stats.expired),
+                0, 11.0f, kText, c3->bodyW() - 4.0f);
+            if (text) {
+                text->setAnchorPoint({0.0f, 0.5f});
+                text->setPosition({2.0f, 26.0f});
+                row->addChild(text, 2);
+            }
+            if (auto* hint = aurora::labelWrapped(
+                    "Reopen this page to refresh. The same numbers go to the Geode log.",
+                    0, 10.2f, kTextDim, c3->bodyW() - 4.0f)) {
+                hint->setAnchorPoint({0.0f, 0.5f});
+                hint->setPosition({2.0f, 10.0f});
+                row->addChild(hint, 2);
+            }
+            c3->add(row, 40.0f, 0.0f);
+        }
+        grid.addSpan2(c3);
     }
 
     if (auto* c2 = Card::create(grid.fullW(), "Fair Play", "axis_ic_info.png", "Note")) {

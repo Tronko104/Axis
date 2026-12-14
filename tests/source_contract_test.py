@@ -644,11 +644,24 @@ def main() -> int:
           "InputBuffer must intercept handleButton, the path a real click takes")
     check("void processQueuedButtons(float dt, bool clearInputQueue)" in input_buffer,
           "InputBuffer must advance on the physics tick through processQueuedButtons")
-    check("fast.replayState != 0" in input_buffer and "fast.replayState == 0" in input_buffer,
+    check("fast.replayState == 0" in input_buffer,
           "the buffer must stand down while a macro is recorded or played")
+    check("void processCommands(float dt, bool isHalfTick, bool isLastTick)" in input_buffer,
+          "InputBuffer must clock itself on processCommands, the physics step")
+    check("m_queuedButtons.erase(" in input_buffer,
+          "the live jump commands must also be taken out of m_queuedButtons (ARM inlines handleButton)")
+    check("p->pushButton(PlayerButton::Jump)" in input_buffer,
+          "a buffered click must reach the player as a real press")
+    check("st.pending = true" in input_buffer and "canCatch(" in input_buffer and
+          "m_touchingRings" in input_buffer,
+          "a ground press must be held back and sent at the next landing or orb")
+    check("GJBaseGameLayer::handleButton(true, 1, isPlayer1)" not in input_buffer,
+          "an early press must never be forwarded: holding it in the air does nothing in GD")
+    check("inputBufferStats()" in shell and "Buffer Activity" in shell,
+          "the section must show the live counters so a silent buffer is visible")
     check("predictShift(" in input_buffer and "delayTicks" in input_buffer,
           "predictive mode must search forward shifts only")
-    check("if (shift > 0)" in input_buffer and "waitingPress" in input_buffer,
+    check("if (shift > 0)" in input_buffer and "scheduledPress" in input_buffer,
           "a click may only be delayed when the hidden copy survives the shift")
     check("axis-input-buffer-sim" in input_buffer and "setVisible(false)" in input_buffer,
           "the predictive copy must be a hidden player, never a second visible one")
@@ -661,8 +674,13 @@ def main() -> int:
           "f.inputBufferFlight = std::clamp" in config,
           "the Input Buffer settings must reach the hot-path cache")
     check('{"input",' in shell and "void MobileShell::buildInput(" in shell and
-          "case 9: buildInput(col, cw); break;" in shell,
+          "case 3: buildInput(col, cw); break;" in shell,
           "the Input Buffer must be a dedicated rail section with its own page")
+    defs_block = shell[shell.index("std::vector<SectionDef> const& sections()"):]
+    defs_block = defs_block[:defs_block.index("return defs;")]
+    order = [defs_block.index(f'{{"{sid}"') for sid in ("home", "gameplay", "speedhack", "input", "bot")]
+    check(order == sorted(order),
+          "the Input section must sit right after Speed, not at the bottom of the rail")
     check('"axis_ic_input_buffer.png"' in shell,
           "the Input Buffer section needs its own icon")
     check("cycleRow(" in shell and '"level.input_buffer.window_tier"' in shell and

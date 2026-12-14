@@ -41,6 +41,7 @@ const mapping = {
     creator: 'axis_ic_wrench',
     bypass: 'axis_ic_shield_check',
     interface: 'axis_ic_sliders_horizontal',
+    input: 'axis_ic_input_buffer',
     touch: 'axis_ic_gamepad_2',
     shield: 'axis_ic_shield',
     eye: 'axis_ic_eye',
