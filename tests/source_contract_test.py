@@ -636,6 +636,44 @@ def main() -> int:
     check("if (!m_bools.contains(key)) continue;" in config,
           "Disable All must only clear boolean keys, never write a bool for a float")
 
+    # --- Input Buffer (declared input assist) ---------------------------
+    # The buffer may only delay a real click: it never presses a button the player
+    # did not press, never moves one earlier, and stands down for macro work.
+    input_buffer = read(ROOT / "src/Hacks/InputBuffer.cpp")
+    check("void handleButton(bool down, int button, bool isPlayer1)" in input_buffer,
+          "InputBuffer must intercept handleButton, the path a real click takes")
+    check("void processQueuedButtons(float dt, bool clearInputQueue)" in input_buffer,
+          "InputBuffer must advance on the physics tick through processQueuedButtons")
+    check("fast.replayState != 0" in input_buffer and "fast.replayState == 0" in input_buffer,
+          "the buffer must stand down while a macro is recorded or played")
+    check("predictShift(" in input_buffer and "delayTicks" in input_buffer,
+          "predictive mode must search forward shifts only")
+    check("if (shift > 0)" in input_buffer and "waitingPress" in input_buffer,
+          "a click may only be delayed when the hidden copy survives the shift")
+    check("axis-input-buffer-sim" in input_buffer and "setVisible(false)" in input_buffer,
+          "the predictive copy must be a hidden player, never a second visible one")
+    check('registerCheatKey("level.input_buffer", "Input Buffer")' in config,
+          "Input Buffer is an input assist and must trip Safe Mode")
+    for key in ("level.input_buffer.window_tier", "level.input_buffer.window",
+                "level.input_buffer.ground", "level.input_buffer.flight"):
+        check(f'm_ints["{key}"]' in config, f"Input Buffer needs the default for {key}")
+    check('f.inputBuffer = getBool("level.input_buffer"' in config and
+          "f.inputBufferFlight = std::clamp" in config,
+          "the Input Buffer settings must reach the hot-path cache")
+    check('{"input",' in shell and "void MobileShell::buildInput(" in shell and
+          "case 9: buildInput(col, cw); break;" in shell,
+          "the Input Buffer must be a dedicated rail section with its own page")
+    check('"axis_ic_input_buffer.png"' in shell,
+          "the Input Buffer section needs its own icon")
+    check("cycleRow(" in shell and '"level.input_buffer.window_tier"' in shell and
+          '"level.input_buffer.ground"' in shell and '"level.input_buffer.flight"' in shell,
+          "the section must offer the window and both strategy choices")
+    check("Input assist: runs made with this on do not count for leaderboards." in shell and
+          "Input assist: runs made with this on do not count for leaderboards." in ui,
+          "both surfaces must carry the fair-play note")
+    check('{"Level", "Input Buffer", "level.input_buffer", makeInputBufferOptions()}' in ui,
+          "the Input Buffer popup must be reachable from search and the row gear")
+
     # --- report ----------------------------------------------------------
     if failures:
         print(f"FAILED: {len(failures)} of {checks} contract checks")

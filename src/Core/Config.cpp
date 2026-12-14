@@ -132,6 +132,15 @@ void Config::applyDefaults() {
     m_bools["level.cbf.click_on_steps"] = false;
     m_bools["level.force_ice.disable"] = false;
 
+    // Input Buffer: a declared input assist (see src/Hacks/InputBuffer.cpp). Off by
+    // default; when on, ground modes buffer a landing and flight modes keep a minimum
+    // hold. The window tiers are the 2/4/8/16 presets, tier 4 uses the custom value.
+    m_bools["level.input_buffer"] = false;
+    m_ints["level.input_buffer.window_tier"] = 2;
+    m_ints["level.input_buffer.window"] = 8;
+    m_ints["level.input_buffer.ground"] = 1; // 0=off, 1=landing buffer
+    m_ints["level.input_buffer.flight"] = 1; // 0=off, 1=min hold, 2=predictive
+
     m_ints["level.frame_stepper.step_key"] = static_cast<int>(cocos2d::KEY_C);
     m_ints["level.frame_stepper.back_key"] = 0;
     m_ints["level.frame_stepper.pause_key"] = 0;
@@ -352,6 +361,9 @@ void Config::applyDefaults() {
     registerCheatKey("level.force_platformer", "Force Platformer");
     registerCheatKey("level.frame_stepper", "Frame Stepper");
     registerCheatKey("level.hitbox_multiplier", "Hitbox Multiplier");
+    // An input assist changes what the player's click does, so it is a cheat and
+    // arms Safe Mode like the rest of the gameplay assists.
+    registerCheatKey("level.input_buffer", "Input Buffer");
     registerCheatKey("level.instant_complete", "Instant Complete");
     registerCheatKey("level.jump_hack", "Jump Hack");
     registerCheatKey("level.noclip", "Noclip");
@@ -588,6 +600,11 @@ void Config::syncFastCache() {
     f.collectCoinsPractice = getBool("level.collect_coins_practice", false);
     f.replayState = getInt("replay.state", 0);
     f.replayBlockInputs = getBool("replay.block_inputs", true);
+    f.inputBuffer = getBool("level.input_buffer", false);
+    f.inputBufferWindowTier = std::clamp(getInt("level.input_buffer.window_tier", 2), 0, 4);
+    f.inputBufferWindow = std::clamp(getInt("level.input_buffer.window", 8), 2, 32);
+    f.inputBufferGround = std::clamp(getInt("level.input_buffer.ground", 1), 0, 1);
+    f.inputBufferFlight = std::clamp(getInt("level.input_buffer.flight", 1), 0, 2);
 
     f.noParticles = getBool("cosmetic.no_particles", false);
     f.noParticlesClassic = getBool("cosmetic.no_particles_classic", false);

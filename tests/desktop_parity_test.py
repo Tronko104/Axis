@@ -14,7 +14,7 @@ Three contracts, all parsed from the sources (no hand-maintained list):
 2. every hack the desktop menu draws is reachable on Android: a catalogue
    entry, a toggle inside a hack's own options popup (`MobileUI.cpp`), or an
    explicit desktop-only exclusion below;
-3. the catalogue itself is well formed: unique keys, section 0..8.
+3. the catalogue itself is well formed: unique keys, section 0..9.
 
 Adding a hack to the desktop menu without adding it to the shell now fails CI.
 """
@@ -140,7 +140,7 @@ def main() -> int:
 
     # 4. Catalogue shape and real keys.
     for key, (label, section) in sorted(cat.items()):
-        check(0 <= section <= 8, f"catalogue entry '{label}' ({key}) has section {section}")
+        check(0 <= section <= 9, f"catalogue entry '{label}' ({key}) has section {section}")
         check(bool(label.strip()), f"catalogue entry {key} has an empty label")
         check(key in declared, f"catalogue entry '{label}' ({key}) is not a declared config key")
 

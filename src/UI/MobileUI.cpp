@@ -482,6 +482,7 @@ static std::string getHackDescription(std::string const& key, std::string const&
     }
 
     static const std::unordered_map<std::string_view, std::string_view> kDirectDescriptions = {
+        {"level.input_buffer", "Holds an early tap until it lands or an orb is touched, and keeps a minimum hold in flight. Input assist: runs do not count for leaderboards."},
         {"level.noclip.p1", "Allows Player 1 to pass through hazards without dying."},
         {"level.noclip.p2", "Allows Player 2 in dual mode to pass through hazards without dying."},
         {"level.noclip.complete_on_0_deaths", "Legitimately completes the level if you finish an attempt with 0 Noclip deaths."},
@@ -3910,10 +3911,30 @@ static OptionsBuilderFn makeFrameStepperOptions() {
     };
 }
 
+static OptionsBuilderFn makeInputBufferOptions() {
+    return [](MobileContentBuilder& b) {
+        b.addCycle("Window", "level.input_buffer.window_tier",
+                   {"2 ticks", "4 ticks", "8 ticks", "16 ticks", "Custom"},
+                   [](int idx) {
+                       static constexpr int kTicks[] = {2, 4, 8, 16};
+                       if (idx >= 0 && idx < 4) {
+                           Config::get().setInt("level.input_buffer.window", kTicks[idx]);
+                           Config::get().markDirty();
+                           Config::get().syncFastCache();
+                       }
+                   });
+        b.addIntSlider("Custom Ticks", "level.input_buffer.window", 2, 32, "t");
+        b.addCycle("On Ground", "level.input_buffer.ground", {"Off", "Landing Buffer"});
+        b.addCycle("In Flight", "level.input_buffer.flight", {"Off", "Min Hold", "Predictive"});
+        b.addNote("Input assist: runs made with this on do not count for leaderboards.");
+    };
+}
+
 static std::vector<SearchableHack> getAllSearchableHacks() {
     std::vector<SearchableHack> hacks = {
         // Level (working Android gameplay features only)
         {"Level", "Noclip", "level.noclip", makeNoclipOptions()},
+        {"Level", "Input Buffer", "level.input_buffer", makeInputBufferOptions()},
         {"Level", "Show Hitboxes", "level.show_hitboxes", makeShowHitboxesOptions()},
         {"Level", "Noclip Limits", "level.noclip_limits", makeNoclipLimitsOptions()},
         {"Level", "Hitboxes on Death", "level.show_hitboxes_on_death", makeShowHitboxesOnDeathOptions()},
@@ -4048,6 +4069,7 @@ static std::vector<SearchableHack> getAllSearchableHacks() {
 static OptionsBuilderFn hackOptionsBuilder(std::string const& key) {
     OptionsBuilderFn builder = nullptr;
     if (key == "level.noclip") builder = makeNoclipOptions();
+    else if (key == "level.input_buffer") builder = makeInputBufferOptions();
     else if (key == "level.noclip_limits") builder = makeNoclipLimitsOptions();
     else if (key == "level.no_collision") builder = makeNoCollisionOptions();
     else if (key == "level.show_hitboxes") builder = makeShowHitboxesOptions();

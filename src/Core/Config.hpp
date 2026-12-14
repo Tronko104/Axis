@@ -114,6 +114,13 @@ struct FastConfig {
     int replayState = 0;
     bool replayBlockInputs = true;
 
+    // Input Buffer (declared input assist)
+    bool inputBuffer = false;
+    int inputBufferWindowTier = 2; // 0=2, 1=4, 2=8, 3=16 ticks, 4=custom
+    int inputBufferWindow = 8;     // custom window in ticks (2..32)
+    int inputBufferGround = 1;     // 0=off, 1=landing buffer
+    int inputBufferFlight = 1;     // 0=off, 1=min hold, 2=predictive
+
     // Cosmetic hot-path
     bool noParticles = false;
     bool noParticlesClassic = false;

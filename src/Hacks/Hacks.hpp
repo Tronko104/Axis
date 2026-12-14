@@ -126,6 +126,11 @@ bool isExternalCbfModActive();
 bool isVanillaCbsActive();
 bool isCbfActive();
 
+// Input Buffer (declared input assist): on when the main switch and at least one
+// gamemode strategy are on.
+bool isInputBufferEnabled();
+int inputBufferWindowTicks();
+
 // CBF & Display & Speedhack runtime sync
 void syncCBFSettings();
 void updateDisplayAndSpeedhack(float dt);

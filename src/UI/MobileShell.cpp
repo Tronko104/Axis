@@ -1346,6 +1346,78 @@ CCNode* wrapDrawerBox(float w, Column* inner) {
 }
 
 // ============================================================================
+// Cycle Row (.cycle-row: name + description, tappable value pill)
+// ============================================================================
+// Page rows are toggles and sliders; the Input Buffer section also needs a value
+// choice from a short list (window, strategy). Tapping the pill advances it, so the
+// whole setting stays one tap on a phone.
+CCNode* cycleRow(float w, char const* label, char const* key,
+                 std::vector<std::string> options, char const* desc,
+                 std::function<void(int)> onChanged = nullptr) {
+    if (!label || !key || options.empty()) return nullptr;
+    float const h = (desc && desc[0]) ? 48.0f : 40.0f;
+    auto* row = cocos2d::CCNode::create();
+    if (!row) return nullptr;
+    row->setAnchorPoint({0.0f, 0.0f});
+    row->setContentSize({w, h});
+
+    constexpr float kPillW = 96.0f;
+    constexpr float kPillH = 28.0f;
+    float const textW = std::max(60.0f, w - kPillW - 14.0f);
+
+    if (auto* name = lbl(label, FSemi, 12.2f, kText, textW)) {
+        name->setAnchorPoint({0.0f, 0.5f});
+        name->setPosition({2.0f, (desc && desc[0]) ? h - 15.0f : h * 0.5f});
+        row->addChild(name, 2);
+    }
+    if (desc && desc[0]) {
+        if (auto* sub = lbl(desc, FReg, 10.2f, kTextDim, textW)) {
+            sub->setAnchorPoint({0.0f, 0.5f});
+            sub->setPosition({2.0f, 14.0f});
+            row->addChild(sub, 2);
+        }
+    }
+
+    auto* pill = roundBox(kPillW, kPillH, 8.0f, kBgDrawer, 255, kBorder, 255, 1.0f);
+    if (!pill) return row;
+    int const count = static_cast<int>(options.size());
+    int const cur = std::clamp(Config::get().getInt(key, 0), 0, count - 1);
+    auto* value = lbl(options[cur], FMonoBold, 10.4f, accentCol(), kPillW - 12.0f);
+    if (value) {
+        value->setAnchorPoint({0.5f, 0.5f});
+        value->setPosition({kPillW * 0.5f, kPillH * 0.5f});
+        pill->addChild(value, 2);
+    }
+
+    auto* menu = CCMenu::create();
+    if (!menu) return row;
+    menu->setAnchorPoint({0.0f, 0.0f});
+    menu->setPosition({0.0f, 0.0f});
+    menu->setContentSize({w, h});
+
+    geode::WeakRef<CCLabelBMFont> weakValue(value);
+    auto* item = CCMenuItemExt::createSpriteExtra(
+        pill, [key, options, count, weakValue, onChanged](CCObject*) {
+            int const now = std::clamp(Config::get().getInt(key, 0), 0, count - 1);
+            int const next = (now + 1) % count;
+            Config::get().setInt(key, next);
+            Config::get().markDirty();
+            Config::get().syncFastCache();
+            if (auto v = weakValue.lock()) v->setString(options[next].c_str());
+            if (onChanged) onChanged(next);
+            afterChange(false);
+        });
+    if (item) {
+        item->m_scaleMultiplier = 0.94f;
+        item->setAnchorPoint({0.0f, 0.0f});
+        item->setPosition({w - kPillW - 2.0f, (h - kPillH) * 0.5f});
+        menu->addChild(item);
+    }
+    row->addChild(menu, 3);
+    return row;
+}
+
+// ============================================================================
 // Module Row (.toggle-row: name + red MOD tag + desc, rotating 32x32 Gear +
 // 44x25 tactile switch)
 // ============================================================================
@@ -2632,7 +2704,8 @@ std::vector<SectionDef> const& sections() {
         {"creator",   "Creator",  "Creator",          "Editor tools and bypasses",            "axis_ic_wrench.png"},
         {"bypass",    "Bypass",   "Bypass",           "Client unlocks and limits",            "axis_ic_shield_check.png"},
         {"labels",    "Labels",   "HUD Labels",       "Show, hide and style every HUD label",  "axis_ic_list.png"},
-        {"interface", "UI",       "Interface",        "Theme, animations, widgets and keybinds", "axis_ic_sliders_horizontal.png"}
+        {"interface", "UI",       "Interface",        "Theme, animations, widgets and keybinds", "axis_ic_sliders_horizontal.png"},
+        {"input",     "Input",    "Input Buffer",     "Landing buffer, minimum hold and prediction", "axis_ic_input_buffer.png"}
     };
     return defs;
 }
@@ -2803,7 +2876,14 @@ std::vector<CatalogEntry> const& catalog() {
         {"Noclip Deaths", "status.noclip_deaths", 7, "Show Noclip deaths"},
         {"Level Time", "status.level_time", 7, "Show the level timer"},
         {"Testmode", "status.testmode", 7, "Show the Testmode label"},
-        {"Hide Recording Label", "status.hide_recording_label", 7, "Hide the Recording tag"}
+        {"Hide Recording Label", "status.hide_recording_label", 7, "Hide the Recording tag"},
+
+        // Input Buffer (declared input assist)
+        {"Input Buffer", "level.input_buffer", 9, "Hold an early tap until it is safe"},
+        {"Buffer Window", "level.input_buffer.window_tier", 9, "2, 4, 8, 16 ticks or custom"},
+        {"Custom Buffer Window", "level.input_buffer.window", 9, "Window in ticks when set to Custom"},
+        {"Ground Strategy", "level.input_buffer.ground", 9, "Off or landing buffer"},
+        {"Flight Strategy", "level.input_buffer.flight", 9, "Off, minimum hold or predictive"}
     };
     return entries;
 }
@@ -2967,6 +3047,7 @@ protected:
     void buildBypass(Column* col, float w);
     void buildInterface(Column* col, float w);
     void buildLabels(Column* col, float w);
+    void buildInput(Column* col, float w);
 
     void openSheet(int kind);
     void closeSheet(bool animate = true);
@@ -4105,6 +4186,7 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
         case 6: buildBypass(col, cw); break;
         case 7: buildLabels(col, cw); break;
         case 8: buildInterface(col, cw); break;
+        case 9: buildInput(col, cw); break;
         default: buildHome(col, cw); break;
     }
     col->finalize();
@@ -5057,6 +5139,62 @@ void MobileShell::buildInterface(Column* col, float w) {
                     });
             }), 36.0f, 0.0f);
         grid.addSpan2(c3);
+    }
+
+    grid.flush();
+}
+
+// --- 10. INPUT BUFFER ---
+void MobileShell::buildInput(Column* col, float w) {
+    CardGrid grid(col, w);
+
+    if (auto* c1 = Card::create(grid.fullW(), "Input Buffer", "axis_ic_input_buffer.png", "Assist")) {
+        addToggle(c1, "Input Buffer", "level.input_buffer",
+                  "Hold an early tap and release it at the first safe tick", true);
+
+        auto setPreset = [](int idx) {
+            static constexpr int kTicks[] = {2, 4, 8, 16};
+            if (idx >= 0 && idx < 4) {
+                Config::get().setInt("level.input_buffer.window", kTicks[idx]);
+                Config::get().markDirty();
+                Config::get().syncFastCache();
+            }
+        };
+        if (auto* row = cycleRow(c1->bodyW(), "Window", "level.input_buffer.window_tier",
+                                 {"2 ticks", "4 ticks", "8 ticks", "16 ticks", "Custom"},
+                                 "How far a click may move forward", setPreset)) {
+            c1->add(row, 48.0f, 0.0f);
+        }
+        if (auto* row = cycleRow(c1->bodyW(), "On Ground", "level.input_buffer.ground",
+                                 {"Off", "Landing Buffer"},
+                                 "Cube, ball, robot and spider wait for a landing or an orb",
+                                 nullptr)) {
+            c1->add(row, 48.0f, 0.0f);
+        }
+        if (auto* row = cycleRow(c1->bodyW(), "In Flight", "level.input_buffer.flight",
+                                 {"Off", "Min Hold", "Predictive"},
+                                 "Ship, UFO, wave and swing keep a minimum hold",
+                                 nullptr)) {
+            c1->add(row, 48.0f, 0.0f);
+        }
+        grid.addSpan2(c1);
+    }
+
+    if (auto* c2 = Card::create(grid.fullW(), "Fair Play", "axis_ic_info.png", "Note")) {
+        auto* row = cocos2d::CCNode::create();
+        if (row) {
+            row->setAnchorPoint({0.0f, 0.0f});
+            row->setContentSize({c2->bodyW(), 34.0f});
+            if (auto* text = aurora::labelWrapped(
+                    "Input assist: runs made with this on do not count for leaderboards.",
+                    0, 10.4f, kTextDim, c2->bodyW() - 4.0f)) {
+                text->setAnchorPoint({0.0f, 0.5f});
+                text->setPosition({2.0f, 17.0f});
+                row->addChild(text, 2);
+            }
+            c2->add(row, 34.0f, 0.0f);
+        }
+        grid.addSpan2(c2);
     }
 
     grid.flush();
