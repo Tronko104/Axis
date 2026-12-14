@@ -192,7 +192,9 @@ int inputBufferWindowTicks() {
 // kill the real attempt or play a death effect.
 class $modify(AxisInputBufferPlayerHook, PlayerObject) {
     void playerDestroyed(bool noEffects) {
-        if (s_simActive && this == s_simPlayer) {
+        // The modify class is not the PlayerObject type itself, so compare a unique
+        // member address instead of the pointers.
+        if (s_simActive && s_simPlayer && &this->m_position == &s_simPlayer->m_position) {
             this->m_isDead = true;
             s_simDied = true;
             return;
@@ -259,7 +261,10 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
     void applyBuffer() {
         auto const& fast = Config::get().fast();
         auto* pl = PlayLayer::get();
-        if (!fast.inputBuffer || fast.replayState != 0 || !pl || pl != this ||
+        // The modify class is not the layer type itself, so compare a unique member
+        // address instead of the pointers.
+        if (!fast.inputBuffer || fast.replayState != 0 || !pl ||
+            &this->m_gameState != &pl->m_gameState ||
             !pl->m_started || pl->m_isPaused || pl->m_hasCompletedLevel) {
             clearAll();
             return;
