@@ -3551,6 +3551,9 @@ void MobileShell::buildTopbar() {
             this->m_contentDirty = true;
             this->refreshRail(false);
             this->refreshTelemetry();
+            // The chip's own colour is painted by refreshTopbarStates(): without this
+            // call it kept the old state until a sheet opened or closed.
+            this->refreshTopbarStates();
             geode::WeakRef<MobileShell> self(this);
             geode::Loader::get()->queueInMainThread([self]() {
                 if (auto s = self.lock()) s->rebuildContent(false, true);
@@ -6189,7 +6192,8 @@ void MobileShell::fillActive(CCNode* body, float w) {
         toggleLogged("cheat_safety.safe_mode",
                      !Config::get().getBool("cheat_safety.safe_mode", false), "Safe Mode");
         this->m_contentDirty = true;
-        afterChange();
+        // A row button, not a switch: its colour and check mark can follow the tap.
+        afterChange(false);
     });
 
     // Active modules list: same source as the rail badge and the telemetry strip,
@@ -6253,7 +6257,8 @@ void MobileShell::fillActive(CCNode* body, float w) {
                     toggleLogged(k, false, nm);
                     this->m_contentDirty = true;
                     this->showToast(fmt::format("{} disabled", nm), accentCol());
-                    afterChange();
+                    // The row is removed, not switched: no knob to wait for.
+                    afterChange(false);
                 }, flagged);
             }
         }

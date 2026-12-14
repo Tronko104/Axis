@@ -189,6 +189,16 @@ def main() -> int:
     set_mode = body_of(shell, "void setReplayMode(int mode)")
     check(set_mode is not None and "afterChange(false)" in set_mode,
           "the Bot mode pill and transport must not wait for a switch that is not animating")
+    # The top-bar Safe chip paints itself through refreshTopbarStates(); the page
+    # rebuild it queues does not touch the top bar, so without the call the chip
+    # stayed in its old colour until a sheet opened or closed.
+    safe_chip = shell[shell.index('toggleLogged("cheat_safety.safe_mode", next, "Safe Mode")'):]
+    safe_chip = safe_chip[:safe_chip.index("queueInMainThread")]
+    check("refreshTopbarStates()" in safe_chip,
+          "the top-bar Safe chip must repaint itself on the tap")
+    fill_active = body_of(shell, "void MobileShell::fillActive(CCNode* body, float w)")
+    check(fill_active is not None and "afterChange(false);" in fill_active,
+          "an Active Modules row button must repaint on the next tick, not after the switch wait")
     check("m_bools[key] = false;" in config,
           "Config::disableAllFlaggedCheats must clear every registered cheat key")
 
