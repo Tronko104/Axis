@@ -163,7 +163,7 @@ def main() -> int:
     if disable_all:
         check("disableAllFlaggedCheats()" in disable_all,
               "Disable All must clear the registered cheats")
-        check("afterChange()" in disable_all,
+        check("afterChange(" in disable_all,
               "Disable All must publish the new state through afterChange()")
         check("queueInMainThread" not in disable_all,
               "Disable All must not hand-roll the deferred rebuild; "
@@ -171,9 +171,9 @@ def main() -> int:
 
     # The sheet-rebuild path is deferred and coalesced, so flipping a switch inside
     # the sheet cannot destroy the menu that is dispatching the click.
-    check("void MobileShell::scheduleActiveSheetRebuild()" in shell,
-          "scheduleActiveSheetRebuild() must exist")
-    rebuild = body_of(shell, "void MobileShell::scheduleActiveSheetRebuild()")
+    check("void MobileShell::scheduleActiveSheetRebuild(bool waitForSwitch)" in shell,
+          "scheduleActiveSheetRebuild(bool waitForSwitch) must exist")
+    rebuild = body_of(shell, "void MobileShell::scheduleActiveSheetRebuild(bool waitForSwitch)")
     reopen = body_of(shell, "void MobileShell::rebuildSheetAfterSwitch(cocos2d::CCNode*)")
     check(rebuild is not None and "rebuildSheetAfterSwitch" in rebuild and
           "kSwitchSettleSeconds" in rebuild and reopen is not None and
@@ -181,6 +181,14 @@ def main() -> int:
           "the deferred rebuild must wait for the switch, then reopen the open sheet")
     check(rebuild is not None and "m_sheetRebuildQueued" in rebuild,
           "the deferred rebuild must coalesce, not queue one rebuild per tap")
+    # The settle wait exists for a sliding switch knob, not for every control. A
+    # segmented bar, a transport button, a profile card or a quick chip that waits
+    # 0.34 s * animMult() (~0.5 s) reads as a tap that did not land.
+    check("waitForSwitch ? kSwitchSettleSeconds * animMult() : 0.0f" in shell,
+          "only a switch rebuild may wait for the knob; other controls repaint on the next tick")
+    set_mode = body_of(shell, "void setReplayMode(int mode)")
+    check(set_mode is not None and "afterChange(false)" in set_mode,
+          "the Bot mode pill and transport must not wait for a switch that is not animating")
     check("m_bools[key] = false;" in config,
           "Config::disableAllFlaggedCheats must clear every registered cheat key")
 
@@ -189,8 +197,8 @@ def main() -> int:
     check(init_shell is not None, "MobileShell::initShell not found")
     check(init_shell is not None and "setFloatingButtonHidden(true)" in init_shell,
           "initShell must hide the floating ball")
-    check(init_shell is not None and "this->scheduleActiveSheetRebuild();" in init_shell,
-          "afterChange must go through scheduleActiveSheetRebuild()")
+    check(init_shell is not None and "this->scheduleActiveSheetRebuild(waitForSwitch);" in init_shell,
+          "afterChange must go through scheduleActiveSheetRebuild(waitForSwitch)")
 
     # Every path that forgets the shell must also give the ball back. This covers
     # closeNow(), onClose(), onExit() and anything added later. The file-scope
@@ -563,10 +571,10 @@ def main() -> int:
           "an Active Modules row must slide its own switch before the sheet rebuilds")
     check("if (favSwitch) favSwitch->setOn(nv, true);" in shell,
           "a favourites row must slide its own switch on both hit paths")
-    check("this->schedulePageRebuildAfterSwitch();" in shell and
-          "void MobileShell::schedulePageRebuildAfterSwitch()" in shell and
+    check("this->schedulePageRebuildAfterSwitch(waitForSwitch);" in shell and
+          "void MobileShell::schedulePageRebuildAfterSwitch(bool waitForSwitch)" in shell and
           "void MobileShell::rebuildPageAfterSwitch(cocos2d::CCNode*)" in shell and
-          "cocos2d::CCDelayTime::create(kSwitchSettleSeconds * animMult())" in shell and
+          "float const delay = waitForSwitch ? kSwitchSettleSeconds * animMult() : 0.0f;" in shell and
           "this->stopActionByTag(kSwitchRebuildSheetTag)" in shell,
           "a rebuild that follows a toggle must wait for the switch animation to settle")
     check("setTouchPriority(model::layout::kSheetDismissTouchPriority)" in shell,

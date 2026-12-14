@@ -703,7 +703,7 @@ void enableSubtree(CCNode* root) {
 // ============================================================================
 // Central Config Mutators & Bidirectional Refresh Callbacks
 // ============================================================================
-std::function<void()> s_afterChange;
+std::function<void(bool)> s_afterChange;
 std::function<void()> s_afterTheme;
 std::function<void(std::string const&, cocos2d::ccColor3B)> s_toastFn;
 
@@ -775,7 +775,12 @@ void lowerSearchFieldBelowMenus(geode::WeakRef<TextInput> ref, int tries) {
     });
 }
 
-void afterChange() { if (s_afterChange) s_afterChange(); }
+// waitForSwitch: only a switch row slides its knob, and the page/sheet rebuild must
+// wait for that slide. Every other control (segmented bar, transport buttons, profile
+// cards, quick chips, macro rows) has no animation to protect, so it repaints on the
+// next tick instead of kSwitchSettleSeconds (~0.5 s) later. That wait is exactly what
+// read as a button that ignored the tap.
+void afterChange(bool waitForSwitch = true) { if (s_afterChange) s_afterChange(waitForSwitch); }
 void afterTheme() {
     if (!s_afterTheme) return;
     // Deferred: every caller is a menu item that is still dispatching, and the theme
@@ -880,7 +885,9 @@ void setReplayMode(int mode) {
     if (mode == 2) postToast("Bot Playback active", accentCol());
     else if (mode == 1) postToast("Bot Recording active", kDanger);
     else postToast("Bot disabled", kTextDim);
-    afterChange();
+    // No switch is animating here: the mode pill and the transport labels can repaint
+    // on the next tick, not after the switch settle window.
+    afterChange(false);
 }
 
 // ============================================================================
@@ -2330,6 +2337,7 @@ protected:
         std::function<void()> onTap;
     };
     std::vector<ChipHit> m_hits;
+    std::vector<QuickChipDef> m_chips;
 
     bool initBar(float viewW, std::vector<QuickChipDef> const& chips) {
         if (!cocos2d::CCLayer::init()) return false;
@@ -2358,9 +2366,25 @@ protected:
         m_strip->setPosition({0.0f, 0.0f});
         m_clip->addChild(m_strip, 1);
 
+        m_chips = chips;
+        rebuild();
+        return true;
+    }
+
+    // Draws every chip from the live config, and the taps repaint themselves through
+    // it. Waiting for the page rebuild (kSwitchSettleSeconds, ~0.5 s) left a tapped
+    // chip in its old colour, exactly the dead-button look the speed preset chips had.
+    void rebuild() {
+        if (!m_strip) return;
+        constexpr float chipH = 36.0f;
+        constexpr float gap = 7.0f;
+        m_strip->removeAllChildren();
+        m_hits.clear();
+        float const keepX = m_strip->getPositionX();
+
         auto acc = accentCol();
         float x = 1.0f;
-        for (auto const& c : chips) {
+        for (auto const& c : m_chips) {
             bool on = c.isBotPlayback
                 ? (Config::get().getInt("replay.state", 0) == 2)
                 : Config::get().getBool(c.key, false);
@@ -2406,23 +2430,26 @@ protected:
             hit.x0 = x;
             hit.x1 = x + chipW;
             if (c.isBotPlayback) {
-                hit.onTap = []() {
+                hit.onTap = [this]() {
                     int cur = Config::get().getInt("replay.state", 0);
                     setReplayMode(cur == 2 ? 0 : 2);
+                    rebuild();
                 };
             } else {
                 std::string k = c.key;
-                hit.onTap = [k]() {
+                hit.onTap = [this, k]() {
                     applyBool(k, !Config::get().getBool(k, false));
-                    afterChange();
+                    rebuild();
+                    afterChange(false);
                 };
             }
             m_hits.push_back(std::move(hit));
             x += chipW + gap;
         }
         m_contentW = std::max(m_viewW, x);
-        m_strip->setContentSize({m_contentW, barH});
-        return true;
+        m_strip->setContentSize({m_contentW, 40.0f});
+        // A tap must not throw the strip back to its first chip.
+        m_strip->setPositionX(std::clamp(keepX, std::min(0.0f, m_viewW - m_contentW), 0.0f));
     }
 
     bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent*) override {
@@ -2499,7 +2526,10 @@ protected:
             float stripLocalX = local.x - m_strip->getPositionX();
             for (auto const& h : m_hits) {
                 if (stripLocalX >= h.x0 && stripLocalX <= h.x1) {
-                    if (h.onTap) h.onTap();
+                    // Copy first: the handler repaints the chips, which replaces m_hits
+                    // while this loop still holds a reference into it.
+                    auto tap = h.onTap;
+                    if (tap) tap();
                     break;
                 }
             }
@@ -2950,9 +2980,9 @@ protected:
     void fillFavourites(CCNode* body, float w);
     void layoutTelemetry();
     void disableAllActiveModules();
-    void scheduleActiveSheetRebuild();
+    void scheduleActiveSheetRebuild(bool waitForSwitch = true);
     void rebuildSheetAfterSwitch(cocos2d::CCNode* sender);
-    void schedulePageRebuildAfterSwitch();
+    void schedulePageRebuildAfterSwitch(bool waitForSwitch = true);
     void rebuildPageAfterSwitch(cocos2d::CCNode* sender);
     void applyBuiltInProfile(int idx);
     void showToast(std::string const& text, cocos2d::ccColor3B col);
@@ -3138,18 +3168,18 @@ bool MobileShell::initShell() {
     applyShellScale(m_scale);
 
     // Wire live refresh callbacks
-    s_afterChange = [this]() {
+    s_afterChange = [this](bool waitForSwitch) {
         this->refreshRail(false);
         this->refreshTelemetry();
         // Deferred: rebuilding the sheet destroys the menu that is still dispatching
         // this callback, and the rebuild must keep the panel in place.
-        this->scheduleActiveSheetRebuild();
+        this->scheduleActiveSheetRebuild(waitForSwitch);
         if (this->m_section == 0 || this->m_section == 2 || this->m_section == 3) {
             // Never rebuild the page from inside a CCMenu callback: the row, the switch
             // and the menu item that fired are all freed while cocos is still walking
-            // them. The rebuild also waits for the switch animation to finish, or the
-            // new row replaces the knob mid-slide and the tap looks inert.
-            this->schedulePageRebuildAfterSwitch();
+            // them. A switch row also needs the extra wait so the new row does not
+            // replace the knob mid-slide; everything else rebuilds on the next tick.
+            this->schedulePageRebuildAfterSwitch(waitForSwitch);
         }
     };
     s_afterTheme = [this]() {
@@ -4635,7 +4665,7 @@ void MobileShell::buildBot(Column* col, float w) {
                                 Config::get().setString("replay.filename", fName);
                                 Config::get().markDirty();
                                 postToast(fmt::format("Loaded: {}", fName), kSuccess);
-                                afterChange();
+                                afterChange(false);
                             }
                         })) {
                             it->m_scaleMultiplier = 0.94f;
@@ -4653,7 +4683,7 @@ void MobileShell::buildBot(Column* col, float w) {
                             Config::get().setString("replay.filename", fName);
                             axis::hacks::deleteCurrentReplay();
                             postToast(fmt::format("Deleted: {}", fName), kWarning);
-                            afterChange();
+                            afterChange(false);
                         })) {
                             it->m_scaleMultiplier = 0.94f;
                             it->setPosition({bw - 18.0f, rH * 0.5f});
@@ -4671,7 +4701,8 @@ void MobileShell::buildBot(Column* col, float w) {
             []() {
                 axis::hacks::saveCurrentReplay(false);
                 postToast("Macro saved", kSuccess);
-                afterChange();
+                // The new macro row is not a switch: it can appear on the next tick.
+                afterChange(false);
             }), 34.0f, 0.0f);
         grid.addHalf(c2);
     }
@@ -5914,6 +5945,9 @@ void MobileShell::fillTheme(CCNode* body, float w) {
         applyFloat("home.floating_button.idle_opacity", 0.55f);
         this->showToast("Theme restored", kSuccess);
         this->refreshChrome();
+        // The sheet's own swatch ring and sliders read the config when they are built:
+        // without this rebuild they kept the pre-reset values until the sheet was reopened.
+        afterChange(false);
     }), 36.0f);
 
     col->finalize();
@@ -5973,9 +6007,9 @@ void MobileShell::applyBuiltInProfile(int idx) {
     showToast(fmt::format("Profile \"{}\" applied", pName), kSuccess);
     // Never rebuild from inside the row's own CCMenu callback: refreshChrome() frees
     // the menu item that is still dispatching, which is why picking a profile looked
-    // inert. afterChange() defers the page and the open sheet rebuild by one frame,
-    // so the new check mark and highlight appear instead of freezing the sheet.
-    afterChange();
+    // inert. The rebuild runs on the next tick (no switch animates on this card), so
+    // the check mark and the accent border follow the tap instead of the settle wait.
+    afterChange(false);
 }
 
 void MobileShell::fillProfiles(CCNode* body, float w) {
@@ -6378,7 +6412,8 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
                         Config::get().flushSave(true);
                         this->m_contentDirty = true;
                         this->refreshTopbarStates();
-                        this->scheduleActiveSheetRebuild();
+                        // No switch to wait for: the row leaves the list on the next tick.
+                        this->scheduleActiveSheetRebuild(false);
                     })) {
                     it->m_scaleMultiplier = 0.92f;
                     it->setAnchorPoint({0.0f, 0.0f});
@@ -6433,7 +6468,7 @@ void MobileShell::fillFavourites(CCNode* body, float w) {
     placeColumn(body, col);
 }
 
-void MobileShell::scheduleActiveSheetRebuild() {
+void MobileShell::scheduleActiveSheetRebuild(bool waitForSwitch) {
     // Every sheet rebuilds, not just Active Modules: a theme or profile change has to
     // move the ring/check marks inside the open sheet, otherwise the tap looks dead
     // even though the config changed.
@@ -6443,8 +6478,11 @@ void MobileShell::scheduleActiveSheetRebuild() {
     // and restart the wait on each new change so the last tap always animates.
     m_sheetRebuildQueued = true;
     this->stopActionByTag(kSwitchRebuildSheetTag);
+    // Zero delay still runs from a scheduler tick, so the menu that fired the tap is
+    // no longer dispatching; it just does not sit out the switch animation.
+    float const delay = waitForSwitch ? kSwitchSettleSeconds * animMult() : 0.0f;
     auto* wait = cocos2d::CCSequence::create(
-        cocos2d::CCDelayTime::create(kSwitchSettleSeconds * animMult()),
+        cocos2d::CCDelayTime::create(delay),
         cocos2d::CCCallFuncN::create(this, callfuncN_selector(MobileShell::rebuildSheetAfterSwitch)),
         nullptr);
     if (!wait) return;
@@ -6458,11 +6496,12 @@ void MobileShell::rebuildSheetAfterSwitch(cocos2d::CCNode*) {
     if (kind >= 2 && kind <= 5) openSheet(kind);
 }
 
-void MobileShell::schedulePageRebuildAfterSwitch() {
+void MobileShell::schedulePageRebuildAfterSwitch(bool waitForSwitch) {
     if (m_closing) return;
     this->stopActionByTag(kSwitchRebuildPageTag);
+    float const delay = waitForSwitch ? kSwitchSettleSeconds * animMult() : 0.0f;
     auto* wait = cocos2d::CCSequence::create(
-        cocos2d::CCDelayTime::create(kSwitchSettleSeconds * animMult()),
+        cocos2d::CCDelayTime::create(delay),
         cocos2d::CCCallFuncN::create(this, callfuncN_selector(MobileShell::rebuildPageAfterSwitch)),
         nullptr);
     if (!wait) return;
@@ -6483,8 +6522,9 @@ void MobileShell::disableAllActiveModules() {
     this->m_contentDirty = true;
     this->showToast("All active modules disabled", kSuccess);
     // afterChange() re-derives the badge, the strip and the sheet rows from the new
-    // state, and the queued rebuild removes the rows that were just disabled.
-    afterChange();
+    // state, and the queued rebuild removes the rows that were just disabled. No
+    // switch slides here (the rows are removed), so it need not wait for a knob.
+    afterChange(false);
 }
 
 // ============================================================================
@@ -6745,8 +6785,10 @@ void applyHackToggle(std::string const& key, bool value) {
 
 void refreshAfterOptionsPopup() {
     // One pass covers every kind of popup edit, including sliders and cycles that
-    // write config directly and never go through applyHackToggle.
-    afterChange();
+    // write config directly and never go through applyHackToggle. The page behind is
+    // already visible while the popup closes, and no page switch is animating, so it
+    // repaints on the next tick instead of waiting out the settle window.
+    afterChange(false);
 }
 
 void openMobileShell() {
