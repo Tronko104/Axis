@@ -2701,7 +2701,7 @@ std::vector<SectionDef> const& sections() {
         {"speedhack", "Speed",    "Speedhack",        "Speed, TPS and Frame Stepper",         "axis_ic_gauge.png"},
         {"bot",       "Bot",      "Bot & Macros",     "Recording, replay and library",        "axis_ic_bot.png"},
         // Input sits right after Bot: below the top of the rail, not at its bottom.
-        {"input",     "Input",    "Input Buffer",     "Landing buffer, minimum hold and prediction", "axis_ic_input_buffer.png"},
+        {"input",     "Input",    "Input Buffer",     "Landing buffer, early-click prediction and hold", "axis_ic_input_buffer.png"},
         {"cosmetic",  "Cosmetic", "Cosmetic",         "Visual clarity and player style",      "axis_ic_sparkles.png"},
         {"creator",   "Creator",  "Creator",          "Editor tools and bypasses",            "axis_ic_wrench.png"},
         {"bypass",    "Bypass",   "Bypass",           "Client unlocks and limits",            "axis_ic_shield_check.png"},
@@ -2883,7 +2883,7 @@ std::vector<CatalogEntry> const& catalog() {
         {"Input Buffer", "level.input_buffer", 4, "Hold an early tap until it is safe"},
         {"Buffer Window", "level.input_buffer.window_tier", 4, "2, 4, 8, 16 ticks or custom"},
         {"Custom Buffer Window", "level.input_buffer.window", 4, "Window in ticks when set to Custom"},
-        {"Ground Strategy", "level.input_buffer.ground", 4, "Off or landing buffer"},
+        {"Ground Strategy", "level.input_buffer.ground", 4, "Off, landing buffer with prediction"},
         {"Flight Strategy", "level.input_buffer.flight", 4, "Off, minimum hold or predictive"}
     };
     return entries;
@@ -5152,7 +5152,7 @@ void MobileShell::buildInput(Column* col, float w) {
 
     if (auto* c1 = Card::create(grid.fullW(), "Input Buffer", "axis_ic_input_buffer.png", "Assist")) {
         addToggle(c1, "Input Buffer", "level.input_buffer",
-                  "Send an early press at the next landing or orb", true);
+                  "Hold an early tap for the landing/orb, or delay a jump that would die", true);
 
         auto setPreset = [](int idx) {
             static constexpr int kTicks[] = {2, 4, 8, 16};
@@ -5168,8 +5168,8 @@ void MobileShell::buildInput(Column* col, float w) {
             c1->add(row, 48.0f, 0.0f);
         }
         if (auto* row = cycleRow(c1->bodyW(), "On Ground", "level.input_buffer.ground",
-                                 {"Off", "Landing Buffer"},
-                                 "Cube, ball, robot and spider wait for a landing or an orb",
+                                 {"Off", "Landing + Predict"},
+                                 "Cube, ball, robot and spider: an early tap waits, a fatal jump moves later",
                                  nullptr)) {
             c1->add(row, 48.0f, 0.0f);
         }

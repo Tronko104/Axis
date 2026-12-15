@@ -680,9 +680,35 @@ def main() -> int:
     check("s.pending = true" in input_buffer and "!p->m_isOnGround && rings == 0" in input_buffer and
           "m_touchingRings" in input_buffer,
           "a ground press must be remembered and sent at the next landing or orb")
-    ground_block = input_buffer.split("// Ground (GMD-Buffer-Mod model)", 1)[1].split("void tick()", 1)[0]
-    check("return true;" not in ground_block and "return false;" in ground_block,
-          "a ground press must pass through untouched so CBF keeps its timestamp")
+    air_block = input_buffer.split("// Ground modes: an air press is remembered", 1)[1].split("// A press that can act right now", 1)[0]
+    check("return false;" in air_block and "return true;" not in air_block,
+          "an air press is remembered passively so CBF keeps its timestamp")
+    check("predictShift(p, idx, window, true, holdEstimate(s))" in input_buffer and
+          "scheduleMoved(s, step, shift)" in input_buffer and
+          "press moved {} steps forward (predictive, step {})" in input_buffer,
+          "a ground press on the ground or an orb must use the hidden-copy prediction and move forward only when it would die")
+    check("int holdEstimate(Slot const& s)" in input_buffer and "holdEstimate(s)" in input_buffer and
+          "std::nth_element" in input_buffer,
+          "predictive mode must simulate a tap with the player's recent median hold")
+    check("s.movedClick" in input_buffer and
+          "s.movedHold = std::max(1, step - s.pressStart)" in input_buffer and
+          "s.syntheticReleaseAt = step + std::max(1, s.movedHold)" in input_buffer and
+          "void preStep()" in input_buffer and "preStep();" in input_buffer,
+          "a moved press must keep the player's hold length and reach the game before the planned step")
+    check("int const maxShift = std::clamp(window, 1, kMaxWindow);" in input_buffer and
+          "kMaxShift" not in input_buffer and
+          "kGroundHorizon" in input_buffer and "bool stopOnLanding" in input_buffer and
+          "int const target = std::min(horizon, base + 12);" in input_buffer and
+          "airTicks >= 6" in input_buffer and "groundTicks >= 3" in input_buffer and
+          "kPredictionBudgetMs" in input_buffer,
+          "prediction must search the whole window, never a fixed 3 steps, score survival ticks, and stop at a safe ground landing")
+    check("if (predictionAllowed(fast)) {\n            int const shift = predictShift(p, idx, window, true, holdEstimate(s));" in input_buffer,
+          "ground prediction must turn off with Noclip and basu without disabling the landing buffer")
+    level_hacks = read(LEVEL_HACKS)
+    check("isInputBufferSimPlayer(player)" in input_buffer and
+          "isInputBufferSimPlayer(player)" in level_hacks and
+          "bool isInputBufferSimPlayer(PlayerObject* player);" in read(ROOT / "src/Hacks/Hacks.hpp"),
+          "the predictive copy's death must be caught in both destroyPlayer hooks and never touch the real attempt")
     check("inputBufferStats()" in shell and "Buffer Activity" in shell and
           "stats.hookEvents" in shell,
           "the section must show the live counters (hook events included) so a silent buffer is visible")

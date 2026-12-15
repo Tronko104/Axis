@@ -3855,6 +3855,11 @@ class $modify(AxisPlayLayerHook, PlayLayer) {
             markTrajectorySimHit();
             return;
         }
+        // Input Buffer predictive copy: its death never touches the real attempt.
+        if (isInputBufferSimPlayer(player)) {
+            if (player) player->m_isDead = true;
+            return;
+        }
 
         // Always allow GD's internal anticheat test spike during PlayLayer::init
         if (object == m_anticheatSpike) {

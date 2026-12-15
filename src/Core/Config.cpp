@@ -133,12 +133,13 @@ void Config::applyDefaults() {
     m_bools["level.force_ice.disable"] = false;
 
     // Input Buffer: a declared input assist (see src/Hacks/InputBuffer.cpp). Off by
-    // default; when on, ground modes buffer a landing and flight modes keep a minimum
-    // hold. The window tiers are the 2/4/8/16 presets, tier 4 uses the custom value.
+    // default; when on, ground modes hold a landing and delay a jump that would die,
+    // and flight modes keep a minimum hold. The window tiers are the 2/4/8/16 presets,
+    // tier 4 uses the custom value.
     m_bools["level.input_buffer"] = false;
     m_ints["level.input_buffer.window_tier"] = 2;
     m_ints["level.input_buffer.window"] = 8;
-    m_ints["level.input_buffer.ground"] = 1; // 0=off, 1=landing buffer
+    m_ints["level.input_buffer.ground"] = 1; // 0=off, 1=landing buffer + early-click prediction
     m_ints["level.input_buffer.flight"] = 1; // 0=off, 1=min hold, 2=predictive
 
     m_ints["level.frame_stepper.step_key"] = static_cast<int>(cocos2d::KEY_C);

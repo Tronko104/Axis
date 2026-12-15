@@ -130,8 +130,8 @@ bool isCbfActive();
 // gamemode strategy are on.
 bool isInputBufferEnabled();
 int inputBufferWindowTicks();
-// True while another input buffer mod (basu.input-buffer) is loaded: this buffer
-// stands down so the two can never send a landing click twice.
+// True while another input buffer mod (basu.input-buffer) is loaded: prediction
+// turns off (the landing buffer and min hold still work).
 bool isInputBufferOtherModActive();
 
 // Live counters for the section's diagnostics card: clicks seen while active,
@@ -146,6 +146,9 @@ struct InputBufferStats {
 };
 InputBufferStats inputBufferStats();
 void resetInputBufferStats();
+// True while the hidden-copy prediction is stepping its private PlayerObject copy.
+bool isInputBufferSimulating();
+bool isInputBufferSimPlayer(PlayerObject* player);
 
 // CBF & Display & Speedhack runtime sync
 void syncCBFSettings();

@@ -482,7 +482,7 @@ static std::string getHackDescription(std::string const& key, std::string const&
     }
 
     static const std::unordered_map<std::string_view, std::string_view> kDirectDescriptions = {
-        {"level.input_buffer", "Holds an early tap until it lands or an orb is touched, and keeps a minimum hold in flight. Input assist: runs do not count for leaderboards."},
+        {"level.input_buffer", "Holds an early tap for the next landing or orb, delays a jump that would die, and keeps a minimum hold in flight. Input assist: runs do not count for leaderboards."},
         {"level.noclip.p1", "Allows Player 1 to pass through hazards without dying."},
         {"level.noclip.p2", "Allows Player 2 in dual mode to pass through hazards without dying."},
         {"level.noclip.complete_on_0_deaths", "Legitimately completes the level if you finish an attempt with 0 Noclip deaths."},
@@ -3924,7 +3924,7 @@ static OptionsBuilderFn makeInputBufferOptions() {
                        }
                    });
         b.addIntSlider("Custom Ticks", "level.input_buffer.window", 2, 32, "t");
-        b.addCycle("On Ground", "level.input_buffer.ground", {"Off", "Landing Buffer"});
+        b.addCycle("On Ground", "level.input_buffer.ground", {"Off", "Landing + Predict"});
         b.addCycle("In Flight", "level.input_buffer.flight", {"Off", "Min Hold", "Predictive"});
         b.addNote("Input assist: runs made with this on do not count for leaderboards.");
     };
