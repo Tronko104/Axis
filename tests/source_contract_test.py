@@ -641,30 +641,53 @@ def main() -> int:
     # did not press, never moves one earlier, and stands down for macro work.
     input_buffer = read(ROOT / "src/Hacks/InputBuffer.cpp")
     check("void handleButton(bool down, int button, bool isPlayer1)" in input_buffer,
-          "InputBuffer must intercept handleButton, the path a real click takes")
+          "InputBuffer must observe handleButton, the path a real click takes")
     check("void processQueuedButtons(float dt, bool clearInputQueue)" in input_buffer,
-          "InputBuffer must advance on the physics tick through processQueuedButtons")
+          "InputBuffer must observe m_queuedButtons before the base call (ARM inlines handleButton)")
+    check("m_queuedButtons.erase(" not in input_buffer and "m_queuedButtons.clear(" not in input_buffer,
+          "the buffer must never remove a queued command: CBF and other mods need every real click")
     check("fast.replayState == 0" in input_buffer,
           "the buffer must stand down while a macro is recorded or played")
     check("void processCommands(float dt, bool isHalfTick, bool isLastTick)" in input_buffer,
           "InputBuffer must clock itself on processCommands, the physics step")
-    check("m_queuedButtons.erase(" in input_buffer,
-          "the live jump commands must also be taken out of m_queuedButtons (ARM inlines handleButton)")
     check("p->pushButton(PlayerButton::Jump)" in input_buffer,
           "a buffered click must reach the player as a real press")
     check("st.pending = true" in input_buffer and "canCatch(" in input_buffer and
           "m_touchingRings" in input_buffer,
-          "a ground press must be held back and sent at the next landing or orb")
+          "a ground press must be remembered and sent at the next landing or orb")
+    check("return false; // passive: never swallow a real press" in input_buffer,
+          "a ground press must pass through untouched so CBF keeps its timestamp")
     check("GJBaseGameLayer::handleButton(true, 1, isPlayer1)" not in input_buffer,
-          "an early press must never be forwarded: holding it in the air does nothing in GD")
-    check("inputBufferStats()" in shell and "Buffer Activity" in shell,
-          "the section must show the live counters so a silent buffer is visible")
+          "the buffer must never synthesize a press through the game's button queue")
+    check("inputBufferStats()" in shell and "Buffer Activity" in shell and
+          "stats.hookEvents" in shell,
+          "the section must show the live counters (hook events included) so a silent buffer is visible")
+    check("isInputBufferOtherModActive()" in shell and 'basu.input-buffer' in shell,
+          "the section must warn when another input buffer mod is loaded")
     check("predictShift(" in input_buffer and "delayTicks" in input_buffer,
           "predictive mode must search forward shifts only")
     check("if (shift > 0)" in input_buffer and "scheduledPress" in input_buffer,
           "a click may only be delayed when the hidden copy survives the shift")
     check("axis-input-buffer-sim" in input_buffer and "setVisible(false)" in input_buffer,
           "the predictive copy must be a hidden player, never a second visible one")
+    # Diagnostics: every click is visible in the log, and a click seen while the
+    # buffer is off says why.
+    check("click event #" in input_buffer and "kLogEvery" in input_buffer,
+          "the buffer must log clicks it receives (first N, then every N)")
+    check("click seen but the buffer is off" in input_buffer and "inactiveReason()" in input_buffer,
+          "a click the buffer did not use must log the reason")
+    # Noclip: prediction must change nothing while the real player cannot die.
+    check("fast.noclip" in input_buffer and "prediction stands down" in input_buffer,
+          "prediction must stand down while Noclip is active")
+    # Click Between Frames: no queued command is touched, and both timing modes
+    # that would move a real event stand down.
+    check("isCbfActive()" in input_buffer and "if (strategy == 2 && !cbf)" in input_buffer and
+          "strategy == 1 && !cbf" in input_buffer,
+          "with CBF active min hold and prediction must stand down; only the passive landing press stays")
+    # basu.input-buffer hooks the same jump command: Axis stands down, with a log.
+    check('"basu.input-buffer"' in input_buffer and "!otherBufferModActive()" in input_buffer and
+          "bool isInputBufferOtherModActive()" in input_buffer,
+          "Axis must stand down while basu.input-buffer is loaded")
     check('registerCheatKey("level.input_buffer", "Input Buffer")' in config,
           "Input Buffer is an input assist and must trip Safe Mode")
     for key in ("level.input_buffer.window_tier", "level.input_buffer.window",
@@ -674,13 +697,19 @@ def main() -> int:
           "f.inputBufferFlight = std::clamp" in config,
           "the Input Buffer settings must reach the hot-path cache")
     check('{"input",' in shell and "void MobileShell::buildInput(" in shell and
-          "case 3: buildInput(col, cw); break;" in shell,
-          "the Input Buffer must be a dedicated rail section with its own page")
+          "case 4: buildInput(col, cw); break;" in shell and
+          "case 3: buildBot(col, cw); break;" in shell,
+          "the Input Buffer must be a dedicated rail section with its own page after Bot")
     defs_block = shell[shell.index("std::vector<SectionDef> const& sections()"):]
     defs_block = defs_block[:defs_block.index("return defs;")]
-    order = [defs_block.index(f'{{"{sid}"') for sid in ("home", "gameplay", "speedhack", "input", "bot")]
+    order = [defs_block.index(f'{{"{sid}"') for sid in ("home", "gameplay", "speedhack", "bot", "input", "cosmetic")]
     check(order == sorted(order),
-          "the Input section must sit right after Speed, not at the bottom of the rail")
+          "the Input section must sit right after Bot (not at the top and not at the bottom of the rail)")
+    check(shell.index('{"bot",') < shell.index('{"input",'),
+          "Bot must come before Input in the rail")
+    check('{"Input Buffer", "level.input_buffer", 4' in shell and
+          '{"Block Inputs", "replay.block_inputs", 3' in shell,
+          "search and Active Modules must use the new Input (4) and Bot (3) section numbers")
     check('"axis_ic_input_buffer.png"' in shell,
           "the Input Buffer section needs its own icon")
     check("cycleRow(" in shell and '"level.input_buffer.window_tier"' in shell and

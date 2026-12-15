@@ -130,14 +130,19 @@ bool isCbfActive();
 // gamemode strategy are on.
 bool isInputBufferEnabled();
 int inputBufferWindowTicks();
+// True while another input buffer mod (basu.input-buffer) is loaded: this buffer
+// stands down so the two can never send a landing click twice.
+bool isInputBufferOtherModActive();
 
-// Live counters for the section's diagnostics card: clicks seen, clicks held back,
-// clicks sent at a landing and clicks that expired unused.
+// Live counters for the section's diagnostics card: clicks seen while active,
+// clicks held back, clicks sent at a landing, clicks that expired unused, and every
+// jump event the hooks saw (active or not), so a dead hook is visible at once.
 struct InputBufferStats {
     int received = 0;
     int held = 0;
     int fired = 0;
     int expired = 0;
+    int hookEvents = 0;
 };
 InputBufferStats inputBufferStats();
 void resetInputBufferStats();

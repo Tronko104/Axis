@@ -2699,10 +2699,9 @@ std::vector<SectionDef> const& sections() {
         {"home",      "Home",     "Home",             "Quick access and core controls",       "axis_ic_home.png"},
         {"gameplay",  "Gameplay", "Gameplay",         "Safety, practice and collisions",      "axis_ic_target.png"},
         {"speedhack", "Speed",    "Speedhack",        "Speed, TPS and Frame Stepper",         "axis_ic_gauge.png"},
-        // Input sits right after Speed so the two timing tools are two taps from Home,
-        // not at the bottom of the rail.
-        {"input",     "Input",    "Input Buffer",     "Landing buffer, minimum hold and prediction", "axis_ic_input_buffer.png"},
         {"bot",       "Bot",      "Bot & Macros",     "Recording, replay and library",        "axis_ic_bot.png"},
+        // Input sits right after Bot: below the top of the rail, not at its bottom.
+        {"input",     "Input",    "Input Buffer",     "Landing buffer, minimum hold and prediction", "axis_ic_input_buffer.png"},
         {"cosmetic",  "Cosmetic", "Cosmetic",         "Visual clarity and player style",      "axis_ic_sparkles.png"},
         {"creator",   "Creator",  "Creator",          "Editor tools and bypasses",            "axis_ic_wrench.png"},
         {"bypass",    "Bypass",   "Bypass",           "Client unlocks and limits",            "axis_ic_shield_check.png"},
@@ -2776,10 +2775,10 @@ std::vector<CatalogEntry> const& catalog() {
         {"Click Between Frames", "level.cbf", 2, "Sub-tick input precision"},
 
         // Bot
-        {"Block Inputs", "replay.block_inputs", 4, "Ignore touch inputs during replay"},
-        {"Allow Randomness", "replay.allow_randomness", 4, "Allow physics RNG variance"},
-        {"Auto-Save Macro", "replay.auto_save", 4, "Save automatically when recording stops"},
-        {"Macro Status Label", "status.replay_state", 4, "Show Bot state in HUD"},
+        {"Block Inputs", "replay.block_inputs", 3, "Ignore touch inputs during replay"},
+        {"Allow Randomness", "replay.allow_randomness", 3, "Allow physics RNG variance"},
+        {"Auto-Save Macro", "replay.auto_save", 3, "Save automatically when recording stops"},
+        {"Macro Status Label", "status.replay_state", 3, "Show Bot state in HUD"},
 
         // Cosmetic
         {"Layout Mode", "level.show_layout", 5, "Hide decorations and background"},
@@ -2881,11 +2880,11 @@ std::vector<CatalogEntry> const& catalog() {
         {"Hide Recording Label", "status.hide_recording_label", 8, "Hide the Recording tag"},
 
         // Input Buffer (declared input assist)
-        {"Input Buffer", "level.input_buffer", 3, "Hold an early tap until it is safe"},
-        {"Buffer Window", "level.input_buffer.window_tier", 3, "2, 4, 8, 16 ticks or custom"},
-        {"Custom Buffer Window", "level.input_buffer.window", 3, "Window in ticks when set to Custom"},
-        {"Ground Strategy", "level.input_buffer.ground", 3, "Off or landing buffer"},
-        {"Flight Strategy", "level.input_buffer.flight", 3, "Off, minimum hold or predictive"}
+        {"Input Buffer", "level.input_buffer", 4, "Hold an early tap until it is safe"},
+        {"Buffer Window", "level.input_buffer.window_tier", 4, "2, 4, 8, 16 ticks or custom"},
+        {"Custom Buffer Window", "level.input_buffer.window", 4, "Window in ticks when set to Custom"},
+        {"Ground Strategy", "level.input_buffer.ground", 4, "Off or landing buffer"},
+        {"Flight Strategy", "level.input_buffer.flight", 4, "Off, minimum hold or predictive"}
     };
     return entries;
 }
@@ -4183,8 +4182,8 @@ void MobileShell::rebuildContent(bool animate, bool keepScroll) {
         case 0: buildHome(col, cw); break;
         case 1: buildGameplay(col, cw); break;
         case 2: buildSpeed(col, cw); break;
-        case 3: buildInput(col, cw); break;
-        case 4: buildBot(col, cw); break;
+        case 3: buildBot(col, cw); break;
+        case 4: buildInput(col, cw); break;
         case 5: buildCosmetic(col, cw); break;
         case 6: buildCreator(col, cw); break;
         case 7: buildBypass(col, cw); break;
@@ -5189,24 +5188,26 @@ void MobileShell::buildInput(Column* col, float w) {
         auto const stats = axis::hacks::inputBufferStats();
         if (auto* row = cocos2d::CCNode::create()) {
             row->setAnchorPoint({0.0f, 0.0f});
-            row->setContentSize({c3->bodyW(), 40.0f});
+            row->setContentSize({c3->bodyW(), 52.0f});
             auto* text = aurora::labelWrapped(
-                fmt::format("Clicks seen {}  -  Held back {}  -  Sent at landing {}  -  Expired {}",
-                            stats.received, stats.held, stats.fired, stats.expired),
+                fmt::format("Hook events {}  -  Clicks seen {}  -  Held back {}  -  Sent {}  -  Expired {}",
+                            stats.hookEvents, stats.received, stats.held, stats.fired, stats.expired),
                 0, 11.0f, kText, c3->bodyW() - 4.0f);
             if (text) {
                 text->setAnchorPoint({0.0f, 0.5f});
-                text->setPosition({2.0f, 26.0f});
+                text->setPosition({2.0f, 32.0f});
                 row->addChild(text, 2);
             }
+            std::string note = axis::hacks::isInputBufferOtherModActive()
+                ? std::string("Another input buffer mod (basu.input-buffer) is loaded: Axis stands down. Turn one off. Reopen this page to refresh.")
+                : std::string("Reopen this page to refresh. The same numbers go to the Geode log.");
             if (auto* hint = aurora::labelWrapped(
-                    "Reopen this page to refresh. The same numbers go to the Geode log.",
-                    0, 10.2f, kTextDim, c3->bodyW() - 4.0f)) {
+                    note, 0, 10.2f, kTextDim, c3->bodyW() - 4.0f)) {
                 hint->setAnchorPoint({0.0f, 0.5f});
-                hint->setPosition({2.0f, 10.0f});
+                hint->setPosition({2.0f, 12.0f});
                 row->addChild(hint, 2);
             }
-            c3->add(row, 40.0f, 0.0f);
+            c3->add(row, 52.0f, 0.0f);
         }
         grid.addSpan2(c3);
     }
