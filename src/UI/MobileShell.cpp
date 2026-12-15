@@ -5199,7 +5199,7 @@ void MobileShell::buildInput(Column* col, float w) {
                 row->addChild(text, 2);
             }
             std::string note = axis::hacks::isInputBufferOtherModActive()
-                ? std::string("Another input buffer mod (basu.input-buffer) is loaded: Axis stands down. Turn one off. Reopen this page to refresh.")
+                ? std::string("Another input buffer mod (basu.input-buffer) is on: prediction is off, landing buffer still works. Reopen this page to refresh.")
                 : std::string("Reopen this page to refresh. The same numbers go to the Geode log.");
             if (auto* hint = aurora::labelWrapped(
                     note, 0, 10.2f, kTextDim, c3->bodyW() - 4.0f)) {

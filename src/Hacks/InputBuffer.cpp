@@ -1,48 +1,52 @@
 // Axis Input Buffer — a declared input assist for Geometry Dash 2.2091.
 //
-// Ideas read from four open-source mods; none of their code was copied (see
-// THIRD_PARTY.md):
-//   - Click Between Frames (syzzi / theyareonit, MIT): Axis never registers frames
-//     itself, never removes a command from the game's button queue and never moves a
-//     real click backwards. The real press and release always reach the game at their
-//     own timestamp, so CBF keeps its sub-tick precision.
-//   - GMD-Buffer-Mod (Lyoph, MIT): the landing buffer only REMEMBERS an early press
-//     and adds a press at the landing when the player already let go. The original
-//     press is left alone ("passive" model). Code written from the Geode bindings.
-//   - Predictive-Input-Buffer (Mifu999, no license file): one strategy per gamemode
-//     group. Only the idea of the strategy list is reused.
-//   - GD-Input-Buffer (bockatta, no license file): a hidden player copy decides
-//     whether a click has to move forward. Implemented with the Geode SDK contract
-//     the rest of Axis already uses (Trajectory preview).
+// Method and attribution:
+//   - The landing buffer, the flight minimum hold, the hidden-player prediction and
+//     the reset handling are adapted from GMD-Buffer-Mod
+//     (https://github.com/Lyoph/GMD-Buffer-Mod), MIT License, Copyright (c) 2026
+//     Lyophi. The licence text is in LICENSES/MIT-GMD-Buffer-Mod.txt.
+//   - Delivering a buffered click through the game's own handleButton path, checking
+//     that the player got it, and falling back to the player directly when another
+//     input mod holds it, follows the method described by GD-Input-Buffer / Nova
+//     (https://github.com/bockatta/GD-Input-Buffer). That repository has no LICENSE
+//     file, so no code was copied from it: only the method (ideas).
+//   - Predictive-Input-Buffer (Mifu999) gave the per-gamemode strategy idea only.
+//   - Click Between Frames (syzzi) is not an input buffer: it only needs this file to
+//     leave its clicks alone. Every real click keeps its timestamp; this file only
+//     takes a click out of the game's queue when it deliberately moves THAT click.
 //
-// Why the press is only remembered (and not swallowed):
-//   Geometry Dash jumps on the press. A press made in the air is read once and thrown
-//   away, so holding it until the landing changes nothing. Swallowing that press and
-//   sending a new one at the landing loses the real event for every other mod in the
-//   chain (CBF registers the press with its own timestamp). Instead the real press
-//   goes through untouched; if the player has already let go when the player lands or
-//   touches an orb, this file sends one press and releases it on the next tick. If the
-//   button is still held, the game itself jumps at the landing.
+// How every press and release is seen:
+//   - `GJBaseGameLayer::handleButton` runs at Priority::First (before CBF, Nova and
+//     basu.input-buffer), so Axis sees the raw click even when another mod swallows it.
+//   - `GJBaseGameLayer::processQueuedButtons` looks at the due jump commands in
+//     `m_queuedButtons` before the game reads them. This catches a click even when the
+//     game inlined handleButton, and it is the only place where a command this file
+//     moves is taken out of the queue.
+//   - The same click can be seen in both places; `held` turns the second sighting into
+//     a harmless duplicate.
+//   - The physics clock and the delivery of buffered clicks live in
+//     `processCommands` (one call per 240 Hz physics step).
 //
-// Live clicks are observed in `handleButton` (what a touch calls) and, without
-// modifying it, in `m_queuedButtons` inside `processQueuedButtons` (on ARM the game
-// can inline handleButton there). The clock and the only place a delayed press is sent
-// is `processCommands`, the 240 Hz physics step.
-//
-// Coexistence:
-//   - Noclip: prediction stands down (the real player cannot die, so a shift would
-//     change nothing) and the buffer never swallows a press.
-//   - Click Between Frames (syzzi.click_between_frames) / vanilla Click on Steps: no
-//     queued command is removed, flight minimum hold and prediction stand down, and
-//     only the passive landing press is added when the player already let go.
-//   - basu.input-buffer: it hooks the same jump command. While it is enabled this
-//     buffer stands down and the log says so, so the two can never double-click.
+// What it does:
+//   - Ground (cube, ball, robot, spider): an early press in the air is remembered.
+//     The real press still reaches the game untouched. When the player lands or touches
+//     an orb, if the button was already released, one press is sent and released on the
+//     next step; if it is still held, the game's own hold jumps.
+//   - Flight (ship, UFO, wave, swing): Min Hold delays a too-short release; Predictive
+//     moves a press 1..3 steps forward when a hidden copy survives the shift.
+//   - Noclip: prediction is off (the player cannot die); everything else works.
+//   - Click Between Frames: works with and without it. No queued click is changed unless
+//     this file moves it; buffered clicks go through handleButton.
+//   - basu.input-buffer: never stands down; only prediction is off to avoid double shifts,
+//     and buffered clicks go straight to the player so basu cannot hold them again.
 
 #include "Hacks.hpp"
 #include "../Core/Config.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/loader/Priority.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <algorithm>
 #include <cmath>
@@ -62,8 +66,9 @@ constexpr int kMinWindow = 2;
 constexpr int kMaxWindow = 32;
 constexpr int kMaxShift = 3;
 constexpr float kSimStep = 1.0f / 240.0f;
-constexpr int kLogFirst = 8;
-constexpr int kLogEvery = 8;
+
+// Raised by the PlayLayer hooks on death, restart and checkpoint load.
+int s_resetEpoch = 0;
 
 // Hidden-copy simulation guards. PlayerObject::playerDestroyed checks these before
 // it lets the real death path run, exactly like the Trajectory preview does.
@@ -71,8 +76,7 @@ bool s_simActive = false;
 bool s_simDied = false;
 PlayerObject* s_simPlayer = nullptr;
 
-// Counters for the section's diagnostics card and the log. A quiet buffer and a
-// buffer that never sees a click look the same from the outside, so both are shown.
+// Counters for the Buffer Activity card and the log.
 int s_received = 0;
 int s_held = 0;
 int s_fired = 0;
@@ -81,14 +85,8 @@ int s_hookEvents = 0;
 bool s_announced = false;
 bool s_cbfNote = false;
 bool s_noclipNote = false;
+bool s_basuNote = false;
 std::string s_lastInactive = "none";
-
-void announce(FastConfig const& fast, int window) {
-    if (s_announced) return;
-    s_announced = true;
-    log::info("[InputBuffer] live clicks intercepted (window {} steps, ground {}, flight {})",
-              window, fast.inputBufferGround, fast.inputBufferFlight);
-}
 
 int presetTicks(int tier) {
     static constexpr int kPresets[4] = {2, 4, 8, 16};
@@ -96,8 +94,7 @@ int presetTicks(int tier) {
 }
 
 // Window in physics steps. Tiers 0..3 are the 2/4/8/16 presets, tier 4 reads the
-// custom value the shell's slider writes. One step is one processCommands call, which
-// is the 240 Hz physics clock the rest of Axis counts in.
+// custom value the shell's slider writes.
 int windowTicks(FastConfig const& fast) {
     int const tier = std::clamp(fast.inputBufferWindowTier, 0, 4);
     if (tier < 4) return presetTicks(tier);
@@ -108,16 +105,19 @@ bool isFlightMode(PlayerObject* p) {
     return p && (p->m_isShip || p->m_isBird || p->m_isDart || p->m_isSwing);
 }
 
-// True when a press made right now would be used by the game: on the ground, or on
-// top of an orb/ring the player is touching.
-bool canCatch(PlayerObject* p) {
-    if (!p) return false;
-    if (p->m_isOnGround) return true;
-    return p->m_touchingRings && p->m_touchingRings->count() > 0;
+int ringsTouching(PlayerObject* p) {
+    return p && p->m_touchingRings ? static_cast<int>(p->m_touchingRings->count()) : 0;
 }
 
-// getLoadedMod() only returns a mod that is installed and loaded (enabled).
-bool otherBufferModActive() {
+bool holdsJump(PlayerObject* p) {
+    if (!p) return false;
+    auto it = p->m_holdingButtons.find(static_cast<int>(PlayerButton::Jump));
+    return it != p->m_holdingButtons.end() && it->second;
+}
+
+// basu.input-buffer (Click Before Frames) hooks the same jump command. getLoadedMod()
+// only returns a mod that is installed, enabled and loaded.
+bool otherBufferModLoaded() {
     return Loader::get()->getLoadedMod("basu.input-buffer") != nullptr;
 }
 
@@ -234,20 +234,19 @@ bool simulatePlan(GJBaseGameLayer* layer, PlayerObject* real, PlayerObject* sim,
     return survived;
 }
 
-// Per-player state. `finger` is the player's real button as seen by this file;
-// `syntheticDown` is a press this file sent and the game still has down.
-struct SlotState {
+// One player's buffer state.
+struct Slot {
     PlayerObject* player = nullptr;
-    bool finger = false;
-    int fingerDownStep = 0;
-    bool pending = false;
-    int pendingSince = 0;
-    bool syntheticDown = false;
-    bool releaseNext = false;
-    bool delayingRelease = false;
+    bool held = false;            // last real button state the hooks saw
+    bool pending = false;         // early ground press remembered
+    int pendingStart = 0;
+    bool releaseNext = false;     // release our press on the next step
+    bool syntheticDown = false;   // a press this file sent is still down
+    int pressStep = -1;           // step of the last real press (flight min hold)
+    bool delayingRelease = false; // flight min hold: real release held back
     int releaseAt = 0;
-    bool scheduledPress = false;
-    int pressAtStep = 0;
+    bool scheduledPress = false;  // predictive press moved forward
+    int pressAt = 0;
 };
 
 } // namespace
@@ -262,7 +261,7 @@ int inputBufferWindowTicks() {
 }
 
 bool isInputBufferOtherModActive() {
-    return otherBufferModActive();
+    return otherBufferModLoaded();
 }
 
 InputBufferStats inputBufferStats() {
@@ -292,16 +291,70 @@ class $modify(AxisInputBufferPlayerHook, PlayerObject) {
     }
 };
 
+// Death, restart and checkpoint loads clear the buffer state on the next step.
+class $modify(AxisInputBufferResetHook, PlayLayer) {
+    void resetLevel() {
+        PlayLayer::resetLevel();
+        ++s_resetEpoch;
+    }
+
+    void resetLevelFromStart() {
+        PlayLayer::resetLevelFromStart();
+        ++s_resetEpoch;
+    }
+
+    void loadFromCheckpoint(CheckpointObject* object) {
+        PlayLayer::loadFromCheckpoint(object);
+        ++s_resetEpoch;
+    }
+
+    void destroyPlayer(PlayerObject* player, GameObject* object) {
+        PlayLayer::destroyPlayer(player, object);
+        ++s_resetEpoch;
+    }
+};
+
 class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
     struct Fields {
         int step = 0;
-        SlotState slots[2];
+        int tps = 240;
+        int epoch = 0;
+        bool injecting = false;      // our own buffered click is passing through
+        bool directMode = false;     // another mod held a buffered click: go direct
+        bool fallbackLogged = false;
+        Slot slots[2];
         geode::WeakRef<PlayerObject> sims[2];
-        bool predicting = false;
     };
+
+    static void onModify(auto& self) {
+        // See the raw click before CBF (VeryEarly), Nova and basu.input-buffer.
+        (void)self.setHookPriority("GJBaseGameLayer::handleButton", geode::Priority::First);
+        (void)self.setHookPriority("GJBaseGameLayer::processQueuedButtons", geode::Priority::First);
+        // Priority::First: before-code first, after-code last -> tick() runs after the
+        // game (and CBF) finished this physics step.
+        (void)self.setHookPriority("GJBaseGameLayer::processCommands", geode::Priority::First);
+        (void)self.setHookPriorityBeforePre("GJBaseGameLayer::handleButton", "syzzi.click_between_frames");
+        (void)self.setHookPriorityBeforePre("GJBaseGameLayer::handleButton", "basu.input-buffer");
+        (void)self.setHookPriorityBeforePre("GJBaseGameLayer::handleButton", "alquerez.nova");
+    }
 
     PlayerObject* playerAt(int idx) {
         return idx == 0 ? m_player1 : m_player2;
+    }
+
+    bool twoPlayerMode() {
+        return m_levelSettings && m_levelSettings->m_twoPlayerMode;
+    }
+
+    // In a one-player level any jump input (even one flagged as player 2) goes to P1.
+    int slotIndex(bool player2Flag) {
+        return (player2Flag && twoPlayerMode()) ? 1 : 0;
+    }
+
+    // A dual portal in a one-player level sends one click to both icons; leave those
+    // sections to plain game input.
+    bool sharedDual() {
+        return m_gameState.m_isDualMode && m_levelSettings && !m_levelSettings->m_twoPlayerMode;
     }
 
     bool liveLayer() {
@@ -321,66 +374,88 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
 
     char const* inactiveReason() {
         auto const& fast = Config::get().fast();
-        if (!fast.inputBuffer) return "the Input Buffer toggle is off";
-        if (fast.replayState != 0) return "a macro is being recorded or played";
+        if (!fast.inputBuffer) return "Input Buffer toggle is off";
+        if (fast.replayState != 0) return "macro recording or playback";
         if (fast.inputBufferGround == 0 && fast.inputBufferFlight == 0) return "both strategies are off";
-        if (otherBufferModActive()) return "the mod basu.input-buffer is enabled";
+        if (sharedDual()) return "shared dual portal section";
         if (!liveLayer()) return "no live attempt";
         return "inactive";
     }
 
-    bool bufferActive() {
+    bool activeNow() {
         auto const& fast = Config::get().fast();
         return fast.inputBuffer && fast.replayState == 0 &&
                (fast.inputBufferGround != 0 || fast.inputBufferFlight != 0) &&
-               !otherBufferModActive() && liveLayer();
+               !sharedDual() && liveLayer();
     }
 
-    SlotState& stateFor(int idx) {
-        SlotState& st = m_fields->slots[idx];
+    Slot& slotFor(int idx) {
         PlayerObject* p = playerAt(idx);
-        if (st.player != p) {
-            st = SlotState{};
-            st.player = p;
+        Slot& s = m_fields->slots[idx];
+        if (s.player != p) {
+            s = Slot{};
+            s.player = p;
         }
-        return st;
+        return s;
     }
 
-    static void sendPress(PlayerObject* p) {
-        if (p) p->pushButton(PlayerButton::Jump);
+    void syncEpoch() {
+        if (m_fields->epoch == s_resetEpoch) return;
+        m_fields->epoch = s_resetEpoch;
+        bool had = false;
+        for (int i = 0; i < 2; ++i) {
+            Slot& s = m_fields->slots[i];
+            PlayerObject* p = playerAt(i);
+            had = had || s.pending || s.syntheticDown || s.delayingRelease || s.scheduledPress;
+            if (p && (s.syntheticDown || s.delayingRelease)) {
+                p->releaseButton(PlayerButton::Jump);
+            }
+            s = Slot{};
+            s.player = p;
+        }
+        if (had) log::info("[InputBuffer] state reset (death / restart / checkpoint)");
     }
 
-    static void sendRelease(PlayerObject* p) {
-        if (p) p->releaseButton(PlayerButton::Jump);
-    }
-
-    void resetSlot(int idx) {
-        SlotState& st = m_fields->slots[idx];
+    void cleanupSlot(int idx) {
+        Slot& s = m_fields->slots[idx];
         PlayerObject* p = playerAt(idx);
-        // Give back a press/release this file was holding, so no button stays stuck.
-        if (p && (st.syntheticDown || st.delayingRelease)) sendRelease(p);
-        st = SlotState{};
-        st.player = p;
+        if (p && (s.syntheticDown || s.delayingRelease)) {
+            p->releaseButton(PlayerButton::Jump);
+        }
+        s = Slot{};
+        s.player = p;
     }
 
-    void resetAll() {
-        for (int i = 0; i < 2; ++i) resetSlot(i);
-        m_fields->predicting = false;
+    void noteContext(FastConfig const& fast) {
+        if (!s_announced) {
+            s_announced = true;
+            log::info("[InputBuffer] live clicks intercepted (window {} steps, ground {}, flight {}, cbf {}, noclip {}, other-buffer {})",
+                      windowTicks(fast), fast.inputBufferGround, fast.inputBufferFlight,
+                      isCbfActive() ? 1 : 0, fast.noclip ? 1 : 0, otherBufferModLoaded() ? 1 : 0);
+        }
+        if (!s_cbfNote && isCbfActive()) {
+            s_cbfNote = true;
+            log::info("[InputBuffer] Click Between Frames is active: real clicks are left untouched, buffered clicks are sent through handleButton");
+        }
+        if (!s_noclipNote && fast.noclip) {
+            s_noclipNote = true;
+            log::info("[InputBuffer] Noclip is on: prediction is off, landing buffer and min hold still work");
+        }
+        if (!s_basuNote && otherBufferModLoaded()) {
+            s_basuNote = true;
+            log::info("[InputBuffer] basu.input-buffer is loaded: prediction is off, landing buffer and min hold still work");
+        }
+    }
+
+    // Predictive mode needs the player to actually die, so it is off with Noclip and
+    // when another input buffer mod is active (two predictors would shift the same click).
+    bool predictionAllowed(FastConfig const& fast) {
+        return !fast.noclip && !otherBufferModLoaded();
     }
 
     // 0 when the click already survives its minimum hold. Otherwise the first shift
     // (1..3 steps) whose plan survives, so the click moves forward only.
     int predictShift(PlayerObject* p, int idx, int window) {
-        auto const& fast = Config::get().fast();
-        if (fast.noclip) {
-            // With Noclip the real player cannot die, so a predicted death is not a
-            // reason to move the click. Prediction changes nothing.
-            if (!s_noclipNote) {
-                s_noclipNote = true;
-                log::info("[InputBuffer] Noclip is on: prediction stands down, clicks stay where they are");
-            }
-            return 0;
-        }
         auto* sim = ensureSim(this, m_fields->sims[idx]);
         if (!sim) return 0;
         int const lookahead = std::clamp(window + kMaxShift + 2, 6, 40);
@@ -391,88 +466,121 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
         return 0;
     }
 
-    // Handles one jump event. Returns true only when the event must not be forwarded
-    // to the game: a flight release held for the minimum hold, or a predictive press
-    // that this file sends later. A ground press is NEVER swallowed.
-    bool onInput(bool down, int idx) {
+    // Send a click this file decided to buffer. First through the game's own
+    // handleButton path (guarded so our hook does not buffer it again), then check
+    // that the player received it; if another mod held it, apply it directly from
+    // now on (its method, see the file header).
+    void deliver(bool down, int idx) {
+        PlayerObject* p = playerAt(idx);
+        if (!p) return;
+        // basu.input-buffer hooks the same jump path and may hold our buffered
+        // click: send it straight to the player so it cannot arrive twice.
+        if (!m_fields->directMode && otherBufferModLoaded()) {
+            m_fields->directMode = true;
+        }
+        if (!m_fields->directMode) {
+            if (auto* pl = PlayLayer::get(); pl && &this->m_gameState == &pl->m_gameState) {
+                m_fields->injecting = true;
+                pl->handleButton(down, 1, idx == 0);
+                m_fields->injecting = false;
+            } else {
+                m_fields->directMode = true;
+            }
+        }
+        if (m_fields->directMode) {
+            if (down) p->pushButton(PlayerButton::Jump);
+            else p->releaseButton(PlayerButton::Jump);
+            return;
+        }
+        if (holdsJump(p) != down) {
+            m_fields->directMode = true;
+            if (!m_fields->fallbackLogged) {
+                m_fields->fallbackLogged = true;
+                log::info("[InputBuffer] another mod held our buffered click; applying buffered clicks directly from now on");
+            }
+            if (down) p->pushButton(PlayerButton::Jump);
+            else p->releaseButton(PlayerButton::Jump);
+        }
+    }
+
+    // One real press or release. `via` says where it was seen ("hook" or "queue").
+    // Returns true only when this click must not reach the game now: a too-short
+    // flight release (min hold) or a predictive press that is sent later.
+    bool onEvent(bool down, int idx, char const* via) {
         PlayerObject* p = playerAt(idx);
         if (!p || p->m_isDead) return false;
 
+        Slot& s = slotFor(idx);
+        int const step = m_fields->step;
         auto const& fast = Config::get().fast();
+
+        // Same state again: auto-repeat, or the same command seen in both places.
+        if (down == s.held) return false;
+        s.held = down;
+
+        ++s_hookEvents;
+        if (down) ++s_received;
+        noteContext(fast);
+
+        int const window = windowTicks(fast);
+        int const rings = ringsTouching(p);
+        log::info("[InputBuffer] {} {} via {} | tps {} gameTick {} step {} | ground {} rings {} | seen {} held {} fired {} expired {}",
+                  idx == 0 ? "P1" : "P2", down ? "PRESS" : "RELEASE", via,
+                  m_fields->tps, static_cast<unsigned>(m_gameState.m_commandIndex), step,
+                  p->m_isOnGround ? 1 : 0, rings,
+                  s_received, s_held, s_fired, s_expired);
+
         bool const flight = isFlightMode(p);
         int const strategy = flight ? fast.inputBufferFlight : fast.inputBufferGround;
-        if (strategy == 0) return false;
-
-        SlotState& st = stateFor(idx);
-        int const step = m_fields->step;
-        int const window = windowTicks(fast);
-        bool const cbf = isCbfActive();
-        announce(fast, window);
-        if (cbf && !s_cbfNote) {
-            s_cbfNote = true;
-            log::info("[InputBuffer] Click Between Frames is active: real clicks are left untouched, min hold and prediction stand down");
-        }
 
         if (!down) {
-            // Duplicate (the queue scan and handleButton can both see one event). A
-            // release this file is already holding stays held.
-            if (!st.finger) return st.delayingRelease;
-            st.finger = false;
-            if (st.pending || st.scheduledPress) return false; // the landing press is ours
-            if (flight && strategy == 1 && !cbf && step - st.fingerDownStep < window) {
-                // Minimum hold: keep the button down until the window is full.
-                st.delayingRelease = true;
-                st.releaseAt = st.fingerDownStep + window;
-                log::info("[InputBuffer] release held to step {} (min hold, pressed at {})",
-                          st.releaseAt, st.fingerDownStep);
+            if (s.pending || s.scheduledPress) return false; // the landing press is ours
+            if (flight && strategy == 1 && s.pressStep >= 0 && step - s.pressStep < window) {
+                // Min hold: keep the button down until the window is full.
+                s.delayingRelease = true;
+                s.releaseAt = s.pressStep + window;
+                log::info("[InputBuffer] release delayed for min hold until step {} (pressed at {})",
+                          s.releaseAt, s.pressStep);
                 return true;
             }
             return false;
         }
 
-        // Same press seen twice (queue scan + handleButton). If the first sighting
-        // already moved it forward, the second one must not reach the game.
-        if (st.finger) return st.scheduledPress;
-        st.finger = true;
-        st.fingerDownStep = step;
-        st.delayingRelease = false; // a new press keeps the button down
-        ++s_received;
-        ++s_hookEvents;
-        if (s_received <= kLogFirst || (s_received % kLogEvery) == 0) {
-            log::info("[InputBuffer] click event #{} down=1 p1={} ground={} rings={} step={}",
-                      s_received, idx == 0 ? 1 : 0, p->m_isOnGround ? 1 : 0,
-                      p->m_touchingRings ? static_cast<int>(p->m_touchingRings->count()) : 0,
-                      step);
-        }
-        if (st.pending || st.scheduledPress) return false; // one click stays one click
-        if (canCatch(p)) return false;                    // usable right now, nothing to buffer
+        if (strategy == 0) return false;
+        if (s.delayingRelease) s.delayingRelease = false; // a new press keeps the button down
 
         if (flight) {
-            if (strategy == 2 && !cbf) {
+            s.pressStep = step;
+            if (strategy == 2 && predictionAllowed(fast)) {
                 int const shift = predictShift(p, idx, window);
                 if (shift > 0) {
+                    s.scheduledPress = true;
+                    s.pressAt = step + shift;
                     ++s_held;
-                    st.scheduledPress = true;
-                    st.pressAtStep = step + shift;
-                    log::info("[InputBuffer] press moved {} steps forward (flight, step {})", shift, step);
-                    return true; // moved, not removed: sent by tick()
+                    log::info("[InputBuffer] press moved {} steps forward (predictive, step {})", shift, step);
+                    return true;
                 }
             }
             return false; // min hold: the press goes through, only the release may wait
         }
 
-        // Ground: remember the early press and let the real press through (passive).
-        // CBF and every other input mod keep every real click at its own timestamp.
-        st.pending = true;
-        st.pendingSince = step;
-        ++s_held;
-        log::info("[InputBuffer] early press held back at step {} (window {} steps)", step, window);
-        return false; // passive: never swallow a real press
+        // Ground (GMD-Buffer-Mod model): remember the early press and let the real
+        // press through. An air press in the ground modes does nothing, and leaving it
+        // alone keeps CBF and every other input mod on its own timestamp.
+        if (!p->m_isOnGround && rings == 0) {
+            s.pending = true;
+            s.pendingStart = step;
+            ++s_held;
+            log::info("[InputBuffer] early press held back at step {} (window {} steps)", step, window);
+        }
+        return false;
     }
 
+    // Runs after the game's physics step: landing check, min-hold release and
+    // predictive press all happen here, on the 240 Hz step clock.
     void tick() {
-        if (!bufferActive()) {
-            resetAll();
+        if (!activeNow()) {
+            for (int i = 0; i < 2; ++i) cleanupSlot(i);
             return;
         }
 
@@ -482,104 +590,122 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
 
         for (int i = 0; i < 2; ++i) {
             PlayerObject* p = playerAt(i);
+            Slot& s = slotFor(i);
             if (!p) {
-                m_fields->slots[i] = SlotState{};
+                s = Slot{};
                 continue;
             }
-            SlotState& st = stateFor(i);
             if (p->m_isDead) {
-                st = SlotState{};
-                st.player = p;
+                cleanupSlot(i);
                 continue;
             }
 
-            // Finish the press from the previous tick first: a press and its release
-            // never land on the same step.
-            if (st.releaseNext) {
-                st.releaseNext = false;
-                if (st.syntheticDown) {
-                    st.syntheticDown = false;
-                    sendRelease(p);
+            // Finish the previous press first: a press and its release never land on
+            // the same step.
+            if (s.releaseNext) {
+                s.releaseNext = false;
+                if (s.syntheticDown) {
+                    s.syntheticDown = false;
+                    deliver(false, i);
                 }
             }
-            if (st.delayingRelease && step >= st.releaseAt) {
-                st.delayingRelease = false;
-                sendRelease(p);
+            if (s.delayingRelease && step >= s.releaseAt) {
+                s.delayingRelease = false;
+                deliver(false, i);
                 log::info("[InputBuffer] minimum hold release sent at step {}", step);
             }
-            if (st.scheduledPress && step >= st.pressAtStep) {
-                st.scheduledPress = false;
-                sendPress(p);
-                st.syntheticDown = true;
-                st.releaseNext = true;
+            if (s.scheduledPress && step >= s.pressAt) {
+                s.scheduledPress = false;
+                deliver(true, i);
+                s.syntheticDown = true;
+                s.releaseNext = true;
                 ++s_fired;
                 log::info("[InputBuffer] moved press sent at step {}", step);
             }
-            if (!st.pending) continue;
+            if (!s.pending) continue;
 
-            int const waited = step - st.pendingSince;
-            if (canCatch(p)) {
-                st.pending = false;
-                ++s_fired;
-                if (st.finger) {
-                    // Still held: the game's own hold jumps at the landing.
-                    log::info("[InputBuffer] landing at step {} (+{} steps) with the button held; the game jumps",
-                              step, waited);
-                } else {
-                    sendPress(p);
-                    st.syntheticDown = true;
-                    st.releaseNext = true;
-                    log::info("[InputBuffer] held press sent at step {} (+{} steps)", step, waited);
-                }
-            } else if (waited > window) {
-                st.pending = false;
+            int const waited = step - s.pendingStart;
+            bool const onGround = p->m_isOnGround;
+            int const rings = ringsTouching(p);
+            if (isFlightMode(p) || waited > window) {
+                s.pending = false;
                 ++s_expired;
                 log::info("[InputBuffer] early press expired after {} steps (window {})", waited, window);
+                continue;
+            }
+            if (onGround || rings > 0) {
+                s.pending = false;
+                ++s_fired;
+                char const* what = rings > 0 ? "orb" : "ground";
+                if (s.held) {
+                    // Still held: the game's own hold jumps at the landing.
+                    log::info("[InputBuffer] landing at step {} (+{} steps) on {}: button still held, the game jumps",
+                              step, waited, what);
+                } else {
+                    deliver(true, i);
+                    s.syntheticDown = true;
+                    s.releaseNext = true;
+                    log::info("[InputBuffer] held press sent at step {} (+{} steps) on {}", step, waited, what);
+                }
             }
         }
     }
 
-    // The physics clock and the only place a delayed press can be sent: the landing
-    // state of this step is known when the base call returns.
-    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
-        ++m_fields->step;
-        tick();
-    }
-
-    // Path one: a touch or a keybind calls handleButton directly.
+    // Path one: handleButton is what the game calls for every click it applies.
     void handleButton(bool down, int button, bool isPlayer1) {
-        if (button == 1) {
-            if (bufferActive()) {
-                if (onInput(down, isPlayer1 ? 0 : 1)) return;
+        if (button == 1 && !m_fields->injecting) {
+            if (activeNow()) {
+                syncEpoch();
+                if (onEvent(down, slotIndex(!isPlayer1), "hook")) return;
             } else {
-                // A log line for a click the buffer did not use, so the Geode log
-                // shows at once whether the hook works and why the buffer is off.
                 ++s_hookEvents;
                 char const* reason = inactiveReason();
                 if (s_lastInactive != reason) {
                     s_lastInactive = reason;
-                    log::info("[InputBuffer] click seen but the buffer is off: {} (down {}, p1 {})",
-                              reason, down ? 1 : 0, isPlayer1 ? 1 : 0);
+                    log::info("[InputBuffer] click seen but the buffer is off: {} ({} {} via hook)",
+                              reason, isPlayer1 ? "P1" : "P2", down ? "PRESS" : "RELEASE");
                 }
             }
         }
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
 
-    // Path two: on ARM the game can inline handleButton inside this function. Look at
-    // the due jump commands here too, but NEVER change the queue: the game still
-    // drains every command, so CBF and other mods see the same clicks. A command seen
-    // twice is ignored by the finger flag in onInput().
+    // Path two: the game reads its queued commands here before applying them through
+    // handleButton. Looking at them first catches a click even if handleButton was
+    // inlined. A command is only removed when this file deliberately moves that click
+    // (min-hold release or predictive press); everything else stays for the game.
     void processQueuedButtons(float dt, bool clearInputQueue) {
-        if (bufferActive()) {
-            for (auto const& cmd : m_queuedButtons) {
+        if (activeNow()) {
+            syncEpoch();
+            for (size_t i = 0; i < m_queuedButtons.size(); ) {
+                auto const& cmd = m_queuedButtons[i];
                 if (!clearInputQueue && cmd.m_timestamp >= m_timestamp + dt) break;
-                if (static_cast<int>(cmd.m_button) != 1) continue;
-                onInput(cmd.m_isPush, cmd.m_isPlayer2 ? 1 : 0);
+                if (static_cast<int>(cmd.m_button) != 1) {
+                    ++i;
+                    continue;
+                }
+                int const idx = slotIndex(cmd.m_isPlayer2);
+                if (onEvent(cmd.m_isPush, idx, "queue")) {
+                    m_queuedButtons.erase(std::next(m_queuedButtons.begin(), static_cast<std::ptrdiff_t>(i)));
+                } else {
+                    ++i;
+                }
             }
         }
         GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
+    }
+
+    // The physics clock: one call per 240 Hz physics step. dt gives the live step rate
+    // (TPS) for the log; tick() runs after the game finished this step.
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        if (dt > 0.00005f) {
+            int const measured = static_cast<int>(std::lround(1.0f / dt));
+            if (measured > 0) m_fields->tps = measured;
+        }
+        ++m_fields->step;
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+        syncEpoch();
+        tick();
     }
 };
 

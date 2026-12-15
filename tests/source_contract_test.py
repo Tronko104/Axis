@@ -642,52 +642,89 @@ def main() -> int:
     input_buffer = read(ROOT / "src/Hacks/InputBuffer.cpp")
     check("void handleButton(bool down, int button, bool isPlayer1)" in input_buffer,
           "InputBuffer must observe handleButton, the path a real click takes")
-    check("void processQueuedButtons(float dt, bool clearInputQueue)" in input_buffer,
-          "InputBuffer must observe m_queuedButtons before the base call (ARM inlines handleButton)")
-    check("m_queuedButtons.erase(" not in input_buffer and "m_queuedButtons.clear(" not in input_buffer,
-          "the buffer must never remove a queued command: CBF and other mods need every real click")
+    check("void processQueuedButtons(float dt, bool clearInputQueue)" in input_buffer and
+          "m_queuedButtons.erase(" in input_buffer,
+          "InputBuffer must look at m_queuedButtons before the base call and may only remove a click it moves")
+    queue_fn = input_buffer.split("void processQueuedButtons(", 1)[1].split("// The physics clock", 1)[0]
+    check("m_queuedButtons.clear(" not in input_buffer and
+          "m_queuedButtons.erase(" in queue_fn and
+          'if (onEvent(cmd.m_isPush, idx, "queue"))' in queue_fn,
+          "the queue may only lose the single command this buffer moves, never the whole queue (CBF)")
     check("fast.replayState == 0" in input_buffer,
           "the buffer must stand down while a macro is recorded or played")
     check("void processCommands(float dt, bool isHalfTick, bool isLastTick)" in input_buffer,
           "InputBuffer must clock itself on processCommands, the physics step")
-    check("p->pushButton(PlayerButton::Jump)" in input_buffer,
-          "a buffered click must reach the player as a real press")
-    check("st.pending = true" in input_buffer and "canCatch(" in input_buffer and
+    # See every click: priority before CBF / Nova / basu, and both observation paths.
+    check('setHookPriority("GJBaseGameLayer::handleButton", geode::Priority::First)' in input_buffer and
+          'setHookPriority("GJBaseGameLayer::processQueuedButtons", geode::Priority::First)' in input_buffer and
+          'setHookPriority("GJBaseGameLayer::processCommands", geode::Priority::First)' in input_buffer,
+          "the input hooks must run before other input mods")
+    check('setHookPriorityBeforePre("GJBaseGameLayer::handleButton", "syzzi.click_between_frames")' in input_buffer and
+          'setHookPriorityBeforePre("GJBaseGameLayer::handleButton", "basu.input-buffer")' in input_buffer and
+          'setHookPriorityBeforePre("GJBaseGameLayer::handleButton", "alquerez.nova")' in input_buffer,
+          "Axis must hook handleButton ahead of CBF, basu.input-buffer and Nova")
+    check('onEvent(down, slotIndex(!isPlayer1), "hook")' in input_buffer and
+          'onEvent(cmd.m_isPush, idx, "queue")' in input_buffer,
+          "clicks must be seen both in handleButton and in the command queue")
+    check("if (down == s.held) return false;" in input_buffer,
+          "a click seen in both places must be a harmless duplicate")
+    # Delivery: through the game's handleButton, verify the player got it, fall back direct.
+    check("pl->handleButton(down, 1, idx == 0)" in input_buffer and
+          "holdsJump(p) != down" in input_buffer and
+          "p->pushButton(PlayerButton::Jump)" in input_buffer and
+          "m_fields->directMode = true;" in input_buffer,
+          "a buffered click must go through handleButton, be checked, and fall back to the player directly")
+    check("bool holdsJump(PlayerObject* p)" in input_buffer and
+          "GJBaseGameLayer::handleButton(true, 1, isPlayer1)" not in input_buffer,
+          "delivery must check m_holdingButtons and never synthesize a press through the game queue")
+    check("s.pending = true" in input_buffer and "!p->m_isOnGround && rings == 0" in input_buffer and
           "m_touchingRings" in input_buffer,
           "a ground press must be remembered and sent at the next landing or orb")
-    check("return false; // passive: never swallow a real press" in input_buffer,
+    ground_block = input_buffer.split("// Ground (GMD-Buffer-Mod model)", 1)[1].split("void tick()", 1)[0]
+    check("return true;" not in ground_block and "return false;" in ground_block,
           "a ground press must pass through untouched so CBF keeps its timestamp")
-    check("GJBaseGameLayer::handleButton(true, 1, isPlayer1)" not in input_buffer,
-          "the buffer must never synthesize a press through the game's button queue")
     check("inputBufferStats()" in shell and "Buffer Activity" in shell and
           "stats.hookEvents" in shell,
           "the section must show the live counters (hook events included) so a silent buffer is visible")
-    check("isInputBufferOtherModActive()" in shell and 'basu.input-buffer' in shell,
-          "the section must warn when another input buffer mod is loaded")
+    check("isInputBufferOtherModActive()" in shell and 'basu.input-buffer' in shell and
+          "Axis stands down" not in shell,
+          "the section must say basu only turns prediction off, never that Axis stands down")
     check("predictShift(" in input_buffer and "delayTicks" in input_buffer,
           "predictive mode must search forward shifts only")
     check("if (shift > 0)" in input_buffer and "scheduledPress" in input_buffer,
           "a click may only be delayed when the hidden copy survives the shift")
     check("axis-input-buffer-sim" in input_buffer and "setVisible(false)" in input_buffer,
           "the predictive copy must be a hidden player, never a second visible one")
-    # Diagnostics: every click is visible in the log, and a click seen while the
-    # buffer is off says why.
-    check("click event #" in input_buffer and "kLogEvery" in input_buffer,
-          "the buffer must log clicks it receives (first N, then every N)")
+    # Logging: every press and release, with TPS and game tick.
+    check('{} {} via {} | tps {} gameTick {} step {}' in input_buffer and
+          "m_gameState.m_commandIndex" in input_buffer and "m_fields->tps" in input_buffer,
+          "every click log line must carry direction, path, TPS and game tick")
+    check("early press held back" in input_buffer and "held press sent" in input_buffer and
+          "early press expired" in input_buffer,
+          "the log must show held, sent and expired clicks")
     check("click seen but the buffer is off" in input_buffer and "inactiveReason()" in input_buffer,
           "a click the buffer did not use must log the reason")
-    # Noclip: prediction must change nothing while the real player cannot die.
-    check("fast.noclip" in input_buffer and "prediction stands down" in input_buffer,
-          "prediction must stand down while Noclip is active")
-    # Click Between Frames: no queued command is touched, and both timing modes
-    # that would move a real event stand down.
-    check("isCbfActive()" in input_buffer and "if (strategy == 2 && !cbf)" in input_buffer and
-          "strategy == 1 && !cbf" in input_buffer,
-          "with CBF active min hold and prediction must stand down; only the passive landing press stays")
-    # basu.input-buffer hooks the same jump command: Axis stands down, with a log.
-    check('"basu.input-buffer"' in input_buffer and "!otherBufferModActive()" in input_buffer and
-          "bool isInputBufferOtherModActive()" in input_buffer,
-          "Axis must stand down while basu.input-buffer is loaded")
+    # Noclip: prediction off, buffer still works.
+    check("return !fast.noclip && !otherBufferModLoaded();" in input_buffer and
+          "Noclip is on: prediction is off" in input_buffer,
+          "Noclip must turn off prediction only; the landing buffer and min hold keep working")
+    # CBF: no stand-down, all strategies still available.
+    check("isCbfActive() ? 1 : 0" in input_buffer and
+          "Click Between Frames is active: real clicks are left untouched" in input_buffer and
+          "!isCbfActive()" not in input_buffer and "!cbf" not in input_buffer,
+          "CBF must not disable buffering: real clicks pass untouched and buffered clicks use handleButton")
+    # basu.input-buffer: never stands down; only prediction is off.
+    check('"basu.input-buffer"' in input_buffer and
+          "basu.input-buffer is loaded: prediction is off" in input_buffer and
+          "otherBufferModLoaded()" in input_buffer and
+          "if (!m_fields->directMode && otherBufferModLoaded())" in input_buffer and
+          "otherBufferModActive" not in input_buffer and
+          "the mod basu.input-buffer is enabled" not in input_buffer,
+          "Axis must never stand down for basu.input-buffer; only prediction goes off and buffered clicks go straight to the player")
+    # Attribution: MIT code from GMD-Buffer-Mod, licence shipped.
+    check("GMD-Buffer-Mod" in input_buffer and "MIT License" in input_buffer and
+          (ROOT / "LICENSES" / "MIT-GMD-Buffer-Mod.txt").is_file(),
+          "the adapted MIT code must keep its attribution and licence text")
     check('registerCheatKey("level.input_buffer", "Input Buffer")' in config,
           "Input Buffer is an input assist and must trip Safe Mode")
     for key in ("level.input_buffer.window_tier", "level.input_buffer.window",
