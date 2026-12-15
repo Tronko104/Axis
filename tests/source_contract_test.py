@@ -688,20 +688,26 @@ def main() -> int:
           "press moved {} steps forward (predictive, step {})" in input_buffer,
           "a ground press on the ground or an orb must use the hidden-copy prediction and move forward only when it would die")
     check("int holdEstimate(Slot const& s)" in input_buffer and "holdEstimate(s)" in input_buffer and
-          "std::nth_element" in input_buffer,
-          "predictive mode must simulate a tap with the player's recent median hold")
+          "std::nth_element" in input_buffer and "clearSlot(s, p)" in input_buffer,
+          "predictive mode must simulate a tap with the player's recent median hold, kept across deaths")
+    check("int const confirm = ground ? std::clamp(window + 32, 36, 64) : 0;" in input_buffer and
+          "bestRet >= base + 3" in input_buffer and
+          "prediction: press now is safe" in input_buffer and
+          "prediction skipped: hidden copy unavailable" in input_buffer,
+          "ground prediction must keep watching the ground after landing and log what the hidden copy found")
     check("s.movedClick" in input_buffer and
           "s.movedHold = std::max(1, step - s.pressStart)" in input_buffer and
           "s.syntheticReleaseAt = step + std::max(1, s.movedHold)" in input_buffer and
           "void preStep()" in input_buffer and "preStep();" in input_buffer,
           "a moved press must keep the player's hold length and reach the game before the planned step")
-    check("int const maxShift = std::clamp(window, 1, kMaxWindow);" in input_buffer and
+    check("int const maxShift = ground ? kMaxWindow : configured;" in input_buffer and
+          "int const configured = std::clamp(window, 1, kMaxWindow);" in input_buffer and
           "kMaxShift" not in input_buffer and
           "kGroundHorizon" in input_buffer and "bool stopOnLanding" in input_buffer and
-          "int const target = std::min(horizon, base + 12);" in input_buffer and
-          "airTicks >= 6" in input_buffer and "groundTicks >= 3" in input_buffer and
+          "int const target = ground ? horizon : std::min(horizon, base + 12);" in input_buffer and
+          "airTicks >= 6" in input_buffer and "groundTicks >= groundConfirm" in input_buffer and
           "kPredictionBudgetMs" in input_buffer,
-          "prediction must search the whole window, never a fixed 3 steps, score survival ticks, and stop at a safe ground landing")
+          "prediction must search the whole window, never a fixed 3 steps, score survival ticks, and stop at a safe ground landing (extending the ground search to 32 steps)")
     check("if (predictionAllowed(fast)) {\n            int const shift = predictShift(p, idx, window, true, holdEstimate(s));" in input_buffer,
           "ground prediction must turn off with Noclip and basu without disabling the landing buffer")
     level_hacks = read(LEVEL_HACKS)

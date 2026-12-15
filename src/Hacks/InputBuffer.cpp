@@ -77,8 +77,8 @@ namespace {
 constexpr int kMinWindow = 2;
 constexpr int kMaxWindow = 32;
 constexpr float kSimStep = 1.0f / 240.0f;
-constexpr int kGroundHorizon = 150;    // ticks after a ground click that count as safe
-constexpr double kPredictionBudgetMs = 8.0; // per-click time cap so a search cannot hitch
+constexpr int kGroundHorizon = 240;    // ticks after a ground click that count as safe
+constexpr double kPredictionBudgetMs = 12.0; // per-click time cap so a search cannot hitch
 constexpr int kHoldSamples = 8;        // recent real holds used as the simulated tap length
 
 // Raised by the PlayLayer hooks on death, restart and checkpoint load.
@@ -215,11 +215,14 @@ PlayerObject* ensureSim(GJBaseGameLayer* layer, geode::WeakRef<PlayerObject>& sl
 // Runs the player's own physics forward with one planned click. Returns how many
 // ticks after the click the copy survived, or `horizon` when the click is safe:
 // either it reaches `stopAt`, or (ground modes, `stopOnLanding`) it lands alive and
-// stays on the ground for 3 ticks after at least 6 air ticks. A copy that dies stops
-// the run at that tick. `holdTicks` is how long the simulated tap stays down after
-// the press.
+// stays on the ground for `groundConfirm` ticks after at least 6 air ticks. The
+// grounded check is long on purpose: an early jump can land just before a spike and
+// die several ticks later, so stopping at the first landing would call it safe.
+// A copy that dies stops the run at that tick. `holdTicks` is how long the
+// simulated tap stays down after the press.
 int simulatePlan(GJBaseGameLayer* layer, PlayerObject* real, PlayerObject* sim,
-                 int delayTicks, int holdTicks, int horizon, int stopAt, bool stopOnLanding) {
+                 int delayTicks, int holdTicks, int horizon, int stopAt, bool stopOnLanding,
+                 int groundConfirm) {
     if (!layer || !real || !sim) return horizon;
     copyPhysics(sim, real);
     s_simActive = true;
@@ -253,7 +256,7 @@ int simulatePlan(GJBaseGameLayer* layer, PlayerObject* real, PlayerObject* sim,
                 ++airTicks;
                 groundTicks = 0;
             } else if (airTicks >= 6) {
-                if (++groundTicks >= 3) return horizon; // landed alive: the click is safe
+                if (++groundTicks >= groundConfirm) return horizon; // landed and stayed alive
             }
         }
         return survived;
@@ -290,9 +293,10 @@ struct Slot {
 };
 
 // Median of the player's last few real holds; a typical tap models the simulated
-// click better than holding forever (holding auto-jumps on landing).
+// click better than holding forever (holding auto-jumps on landing). The samples
+// survive deaths and restarts, so every attempt uses the player's real tap length.
 int holdEstimate(Slot const& s) {
-    if (s.holdCount == 0) return 12; // ~50 ms at 240 Hz
+    if (s.holdCount == 0) return 18; // ~75 ms at 240 Hz
     int tmp[kHoldSamples];
     std::copy(s.holdSamples, s.holdSamples + s.holdCount, tmp);
     std::nth_element(tmp, tmp + s.holdCount / 2, tmp + s.holdCount);
@@ -306,6 +310,19 @@ void recordHold(Slot& s, int step) {
     s.holdSamples[s.holdIndex] = held;
     s.holdIndex = (s.holdIndex + 1) % kHoldSamples;
     s.holdCount = std::min(s.holdCount + 1, kHoldSamples);
+}
+
+// Clear a slot's click state but keep the hold-length history.
+void clearSlot(Slot& s, PlayerObject* player) {
+    int samples[kHoldSamples];
+    std::copy(s.holdSamples, s.holdSamples + kHoldSamples, samples);
+    int const count = s.holdCount;
+    int const index = s.holdIndex;
+    s = Slot{};
+    s.player = player;
+    std::copy(samples, samples + kHoldSamples, s.holdSamples);
+    s.holdCount = count;
+    s.holdIndex = index;
 }
 
 void scheduleMoved(Slot& s, int step, int shift) {
@@ -491,8 +508,7 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
             if (p && (s.syntheticDown || s.delayingRelease)) {
                 p->releaseButton(PlayerButton::Jump);
             }
-            s = Slot{};
-            s.player = p;
+            clearSlot(s, p);
         }
         if (had) log::info("[InputBuffer] state reset (death / restart / checkpoint)");
     }
@@ -503,8 +519,7 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
         if (p && (s.syntheticDown || s.delayingRelease)) {
             p->releaseButton(PlayerButton::Jump);
         }
-        s = Slot{};
-        s.player = p;
+        clearSlot(s, p);
     }
 
     void noteContext(FastConfig const& fast) {
@@ -545,28 +560,63 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
     // left as made.
     int predictShift(PlayerObject* p, int idx, int window, bool ground, int holdTicks) {
         auto* sim = ensureSim(this, m_fields->sims[idx]);
-        if (!sim) return 0;
+        if (!sim) {
+            log::info("[InputBuffer] prediction skipped: hidden copy unavailable");
+            return 0;
+        }
         int const hold = std::clamp(holdTicks, 1, 60);
-        int const maxShift = std::clamp(window, 1, kMaxWindow);
+        int const configured = std::clamp(window, 1, kMaxWindow);
+        // Ground: search the configured window first; if a fatal click is earlier than
+        // that, keep looking up to the 32-step ceiling before letting it die.
+        int const maxShift = ground ? kMaxWindow : configured;
         int const horizon = ground ? kGroundHorizon : std::clamp(window + 32, 40, 96);
+        int const confirm = ground ? std::clamp(window + 32, 36, 64) : 0;
         auto const start = std::chrono::steady_clock::now();
         auto overBudget = [&start]() {
             return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >
                    kPredictionBudgetMs;
         };
 
-        int const base = simulatePlan(this, p, sim, 0, hold, horizon, horizon, ground);
-        if (base >= horizon) return 0;
-        int const target = std::min(horizon, base + 12);
+        int const base = simulatePlan(this, p, sim, 0, hold, horizon, horizon, ground, confirm);
+        if (base >= horizon) {
+            log::info("[InputBuffer] prediction: press now is safe (hold {}, horizon {})", hold, horizon);
+            return 0;
+        }
+        // Ground requires the shifted click to reach the horizon or land safe; a
+        // shorter survival is not enough, the copy could still die after landing.
+        // Flight keeps the cheaper "clearly longer than pressing now" test.
+        int const target = ground ? horizon : std::min(horizon, base + 12);
+        int bestShift = 0;
+        int bestRet = base;
+        bool budgetHit = false;
         for (int shift = 1; shift <= maxShift; ++shift) {
-            int const ret = simulatePlan(this, p, sim, shift, hold, horizon, target, ground);
-            if (ret >= target) return shift;
+            int const ret = simulatePlan(this, p, sim, shift, hold, horizon, target, ground, confirm);
+            if (ret >= target) {
+                log::info("[InputBuffer] prediction: press now dies after {} steps, shift +{} is safe{}",
+                          base, shift, shift > configured ? " (extended window)" : "");
+                return shift;
+            }
+            if (ret > bestRet) {
+                bestRet = ret;
+                bestShift = shift;
+            }
             if (overBudget()) {
+                budgetHit = true;
                 log::info("[InputBuffer] prediction budget hit at shift {} (press now dies after {} steps)",
                           shift, base);
-                return 0;
+                break;
             }
         }
+        // No shift was fully safe inside the budget: if one still makes the copy
+        // live longer than pressing now, move the click there instead of letting a
+        // click we know dies through unchanged.
+        if (bestShift > 0 && bestRet >= base + 3) {
+            log::info("[InputBuffer] prediction: press now dies after {} steps, best shift +{} survives {} steps{}",
+                      base, bestShift, bestRet, budgetHit ? " (budget)" : "");
+            return bestShift;
+        }
+        log::info("[InputBuffer] prediction: press now dies after {} steps, no better shift in 1..{} (best {} at +{})",
+                  base, maxShift, bestRet, bestShift);
         return 0;
     }
 

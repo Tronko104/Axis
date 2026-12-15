@@ -217,7 +217,9 @@ ccColor4F toTrajColor(const std::array<float, 4>& rgba) {
 } // namespace
 
 bool isTrajectorySimulating() {
-    return s_simActive;
+    // The Input Buffer's hidden copy also runs the game's own physics; the mod's
+    // simulation guards (no triggers, no effects, plain update path) apply to it too.
+    return s_simActive || isInputBufferSimulating();
 }
 
 bool isTrajectorySimPlayer(PlayerObject* player) {
