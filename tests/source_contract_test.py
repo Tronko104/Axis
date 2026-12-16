@@ -808,6 +808,19 @@ def main() -> int:
           "Click Between Frames is active: real clicks are left untouched" in input_buffer and
           "!isCbfActive()" not in input_buffer and "!cbf" not in input_buffer,
           "CBF must not disable buffering: real clicks pass untouched and buffered clicks use handleButton")
+    # Settings changes must be visible: the context banner comes back on every change and
+    # a press whose strategy is off says so, so CBF on with the wrong strategy cannot hide
+    # why nothing moved.
+    check("struct ContextKey" in input_buffer and
+          "s_contextSet && now == s_context" in input_buffer and
+          "s_announced" not in input_buffer and
+          "s_cbfNote" not in input_buffer and
+          "s_noclipNote" not in input_buffer and
+          "s_basuNote" not in input_buffer,
+          "the Input Buffer context banner must print again whenever window, strategies, CBF, Noclip or basu change")
+    check("strategy is off: presses are left as made (ground {}, flight {})" in input_buffer and
+          'flight ? "in-flight" : "on-ground"' in input_buffer,
+          "a press whose strategy is off must log that it was left as made, with the live ground/flight values")
     # basu.input-buffer: never stands down; only prediction is off.
     check('"basu.input-buffer"' in input_buffer and
           "basu.input-buffer is loaded: prediction is off" in input_buffer and

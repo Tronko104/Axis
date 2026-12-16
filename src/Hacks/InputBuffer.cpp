@@ -62,7 +62,11 @@
 //     moves a press 1..window ticks forward when the hidden copy survives the shift.
 //   - Noclip: prediction is off (the player cannot die); everything else works.
 //   - Click Between Frames: works with and without it. No queued click is changed unless
-//     this file moves it; buffered clicks go through handleButton.
+//     this file moves it; buffered clicks go through handleButton. CBF delivers a real
+//     click through handleButton too (logged as "via hook").
+//   - The context banner repeats whenever the window, a strategy, CBF, Noclip or basu
+//     changes, and a press whose strategy is off says so with the live ground/flight
+//     values, so a log that spans a settings change shows what was active.
 //   - basu.input-buffer: never stands down; only prediction is off to avoid double shifts,
 //     and buffered clicks go straight to the player so basu cannot hold them again.
 
@@ -114,10 +118,25 @@ int s_held = 0;
 int s_fired = 0;
 int s_expired = 0;
 int s_hookEvents = 0;
-bool s_announced = false;
-bool s_cbfNote = false;
-bool s_noclipNote = false;
-bool s_basuNote = false;
+// What the last context banner said. The banner comes back every time one of these
+// changes (window, strategies, CBF, Noclip, basu), so a log that spans a settings
+// change shows the settings that were live for each click.
+struct ContextKey {
+    int window = -1;
+    int ground = -1;
+    int flight = -1;
+    int cbf = -1;
+    int noclip = -1;
+    int other = -1;
+    bool operator==(ContextKey const& o) const {
+        return window == o.window && ground == o.ground && flight == o.flight &&
+               cbf == o.cbf && noclip == o.noclip && other == o.other;
+    }
+};
+ContextKey s_context{};
+bool s_contextSet = false;
+bool s_groundOffNote = false;
+bool s_flightOffNote = false;
 std::string s_lastInactive = "none";
 
 int presetTicks(int tier) {
@@ -565,23 +584,26 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
         clearSlot(s, p);
     }
 
+    // Logs the live settings for this click again whenever they changed since the last
+    // banner, plus the one-line note for each coexistence rule that applies now.
     void noteContext(FastConfig const& fast) {
-        if (!s_announced) {
-            s_announced = true;
-            log::info("[InputBuffer] live clicks intercepted (window {} steps, ground {}, flight {}, cbf {}, noclip {}, other-buffer {})",
-                      windowTicks(fast), fast.inputBufferGround, fast.inputBufferFlight,
-                      isCbfActive() ? 1 : 0, fast.noclip ? 1 : 0, otherBufferModLoaded() ? 1 : 0);
-        }
-        if (!s_cbfNote && isCbfActive()) {
-            s_cbfNote = true;
+        ContextKey const now{
+            windowTicks(fast), fast.inputBufferGround, fast.inputBufferFlight,
+            isCbfActive() ? 1 : 0, fast.noclip ? 1 : 0, otherBufferModLoaded() ? 1 : 0};
+        if (s_contextSet && now == s_context) return;
+        s_contextSet = true;
+        s_context = now;
+        s_groundOffNote = false;
+        s_flightOffNote = false;
+        log::info("[InputBuffer] live clicks intercepted (window {} steps, ground {}, flight {}, cbf {}, noclip {}, other-buffer {})",
+                  now.window, now.ground, now.flight, now.cbf, now.noclip, now.other);
+        if (now.cbf) {
             log::info("[InputBuffer] Click Between Frames is active: real clicks are left untouched, buffered clicks are sent through handleButton");
         }
-        if (!s_noclipNote && fast.noclip) {
-            s_noclipNote = true;
+        if (now.noclip) {
             log::info("[InputBuffer] Noclip is on: prediction is off, landing buffer and min hold still work");
         }
-        if (!s_basuNote && otherBufferModLoaded()) {
-            s_basuNote = true;
+        if (now.other) {
             log::info("[InputBuffer] basu.input-buffer is loaded: prediction is off, landing buffer and min hold still work");
         }
     }
@@ -726,6 +748,14 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
 
         bool const flight = isFlightMode(p);
         int const strategy = flight ? fast.inputBufferFlight : fast.inputBufferGround;
+        if (down && strategy == 0) {
+            bool& noted = flight ? s_flightOffNote : s_groundOffNote;
+            if (!noted) {
+                noted = true;
+                log::info("[InputBuffer] {} strategy is off: presses are left as made (ground {}, flight {})",
+                          flight ? "in-flight" : "on-ground", fast.inputBufferGround, fast.inputBufferFlight);
+            }
+        }
 
         if (!down) {
             // The finger lifted before a moved press was sent: remember the click's
