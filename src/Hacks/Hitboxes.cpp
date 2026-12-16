@@ -34,16 +34,69 @@ struct TrailSnapshot {
     bool halfTick = false;
 };
 
+// Every pointer the overlay keeps is a WeakRef, and each entry remembers the layer it
+// belongs to. A level layer (PlayLayer / LevelEditorLayer) can be destroyed and a new
+// one allocated at the same address; the old raw overlay node, death object and raw
+// map key then pointed into memory that no longer belonged to the overlay. Locking a
+// WeakRef never dereferences freed memory, and an entry whose layer is gone is dropped
+// before it can be reused.
 struct HitboxLayerData {
-    CCDrawNode* node = nullptr;
+    geode::WeakRef<GJBaseGameLayer> owner;
+    geode::WeakRef<CCDrawNode> node;
     bool suppressedNativeDebug = false;
-    GameObject* deathObject = nullptr;
+    geode::WeakRef<GameObject> deathObject;
     std::deque<TrailSnapshot> trailP1;
     std::deque<TrailSnapshot> trailP2;
 };
 
 std::unordered_map<GJBaseGameLayer*, HitboxLayerData> s_hitboxLayers;
 std::unordered_set<GameObject*> s_visitedObjects;
+
+// Entry for `layer`, or nullptr. A key match whose owner WeakRef expired (or now
+// resolves to a different object) is a leftover from a destroyed layer: erase it
+// without touching its node or objects.
+HitboxLayerData* findHitboxLayer(GJBaseGameLayer* layer) {
+    if (!layer) {
+        return nullptr;
+    }
+    auto it = s_hitboxLayers.find(layer);
+    if (it == s_hitboxLayers.end()) {
+        return nullptr;
+    }
+    auto owner = it->second.owner.lock();
+    if (owner && owner.data() == layer) {
+        return &it->second;
+    }
+    s_hitboxLayers.erase(it);
+    return nullptr;
+}
+
+HitboxLayerData& hitboxLayerFor(GJBaseGameLayer* layer) {
+    if (auto* existing = findHitboxLayer(layer)) {
+        return *existing;
+    }
+    auto& data = s_hitboxLayers[layer];
+    data.owner = geode::WeakRef<GJBaseGameLayer>(layer);
+    return data;
+}
+
+void purgeDeadHitboxLayers() {
+    for (auto it = s_hitboxLayers.begin(); it != s_hitboxLayers.end();) {
+        auto owner = it->second.owner.lock();
+        if (owner) {
+            ++it;
+        } else {
+            it = s_hitboxLayers.erase(it);
+        }
+    }
+}
+
+CCDrawNode* liveOverlayNode(HitboxLayerData& data) {
+    if (auto ref = data.node.lock()) {
+        return ref.data();
+    }
+    return nullptr;
+}
 
 ccColor4F makeColor4F(const std::array<float, 4>& rgba, float alphaMul) {
     return {
@@ -355,8 +408,8 @@ void computeVisibleWorldBounds(CCLayer* objectLayer, float& outMinX, float& outM
 }
 
 CCDrawNode* ensureOverlayNode(GJBaseGameLayer* layer, HitboxLayerData& data) {
-    if (data.node && data.node->getParent()) {
-        return data.node;
+    if (!layer || !layer->m_objectLayer) {
+        return nullptr;
     }
     CCNode* parent = (layer->m_debugDrawNode && layer->m_debugDrawNode->getParent())
         ? layer->m_debugDrawNode->getParent()
@@ -364,11 +417,24 @@ CCDrawNode* ensureOverlayNode(GJBaseGameLayer* layer, HitboxLayerData& data) {
     if (!parent) {
         return nullptr;
     }
+    if (CCDrawNode* existing = liveOverlayNode(data)) {
+        if (existing->getParent() == parent) {
+            return existing;
+        }
+        // The scene or debug layer changed: never draw through a node that now
+        // belongs to another parent.
+        if (existing->getParent()) {
+            existing->removeFromParent();
+        }
+    }
     auto* node = CCDrawNode::create();
+    if (!node) {
+        return nullptr;
+    }
     node->setID("axis-hitbox-overlay");
     int z = layer->m_debugDrawNode ? (layer->m_debugDrawNode->getZOrder() + 1) : 1050;
     parent->addChild(node, z);
-    data.node = node;
+    data.node = geode::WeakRef<CCDrawNode>(node);
     return node;
 }
 
@@ -441,7 +507,8 @@ void recordHitboxTrailTick(GJBaseGameLayer* layer, bool isHalfTick, bool editorP
         return;
     }
 
-    auto& data = s_hitboxLayers[layer];
+    purgeDeadHitboxLayers();
+    auto& data = hitboxLayerFor(layer);
     int maxDraw = std::clamp(fast.showHitboxesTrailMaxDraw, 10, 2400);
     bool uncapped = (ed == layer) && fast.showHitboxesTrailUncappedEditor;
 
@@ -455,23 +522,20 @@ void recordHitboxDeathObject(GJBaseGameLayer* layer, GameObject* obj) {
     if (!layer || !obj || isTrajectorySimulating()) {
         return;
     }
-    s_hitboxLayers[layer].deathObject = obj;
+    hitboxLayerFor(layer).deathObject = geode::WeakRef<GameObject>(obj);
 }
 
 void resetHitboxTrail(GJBaseGameLayer* layer) {
-    if (!layer) {
+    auto* data = findHitboxLayer(layer);
+    if (!data) {
         return;
     }
-    auto it = s_hitboxLayers.find(layer);
-    if (it == s_hitboxLayers.end()) {
-        return;
-    }
-    it->second.deathObject = nullptr;
-    it->second.trailP1.clear();
-    it->second.trailP2.clear();
-    if (it->second.node) {
-        it->second.node->clear();
-        it->second.node->setVisible(false);
+    data->deathObject = geode::WeakRef<GameObject>();
+    data->trailP1.clear();
+    data->trailP2.clear();
+    if (CCDrawNode* node = liveOverlayNode(*data)) {
+        node->clear();
+        node->setVisible(false);
     }
 }
 
@@ -481,10 +545,15 @@ void clearHitboxesState(GJBaseGameLayer* layer) {
     }
     auto it = s_hitboxLayers.find(layer);
     if (it != s_hitboxLayers.end()) {
-        if (it->second.node) {
-            it->second.node->clear();
-            it->second.node->setVisible(false);
+        auto owner = it->second.owner.lock();
+        if (owner && owner.data() == layer) {
+            if (CCDrawNode* node = liveOverlayNode(it->second)) {
+                node->clear();
+                node->setVisible(false);
+            }
         }
+        // A stale entry (owner expired: the layer was destroyed and this address was
+        // reused) must not be touched; drop it as it is.
         s_hitboxLayers.erase(it);
     }
 }
@@ -525,25 +594,29 @@ void updateHitboxesAndTrail(GJBaseGameLayer* layer, bool isPlaying) {
         drawTrail = true;
     }
 
-    auto it = s_hitboxLayers.find(layer);
+    purgeDeadHitboxLayers();
     if (!showHitboxes && !drawTrail) {
-        if (it != s_hitboxLayers.end()) {
-            if (it->second.node) {
-                it->second.node->clear();
-                it->second.node->setVisible(false);
+        if (auto* data = findHitboxLayer(layer)) {
+            if (CCDrawNode* node = liveOverlayNode(*data)) {
+                node->clear();
+                node->setVisible(false);
             }
-            if (it->second.suppressedNativeDebug && layer->m_debugDrawNode) {
+            if (data->suppressedNativeDebug && layer->m_debugDrawNode) {
                 layer->m_debugDrawNode->setVisible(nativeRobtopDebug);
-                it->second.suppressedNativeDebug = false;
+                data->suppressedNativeDebug = false;
             }
         }
         return;
     }
 
-    auto& data = s_hitboxLayers[layer];
+    auto& data = hitboxLayerFor(layer);
     CCDrawNode* node = ensureOverlayNode(layer, data);
     if (!node) {
         return;
+    }
+    GameObject* deathObject = nullptr;
+    if (auto deathRef = data.deathObject.lock()) {
+        deathObject = deathRef.data();
     }
 
     if (layer->m_debugDrawNode) {
@@ -593,7 +666,7 @@ void updateHitboxesAndTrail(GJBaseGameLayer* layer, bool isPlaying) {
             }
             // The death object gets its own outline pass below. Skipping it here
             // keeps the global Fill Hitboxes option from filling the corpse too.
-            if (deathHitboxesActive && data.deathObject == obj) {
+            if (deathHitboxesActive && deathObject == obj) {
                 return;
             }
 
@@ -658,11 +731,11 @@ void updateHitboxesAndTrail(GJBaseGameLayer* layer, bool isPlaying) {
             }
         }
 
-        if (deathHitboxesActive && data.deathObject &&
+        if (deathHitboxesActive && deathObject &&
             cfg.getBool("level.show_hitboxes_on_death.death_obj", true)) {
             ccColor4F deathHighlight{1.0f, 0.95f, 0.25f, std::min(1.0f, alpha + 0.15f)};
             // Always outline only, even when Fill Hitboxes is enabled everywhere else.
-            drawObjectHitbox(node, data.deathObject, deathHighlight, strokeHalfWidth * 1.4f, false, fast.showHitboxesAxisAligned);
+            drawObjectHitbox(node, deathObject, deathHighlight, strokeHalfWidth * 1.4f, false, fast.showHitboxesAxisAligned);
         }
 
         drawPlayerHitboxes(node, layer->m_player1, fast, alpha, strokeHalfWidth);

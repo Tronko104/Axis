@@ -23,13 +23,61 @@ bool s_simActive = false;
 bool s_simHit = false;
 PlayerObject* s_activeSimPlayer = nullptr;
 
+// Same ownership rule as the hitboxes overlay: never keep a raw node or player
+// pointer past the layer it belongs to. WeakRefs make a freed pointer impossible to
+// lock, and the owner WeakRef drops an entry when a layer address is reused.
 struct TrajectoryLayerData {
-    CCDrawNode* drawNode = nullptr;
-    PlayerObject* simP1 = nullptr;
-    PlayerObject* simP2 = nullptr;
+    geode::WeakRef<GJBaseGameLayer> owner;
+    geode::WeakRef<CCDrawNode> drawNode;
+    geode::Ref<cocos2d::CCLayer> simRoot;
+    geode::WeakRef<PlayerObject> simP1;
+    geode::WeakRef<PlayerObject> simP2;
 };
 
 std::unordered_map<GJBaseGameLayer*, TrajectoryLayerData> s_trajLayers;
+
+TrajectoryLayerData* findTrajectoryLayer(GJBaseGameLayer* layer) {
+    if (!layer) {
+        return nullptr;
+    }
+    auto it = s_trajLayers.find(layer);
+    if (it == s_trajLayers.end()) {
+        return nullptr;
+    }
+    auto owner = it->second.owner.lock();
+    if (owner && owner.data() == layer) {
+        return &it->second;
+    }
+    s_trajLayers.erase(it);
+    return nullptr;
+}
+
+TrajectoryLayerData& trajectoryLayerFor(GJBaseGameLayer* layer) {
+    if (auto* existing = findTrajectoryLayer(layer)) {
+        return *existing;
+    }
+    auto& data = s_trajLayers[layer];
+    data.owner = geode::WeakRef<GJBaseGameLayer>(layer);
+    return data;
+}
+
+void purgeDeadTrajectoryLayers() {
+    for (auto it = s_trajLayers.begin(); it != s_trajLayers.end();) {
+        auto owner = it->second.owner.lock();
+        if (owner) {
+            ++it;
+        } else {
+            it = s_trajLayers.erase(it);
+        }
+    }
+}
+
+CCDrawNode* liveTrajectoryNode(TrajectoryLayerData& data) {
+    if (auto ref = data.drawNode.lock()) {
+        return ref.data();
+    }
+    return nullptr;
+}
 
 struct ScopedSimGuard {
     bool prevActive;
@@ -62,37 +110,62 @@ void suppressSimVisuals(PlayerObject* sim) {
     if (sim->m_dashParticles) sim->m_dashParticles->setVisible(false);
 }
 
-PlayerObject* getOrCreateSimPlayer(GJBaseGameLayer* layer, PlayerObject*& slot) {
-    if (slot && slot->getParent()) {
-        suppressSimVisuals(slot);
-        return slot;
+PlayerObject* getOrCreateSimPlayer(GJBaseGameLayer* layer, geode::Ref<cocos2d::CCLayer>& root,
+                                   geode::WeakRef<PlayerObject>& slot) {
+    if (auto ref = slot.lock()) {
+        PlayerObject* sim = ref.data();
+        if (sim && sim->getParent()) {
+            suppressSimVisuals(sim);
+            return sim;
+        }
     }
-    slot = nullptr;
-    if (!layer || !layer->m_objectLayer) {
+    if (!layer) {
         return nullptr;
     }
-    bool isPlay = (PlayLayer::get() == layer);
-    auto* sim = PlayerObject::create(1, 1, layer, layer->m_objectLayer, isPlay);
+    if (!root || root->getParent() != static_cast<CCNode*>(layer)) {
+        if (root && root->getParent()) {
+            root->removeFromParent();
+        }
+        root = cocos2d::CCLayer::create();
+        if (!root) {
+            return nullptr;
+        }
+        root->setID("axis-trajectory-sim-root");
+        root->setVisible(false);
+        layer->addChild(root);
+    }
+    // PlayerObject::create does not parent the player, and the fifth argument is false
+    // so the preview copy never counts as a real play-layer player.
+    auto* sim = PlayerObject::create(1, 1, layer, root, false);
     if (!sim) {
         return nullptr;
     }
     sim->setID("axis-trajectory-sim-player");
+    root->addChild(sim);
     suppressSimVisuals(sim);
-    slot = sim;
+    slot = geode::WeakRef<PlayerObject>(sim);
     return sim;
 }
 
 CCDrawNode* getOrCreateTrajNode(GJBaseGameLayer* layer, TrajectoryLayerData& data) {
-    if (data.drawNode && data.drawNode->getParent()) {
-        return data.drawNode;
-    }
     if (!layer || !layer->m_objectLayer) {
         return nullptr;
     }
+    if (CCDrawNode* existing = liveTrajectoryNode(data)) {
+        if (existing->getParent() == layer->m_objectLayer) {
+            return existing;
+        }
+        if (existing->getParent()) {
+            existing->removeFromParent();
+        }
+    }
     auto* node = CCDrawNode::create();
+    if (!node) {
+        return nullptr;
+    }
     node->setID("axis-trajectory-draw");
     layer->m_objectLayer->addChild(node, 1055);
-    data.drawNode = node;
+    data.drawNode = geode::WeakRef<CCDrawNode>(node);
     return node;
 }
 
@@ -177,10 +250,11 @@ void drawSimulatedPath(
 
     for (int i = 0; i < iterations; ++i) {
         sim->update(kStepDt);
-        layer->checkCollisions(sim, kStepDt, false);
+        // ignoreDamage=true: a hazard returns 1 without running destroyPlayer.
+        int const hit = layer->checkCollisions(sim, kStepDt, true);
         suppressSimVisuals(sim);
         points.push_back(sim->getPosition());
-        if (s_simHit || sim->m_isDead) {
+        if (hit != 0 || s_simHit || sim->m_isDead) {
             break;
         }
     }
@@ -240,18 +314,15 @@ void clearTrajectoryState(GJBaseGameLayer* layer) {
     if (it == s_trajLayers.end()) {
         return;
     }
-    if (it->second.drawNode) {
-        it->second.drawNode->clear();
-        it->second.drawNode->setVisible(false);
+    auto owner = it->second.owner.lock();
+    if (owner && owner.data() == layer) {
+        if (CCDrawNode* node = liveTrajectoryNode(it->second)) {
+            node->clear();
+            node->setVisible(false);
+        }
     }
-    if (layer != PlayLayer::get() && layer != LevelEditorLayer::get()) {
-        s_trajLayers.erase(it);
-    } else {
-        it->second.simP1 = nullptr;
-        it->second.simP2 = nullptr;
-        it->second.drawNode = nullptr;
-        s_trajLayers.erase(it);
-    }
+    // Stale entry (owner gone, address reused) is dropped without touching its node.
+    s_trajLayers.erase(it);
 }
 
 void updateTrajectoryPreview(GJBaseGameLayer* layer, bool allowDraw) {
@@ -261,15 +332,17 @@ void updateTrajectoryPreview(GJBaseGameLayer* layer, bool allowDraw) {
 
     auto const& fast = Config::get().fast();
     if (!fast.showTrajectory || !allowDraw || !layer->m_player1) {
-        auto it = s_trajLayers.find(layer);
-        if (it != s_trajLayers.end() && it->second.drawNode) {
-            it->second.drawNode->clear();
-            it->second.drawNode->setVisible(false);
+        if (auto* data = findTrajectoryLayer(layer)) {
+            if (CCDrawNode* node = liveTrajectoryNode(*data)) {
+                node->clear();
+                node->setVisible(false);
+            }
         }
         return;
     }
 
-    auto& data = s_trajLayers[layer];
+    purgeDeadTrajectoryLayers();
+    auto& data = trajectoryLayerFor(layer);
     CCDrawNode* drawNode = getOrCreateTrajNode(layer, data);
     if (!drawNode) {
         return;
@@ -284,14 +357,14 @@ void updateTrajectoryPreview(GJBaseGameLayer* layer, bool allowDraw) {
     ScopedSimGuard guard;
 
     if (fast.showTrajectoryP1 && layer->m_player1 && !layer->m_player1->m_isDead) {
-        if (auto* sim1 = getOrCreateSimPlayer(layer, data.simP1)) {
+        if (auto* sim1 = getOrCreateSimPlayer(layer, data.simRoot, data.simP1)) {
             drawSimulatedPath(layer, drawNode, sim1, layer->m_player1, true, iterations, fast.showTrajectoryThickness, holdCol, fast.showTrajectoryHitbox);
             drawSimulatedPath(layer, drawNode, sim1, layer->m_player1, false, iterations, fast.showTrajectoryThickness, releaseCol, fast.showTrajectoryHitbox);
         }
     }
 
     if (fast.showTrajectoryP2 && layer->m_gameState.m_isDualMode && layer->m_player2 && !layer->m_player2->m_isDead) {
-        if (auto* sim2 = getOrCreateSimPlayer(layer, data.simP2)) {
+        if (auto* sim2 = getOrCreateSimPlayer(layer, data.simRoot, data.simP2)) {
             drawSimulatedPath(layer, drawNode, sim2, layer->m_player2, true, iterations, fast.showTrajectoryThickness, holdCol, fast.showTrajectoryHitbox);
             drawSimulatedPath(layer, drawNode, sim2, layer->m_player2, false, iterations, fast.showTrajectoryThickness, releaseCol, fast.showTrajectoryHitbox);
         }

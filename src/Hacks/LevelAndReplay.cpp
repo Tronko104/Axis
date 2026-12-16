@@ -2545,6 +2545,10 @@ class $modify(AxisPlayerObjectHook, PlayerObject) {
     }
 
     void playerDestroyed(bool noEffects) {
+        if (isInputBufferSimPlayer(this)) {
+            this->m_isDead = true;
+            return;
+        }
         if (isTrajectorySimPlayer(this)) {
             this->m_isDead = true;
             markTrajectorySimHit();
@@ -3093,6 +3097,58 @@ class $modify(AxisBaseGameLayerHook, GJBaseGameLayer) {
             return false;
         }
         return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
+    }
+
+    // A hidden simulated player (Trajectory preview, Input Buffer prediction) must not
+    // change the level it is only testing. It gets the physical objects only: solids
+    // (0), hazards (2), breakables (0x15), slopes (0x19) and animated hazards (0x2f).
+    // Portals, pads, rings, coins and triggers are left out of its collision pass, and
+    // destroyObject / pickupItem / playerTouchedTrigger stay off while a copy is
+    // stepping, so a prediction can never break, collect, trigger or remove a real
+    // level object (which would free GameObjects under the hitboxes/trail overlay).
+    void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
+        bool const simulated = player && (isInputBufferSimPlayer(player) || isTrajectorySimPlayer(player));
+        if (!simulated || !sectionObjects) {
+            GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
+            return;
+        }
+        static std::vector<GameObject*> kept;
+        kept.clear();
+        int const count = std::clamp(objectCount, 0, static_cast<int>(sectionObjects->size()));
+        for (int i = 0; i < count; ++i) {
+            GameObject* obj = sectionObjects->at(i);
+            if (!obj) {
+                continue;
+            }
+            auto const type = obj->m_objectType;
+            if (type == GameObjectType::Solid || type == GameObjectType::Hazard ||
+                type == GameObjectType::Breakable || type == GameObjectType::Slope ||
+                type == GameObjectType::AnimatedHazard) {
+                kept.push_back(obj);
+            }
+        }
+        GJBaseGameLayer::collisionCheckObjects(player, &kept, static_cast<int>(kept.size()), dt);
+    }
+
+    void destroyObject(GameObject* object) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        GJBaseGameLayer::destroyObject(object);
+    }
+
+    void pickupItem(EffectGameObject* object) {
+        if (isTrajectorySimulating()) {
+            return;
+        }
+        GJBaseGameLayer::pickupItem(object);
+    }
+
+    void playerTouchedTrigger(PlayerObject* player, EffectGameObject* object) {
+        if (isInputBufferSimPlayer(player) || isTrajectorySimPlayer(player)) {
+            return;
+        }
+        GJBaseGameLayer::playerTouchedTrigger(player, object);
     }
 
     void playerTouchedRing(PlayerObject* player, RingObject* object) {
@@ -4315,6 +4371,10 @@ class $modify(AxisEditorLayerHook, LevelEditorLayer) {
     }
 
     void playerTookDamage(PlayerObject* player) {
+        if (isInputBufferSimPlayer(player)) {
+            if (player) player->m_isDead = true;
+            return;
+        }
         if (isTrajectorySimPlayer(player)) {
             if (player) player->m_isDead = true;
             markTrajectorySimHit();

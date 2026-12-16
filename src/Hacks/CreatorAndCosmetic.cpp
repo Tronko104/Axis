@@ -644,6 +644,12 @@ class $modify(AxisUILayerHook, UILayer) {
 // ============================================================================
 class $modify(AxisPracticeCoinsBGLHook, GJBaseGameLayer) {
     void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* sectionObjects, int objectCount, float dt) {
+        if (player && (isInputBufferSimPlayer(player) || isTrajectorySimPlayer(player))) {
+            // A hidden simulated player never collects practice coins or switches modes;
+            // AxisBaseGameLayerHook filters its collision list to physical objects.
+            GJBaseGameLayer::collisionCheckObjects(player, sectionObjects, objectCount, dt);
+            return;
+        }
         auto const& fast = Config::get().fast();
 
         if (m_isPracticeMode && fast.collectCoinsPractice && sectionObjects && player) {

@@ -39,18 +39,23 @@
 //         it is still held, the game's own hold jumps.
 //       * Press on the ground (no orb under the player): tested on a hidden copy of
 //         the player, with a tap length taken from the player's last holds. The copy
-//         lives in a layer that is never added to the scene, starts from a full copy
-//         of the real player (copyAttributes + PlayerCheckpoint + the jump, ground
+//         lives in an invisible container layer owned by the level, starts from a full
+//         copy of the real player (copyAttributes + PlayerCheckpoint + the jump, ground
 //         and dash fields), and advances with the same physics step the game passes
 //         to PlayerObject::update (60 fps frame units: 0.25 for one 240 Hz tick).
 //         Each copied tick does what GJBaseGameLayer::update does: update, then
-//         checkCollisions, and its return value (1 = the player would die or take
-//         damage) is the death signal, then updateRotation. checkCollisions does not
-//         call destroyPlayer itself, so waiting for a destroyPlayer hook never saw
-//         the copy die. If jumping now dies and a click moved 1..window ticks later
-//         reaches the horizon alive, the press is held back and sent at that later
-//         step, keeping the hold length the player gave it. A safe press goes
-//         through untouched. A per-click time budget stops the search cleanly.
+//         checkCollisions(..., true), and its return value (1 = the player would die or
+//         take damage) is the death signal, then updateRotation. ignoreDamage=true makes
+//         checkCollisions return 1 on a hazard without calling destroyPlayer, so the
+//         copy never runs a real death path in PlayLayer or the editor. The simulation
+//         guards filter collisionCheckObjects to the physical objects only (solids,
+//         hazards, breakables, slopes, animated hazards) and suppress destroyObject,
+//         pickupItem and playerTouchedTrigger while a copy is stepping, so the copy can
+//         never break, collect, trigger or remove real level objects. If jumping now
+//         dies and a click moved 1..window ticks later reaches the horizon alive, the
+//         press is held back and sent at that later step, keeping the hold length the
+//         player gave it. A safe press goes through untouched. A per-click time budget
+//         stops the search cleanly.
 //       * A press that touches an orb is left to the game; the copy does not model
 //         ring jumps.
 //   - Flight (ship, UFO, wave, swing): Min Hold delays a too-short release; Predictive
@@ -235,8 +240,11 @@ void copyGhostState(PlayerObject* dst, PlayerObject* src) {
     hideSim(dst);
 }
 
-// The hidden copy lives in a layer that is never added to the scene, so the engine
-// never visits, updates or draws it; only this file steps it, by hand.
+// The hidden copy lives in an invisible container layer that is a child of the level
+// (so the scene graph takes it down with the level and it can never outlive it). Only
+// this file steps the copy, by hand. PlayerObject::create does not add the player to
+// the parent layer itself, so the copy is added to the container explicitly; the last
+// argument is false so the copy never counts as a real play-layer player (stats).
 PlayerObject* ensureGhost(GJBaseGameLayer* layer, geode::Ref<cocos2d::CCLayer>& root,
                           geode::WeakRef<PlayerObject>& slot) {
     if (auto ref = slot.lock()) {
@@ -247,12 +255,15 @@ PlayerObject* ensureGhost(GJBaseGameLayer* layer, geode::Ref<cocos2d::CCLayer>& 
         }
     }
     if (!layer) return nullptr;
-    if (!root) {
+    if (!root || root->getParent() != static_cast<CCNode*>(layer)) {
+        if (root && root->getParent()) root->removeFromParent();
         root = cocos2d::CCLayer::create();
         if (!root) return nullptr;
+        root->setID("axis-input-buffer-ghost-root");
+        root->setVisible(false);
+        layer->addChild(root);
     }
-    // PlayerObject::create does not add the player to the parent layer itself.
-    auto* ghost = PlayerObject::create(1, 1, layer, root, PlayLayer::get() == layer);
+    auto* ghost = PlayerObject::create(1, 1, layer, root, false);
     if (!ghost) return nullptr;
     ghost->setID("axis-input-buffer-sim");
     root->addChild(ghost);
@@ -263,10 +274,11 @@ PlayerObject* ensureGhost(GJBaseGameLayer* layer, geode::Ref<cocos2d::CCLayer>& 
 
 // Runs the hidden copy forward exactly as GJBaseGameLayer::update runs a player:
 // press on `delayTicks`, PlayerObject::update with the game's own physics step
-// (`dt`, in 60 fps frame units), then checkCollisions, whose return value is the
-// game's death/damage signal (1 -> the game calls playerTookDamage), then
-// updateRotation. Returns the ticks survived after the click, or `horizon` when it
-// survives the whole horizon. `holdTicks` is how long the simulated tap stays down.
+// (`dt`, in 60 fps frame units), then checkCollisions with ignoreDamage=true, whose
+// return value is still the death signal (1 = hazard/damage) but which does not call
+// destroyPlayer, then updateRotation. Returns the ticks survived after the click, or
+// `horizon` when it survives the whole horizon. `holdTicks` is how long the simulated
+// tap stays down.
 int runGhost(GJBaseGameLayer* layer, PlayerObject* real, PlayerObject* ghost,
              int delayTicks, int holdTicks, int horizon, float dt) {
     if (!layer || !real || !ghost) return horizon;
@@ -283,7 +295,9 @@ int runGhost(GJBaseGameLayer* layer, PlayerObject* real, PlayerObject* ghost,
         ghost->resetTouchedRings(false);
         ghost->resetCollisionLog(false);
         ghost->update(dt);
-        int const hit = layer->checkCollisions(ghost, dt, false);
+        // ignoreDamage=true: a hazard returns 1 without calling destroyPlayer, so the
+        // simulation never runs a real death path on PlayLayer or the editor.
+        int const hit = layer->checkCollisions(ghost, dt, true);
         ghost->updateRotation(dt);
         if (hit != 0 || s_simDied || ghost->m_isDead) break;
         if (tick >= delayTicks) ++survived;

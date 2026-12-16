@@ -636,6 +636,50 @@ def main() -> int:
     check("if (!m_bools.contains(key)) continue;" in config,
           "Disable All must only clear boolean keys, never write a bool for a float")
 
+    # --- Overlay/simulation ownership: no raw pointers past their layer ---
+    hitboxes = read(ROOT / "src/Hacks/Hitboxes.cpp")
+    check("geode::WeakRef<GJBaseGameLayer> owner;" in hitboxes and
+          "geode::WeakRef<CCDrawNode> node;" in hitboxes and
+          "geode::WeakRef<GameObject> deathObject;" in hitboxes and
+          "CCDrawNode* node = nullptr" not in hitboxes,
+          "hitbox overlay entries must own the layer, node and death object through WeakRefs")
+    check("HitboxLayerData* findHitboxLayer(GJBaseGameLayer* layer)" in hitboxes and
+          "if (owner && owner.data() == layer)" in hitboxes and
+          "s_hitboxLayers.erase(it);" in hitboxes and
+          "if (owner && owner.data() == layer) {\n            if (CCDrawNode* node = liveOverlayNode(it->second))" in hitboxes and
+          "std::unordered_map<GJBaseGameLayer*, HitboxLayerData> s_hitboxLayers;" in hitboxes,
+          "a stale hitbox entry must be dropped before a reused layer address can touch old nodes")
+    check("hitboxLayerFor(layer).deathObject = geode::WeakRef<GameObject>(obj);" in hitboxes and
+          "if (auto deathRef = data.deathObject.lock())" in hitboxes and
+          "if (existing->getParent() == parent)" in hitboxes and
+          "purgeDeadHitboxLayers();" in hitboxes,
+          "hitbox records must lock WeakRefs, purge dead layers and rebuild the node when its parent changes")
+    trajectory = read(ROOT / "src/Hacks/Trajectory.cpp")
+    check("geode::WeakRef<GJBaseGameLayer> owner;" in trajectory and
+          "geode::WeakRef<CCDrawNode> drawNode;" in trajectory and
+          "geode::WeakRef<PlayerObject> simP1;" in trajectory and
+          "PlayerObject::create(1, 1, layer, root, false)" in trajectory and
+          "root->addChild(sim);" in trajectory and
+          "int const hit = layer->checkCollisions(sim, kStepDt, true);" in trajectory,
+          "the trajectory preview must follow the same WeakRef ownership and ignoreDamage simulation rules")
+    level_hacks = read(LEVEL_HACKS)
+    creator_cosmetic = read(ROOT / "src/Hacks/CreatorAndCosmetic.cpp")
+    check("void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* sectionObjects, int objectCount, float dt)" in level_hacks and
+          "type == GameObjectType::Solid || type == GameObjectType::Hazard" in level_hacks and
+          "type == GameObjectType::Breakable || type == GameObjectType::Slope" in level_hacks and
+          "type == GameObjectType::AnimatedHazard" in level_hacks and
+          "kept.push_back(obj)" in level_hacks and
+          "GJBaseGameLayer::collisionCheckObjects(player, &kept, static_cast<int>(kept.size()), dt);" in level_hacks,
+          "hidden-copy collision checks may only test physical objects, never portals, rings, coins or triggers")
+    check("void destroyObject(GameObject* object)" in level_hacks and
+          "void pickupItem(EffectGameObject* object)" in level_hacks and
+          "void playerTouchedTrigger(PlayerObject* player, EffectGameObject* object)" in level_hacks and
+          "GJBaseGameLayer::destroyObject(object);" in level_hacks and
+          "GJBaseGameLayer::pickupItem(object);" in level_hacks and
+          "GJBaseGameLayer::playerTouchedTrigger(player, object);" in level_hacks and
+          "if (player && (isInputBufferSimPlayer(player) || isTrajectorySimPlayer(player))) {" in creator_cosmetic,
+          "a hidden copy stepping must never destroy, collect or trigger a real level object")
+
     # --- Input Buffer (declared input assist) ---------------------------
     # The buffer may only delay a real click: it never presses a button the player
     # did not press, never moves one earlier, and stands down for macro work.
@@ -694,9 +738,9 @@ def main() -> int:
     check("copyAttributes(src)" in input_buffer and "saveToCheckpoint(cp)" in input_buffer and
           "m_stateJumpBuffered" in input_buffer and "m_jumpBuffered" in input_buffer and
           "ghost->updateRotation(dt)" in input_buffer and
-          "int const hit = layer->checkCollisions(ghost, dt, false)" in input_buffer and
+          "int const hit = layer->checkCollisions(ghost, dt, true)" in input_buffer and
           "if (hit != 0 || s_simDied || ghost->m_isDead) break;" in input_buffer,
-          "the hidden copy must be a full clone stepped in the game's order with the collision result as the death signal")
+          "the hidden copy must be a full clone stepped in the game's order with the collision result as the death signal and ignoreDamage on")
     check("float const stepDt = dt * 60.0f;" in input_buffer and
           "m_fields->simDt = stepDt;" in input_buffer and
           "float const stepDt = std::clamp(dt, 0.02f, 2.0f);" in input_buffer and
@@ -705,10 +749,12 @@ def main() -> int:
           "the hidden copy must advance with the game's physics step in 60 fps units, not with 1/240 seconds")
     check("geode::Ref<cocos2d::CCLayer> ghostRoot" in input_buffer and
           "cocos2d::CCLayer::create()" in input_buffer and
+          "root->setVisible(false)" in input_buffer and
+          "layer->addChild(root)" in input_buffer and
           "root->addChild(ghost)" in input_buffer and
-          "PlayerObject::create(1, 1, layer, root, PlayLayer::get() == layer)" in input_buffer and
+          "PlayerObject::create(1, 1, layer, root, false)" in input_buffer and
           "kDefaultSimDt = 0.25f" in input_buffer,
-          "the hidden copy must live in a detached layer, be parented once, and default to a 240 TPS step of 0.25")
+          "the hidden copy must live in an invisible container parented to the layer, never count as a real player, and default to a 240 TPS step of 0.25")
     check("s.movedClick" in input_buffer and
           "s.movedHold = std::max(1, step - s.pressStart)" in input_buffer and
           "s.syntheticReleaseAt = step + std::max(1, s.movedHold)" in input_buffer and
