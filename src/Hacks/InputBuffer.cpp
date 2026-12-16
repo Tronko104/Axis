@@ -37,14 +37,24 @@
 //         the game untouched. When the player lands or touches an orb, if the button
 //         was already released, one press is sent and released on the next step; if
 //         it is still held, the game's own hold jumps.
-//       * Press that would act now (on the ground or on an orb): checked on a hidden
-//         copy of the player with a tap length taken from the player's last holds.
-//         If jumping now dies and a click moved 1..window steps later lives clearly
-//         longer (or lands safely), the press is held back and sent at that later
-//         step, and the click keeps the hold length the player gave it. A safe press
-//         goes through untouched. A per-click time budget stops the search cleanly.
+//       * Press on the ground (no orb under the player): tested on a hidden copy of
+//         the player, with a tap length taken from the player's last holds. The copy
+//         lives in a layer that is never added to the scene, starts from a full copy
+//         of the real player (copyAttributes + PlayerCheckpoint + the jump, ground
+//         and dash fields), and advances with the same physics step the game passes
+//         to PlayerObject::update (60 fps frame units: 0.25 for one 240 Hz tick).
+//         Each copied tick does what GJBaseGameLayer::update does: update, then
+//         checkCollisions, and its return value (1 = the player would die or take
+//         damage) is the death signal, then updateRotation. checkCollisions does not
+//         call destroyPlayer itself, so waiting for a destroyPlayer hook never saw
+//         the copy die. If jumping now dies and a click moved 1..window ticks later
+//         reaches the horizon alive, the press is held back and sent at that later
+//         step, keeping the hold length the player gave it. A safe press goes
+//         through untouched. A per-click time budget stops the search cleanly.
+//       * A press that touches an orb is left to the game; the copy does not model
+//         ring jumps.
 //   - Flight (ship, UFO, wave, swing): Min Hold delays a too-short release; Predictive
-//     moves a press 1..window steps forward when a hidden copy survives the shift.
+//     moves a press 1..window ticks forward when the hidden copy survives the shift.
 //   - Noclip: prediction is off (the player cannot die); everything else works.
 //   - Click Between Frames: works with and without it. No queued click is changed unless
 //     this file moves it; buffered clicks go through handleButton.
@@ -76,8 +86,11 @@ namespace {
 
 constexpr int kMinWindow = 2;
 constexpr int kMaxWindow = 32;
-constexpr float kSimStep = 1.0f / 240.0f;
-constexpr int kGroundHorizon = 240;    // ticks after a ground click that count as safe
+// PlayerObject::update and GJBaseGameLayer::checkCollisions take the physics step in
+// 60 fps frame units (GJBaseGameLayer::update passes physicsDelta * 60): one 240 Hz
+// tick is 0.25, not 1/240. The live value is derived from processCommands every step.
+constexpr float kDefaultSimDt = 0.25f;
+constexpr int kGroundHorizon = 150;    // ticks after a ground click that count as safe
 constexpr double kPredictionBudgetMs = 12.0; // per-click time cap so a search cannot hitch
 constexpr int kHoldSamples = 8;        // recent real holds used as the simulated tap length
 
@@ -146,14 +159,22 @@ void hideSim(PlayerObject* sim) {
     if (sim->m_dashParticles) sim->m_dashParticles->setVisible(false);
 }
 
-// Copy every physics field the next tick depends on. Same contract as the Trajectory
-// preview, written from the public PlayerObject bindings.
-void copyPhysics(PlayerObject* dst, PlayerObject* src) {
+// Copy the real player's physics state into the hidden copy. PlayerCheckpoint
+// carries the game's own saved state, copyAttributes the scale/content/visual
+// state, and the explicit fields below the jump-buffer, ground, portal, dash and
+// slope values a reused PlayerObject keeps from its previous run (a stale jump
+// buffer made the copy flap on its first tick).
+void copyGhostState(PlayerObject* dst, PlayerObject* src) {
     if (!dst || !src) return;
     if (auto* cp = PlayerCheckpoint::create()) {
         src->saveToCheckpoint(cp);
         dst->loadFromCheckpoint(cp);
     }
+    dst->copyAttributes(src);
+    dst->setScale(src->getScale());
+    dst->setContentSize(src->getContentSize());
+    dst->m_width = src->m_width;
+    dst->m_height = src->m_height;
 
     dst->m_position = src->m_position;
     dst->setPosition(src->getPosition());
@@ -164,6 +185,8 @@ void copyPhysics(PlayerObject* dst, PlayerObject* src) {
     dst->m_playerSpeed = src->m_playerSpeed;
     dst->m_vehicleSize = src->m_vehicleSize;
     dst->m_isUpsideDown = src->m_isUpsideDown;
+    dst->m_isGoingLeft = src->m_isGoingLeft;
+    dst->m_isSideways = src->m_isSideways;
     dst->m_isOnGround = src->m_isOnGround;
     dst->m_touchingGround = src->m_touchingGround;
     dst->m_wasTouchingGround = src->m_wasTouchingGround;
@@ -190,82 +213,86 @@ void copyPhysics(PlayerObject* dst, PlayerObject* src) {
     dst->m_slopeVelocity = src->m_slopeVelocity;
     dst->m_slopeAngle = src->m_slopeAngle;
     dst->m_platformerXVelocity = src->m_platformerXVelocity;
+
+    // Jump-buffer / touched state: without this the copy keeps the previous test's
+    // state (usually a held or buffered jump) and its first tick is wrong.
     dst->m_holdingButtons = src->m_holdingButtons;
+    dst->m_jumpBuffered = src->m_jumpBuffered;
+    dst->m_wasJumpBuffered = src->m_wasJumpBuffered;
+    dst->m_stateJumpBuffered = src->m_stateJumpBuffered;
+    dst->m_stateRingJump = src->m_stateRingJump;
+    dst->m_statePreJump = src->m_statePreJump;
+    dst->m_wasRobotJump = src->m_wasRobotJump;
+    dst->m_touchedRing = src->m_touchedRing;
+    dst->m_touchedCustomRing = src->m_touchedCustomRing;
+    dst->m_touchedPad = src->m_touchedPad;
+    dst->m_touchedGravityPortal = src->m_touchedGravityPortal;
+    dst->m_lastActivatedPortal = src->m_lastActivatedPortal;
+
     dst->m_isDead = false;
+    dst->resetTouchedRings(true);
+    dst->resetCollisionLog(true);
     hideSim(dst);
 }
 
-PlayerObject* ensureSim(GJBaseGameLayer* layer, geode::WeakRef<PlayerObject>& slot) {
+// The hidden copy lives in a layer that is never added to the scene, so the engine
+// never visits, updates or draws it; only this file steps it, by hand.
+PlayerObject* ensureGhost(GJBaseGameLayer* layer, geode::Ref<cocos2d::CCLayer>& root,
+                          geode::WeakRef<PlayerObject>& slot) {
     if (auto ref = slot.lock()) {
-        PlayerObject* sim = ref.data();
-        if (sim && sim->getParent()) {
-            hideSim(sim);
-            return sim;
+        PlayerObject* ghost = ref.data();
+        if (ghost && ghost->getParent()) {
+            hideSim(ghost);
+            return ghost;
         }
     }
-    if (!layer || !layer->m_objectLayer) return nullptr;
-    auto* sim = PlayerObject::create(1, 1, layer, layer->m_objectLayer, PlayLayer::get() == layer);
-    if (!sim) return nullptr;
-    sim->setID("axis-input-buffer-sim");
-    hideSim(sim);
-    slot = geode::WeakRef<PlayerObject>(sim);
-    return sim;
+    if (!layer) return nullptr;
+    if (!root) {
+        root = cocos2d::CCLayer::create();
+        if (!root) return nullptr;
+    }
+    // PlayerObject::create does not add the player to the parent layer itself.
+    auto* ghost = PlayerObject::create(1, 1, layer, root, PlayLayer::get() == layer);
+    if (!ghost) return nullptr;
+    ghost->setID("axis-input-buffer-sim");
+    root->addChild(ghost);
+    hideSim(ghost);
+    slot = geode::WeakRef<PlayerObject>(ghost);
+    return ghost;
 }
 
-// Runs the player's own physics forward with one planned click. Returns how many
-// ticks after the click the copy survived, or `horizon` when the click is safe:
-// either it reaches `stopAt`, or (ground modes, `stopOnLanding`) it lands alive and
-// stays on the ground for `groundConfirm` ticks after at least 6 air ticks. The
-// grounded check is long on purpose: an early jump can land just before a spike and
-// die several ticks later, so stopping at the first landing would call it safe.
-// A copy that dies stops the run at that tick. `holdTicks` is how long the
-// simulated tap stays down after the press.
-int simulatePlan(GJBaseGameLayer* layer, PlayerObject* real, PlayerObject* sim,
-                 int delayTicks, int holdTicks, int horizon, int stopAt, bool stopOnLanding,
-                 int groundConfirm) {
-    if (!layer || !real || !sim) return horizon;
-    copyPhysics(sim, real);
+// Runs the hidden copy forward exactly as GJBaseGameLayer::update runs a player:
+// press on `delayTicks`, PlayerObject::update with the game's own physics step
+// (`dt`, in 60 fps frame units), then checkCollisions, whose return value is the
+// game's death/damage signal (1 -> the game calls playerTookDamage), then
+// updateRotation. Returns the ticks survived after the click, or `horizon` when it
+// survives the whole horizon. `holdTicks` is how long the simulated tap stays down.
+int runGhost(GJBaseGameLayer* layer, PlayerObject* real, PlayerObject* ghost,
+             int delayTicks, int holdTicks, int horizon, float dt) {
+    if (!layer || !real || !ghost) return horizon;
+    copyGhostState(ghost, real);
     s_simActive = true;
     s_simDied = false;
-    s_simPlayer = sim;
+    s_simPlayer = ghost;
 
     int const hold = std::max(1, holdTicks);
-    int const result = [&]() -> int {
-        bool pressed = false;
-        bool released = false;
-        int survived = 0;
-        int airTicks = 0;
-        int groundTicks = 0;
-        for (int tick = 0; tick < delayTicks + horizon; ++tick) {
-            if (!pressed && tick >= delayTicks) {
-                sim->pushButton(PlayerButton::Jump);
-                pressed = true;
-            }
-            if (pressed && !released && tick >= delayTicks + hold) {
-                sim->releaseButton(PlayerButton::Jump);
-                released = true;
-            }
-            sim->update(kSimStep);
-            layer->checkCollisions(sim, kSimStep, false);
-            if (s_simDied || sim->m_isDead) return survived;
-            if (tick < delayTicks) continue;
-            ++survived;
-            if (survived >= stopAt) return horizon;
-            if (!stopOnLanding) continue;
-            if (!sim->m_isOnGround) {
-                ++airTicks;
-                groundTicks = 0;
-            } else if (airTicks >= 6) {
-                if (++groundTicks >= groundConfirm) return horizon; // landed and stayed alive
-            }
-        }
-        return survived;
-    }();
+    int survived = 0;
+    for (int tick = 0; tick < delayTicks + horizon; ++tick) {
+        if (tick == delayTicks) ghost->pushButton(PlayerButton::Jump);
+        if (tick == delayTicks + hold) ghost->releaseButton(PlayerButton::Jump);
+        ghost->resetTouchedRings(false);
+        ghost->resetCollisionLog(false);
+        ghost->update(dt);
+        int const hit = layer->checkCollisions(ghost, dt, false);
+        ghost->updateRotation(dt);
+        if (hit != 0 || s_simDied || ghost->m_isDead) break;
+        if (tick >= delayTicks) ++survived;
+    }
 
     s_simActive = false;
     s_simPlayer = nullptr;
     s_simDied = false;
-    return result;
+    return survived;
 }
 
 // One player's buffer state.
@@ -415,12 +442,14 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
     struct Fields {
         int step = 0;
         int tps = 240;
+        float simDt = kDefaultSimDt; // physics step in 60 fps frame units, from dt * 60
         int epoch = 0;
         bool injecting = false;      // our own buffered click is passing through
         bool directMode = false;     // another mod held a buffered click: go direct
         bool fallbackLogged = false;
         Slot slots[2];
         geode::WeakRef<PlayerObject> sims[2];
+        geode::Ref<cocos2d::CCLayer> ghostRoot;
     };
 
     static void onModify(auto& self) {
@@ -549,51 +578,45 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
         return !fast.noclip && !otherBufferModLoaded();
     }
 
-    // 0 when the click is safe as made. Otherwise the first shift (1..window) that
-    // clearly beats pressing now, so the click only ever moves forward.
+    // 0 when the click is safe as made. Otherwise the first shift (1..window) whose
+    // simulated tap reaches the horizon alive, so the click only ever moves forward.
     //
-    // Method (ideas from Nova / GMD / Mifu, own code): simulate the click now; if the
-    // copy survives the horizon (or lands alive in ground modes) the click passes
-    // untouched. If it dies after `base` ticks, try shifts 1..window and take the
-    // first that reaches `base + 12` ticks (or the horizon, or a safe landing).
-    // A per-click time budget stops the search without a hitch; then the click is
-    // left as made.
-    int predictShift(PlayerObject* p, int idx, int window, bool ground, int holdTicks) {
-        auto* sim = ensureSim(this, m_fields->sims[idx]);
-        if (!sim) {
+    // Method (ideas from Nova / GMD / Mifu, own code): simulate the click now with
+    // the game's own update order and time step; checkCollisions' return value is
+    // the death signal. If the copy survives the horizon the click passes untouched.
+    // If it dies after `base` ticks, try shifts 1..window and take the first that
+    // survives the whole horizon. A per-click time budget stops the search without a
+    // hitch; then the click is left as made.
+    int predictShift(PlayerObject* p, int idx, int window, bool ground, int holdTicks, float dt) {
+        auto* ghost = ensureGhost(this, m_fields->ghostRoot, m_fields->sims[idx]);
+        if (!ghost) {
             log::info("[InputBuffer] prediction skipped: hidden copy unavailable");
             return 0;
         }
         int const hold = std::clamp(holdTicks, 1, 60);
         int const configured = std::clamp(window, 1, kMaxWindow);
-        // Ground: search the configured window first; if a fatal click is earlier than
-        // that, keep looking up to the 32-step ceiling before letting it die.
-        int const maxShift = ground ? kMaxWindow : configured;
-        int const horizon = ground ? kGroundHorizon : std::clamp(window + 32, 40, 96);
-        int const confirm = ground ? std::clamp(window + 32, 36, 64) : 0;
+        int const horizon = ground ? kGroundHorizon : std::clamp(configured + 24, 32, 72);
+        float const stepDt = std::clamp(dt, 0.02f, 2.0f);
         auto const start = std::chrono::steady_clock::now();
         auto overBudget = [&start]() {
             return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >
                    kPredictionBudgetMs;
         };
 
-        int const base = simulatePlan(this, p, sim, 0, hold, horizon, horizon, ground, confirm);
+        int const base = runGhost(this, p, ghost, 0, hold, horizon, stepDt);
         if (base >= horizon) {
-            log::info("[InputBuffer] prediction: press now is safe (hold {}, horizon {})", hold, horizon);
+            log::info("[InputBuffer] prediction: press now is safe (hold {}, horizon {}, dt {:.3f})",
+                      hold, horizon, stepDt);
             return 0;
         }
-        // Ground requires the shifted click to reach the horizon or land safe; a
-        // shorter survival is not enough, the copy could still die after landing.
-        // Flight keeps the cheaper "clearly longer than pressing now" test.
-        int const target = ground ? horizon : std::min(horizon, base + 12);
         int bestShift = 0;
         int bestRet = base;
         bool budgetHit = false;
-        for (int shift = 1; shift <= maxShift; ++shift) {
-            int const ret = simulatePlan(this, p, sim, shift, hold, horizon, target, ground, confirm);
-            if (ret >= target) {
-                log::info("[InputBuffer] prediction: press now dies after {} steps, shift +{} is safe{}",
-                          base, shift, shift > configured ? " (extended window)" : "");
+        for (int shift = 1; shift <= configured; ++shift) {
+            int const ret = runGhost(this, p, ghost, shift, hold, horizon, stepDt);
+            if (ret >= horizon) {
+                log::info("[InputBuffer] prediction: press now dies after {} steps, shift +{} is safe (horizon {}, dt {:.3f})",
+                          base, shift, horizon, stepDt);
                 return shift;
             }
             if (ret > bestRet) {
@@ -607,16 +630,16 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
                 break;
             }
         }
-        // No shift was fully safe inside the budget: if one still makes the copy
-        // live longer than pressing now, move the click there instead of letting a
-        // click we know dies through unchanged.
+        // No shift reached the horizon inside the budget: if one still makes the copy
+        // live clearly longer than pressing now, move the click there instead of
+        // letting a click we know dies through unchanged.
         if (bestShift > 0 && bestRet >= base + 3) {
             log::info("[InputBuffer] prediction: press now dies after {} steps, best shift +{} survives {} steps{}",
                       base, bestShift, bestRet, budgetHit ? " (budget)" : "");
             return bestShift;
         }
         log::info("[InputBuffer] prediction: press now dies after {} steps, no better shift in 1..{} (best {} at +{})",
-                  base, maxShift, bestRet, bestShift);
+                  base, configured, bestRet, bestShift);
         return 0;
     }
 
@@ -734,7 +757,7 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
         if (flight) {
             s.pressStep = step;
             if (strategy == 2 && predictionAllowed(fast)) {
-                int const shift = predictShift(p, idx, window, false, holdEstimate(s));
+                int const shift = predictShift(p, idx, window, false, holdEstimate(s), m_fields->simDt);
                 if (shift > 0) {
                     scheduleMoved(s, step, shift);
                     ++s_held;
@@ -746,8 +769,8 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
         }
 
         // Ground modes: an air press is remembered and left untouched for the game.
-        if (!p->m_isOnGround && rings == 0) {
-            if (!s.pending) {
+        if (!p->m_isOnGround) {
+            if (rings == 0 && !s.pending) {
                 s.pending = true;
                 s.pendingStart = step;
                 ++s_held;
@@ -756,13 +779,15 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
             return false;
         }
 
-        // A press that can act right now (on the ground or on an orb): a real press
-        // replaces any earlier waiting tap, then the hidden copy checks whether
-        // jumping now is safe. A safe press goes through untouched; a fatal early
-        // press moves to the first later step where the same jump survives.
         if (s.pending) s.pending = false;
+        // Only a plain ground press is predicted. A press that touches an orb is
+        // left to the game: the hidden copy does not model ring jumps.
+        if (rings > 0) return false;
+        // A press that can act right now: the hidden copy checks whether jumping now
+        // is safe. A safe press goes through untouched; a fatal early press moves to
+        // the first later step where the same jump survives.
         if (predictionAllowed(fast)) {
-            int const shift = predictShift(p, idx, window, true, holdEstimate(s));
+            int const shift = predictShift(p, idx, window, true, holdEstimate(s), m_fields->simDt);
             if (shift > 0) {
                 scheduleMoved(s, step, shift);
                 ++s_held;
@@ -927,6 +952,10 @@ class $modify(AxisInputBufferLayerHook, GJBaseGameLayer) {
         if (dt > 0.00005f) {
             int const measured = static_cast<int>(std::lround(1.0f / dt));
             if (measured > 0) m_fields->tps = measured;
+            // processCommands gets seconds; PlayerObject::update takes 60 fps frame
+            // units and GJBaseGameLayer::update passes physicsDelta * 60 to it.
+            float const stepDt = dt * 60.0f;
+            if (stepDt > 0.02f && stepDt < 2.0f) m_fields->simDt = stepDt;
         }
         ++m_fields->step;
         preStep();

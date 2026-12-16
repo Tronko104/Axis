@@ -677,38 +677,55 @@ def main() -> int:
     check("bool holdsJump(PlayerObject* p)" in input_buffer and
           "GJBaseGameLayer::handleButton(true, 1, isPlayer1)" not in input_buffer,
           "delivery must check m_holdingButtons and never synthesize a press through the game queue")
-    check("s.pending = true" in input_buffer and "!p->m_isOnGround && rings == 0" in input_buffer and
-          "m_touchingRings" in input_buffer,
+    check("s.pending = true" in input_buffer and "if (!p->m_isOnGround)" in input_buffer and
+          "rings == 0 && !s.pending" in input_buffer and "m_touchingRings" in input_buffer,
           "a ground press must be remembered and sent at the next landing or orb")
     air_block = input_buffer.split("// Ground modes: an air press is remembered", 1)[1].split("// A press that can act right now", 1)[0]
     check("return false;" in air_block and "return true;" not in air_block,
           "an air press is remembered passively so CBF keeps its timestamp")
-    check("predictShift(p, idx, window, true, holdEstimate(s))" in input_buffer and
+    check("predictShift(p, idx, window, true, holdEstimate(s), m_fields->simDt)" in input_buffer and
           "scheduleMoved(s, step, shift)" in input_buffer and
-          "press moved {} steps forward (predictive, step {})" in input_buffer,
-          "a ground press on the ground or an orb must use the hidden-copy prediction and move forward only when it would die")
+          "press moved {} steps forward (predictive, step {})" in input_buffer and
+          "if (rings > 0) return false;" in input_buffer,
+          "a plain ground press must use the hidden-copy prediction and move forward only when it would die; orb presses stay raw")
     check("int holdEstimate(Slot const& s)" in input_buffer and "holdEstimate(s)" in input_buffer and
           "std::nth_element" in input_buffer and "clearSlot(s, p)" in input_buffer,
           "predictive mode must simulate a tap with the player's recent median hold, kept across deaths")
-    check("int const confirm = ground ? std::clamp(window + 32, 36, 64) : 0;" in input_buffer and
-          "bestRet >= base + 3" in input_buffer and
-          "prediction: press now is safe" in input_buffer and
-          "prediction skipped: hidden copy unavailable" in input_buffer,
-          "ground prediction must keep watching the ground after landing and log what the hidden copy found")
+    check("copyAttributes(src)" in input_buffer and "saveToCheckpoint(cp)" in input_buffer and
+          "m_stateJumpBuffered" in input_buffer and "m_jumpBuffered" in input_buffer and
+          "ghost->updateRotation(dt)" in input_buffer and
+          "int const hit = layer->checkCollisions(ghost, dt, false)" in input_buffer and
+          "if (hit != 0 || s_simDied || ghost->m_isDead) break;" in input_buffer,
+          "the hidden copy must be a full clone stepped in the game's order with the collision result as the death signal")
+    check("float const stepDt = dt * 60.0f;" in input_buffer and
+          "m_fields->simDt = stepDt;" in input_buffer and
+          "float const stepDt = std::clamp(dt, 0.02f, 2.0f);" in input_buffer and
+          "ghost->update(dt)" in input_buffer and
+          "runGhost(this, p, ghost, shift, hold, horizon, stepDt)" in input_buffer,
+          "the hidden copy must advance with the game's physics step in 60 fps units, not with 1/240 seconds")
+    check("geode::Ref<cocos2d::CCLayer> ghostRoot" in input_buffer and
+          "cocos2d::CCLayer::create()" in input_buffer and
+          "root->addChild(ghost)" in input_buffer and
+          "PlayerObject::create(1, 1, layer, root, PlayLayer::get() == layer)" in input_buffer and
+          "kDefaultSimDt = 0.25f" in input_buffer,
+          "the hidden copy must live in a detached layer, be parented once, and default to a 240 TPS step of 0.25")
     check("s.movedClick" in input_buffer and
           "s.movedHold = std::max(1, step - s.pressStart)" in input_buffer and
           "s.syntheticReleaseAt = step + std::max(1, s.movedHold)" in input_buffer and
           "void preStep()" in input_buffer and "preStep();" in input_buffer,
           "a moved press must keep the player's hold length and reach the game before the planned step")
-    check("int const maxShift = ground ? kMaxWindow : configured;" in input_buffer and
-          "int const configured = std::clamp(window, 1, kMaxWindow);" in input_buffer and
+    check("int const configured = std::clamp(window, 1, kMaxWindow);" in input_buffer and
+          "int const horizon = ground ? kGroundHorizon : std::clamp(configured + 24, 32, 72);" in input_buffer and
+          "for (int shift = 1; shift <= configured; ++shift)" in input_buffer and
+          "if (ret >= horizon)" in input_buffer and
+          "bestRet >= base + 3" in input_buffer and
+          "kPredictionBudgetMs" in input_buffer and
           "kMaxShift" not in input_buffer and
-          "kGroundHorizon" in input_buffer and "bool stopOnLanding" in input_buffer and
-          "int const target = ground ? horizon : std::min(horizon, base + 12);" in input_buffer and
-          "airTicks >= 6" in input_buffer and "groundTicks >= groundConfirm" in input_buffer and
-          "kPredictionBudgetMs" in input_buffer,
-          "prediction must search the whole window, never a fixed 3 steps, score survival ticks, and stop at a safe ground landing (extending the ground search to 32 steps)")
-    check("if (predictionAllowed(fast)) {\n            int const shift = predictShift(p, idx, window, true, holdEstimate(s));" in input_buffer,
+          "prediction: press now is safe" in input_buffer and
+          "prediction skipped: hidden copy unavailable" in input_buffer and
+          "prediction: press now dies after {} steps, shift +{} is safe" in input_buffer,
+          "prediction must search the whole configured window, take the first shift that reaches the horizon, keep the budget and log the result")
+    check("if (predictionAllowed(fast)) {\n            int const shift = predictShift(p, idx, window, true, holdEstimate(s), m_fields->simDt);" in input_buffer,
           "ground prediction must turn off with Noclip and basu without disabling the landing buffer")
     level_hacks = read(LEVEL_HACKS)
     check("isInputBufferSimPlayer(player)" in input_buffer and
