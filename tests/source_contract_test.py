@@ -654,6 +654,21 @@ def main() -> int:
           "if (existing->getParent() == parent)" in hitboxes and
           "purgeDeadHitboxLayers();" in hitboxes,
           "hitbox records must lock WeakRefs, purge dead layers and rebuild the node when its parent changes")
+    check("std::unordered_set<GameObject*> liveObjects;" in hitboxes and
+          "void refreshLiveObjects(GJBaseGameLayer* layer, HitboxLayerData& data)" in hitboxes and
+          "CCArray* objects = layer ? layer->m_objects : nullptr;" in hitboxes and
+          "bool isLiveLayerObject(HitboxLayerData const& data, GameObject* obj)" in hitboxes,
+          "the hitbox overlay must validate every section object against the layer's retained object array")
+    check("if (!isLiveLayerObject(data, obj)) {\n                ++skipped;\n                return;\n            }" in hitboxes and
+          "s_candidates.push_back(obj);" in hitboxes and
+          "for (GameObject* obj : s_candidates) {\n            renderCandidate(obj);\n        }" in hitboxes and
+          "if (isLiveLayerObject(data, deathRef.data()))" in hitboxes and
+          "data.deathObject = geode::WeakRef<GameObject>();" in hitboxes and
+          'log::info("[Hitboxes] skipped {} object(s) that are no longer in the layer\'s object list", skipped);' in hitboxes,
+          "hitbox objects must be collected only after validation and drawn from the validated list")
+    check("layer->m_sectionSizes[sec]" in hitboxes and
+          "static_cast<std::size_t>(recorded) < limit" in hitboxes,
+          "hitbox section scans must stop at the layer's recorded section size")
     trajectory = read(ROOT / "src/Hacks/Trajectory.cpp")
     check("geode::WeakRef<GJBaseGameLayer> owner;" in trajectory and
           "geode::WeakRef<CCDrawNode> drawNode;" in trajectory and

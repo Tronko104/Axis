@@ -8,9 +8,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <deque>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 using namespace geode::prelude;
 using axis::core::Config;
@@ -47,10 +49,20 @@ struct HitboxLayerData {
     geode::WeakRef<GameObject> deathObject;
     std::deque<TrailSnapshot> trailP1;
     std::deque<TrailSnapshot> trailP2;
+    // Every object the layer still owns: its CCArray (m_objects) retains each
+    // GameObject, so a pointer in this set cannot be freed. Section buckets are raw
+    // pointers kept by the game, and a mod can remove or destroy an object during the
+    // frame while a bucket still hands out that address. Membership is checked by
+    // address only, before any field, vtable call or getObjectRect on the candidate.
+    std::unordered_set<GameObject*> liveObjects;
+    uint64_t liveObjectsHash = 0;
+    unsigned int liveObjectsCount = 0;
+    bool liveObjectsBuilt = false;
 };
 
 std::unordered_map<GJBaseGameLayer*, HitboxLayerData> s_hitboxLayers;
 std::unordered_set<GameObject*> s_visitedObjects;
+std::vector<GameObject*> s_candidates;
 
 // Entry for `layer`, or nullptr. A key match whose owner WeakRef expired (or now
 // resolves to a different object) is a leftover from a destroyed layer: erase it
@@ -96,6 +108,48 @@ CCDrawNode* liveOverlayNode(HitboxLayerData& data) {
         return ref.data();
     }
     return nullptr;
+}
+
+uint64_t hashLayerObjectArray(CCArray* objects, unsigned int count) {
+    uint64_t hash = 1469598103934665603ULL;
+    for (unsigned int i = 0; i < count; ++i) {
+        hash ^= static_cast<uint64_t>(reinterpret_cast<uintptr_t>(objects->objectAtIndex(i)));
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+// Rebuilds the layer's live-object set from its retained object array (m_objects)
+// whenever that array changed. Only the retained array is read, never the section
+// buckets, so a stale section pointer never reaches an object dereference.
+void refreshLiveObjects(GJBaseGameLayer* layer, HitboxLayerData& data) {
+    CCArray* objects = layer ? layer->m_objects : nullptr;
+    if (!objects) {
+        data.liveObjects.clear();
+        data.liveObjectsBuilt = false;
+        data.liveObjectsCount = 0;
+        data.liveObjectsHash = 0;
+        return;
+    }
+    unsigned int const count = objects->count();
+    uint64_t const hash = hashLayerObjectArray(objects, count);
+    if (data.liveObjectsBuilt && data.liveObjectsCount == count && data.liveObjectsHash == hash) {
+        return;
+    }
+    data.liveObjects.clear();
+    data.liveObjects.reserve(count);
+    for (unsigned int i = 0; i < count; ++i) {
+        if (auto* obj = static_cast<GameObject*>(objects->objectAtIndex(i))) {
+            data.liveObjects.insert(obj);
+        }
+    }
+    data.liveObjectsCount = count;
+    data.liveObjectsHash = hash;
+    data.liveObjectsBuilt = true;
+}
+
+bool isLiveLayerObject(HitboxLayerData const& data, GameObject* obj) {
+    return obj && data.liveObjects.find(obj) != data.liveObjects.end();
 }
 
 ccColor4F makeColor4F(const std::array<float, 4>& rgba, float alphaMul) {
@@ -614,9 +668,14 @@ void updateHitboxesAndTrail(GJBaseGameLayer* layer, bool isPlaying) {
     if (!node) {
         return;
     }
+    refreshLiveObjects(layer, data);
     GameObject* deathObject = nullptr;
     if (auto deathRef = data.deathObject.lock()) {
-        deathObject = deathRef.data();
+        if (isLiveLayerObject(data, deathRef.data())) {
+            deathObject = deathRef.data();
+        } else {
+            data.deathObject = geode::WeakRef<GameObject>();
+        }
     }
 
     if (layer->m_debugDrawNode) {
@@ -645,9 +704,28 @@ void updateHitboxesAndTrail(GJBaseGameLayer* layer, bool isPlaying) {
         ccColor4F specialCol = makeColor4F(fast.showHitboxesSpecialsColor, alpha);
 
         s_visitedObjects.clear();
+        s_candidates.clear();
+        int skipped = 0;
+
+        // Collect the objects first, validating every section pointer by address
+        // against the layer's retained array. A pointer that is no longer in that
+        // array is skipped before any dereference; the valid list is drawn afterwards.
+        auto considerCandidate = [&](GameObject* obj) {
+            if (!obj) {
+                return;
+            }
+            if (!isLiveLayerObject(data, obj)) {
+                ++skipped;
+                return;
+            }
+            if (!s_visitedObjects.insert(obj).second) {
+                return;
+            }
+            s_candidates.push_back(obj);
+        };
 
         auto renderCandidate = [&](GameObject* obj) {
-            if (!obj || !s_visitedObjects.insert(obj).second) {
+            if (!obj) {
                 return;
             }
             if (isPlayLayer && (obj->m_isHide || obj->m_isGroupDisabled || obj->m_isGroupDisabledTemp)) {
@@ -715,20 +793,43 @@ void updateHitboxesAndTrail(GJBaseGameLayer* layer, bool isPlaying) {
                 if (!outer) {
                     continue;
                 }
+                auto* sizes = sec < static_cast<int>(layer->m_sectionSizes.size())
+                    ? layer->m_sectionSizes[sec] : nullptr;
+                int bucketIndex = 0;
                 for (auto* bucket : *outer) {
-                    if (!bucket) {
-                        continue;
+                    if (bucket) {
+                        // m_sectionSizes holds the layer's active count for this
+                        // bucket; never read past it when the vector is longer.
+                        std::size_t limit = bucket->size();
+                        if (sizes && bucketIndex < static_cast<int>(sizes->size())) {
+                            int const recorded = (*sizes)[bucketIndex];
+                            if (recorded >= 0 && static_cast<std::size_t>(recorded) < limit) {
+                                limit = static_cast<std::size_t>(recorded);
+                            }
+                        }
+                        for (std::size_t i = 0; i < limit; ++i) {
+                            considerCandidate((*bucket)[i]);
+                        }
                     }
-                    for (GameObject* obj : *bucket) {
-                        renderCandidate(obj);
-                    }
+                    ++bucketIndex;
                 }
             }
         } else if (layer->m_objects) {
             unsigned int count = layer->m_objects->count();
             for (unsigned int i = 0; i < count; ++i) {
-                renderCandidate(static_cast<GameObject*>(layer->m_objects->objectAtIndex(i)));
+                considerCandidate(static_cast<GameObject*>(layer->m_objects->objectAtIndex(i)));
             }
+        }
+
+        static bool s_skipLogged = false;
+        if (skipped == 0) {
+            s_skipLogged = false;
+        } else if (!s_skipLogged) {
+            s_skipLogged = true;
+            log::info("[Hitboxes] skipped {} object(s) that are no longer in the layer's object list", skipped);
+        }
+        for (GameObject* obj : s_candidates) {
+            renderCandidate(obj);
         }
 
         if (deathHitboxesActive && deathObject &&
